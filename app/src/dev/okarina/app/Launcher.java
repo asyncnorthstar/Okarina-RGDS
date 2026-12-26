@@ -355,7 +355,7 @@ final class Launcher {
                     "Cuando termine la copia, vuelve a Okarina. Si no aparece el juego, pulsa A para buscarlo.",
                     "Al termine della copia, torna a Okarina. Se il gioco non appare, premi A per cercarlo."),
             enough ? words("Supported versions", "Unterstuetzte Versionen", "Versions compatibles",
-                    "Versiones compatibles", "Versioni supportate") + "  USA Rev 1 / EUR / JPN"
+                    "Versiones compatibles", "Versioni supportate") + "  USA / EUR / JPN"
                 : words("Low space. Press Y to check storage.", "Zu wenig Platz. Pruefe den Speicher mit Y.",
                         "Espace insuffisant. Y pour le stockage.", "Falta espacio. Pulsa Y para revisar.",
                         "Spazio insufficiente. Premi Y per verificare.")
@@ -379,7 +379,7 @@ final class Launcher {
                 title = "";
             } else {
                 title = invalidName + "\n" + issue(error) + "\n\n" + location
-                        + "\n.cci / .3ds   USA Rev 1 / EUR / JPN";
+                        + "\n.cci / .3ds   USA / EUR / JPN";
             }
             waitingForRom = files.isEmpty();
             search();

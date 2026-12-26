@@ -28,7 +28,7 @@ If the game uses a graphics effect that the port does not have yet, the port lea
 | RG DDS | Okarina.apk | 2× | Up to 60 FPS |
 | RG DS Plus | Okarina.sh for BananaOS | 2× | 30 FPS |
 
-With v0.0.4, all three regions support interpolation. Choose **Pictures a second** in the in-game menu to switch between 30 and 60 FPS. The top screen can show an extra frame between game updates. The game still runs at its original speed. On RG DS Plus, adaptive interpolation skips extra frames to protect audio playback. For steadier pacing in demanding scenes, choose 30 FPS. The v0.0.3 release supports 60 FPS only with US Rev 1.
+With v0.0.4, all three regions support interpolation. Choose **Pictures a second** in the in-game menu to switch between 30 and 60 FPS. The top screen can show an extra frame between game updates. The game still runs at its original speed. On RG DS Plus, adaptive interpolation skips extra frames to protect audio playback. For steadier pacing in demanding scenes, choose 30 FPS. The v0.0.3 release supports 60 FPS only with the US version.
 
 ## Features
 
@@ -42,7 +42,7 @@ With v0.0.4, all three regions support interpolation. Choose **Pictures a second
 ## What you need
 
 - An Anbernic RG DS or RG DDS with its Android, or an RG DS Plus with BananaOS. Other devices are not supported.
-- Your own copy of the game, decrypted, as a `.cci` or `.3ds` file: the US version (Rev 1), the European version or the Japanese version. Make this file from your own game card with your own 3DS.
+- Your own copy of the game, decrypted, as a `.cci` or `.3ds` file (USA / EUR / JPN). Make this file from your own game card with your own 3DS.
 - On Android, allow 1.5 GB for the import. On RG DS Plus, leave 256 MiB free after copying both files for setup and initial caches.
 
 `.cia` and `.cxi` files are not accepted. The game uses the language of your device if your version has it: English, French or Spanish in the US version; English, French, German, Italian or Spanish in the European version. If your version does not have it, the game is in English. The Japanese version is always in Japanese. Choose **Game language** in the in-game menu and restart to apply a change. On the RG DS Plus the game is in English until you choose another language there.
@@ -67,7 +67,7 @@ With SD storage, Okarina writes the large game data directly to its app folder o
 
 If Okarina cannot identify the original file reliably, it skips the deletion prompt and keeps the file. Uninstalling the app removes the installation. Saves and save states stay in the shared `Okarina-RGDS` folder.
 
-US Rev 1 uses Vulkan at 2× and at 3× on RG DDS. Other regions use GLES. To load a Vulkan save state, use Vulkan at the same resolution again.
+The US version uses Vulkan at 2× and at 3× on RG DDS. Other regions use GLES. To load a Vulkan save state, use Vulkan at the same resolution again.
 
 ### RG DS Plus
 

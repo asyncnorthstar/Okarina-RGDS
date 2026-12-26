@@ -52,7 +52,7 @@ css = (ROOT / "site/style.css").read_text()
 check(all(f'url("images/forest-{n}.webp")' in css for n in ("back", "mid", "near")),
       "site: the stylesheet names each forest layer by the path it is copied to")
 
-check("Interpolation works with US Rev 1, European and Japanese copies." in page
+check("USA / EUR / JPN" in page and "Interpolation works in all three regions." in page
       and "All three handhelds start at twice" in page,
       "site-render: launcher graphics options")
 check("Install Okarina.apk" in page and "All files access" in page and "Install &amp; Play" in page

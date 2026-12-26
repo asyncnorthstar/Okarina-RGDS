@@ -110,7 +110,7 @@ def check_header(path: Path) -> str:
         extra = os.environ.get("OKARINA_TEST_BUILD_SHA256", "").split(",")
         if code_hex != want_code and code_hex not in extra:
             raise RomError(f"the .code of this {product} is not a build this port knows "
-                           "(Rev 1 of the USA, Europe or Japan game)", "revision")
+                           "(USA / EUR / JPN)", "revision")
         return region
 
 

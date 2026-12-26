@@ -3,7 +3,7 @@ Okarina for BananaOS (Anbernic RG DS Plus)
 
 1. Download Okarina.sh. It contains no game data.
 2. On a computer, copy Okarina.sh and your own decrypted game file (.cci
-   or .3ds, USA Rev 1, Europe or Japan) to roms/3ds on the handheld's
+   or .3ds, USA / EUR / JPN) to roms/3ds on the handheld's
    card. Leave 256 MiB free after copying for setup and initial caches.
 3. On the Nintendo 3DS shelf, open Okarina. Press A for Install & Play.
    Keep the device on while it checks your file and prepares graphics.

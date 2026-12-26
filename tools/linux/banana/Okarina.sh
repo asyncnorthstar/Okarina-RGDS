@@ -243,7 +243,7 @@ $(words 'Starting automatically...' 'Automatischer Start...' 'Demarrage automati
     title="$(words 'No compatible game found' 'Kein passendes Spiel gefunden' 'Aucun jeu compatible' 'No hay juego compatible' 'Nessun gioco compatibile')
 
 $game_hint
-USA Rev 1 / EUR / JPN
+USA / EUR / JPN
 
 ${invalid:0:72}
 $(issue "$reason")"

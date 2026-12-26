@@ -43,7 +43,7 @@ T = {
         "rom": "ROM", "settings": "Settings", "save_to": "Save to",
         "choose_rom": "Choose ROM…", "or_drop": "or drop a .cci / .3ds file here",
         "change": "Change", "checking_rom": "Checking…",
-        "rom_ok": "Rev 1 · decrypted", "rom_refused": "Refused",
+        "rom_ok": "Verified · decrypted", "rom_refused": "Refused",
         "resolution": "Resolution",
         "resolution_help": "RG DS 2x, RG DDS 3x. 3DS is the fastest.",
         "aspect": "4:3 aspect ratio", 
@@ -112,7 +112,7 @@ T = {
             "foreign": ("This is another game.",
                         "Only Ocarina of Time 3D from the US, Europe or Japan is supported."),
             "revision": ("This is another revision of the game.",
-                         "Only Rev 1 is supported. Its card says Rev 1 or v1.1."),
+                         "Choose a supported game file (USA / EUR / JPN)."),
             "encrypted": ("It is encrypted.",
                           "Dump your card again as a decrypted image, then choose the new file."),
             "verif": ("It is damaged or modified.",
@@ -135,7 +135,7 @@ T = {
         "rom": "ROM", "settings": "Einstellungen", "save_to": "Speichern unter",
         "choose_rom": "ROM wählen…", "or_drop": "oder eine .cci / .3ds hierher ziehen",
         "change": "Ändern", "checking_rom": "Wird geprüft…",
-        "rom_ok": "Rev 1 · entschlüsselt", "rom_refused": "Abgelehnt",
+        "rom_ok": "Geprüft · entschlüsselt", "rom_refused": "Abgelehnt",
         "resolution": "Auflösung",
         "resolution_help": "RG DS 2x, RG DDS 3x. 3DS am schnellsten.",
         "aspect": "Seitenverhältnis 4:3",
@@ -210,7 +210,7 @@ T = {
             "foreign": ("Das ist ein anderes Spiel.",
                         "Nur Ocarina of Time 3D aus den USA, Europa oder Japan wird unterstützt."),
             "revision": ("Das ist eine andere Revision des Spiels.",
-                         "Nur Rev 1 wird unterstützt. Auf der Karte steht Rev 1 oder v1.1."),
+                         "Wähle eine unterstützte Spieldatei (USA / EUR / JPN)."),
             "encrypted": ("Es ist verschlüsselt.",
                           "Lies deine Karte entschlüsselt neu aus und wähle die neue Datei."),
             "verif": ("Es ist beschädigt oder verändert.",
@@ -918,7 +918,7 @@ class Window(QWidget):
             img = QImage.fromData(png)
             self.rom_icon = QPixmap.fromImage(img.scaled(40, 40, Qt.KeepAspectRatio,
                                                          Qt.SmoothTransformation))
-        self._console_line("Rev 1, decrypted, romtool verif: ok")
+        self._console_line("Decrypted, romtool verif: ok")
         self.render()
 
     def _on_refused(self, job: int, kind: str, message: str) -> None:
