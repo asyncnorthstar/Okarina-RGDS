@@ -47,7 +47,9 @@ a `guest: FAIL …` line and ends the process with exit code 2.
 4. `apply_patches()` scans the executable segment and rewrites the three instruction kinds.
 5. `hle_init()` writes the system pages, maps VRAM and starts the thread table.
 6. `protect_image()` gives each segment its final protection and makes the system pages read-only.
-7. `install_svc_net()` installs the safety net.
+7. `install_svc_net()` installs the safety net. With the app and a known
+   title the guest then [warms the file cache](05-hle-kernel-and-services.md#fsuser)
+   for two actor archives used during scene changes.
 8. `poll_patch()` changes the polling loop of the movie thread into a yield (see [Title patches](#title-patches)).
 9. The levers that the command line asks for change their words of the game code.
 10. The save directory is locked, and a commit that a killed run left open is undone.
@@ -527,7 +529,9 @@ numbers from `0x101` on, like the poll yield's. The work is in `runtime/hle/inte
   For comparison, bit 14 of `--lever` disables the alternate pictures during recovery. Bit 13
   disables both uses of the reserve. The audio target, DSP and game clock stay the same.
 - **Savestates.** None is made while blended values are in memory. A request waits for the next
-  VBlank pair.
+  VBlank pair. Format 5 preserves the last real camera and pose so the next draw can blend
+  immediately. Formats 3 and 4 start with a camera cut. The new player measures queue and
+  sound levels afresh, so it may still skip a picture at a different step.
 
 The 3D scene of a step reaches the screen one present after the bottom screen's picture. With a
 second present in each step the true pictures come one VBlank earlier than without the lever, and

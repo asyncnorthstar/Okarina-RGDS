@@ -1,6 +1,6 @@
 #!/bin/sh
-# Savestates with frame records (docs/savestate.md, "Frame records" and "The renderer's part";
-# round 185): f_boundary_draw, which draws on both screens in every frame, saved at frame k and
+# Savestates with frame records (docs/savestate.md, "Frame records" and "The renderer's part").
+# f_boundary_draw, which draws on both screens in every frame, saved at frame k and
 # loaded in a new process must give the pictures of the run that was never stopped.
 #   capture   for k = 1..5: the loaded run's recording (--capture) starts at frame k and holds
 #             the uninterrupted recording's frame records k..6 byte for byte; replayed from the
@@ -115,12 +115,51 @@ live() {  # live <tag> [pica-live options] -- [guest options]: pica-live's log i
 }
 live la -- --frames 6
 grep -qx 'pica-live: command exit 4' "$T/la.txt" || bad "boundary: the uninterrupted run did not end at its frames"
+# A startup read may fill the OS cache, but it is never a game read.
+# Check both tails, each size limit independently and a missing sibling.
+# Optional fifth and sixth arguments are the sound size and accepted hint bytes.
+warm_read() {
+  key=$1-$2-${5:-0}
+  anchor=/actor/zelda_link_${3}_new.zar
+  if [ "$3" = sound ]; then anchor=/sound/QueenSound.bcsar; fi
+  printf '@ romfs %s\n+1 A\n' "$anchor" >"$T/warm.input"
+  python3 tests/guest/romfs_tree.py "$T/warm.bin" "$T/warm.range" "$1" "$2" "${5:-0}" || exit 1
+  ROMFS="$T/warm.bin:$(cat "$T/warm.range")" live "warm$key" -- --title usa --measure 100 \
+    --frames 6 --input-script "$T/warm.input"
+  grep -qx "guest: RomFS warm read $4 bytes" "$T/warm$key.txt" &&
+    grep -qx "guest: RomFS hint ${6:-0} bytes" "$T/warm$key.txt" &&
+    grep -Fq "guest: input anchor 1 romfs $anchor never seen" "$T/warm$key.txt" &&
+    grep -qx 'pica-live: command exit 4' "$T/warm$key.txt" &&
+    cmp -s "$T/la/digests.txt" "$T/warm$key/digests.txt" && ok ||
+    bad "boundary: unexpected startup read or changed input or pictures for $key bytes"
+}
+warm_read 65539 0 child 65539
+warm_read 65539 65543 boy 131082
+warm_read 6291457 65543 boy 65543
+warm_read 65539 6291457 child 65539
+warm_read 0 0 sound 0 8388609 0
+warm_read 65539 65543 sound 131082 131075 131075
+# The full slot is delivered. A larger frame must stop by name before
+# publication, but still reach a simultaneous file capture in full.
+IMG=$FX/f_slot_size.elf
+guest slot_file 4 --capture "$T/slot-ref" >"$T/slot-file.txt" 2>&1
+live slot -- --frames 4 --capture "$T/slot-cap"
+# File header and the three frames (small, full, one word over).
+slot_bytes=$((16 + 296 + 8388544 + 8388548))
+grep -qx 'guest: STOP boundary: frame 2 is 8388548 bytes, a slot holds 8388544' "$T/slot.txt" &&
+  grep -q '^pica-live: 2 frames,' "$T/slot.txt" &&
+  grep -qx 'pica-live: command exit 3' "$T/slot.txt" &&
+  cmp -n "$slot_bytes" "$T/slot-ref/capture.bin" "$T/slot-cap/capture.bin" &&
+  [ "$(wc -c <"$T/slot-cap/capture.bin")" -eq "$slot_bytes" ] && ok ||
+  bad "boundary: an oversized frame was truncated or published"
+IMG=$FX/f_boundary_draw.elf
 for k in 1 2 3 4 5; do
   live "lb$k" -- --frames 6 --state-save-at "$k" "$T/q$k"
   grep -aqx "pica-live: renderer state for frame $k written" "$T/lb$k.txt" &&
     grep -aq "^guest: STATE saved at frame $k " "$T/lb$k.txt" && [ -f "$T/q$k/renderer.bin" ] && ok ||
     { bad "boundary k=$k: no state with the renderer's part: $(grep -a 'STATE\|renderer' "$T/lb$k.txt" | head -n 2)"; continue; }
-  live "ll$k" --state "$T/q$k" -- --frames 6 --state-load "$T/q$k"
+  live "ll$k" --state "$T/q$k" -- --frames 6 --state-load "$T/q$k" --title usa --measure 100
+  ! grep -q '^guest: RomFS hint ' "$T/ll$k.txt" || bad "boundary k=$k: startup hint after a load"
   awk -v n="$k" '$2 >= n' "$T/la/digests.txt" >"$T/la$k.pic"
   grep -qx 'pica-live: command exit 4' "$T/ll$k.txt" && [ -s "$T/la$k.pic" ] &&
     cmp -s "$T/la$k.pic" "$T/ll$k/digests.txt" && ok ||
@@ -168,7 +207,7 @@ rc=$?
 [ "$rc" -eq 2 ] && grep -aqx 'guest: FAIL record-input: a run loaded from a state is not recorded (its recording would not replay from the start)' "$T/re.log" &&
   [ ! -e "$T/re.input" ] && ok || bad "record: a load with --record-input was not refused (exit $rc): $(tail -n 1 "$T/re.log")"
 
-# Round 185's falsification: a load of a directory whose guest.bin is this image's but that has no
+# Regression: a load of a directory whose guest.bin is this image's but that has no
 # renderer.bin is refused at the pair (the app could not start a session from it), and the run
 # goes on; without that check the guest ended (exit 7) for a load the app cannot make.
 rm -rf "$T/norend"
@@ -272,7 +311,7 @@ renderer unknown "a record of unknown type" "struct.pack_into('<I', d, recs[-1][
 renderer tail "bytes after the END record" "d += b'\0' * 4"
 renderer cut "the file ends early" "del d[recs[-1][0]:]"
 renderer gpu_twice "the GPU record is not this build's" "a, t, n = $gpu; d[recs[-1][0]:recs[-1][0]] = d[a:a + 8 + n]"
-# Round 185's falsification: without its GPU or its SCREENS record a renderer.bin started a session
+# Regression: without its GPU or its SCREENS record a renderer.bin started a session
 # from a fresh processor or no screens, unrefused (the check of both was dropped, the tests passed).
 renderer gpu_missing "the GPU or SCREENS record is missing" "a, t, n = $gpu; del d[a:a + 8 + n]"
 renderer screens_missing "the GPU or SCREENS record is missing" "a, t, n = [x for x in recs if x[1] == 2][0]; del d[a:a + 8 + n]"

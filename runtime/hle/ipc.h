@@ -163,6 +163,12 @@ void hid_input_report_unseen();
 // 3dbrew.html, "Level 3 Format"). False, with *why the reason, if there is no --romfs, no such
 // file, or the tables cannot be read; ipc_fs.cpp.
 bool fs_romfs_file(const char* path, uint64_t* offset, uint64_t* size, const char** why);
+// Best-effort read into the OS file cache before the first frame. Returns
+// the bytes read in complete chunks. FSFile reads still use the original fd.
+uint64_t fs_romfs_warm(const char* path);
+// Bytes for which the OS accepted a read-ahead hint. This does not
+// guarantee residency. The game's FSFile read still uses the original fd.
+uint64_t fs_romfs_hint(const char* path);
 // True once --romfs was given (fs_romfs_set); ipc_fs.cpp.
 bool fs_romfs_given();
 // The guest's --frames argument, a decimal number from 1 to 999999999: the run ends at the

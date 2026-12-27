@@ -740,6 +740,19 @@ int main(int argc, char** argv) {
   fprintf(stderr, "guest: patch svc=%u tls=%u barrier=%u cond_svc_like=%u stub_bytes=%u\n", st.svc,
           st.tls, st.barrier, st.cond_svc_like, st.stub_bytes);
   fprintf(stderr, "guest: net seccomp=%s\n", install_svc_net() ? "on" : "off");
+  if (boundary && romfs && title) {
+    // Both actor archives delayed the mixer during scene changes on
+    // the Plus (09-performance.md, "Kokiri reads between audio writes").
+    uint64_t bytes = fs_romfs_warm("/actor/zelda_link_child_new.zar");
+    bytes += fs_romfs_warm("/actor/zelda_link_boy_new.zar");
+    // On the Plus the first sound archive read precedes the first
+    // VBlank. Do not fetch it again on a savestate load.
+    if (!state_load_dir) {
+      const uint64_t hint = fs_romfs_hint("/sound/QueenSound.bcsar");
+      if (measure) fprintf(stderr, "guest: RomFS hint %llu bytes\n", (unsigned long long)hint);
+    }
+    if (measure) fprintf(stderr, "guest: RomFS warm read %llu bytes\n", (unsigned long long)bytes);
+  }
   // With --boundary the app may ask for a save or a load at any pair (boundary.h, "Savestates").
   if (state_save_wanted() || state_load_dir != nullptr || boundary != nullptr) state_image_set(image);
   if (!poll_patch(image, title, st.stub_bytes, &why)) {   // no line: the log is the same with it

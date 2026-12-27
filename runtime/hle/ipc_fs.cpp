@@ -27,8 +27,8 @@
 
 namespace {
 
-// The RomFS level-3 image: a byte range of the user's own container, read in place
-// (PLAN.md §6.3). Set once from the --romfs argument; -1 while none was given.
+// The RomFS level-3 image is a byte range of the user's own container.
+// Set once from the --romfs argument, with -1 while none was given.
 int g_romfs_fd = -1;
 uint64_t g_romfs_offset = 0;
 uint64_t g_romfs_size = 0;
@@ -780,7 +780,8 @@ bool romfs_entry(uint32_t table, uint32_t length, uint32_t at, uint32_t* w, uint
 
 bool fs_romfs_given() { return g_romfs_fd >= 0; }
 
-bool fs_romfs_file(const char* path, uint64_t* offset, uint64_t* size, const char** why) {
+static bool romfs_file(const char* path, uint64_t* offset, uint64_t* size, const char** why,
+                       uint32_t limit) {
   *why = "an \"@ romfs\" anchor needs --romfs";
   if (g_romfs_fd < 0) return false;
   static char text[320];
@@ -795,6 +796,7 @@ bool fs_romfs_file(const char* path, uint64_t* offset, uint64_t* size, const cha
   const uint32_t dirs = h[3], dirs_length = h[4], files = h[7], files_length = h[8];
   // Every entry is at least 0x18 bytes: more steps than that is a loop in the links.
   uint32_t steps = (dirs_length + files_length) / 0x18 + 1;
+  if (steps > limit) steps = limit;
   uint32_t dir = 0;
   for (const char* p = path + 1;;) {
     const char* slash = strchr(p, '/');
@@ -818,13 +820,56 @@ bool fs_romfs_file(const char* path, uint64_t* offset, uint64_t* size, const cha
       p = slash + 1;
       continue;
     }
-    const uint64_t begin = uint64_t(h[9]) + (f[2] | uint64_t(f[3]) << 32);
+    const uint64_t relative = f[2] | uint64_t(f[3]) << 32;
+    if (relative > g_romfs_size || h[9] > g_romfs_size - relative) return false;
+    const uint64_t begin = h[9] + relative;
     const uint64_t bytes = f[4] | uint64_t(f[5]) << 32;
-    if (bytes == 0 || begin > g_romfs_size || bytes > g_romfs_size - begin) return false;
+    if (bytes == 0 || bytes > g_romfs_size - begin) return false;
     *offset = begin;
     *size = bytes;
     return true;
   }
+}
+
+bool fs_romfs_file(const char* path, uint64_t* offset, uint64_t* size, const char** why) {
+  return romfs_file(path, offset, size, why, UINT32_MAX);
+}
+
+uint64_t fs_romfs_hint(const char* path) {
+  const char* why;
+  uint64_t at, size;
+  if (!romfs_file(path, &at, &size, &why, 4096) || size > (8u << 20)) return 0;
+  // A single hint for the whole archive left most of the delay on
+  // the first read on the Plus (09-performance.md, "Sound archive at boot").
+  constexpr uint64_t chunk = 128u << 10;
+  uint64_t done = 0;
+  while (done < size) {
+    const uint64_t n = size - done < chunk ? size - done : chunk;
+    if (posix_fadvise64(g_romfs_fd, off64_t(g_romfs_offset + at + done), off64_t(n),
+                        POSIX_FADV_WILLNEED) != 0)
+      break;
+    done += n;
+  }
+  return done;
+}
+
+uint64_t fs_romfs_warm(const char* path) {
+  // Bound both the directory walk and the read. Optional I/O must never
+  // change a service reply, an input anchor, or the guest's memory.
+  const char* why;
+  uint64_t at, size;
+  if (!romfs_file(path, &at, &size, &why, 4096) || size > (6u << 20)) return 0;
+  constexpr size_t chunk = 64 * 1024;
+  void* scratch = malloc(chunk);
+  if (!scratch) return 0;
+  uint64_t done = 0;
+  while (done < size) {
+    const size_t n = size - done < chunk ? size_t(size - done) : chunk;
+    if (!romfs_pread(at + done, scratch, n)) break;
+    done += n;
+  }
+  free(scratch);
+  return done;
 }
 
 void fs_request(uint32_t* cmd) {
