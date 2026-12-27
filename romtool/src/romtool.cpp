@@ -2022,7 +2022,7 @@ romcore::Kind check_header(std::FILE* f, std::string* detail, std::string* regio
   }
   if (code_hex != title->code_sha256 && !test_build(code_hex)) {
     *detail = std::string("the .code of this ") + title->product +
-              " is not a build this port knows (Rev 1 of the USA, Europe or Japan game)";
+              " is not a build this port knows (USA / EUR / JPN)";
     return Kind::revision;
   }
   *region = title->region;

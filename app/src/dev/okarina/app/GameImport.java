@@ -97,9 +97,9 @@ final class GameImport {
                         "Only Ocarina of Time 3D from the US, Europe or Japan is supported."};
             case "revision":
                 return de ? new String[] {"Das ist eine andere Revision des Spiels.",
-                        "Nur Rev 1 wird unterstützt. Auf der Karte steht Rev 1 oder v1.1."}
+                        "Wähle eine unterstützte Spieldatei (USA / EUR / JPN)."}
                           : new String[] {"This is another revision of the game.",
-                        "Only Rev 1 is supported. Its card says Rev 1 or v1.1."};
+                        "Choose a supported game file (USA / EUR / JPN)."};
             case "encrypted":
                 return de ? new String[] {"Es ist verschlüsselt.",
                         "Lies deine Karte entschlüsselt neu aus und lege die neue Datei in den "

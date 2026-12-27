@@ -1423,7 +1423,7 @@ public final class Main extends Activity {
         boolean supported = Shaders.supportsVulkan(spec, cfg.forStart("native"),
                                                     Settings.rgDds(panelSize));
         if (choice < -1 || choice > 2 || (choice > 0 && !supported)) {
-            refuse("Vulkan requires USA Rev 1 and 2x or RG DDS 3x resolution");
+            refuse("Vulkan requires the US version and 2x or RG DDS 3x resolution");
             return;
         }
         vulkan = choice == -1 ? (supported ? 1 : 0) : choice;
