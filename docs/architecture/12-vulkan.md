@@ -176,6 +176,15 @@ A CPU overwrite retires just its interval. A new draw pass replaces its
 own range. A recycled output with surviving bytes stops on a later GX
 read. Unknown alpha and copies into a pending target also stop.
 
+A STOP may interrupt the frame after recording a pass but before
+the final queue submission. On a subsequent load, discard both
+recorded commands. If the first pass already went to the queue,
+wait for it before resetting the descriptor pool or freeing images.
+The final fence does not exist for that submission. A host Vulkan
+test on 2026-12-27 interrupted both paths twice, including the first
+record of a run, and recorded another pass on the same screen each
+time (`short27/material12`).
+
 Both paths take the same centre samples as the GLES colour write-back,
 reverse the rows and store ABGR bytes in 8×8 Morton tiles. A panel crop
 does not crop VRAM. The existing byte copier handles line gaps and
@@ -195,7 +204,7 @@ keeping a faster path.
 | Does indexed drawing save time? | On [frame 9950][indices], indexed Vulkan took 58.954 ms, expanded vertices 25.932 ms, and the same expanded stream with linear indices 60.568 ms. Gathering every time raised the expanded path to 29.961 ms. | Include linear indices to isolate the indexed API path from index locality. Check vertex-index built-ins, restart, topology and ordering before expanding. Driver behaviour can differ. |
 | Can vertices survive a material change? | In the [sequence trial][geometry] the same geometry could serve different uniforms and materials. | Use sampled words to find candidates. Compare all relevant bytes, indices, fixed attributes and format before reuse. Hold live spans until their fence completes. |
 | Is the input stride expensive? | [36-byte inputs][packing] covered 90.2% of submitted vertices. The geometry high-water mark fell from 5,033,472 to 1,817,152 bytes. The mean gain over 128-byte floats was only 0.178 ms. | Compare packed, padded and float controls. Preserve integer magnitudes with scaled formats. Keep an exact fallback for unsupported layouts. Nominal bytes, reserved memory and actual bus traffic differ. |
-| Can calls be grouped safely? | [Adjacent instancing][instances] reduced 46,404 draws to 24,682 calls in a fixed sequence. Free play disables instancing. | Preserve draw order, per-instance inputs and blend dependencies. Compare with the unbatched output of the same API. |
+| Can calls be grouped safely? | [Adjacent instancing][instances] reduced 46,404 draws to 24,682 calls in a fixed sequence. The live player groups a narrower set of draws below. | Preserve draw order, per-instance inputs and blend dependencies. Compare with the unbatched output of the same API. |
 | Is shader arithmetic the main cost? | In [specialization trials][specialize], removing unread outputs cut the mean from 26.998 to 24.136 ms. One arithmetic rewrite saved 0.017 ms with worse p95. | Establish invariants from the program or guard them on every draw. Values constant in one recording may change elsewhere. |
 | Is a first-use hitch a driver miss? | [Frames 9966 and 9970][first] opened 62 and 64 source files even with ready pipelines. Preloading text and reusing vertex translation removed the warm budget misses in that test. | Time file access, translation, module creation, pipeline creation, upload and waits separately. |
 
@@ -225,7 +234,8 @@ when GLES and Vulkan share a device.
   can skip the texture scan. For marked pages test exact byte overlap.
   Vertex invalidation still runs. This avoids scanning every texture for
   unrelated writes. The upload path has separate staging space and command
-  recording. It can still block on a queue drain.
+  recording. Wait for the upload fence before reusing either resource.
+  Later draws on the same queue use a transfer-to-fragment barrier.
 - **Commands.** Cache the ordered draw list with offsets, material slots,
   packing, counts, index and uniform locations, viewport and blend constants.
   Include screen, destination and ownership acquisition. Reuse still submits
@@ -236,6 +246,529 @@ when GLES and Vulkan share a device.
   before resetting the pool. Independent pipeline handles survive texture
   eviction. Stress scene changes and alternating destinations to test this
   path, including a screen held for several records.
+
+### Short Plus replays on 2026-12-27
+
+The shared Android and Plus player specializes the live vertex outputs
+for each fragment shader. Only a matching input declaration with no other
+occurrence of its name permits removal. The vertex variable stays private
+so position calculations can still use it. Store the specialized source
+as the stage key and undo the declaration markers when matching captured
+recipes to the original material catalogue. Embedded SPIR-V keeps its
+original interface.
+
+On the Plus, compare `1950fb5` (A) with the output change alone for the
+first window and with the combined player for the other two (B). Restore
+each state with its recorded input. The order was A B B A, with separate
+warm snapshots, warm Mesa, 2×, lever 1080, profile 1, profile-off 5 and
+`VK_PLAY_TRACE=1`. The table uses all upper KMS flips, including recovery.
+Local logs are under `build/plus-runs/short27/`, with suffixes A1, B1, B2, A2.
+
+| Recording and inclusive records | Log prefix | Upper FPS A | Upper FPS B | Mean fence wait A → B (ms) |
+| --- | --- | ---: | ---: | ---: |
+| 20261221-024458, 9001–10196 | f | 52.60 / 53.66 | 58.74 / 58.54 | 3.79–3.95 → 0.52–0.57 |
+| 20261221-232821, 11601–12640 | o | 53.45 / 53.56 | 59.25 / 59.19 | 4.53–4.66 → 0.53 |
+| 20261221-024458, 15301–16394 | l | 50.75 / 50.97 | 55.98 / 56.03 | 3.96–4.19 → 2.13–2.20 |
+
+Lower rates were 30.02–30.06 FPS. No panel gap exceeded 50.5 ms. All
+twelve runs finished without inserted silence, timeouts or cooling events.
+The first B run of 232821 built one pipeline in 0.94 ms. Both first runs
+of the last window built two each in under 3 ms total. On 232821, replay
+wall time fell from 797–798 to 499–516 ms/s while display waits grew
+from 121–122 to 395–415 ms/s. The audio reserve was unchanged.
+
+For Kokiri (`20261213-165552-kokiri`), a probe attributed 8.96 and 5.38 ms
+to device allocations at records 50 and 968. Small private sampled images
+now share 1 MiB blocks by memory type. Each offset respects the image's
+alignment. Free the blocks only after draining and destroying the images.
+Images over half a block, panels and render targets retain individual
+allocations. Decode new mip chains directly into the unused end of the
+CPU cache. A full cache still permits an exact match via scratch space.
+
+| Kokiri draw time (ms) | Record 50 | Record 968 |
+| --- | ---: | ---: |
+| Individual allocations (pA) | 52.36 / 49.41 | 36.66 / 34.62 |
+| Shared blocks (pB) | 43.45 / 43.70 | 31.15 / 31.06 |
+| Blocks and specialized outputs (cA) | 44.52 / 44.74 | 32.47 |
+| Also decode directly (cB) | 41.40 / 40.47 | 28.51 |
+
+The p runs covered 0–1050. Both c1 runs stopped at 180, leaving one
+c2 pair at 968. Upper throughput stayed near 57.4 FPS over 0–1050.
+Keep SD traffic out of the comparison. A separately excluded warm-up
+stalled for 3.42 s near a save read during a state transfer.
+Separate fixed-pose readbacks matched the reference on both panels at
+all 179 records of 9901–10079 and all 178 displayed pictures per panel
+of Kokiri 0–180. The command and audio stream digests matched too.
+Synchronous readback disrupts pacing and audio. Exclude it from timing.
+These are short checks, with Android device tests and full routes pending.
+
+### Texture uploads at scene changes
+
+Create each image and view immediately so the material can reference it.
+Batch the transitions of up to 64 distinct new images and copy all mips of
+each in one command. A full batch records the commands. Only flushing the
+staging area submits them. A separate fence protects both staging bytes
+and command buffer 2, including when a readback borrows that buffer.
+Eviction and shutdown still drain work before freeing images.
+
+On the Plus on 2026-12-27 the same Kokiri recording and settings as above
+gave these draw times. A already includes the decoder and vertex changes.
+B adds the grouped copies and the upload fence. The first ku pair stopped
+at 180 and the second at 1050. Both wu pairs restored at 2690 and ended
+at 3040. A separate fixed-pose check matched all 178 pictures per panel
+through record 180 and both stream digests.
+
+| Record | Logs | Draw A (ms) | Draw B (ms) | Upload wait A → B (ms) |
+| ---: | --- | ---: | ---: | ---: |
+| 50 | ku | 36.15 / 35.43 | 28.25 / 29.24 | 5.30–5.47 → 0.11 |
+| 968 | ku | 23.43 | 20.43 | 3.25 → 0.10 |
+| 2948 | wu | 35.39 / 35.41 | 28.32 / 28.54 | 6.15–6.51 → 0.05 |
+
+Part of the work moved into transfer recording. The two woods pairs
+still had two gaps over 50.5 ms per panel. The second ku B run inserted
+402 silent samples (8.38 ms) in the window covering records 916–977.
+All eight runs had zero ALSA xruns and zero frame queue timeouts.
+
+Restoring at 761 through 1099 with the learned pipelines eliminated
+pipeline builds at 968. The draw took 26.41 / 24.11 ms with A and
+21.37 / 21.34 ms with B (`grove`). Each run had two gaps per panel
+over 50.5 ms. A1 inserted 10.54 ms of silence, 484 of 506 samples by
+record 945. The guest delivered that record 32.58 ms past its due time.
+Its draw took 0.28 ms. The other three runs inserted no silence.
+
+After mapping the buffer, touch one byte per page in the first
+4 MiB of the 8 MiB staging range. This moves the first access ahead
+of playback, without allocating a second buffer. On the Plus the
+extra startup work took 3.33–3.69 ms. Compare with untouched staging
+in A B B A order (`short27/stgp`, 2026-12-27). Measure all staging
+copies in each interval and the render thread's CPU time for the
+indicated record.
+
+| Interval | Record | Staging copies A → B (ms) | Render CPU A → B (ms) |
+| --- | ---: | ---: | ---: |
+| Kokiri through 135 | 50 | 4.33 / 4.38 → 1.25 / 1.10 | 39.20 / 40.29 → 37.15 / 36.77 |
+| Kokiri 2690–3010 | 2948 | 7.94 / 7.39 → 2.69 / 3.13 | 42.10 / 40.20 → 37.35 / 38.24 |
+| Boss 3296–3490 | 3413 | 7.56 / 7.82 → 3.69 / 3.24 | 32.72 / 32.68 → 32.35 / 32.11 |
+
+No silence or timeouts. The upper FPS ranges overlapped. The
+longest upper interval at startup still reached 133.34 ms in B.
+
+### Compact texture uploads
+
+The live player can store PICA A4 and A8 masks as R8 UNORM. The image
+view supplies zero for RGB and red for alpha. It can also keep PICA
+RGBA4 in R4G4B4A4 UNORM PACK16, with red in bits 15–12. Untile and
+reverse the rows in both paths. Each format independently needs optimal
+tiling support for transfer destination, sampling and linear filtering.
+Use RGBA8 for a missing capability. The decoded image key includes
+bytes per texel, which also sets the staging size and every mip offset.
+
+On the Plus on 2026-12-27, replay Kokiri records 270–753 after a warm-up
+with the same Vulkan binary in order A B C C B A (`short27/dust`).
+Times are sums for the whole interval. Upload includes any recording
+and waiting inside an upload call.
+
+| Enabled formats | Bytes uploaded | Decode (ms) | Upload (ms) |
+| --- | ---: | ---: | ---: |
+| A, RGBA8 | 10,972,932 | 21.47 / 21.80 | 17.98 / 18.40 |
+| B, add R8 | 8,610,564 | 17.80 / 19.21 | 16.00 / 16.91 |
+| C, add R8 and RGBA4 | 6,963,972 | 15.77 / 15.51 | 13.88 / 14.35 |
+
+Upper rates were 59.37–59.62 FPS with no gaps over 50.5 ms, inserted
+silence, xruns or queue timeouts. The saving here is in bytes and CPU
+work. Separate fixed-pose readbacks matched all 179 images per panel
+and both stream digests over 270–448 (`dustAi`, `dustBi`, `dustCi`).
+Against the original player, both compact formats together matched
+178 images per panel at startup and 179 each in Hyrule and the menu
+(`ir4K`, `ir4H`, `ir4M`).
+
+The shared player with the compact uploads matched the preceding
+build in a fight with translucent draws on both panels. All 161
+images per panel at 13505–13665 and both stream digests agreed
+(`20261222-020004`, `icpA`, `icpB`). The Kokiri check at 270–448 also
+matched (`icpD`). These checks used separate readback runs. In timed
+play the combined renderer delivered 59.91 upper FPS over 15301–15988
+of `20261221-024458` twice, with 341 intermediate poses in 344 steps
+(`cpPrep`, `cpLateB`). The shorter 9901–10082 attack reached 57.65
+and 13251–13504 of `020004` reached 57.84. There were no queue timeouts,
+inserted silence or xruns in these four timed runs.
+
+#### The first upload and the sound reserve
+
+On the Plus on 2026-12-27 one restore of Kokiri at 4300 logged
+383.38 ms recording the first upload batch. ALSA started at its
+200 ms limit with 14 of 22 blocks. The run inserted 15,468 silent
+output frames (322.25 ms), 14,508 before the first measurement
+window. All later windows were clean, including the scene change
+near 4641. Four repeats through 4790 filled the reserve in 138–150 ms
+and lost no sound (`short27/v18Tree`, `mapTree`). The cause of the
+long recording call remains unknown.
+
+To reproduce the timing, delay the first upload batch by 383 ms in
+a private player. Restore 4300–4440 in A B B A order (`lamp`).
+With the previous 200 ms startup limit A started with 14 blocks and
+inserted 12,108 silent frames twice. With a 750 ms limit B filled
+all 22 blocks in 531 and 523 ms and lost no sound. Without the
+injected delay B filled in 145 ms and A in 142 ms, both at 59.56
+upper FPS without silence. Keep the longer limit for the initial
+ALSA write only. Pause and shutdown can interrupt the wait.
+
+#### IA8 in Boss Rush
+
+On the Plus on 2026-12-27, compare A (RGBA8), B (RG8 with intensity
+in green and alpha in red) and C (as B, but a white intensity across
+all mip levels permits R8 with RGB set to one). Use a single private
+binary in A B C C B A order. Both alternatives matched all 128 panel
+hashes and the frame and audio streams at 64096–64159 with all
+eligible poses (`short27/ipV`). Measure separately with adaptive poses.
+
+| Guest interval | Upper FPS A | Upper FPS B | Upper FPS C |
+| --- | ---: | ---: | ---: |
+| 63960–64320 (`iaT`) | 55.96 / 55.80 | 56.31 / 55.80 | 56.30 / 56.13 |
+| 64096–64210 (`iaV`) | 47.68 / 46.61 | 47.68 / 48.75 | 46.61 / 48.21 |
+
+At 64133 the host counted 34 transparent quads using the same
+128×128 white IA8 texture. Their clipped triangles cover about 21
+upper panels before the depth test. In the shorter interval the
+mean of the 20 longest GPU fence waits was 19.07–19.58 ms across
+all six runs. No audio loss or timeouts in either series. Keep RGBA8
+for IA8 given the overlap and the extra format and view handling.
+
+#### Constant colour through smoke
+
+The host depth estimate for Boss Rush at 64116–64152 found 1,060
+overlapping quads. About a fifth of the fragments passing depth
+sample four transparent texels. These draws still write depth and
+replace destination alpha. Keep every fragment.
+
+On the Plus on 2026-12-27, replay 64096–64210 in one private build
+with adaptive poses and warm pipelines (`short27/s20`, A Z W W Z A).
+Z replaces RGB by zero when the second stage subtracts at least
+the largest possible first result in every channel. W computes RGB
+on the CPU for a texture with white RGB at every mip. Alpha still
+uses the original texture and both multiplies.
+
+| Variant | Upper FPS | Intervals above 25 ms | Mean of 20 longest fence waits, ms |
+| --- | ---: | ---: | ---: |
+| Original A | 47.14 / 48.75 | 24 / 20 | 18.62 / 19.49 |
+| Black bound Z | 51.96 / 51.96 | 15 / 15 | 15.92 / 15.87 |
+| White texture W | 52.50 / 53.57 | 14 / 12 | 12.13 / 12.77 |
+
+No sound loss or queue timeouts. Separate fixed-pose readbacks at
+64096–64159 (`ip20`) matched all 128 panel hashes and both streams
+in each variant. Both experimental paths compiled a new stage on
+first use. W spent another 110 ms in the driver pipeline call.
+Prepare the alternative before play.
+
+The live catalogue checks the decoded combiner. It must modulate
+texture 0 by constant 0 with RGB scale two, subtract constant 1 in
+RGB, multiply by its alpha, then copy both halves for four stages.
+Fog, lighting, buffer updates and alpha tests disqualify it. This
+selects one source on USA Rev 1. Append both of its pipeline states
+after the ranked jobs. Keep the original program in the draw cache.
+After binding the current IA8 image, select the prepared alternative
+only if every decoded RGB byte in all levels is 255. Edge, repeat
+and mirror sampling preserve white. Compute each RGB channel as
+`max(0, min(1, 2 * a) - b)` in float and replace only those three
+components in the draw's uniform copy. Keep the original constants
+available for a changed image at the same address.
+
+On the Plus the first use at 64096–64210 after a Kokiri start
+through 125 (`short27/i23First`, warm Mesa) had no stage misses.
+The longest of 12 live pipeline calls took 1.56 ms. With on-demand
+translation the private W trial had spent 583 ms compiling the
+stage alone. The prepared variant matched 456 panel hashes and both
+streams per scene at 57592–57755 and 64096–64159 (`ip23`).
+
+Compare the unmodified combiner A and catalogue alternative B
+at 2× with adaptive poses. In each pass run the three windows in
+the order below, A B B A. All twelve runs completed without
+silence, xruns, dropped audio, stage misses or queue timeouts.
+
+| Guest interval | Upper FPS A | Upper FPS B | Gaps over 25 ms A | Gaps over 25 ms B |
+| --- | ---: | ---: | ---: | ---: |
+| 64096–64210 (`w23V`) | 46.61 / 46.61 | 53.03 / 53.57 | 25 / 25 | 13 / 12 |
+| 57592–57916 (`w23S`) | 58.51 / 58.32 | 58.69 / 58.88 | 8 / 9 | 6 / 5 |
+| 63960–64320 (`w23T`) | 56.13 / 56.13 | 57.98 / 57.98 | 23 / 23 | 12 / 12 |
+
+At 64096–64210 the mean of the 20 longest fence waits fell from
+19.07 / 19.68 to 12.95 ms twice. At 57592–57916 the longest upper
+interval grew from 33.35 to 50.00 ms. In both B runs the flip at
+57722 came a refresh late, 57724 met its target and 57726 met a
+target one refresh later than its guest cadence.
+
+#### Redundant combiner stages
+
+The GLES generator clamps the result of every combiner stage and
+starts with zero. When converting its text to Vulkan, omit the exact
+block that only copies both halves and clamps again. Preserve any
+buffer update or scaling. This keeps the original material text, GLES
+keys, catalogue order and learned job references.
+
+On the Plus on 2026-12-27 the Kokiri snapshot with 1,095 stages and
+five learned pipelines shrank from 11,822,989 to 10,202,037 bytes
+(`short27/v18Seed`, `tevSeed`). All 1,522 panel hashes and both streams
+per scene matched in five fixed-pose readbacks (`ipTE`). They covered
+Kokiri through 180, Hyrule 7651–7829, the attacks at 9901–10079
+and 13505–13665 and Boss Rush 64096–64159.
+
+With adaptive poses and readback off, compare the original A and
+shorter B in A B B A order. Boss Rush at 57592–57916 gave 58.32 /
+58.32 upper FPS in A and 57.58 / 58.51 in B (`teS`). At 64096–64210
+the rates were 47.68 / 48.21 and 48.75 / 48.21 (`teV`). No sound
+loss in eight runs. One B run waited 1,148 ms for the first frame
+with one app timeout, then completed. These samples establish a
+smaller cache. The GPU-bound intervals remain open.
+
+With warm Mesa and an empty application snapshot, replay Kokiri
+through 125 without tracing (`short27/st`, A B B A). Preparation
+took 10.396 / 9.408 s in A and 10.722 / 9.656 s in B. The shorter
+stages gave no consistent startup improvement in these checks.
+
+On the same day, start the two packages with separate empty Mesa
+directories and no usable shader snapshot. Replay Kokiri through 140
+without tracing (`short27/cd20B`, `cd20A`). With the shorter stages,
+preparation took 120.425 s, against 122.384 s with the previous player.
+Both built 3,644 jobs with no sampled clock cap, silence or queue
+timeouts. The first CPU samples were 41.25 and 45.56 °C respectively.
+One pair with different starting temperatures cannot resolve a small
+difference in preparation time.
+
+### Adjacent draws in free play
+
+The upper screen at record 9943 of `024458` contained a run of 254
+identical six-vertex meshes with the same fragment state. The live
+renderer groups up to 15 adjacent triangle draws using SRC_ALPHA and
+ONE as the RGB factors. The vertex shader indexes the original 4,352-byte
+records by instance. The fragment shader reads the first record. A
+device offering less than 65,280 bytes per uniform binding keeps the
+single-draw path.
+
+Require a hit in the preceding draw's exact decoded state. This excludes
+lighting and compares active fog tables. Check the material slot with
+its current textures, layout, mesh and index offsets, count, consecutive
+uniform offsets, viewport and blend constants. Stop at a pass boundary.
+Include fragment-state continuity in the command cache key because new
+uniform contents can split an otherwise identical group.
+
+The menu effect in `121725` also has adjacent 12-vertex triangle
+lists with different vertex data. If each list immediately follows
+the preceding one in the same vertex layout, one non-indexed draw
+can span them all. Keep the same checks on fragment state, uniforms
+and pass boundaries. Start a new group at a gap or a switch between
+repeated and contiguous vertices. Use first instance 15 to select
+`gl_VertexIndex / 12` in the vertex shader. Regular instances select
+their own indices 0 through 14. Both modes use the same uniform range.
+
+On the Plus on 2026-12-27 the fixed-pose readback of 9901–10079 needed
+73,504 upper draws without grouping, 48,900 with a three-instance
+prototype and 38,996 with the 15-instance player. All 179 images per
+panel, the command stream and the audio digest agreed (`short27/iA`,
+`itri`, `ibatch`). Separate timed runs with adaptive poses and warm
+caches reached 48.75 / 50.40 upper FPS without grouping and 56.25 / 56.93
+with it (`jA1`, `jB1`, `jB2`, `jA2`). The upper display had no gap over
+33.5 ms. All four runs had zero silence and zero pipeline builds.
+
+With the same settings the combined player, including the material cache
+below, reached 59.60 upper FPS at 9001–10196, 57.24 at 15301–16394 and
+59.37 over the longer 11601–13600 interval of `232821` (`pkgFlash`,
+`pkgLate`, `pkgOld`). These are single confirmation runs. All three kept
+30.01–30.03 lower FPS without silence, timeouts or gaps over 50.5 ms.
+Kokiri 0–1050 still had seven gaps per panel and averaged 57.46 upper FPS.
+
+| Other short checks, A B B A | Reference | Combined |
+| --- | ---: | ---: |
+| Menu and song, `20261222-121725` 19901–21200 (`song`), upper FPS | 52.17 / 51.43 | 57.40 / 57.54 |
+| Hyrule, `20261213-170224` 7401–8240 (`hyr`), upper FPS | 57.12 / 57.20 | 58.71 / 58.85 |
+| Kokiri 2690–3200 (`woods`), draw ms at 2948 | 52.51 / 49.70 | 36.72 / 36.42 |
+
+The first B runs of Hyrule and Kokiri predate the material cache.
+`songB1` had one application timeout waiting 1,054 ms for the first
+record after restore. Subsequent waits were at most 3 ms. No timed
+menu or Hyrule run inserted silence. `woodsA1` inserted 38.33 ms and
+the other three runs none. The Kokiri pause still needs investigation.
+
+Fixed-pose readbacks of 20471–20649 (`imenuA/B`) and 7651–7829
+(`ihyrA/B`) agreed on all 179 pictures per panel in each pair.
+Guest command and audio digests matched too.
+
+### Sampler bias in live materials
+
+The PICA texture LOD bias is a signed 13-bit field with eight fractional
+bits (`texunit.cpp`). Use the Vulkan sampler when the physical device supports
+the full range (`maxSamplerLodBias >= 16`) and has room for three samplers
+per retained material plus the screen sampler
+(`maxSamplerAllocationCount > 3 * MaxMaterials`). Match all three biases when
+looking up a material. The fragment converter removes the matching
+third argument of the generated texture call. Smaller limits retain
+the dynamic shader operand and zero sampler bias. The uniform layout
+is unchanged. Specialization is part of the stored shader source.
+Reject a snapshot whose fragment stages select a different sampler mode
+before accepting any of its stages or learned jobs.
+
+Keep the bias out of the source and decoded image keys. On 2026-12-27
+a synthetic 1024² texture with eight levels and 13 distinct biases in
+one record hit the 64 MiB limit on the thirteenth upload. Sharing the
+image uses 5,592,324 bytes including the placeholder (`short27/pixelreview`).
+Descriptors get their sampler when the material is bound. Filter, wrap,
+level limits and bias determine whether bindings can share a sampler.
+Discard these samplers with the descriptor pool's contents after the
+last use. Without sampler bias the image count bounds the sampler count.
+With sampler bias the three bindings of each retained material bound it,
+including materials retained from earlier records. Check the image and
+material counts before starting a new record. Reserve room for one
+new material per draw in addition to the retained ones. In a host
+Vulkan test on 2026-12-27, keeping 768 biases and binding another
+769 on one image exceeded the old 1,536-material table. The new
+table held all 768 plus a full 1,536 new bindings (`short27/material12`).
+
+On the Plus on 2026-12-27 the same short replay settings gave these
+upper rates for the sampler change alone (A B B A). The reference here
+already includes draw grouping, the faster decoder and vertex packing.
+
+| Scene and records | Logs | FPS A | FPS B | Mean fence wait A → B (ms) |
+| --- | --- | ---: | ---: | ---: |
+| Hyrule 7651–8000 | lHyr | 56.70 / 57.22 | 59.83 / 59.83 | 2.95–3.30 → 0.14–0.23 |
+| Menu 20471–20780 | lMenu | 52.55 / 52.55 | 55.49 / 55.69 | 3.56–3.81 → 3.01–3.19 |
+
+Neither scene inserted silence. The first menu A run had two app
+timeouts waiting 2,553 ms for the first record after restore. The
+second pairs used no new pipelines. A fully warm Hyrule comparison
+(`vPerf`) went from 57.04–57.22 to 59.83 FPS. It used 91 images instead
+of 90. Fixed poses matched both panels and both stream digests against
+the reference for Kokiri 3–180, Hyrule 7651–7829, the menu 20471–20649
+and lightning 9901–10079 (`ikLod`, `iHillsP`, `iGlintP`, `iLod`).
+
+A further experiment packed two XY texture coordinates into a single
+varying. With sampler bias active, Hyrule held 59.83 FPS either way
+and the menu measured 56.08 / 55.88 versus 56.08 / 56.27 (`uvH`, `uvM`).
+The small difference did not justify changing the interface again.
+
+### Package confirmation on the Plus
+
+On 2026-12-27 the Vulkan executable from the local Linux package
+`370c228c0ef9` matched the test binary byte for byte. It combines the
+live shader, upload, vertex and catalogue changes above. Compare
+`1950fb5` (A) to that executable (B) with the same warm replay settings,
+order A B B A. The intervals below had not been used for the sampler
+or grouping decisions.
+
+| Recording and inclusive records | Logs | Upper FPS A | Upper FPS B | Mean fence wait A → B (ms) |
+| --- | --- | ---: | ---: | ---: |
+| 20261222-020004, 13101–13850 | rain | 46.59 / 46.81 | 57.75 / 57.59 | 4.79–5.22 → 1.64–1.66 |
+| 20261221-232353, 12401–13100 | wind | 52.24 / 52.33 | 59.83 / 59.91 | 4.15–4.36 → 0.05–0.06 |
+| 20261213-170224-hyrule, 520–1020 | field | 56.51 / 56.38 | 56.98 / 57.22 | 0.04 → 0.04 |
+
+In the first scene the guest made 207 / 210 intermediate poses out
+of 375 steps in A and 345 / 343 in B. Both builds uploaded 94 textures
+and bound 93 materials. Lower rates stayed at 30.04–30.08 FPS across
+the two fights. The Hyrule transition still had three gaps per panel
+over 50.5 ms in both B runs. Drawing record 814 fell from 58.73 / 60.76
+to 32.68 / 33.60 ms. A1 inserted 6.92 ms of silence in the first
+scene and 18.33 ms in Hyrule. The other ten runs inserted none.
+All twelve finished without timeouts, ALSA xruns or CPU throttling.
+The first B runs built 17, one and four pipelines during play. The
+second B runs built none. These short intervals include transitions
+and exclude preparation. Full-route acceptance is still open.
+
+### Contiguous triangle lists on the Plus
+
+After that package, compare the sampler build to the additional
+12-vertex grouping on 2026-12-27. Restoring `121725` at 20471 through
+20780 in A B B A order (`xM`) gave 56.08 / 54.90 versus 59.61 / 59.61
+upper FPS. The mean fence wait fell from 2.71–2.76 to 0.20–0.24 ms.
+Of 155 steps the guest drew 133 / 127 intermediate poses before and
+151 / 151 after. The lightning control (`xF`, 9901–10082) gave 57.99 /
+57.65 versus 57.99 / 58.32. No pipeline builds, silence or timeouts
+occurred in the eight timed runs.
+
+For 20471–20649 with fixed poses the upper draw count dropped from
+50,774 to 35,924. It stayed at 38,996 on the lightning control through
+10079. Both panels matched all 179 images per scene and the command
+and audio digests matched (`iGlintP`, `ixGlint`, `iLod`, `ixFlash`).
+
+On the same day, the fight at `20261222-020004` gave two different
+results with the same change and order. The upper rate over 13251–13504
+rose from 51.15 / 52.32 to 58.33 / 56.40 FPS (`pkStorm`). The guest
+made 91 / 93 intermediate poses out of 127 before and 119 / 110 after.
+Over 13505–13790 it stayed close to 58 FPS in both builds (`pkSparks`).
+One B run counted one app timeout before the first record, the other
+one lower-panel interval of 66.7 ms. None inserted silence. All 7 / 16
+and 6 / 9 remaining pressure signals in B came from the audio reserve.
+The host did not report CPU or queue pressure alongside them.
+
+The Linux package `829b994add99` repeated the menu check at 59.61 upper
+FPS and matched both panels and streams for 20471–20649 (`mxMenu`,
+`imxMenu`). This check predates the separate sampler cache.
+
+After separating the sampler cache, Hyrule at 7651–8000 uploaded
+90 instead of 91 images for the same 93 materials (`bdHyr`, `mxHyr`).
+The warm upper rates were 59.83 in Hyrule, 59.61 in the menu and
+58.32 over the lightning interval (`bdHyr`, `bdMenu`, `bdFlash`).
+No silence or timeouts in these timed runs. Separate readbacks matched
+all 179 images per panel and both streams in each scene. The menu
+readback counted one guest queue timeout (`ibdMenu`).
+
+Keeping meshes of 13–64 vertices in float format reduced the estimated
+number of pipeline binds, but the upper rates overlapped in both
+intervals (`rwStorm`, `rwSparks`, A B B A). The second interval cost
+580.5 / 584.8 versus 582.6 / 568.6 ms of replay CPU per second. Keep
+the packed layout where the attributes allow it.
+
+Another trial kept a CPU copy of the short uniform fields and identifiers
+for matching fog tables, to skip redundant writes to mapped memory.
+Compare the same records with equal draw counts and command reuse after
+the first ten records, A B B A. At 9901–10082 the 160 matched records
+cost 10.49 / 10.54 ms of render CPU each without the copy and
+10.79 / 10.73 ms with it (`unF`). B2 also had one app timeout.
+The 213 matches at 13251–13504 cost 8.36 / 8.43 and 8.57 / 8.58 ms
+respectively (`unP`). Keep writing the uniforms directly.
+
+### Reusing draw configuration across viewport changes
+
+The draw cache stores decoded shader, fragment, fog and texture
+configuration. Draw geometry and target selection are checked separately
+for every draw. Keep the scissor mode (0x065) in the cache key for
+`fragment_ops`, then resume at texture configuration (0x080). Neither
+the viewport nor the scissor coordinates can change the cached results.
+The register writer still checks every command, including an unknown
+register in the gap. A host comparison across seven scenes checked
+307,367 draws including the uniform blocks, grouping decisions, viewports,
+materials, offsets and texture slots (`short27/vcpu14`).
+
+On the Plus on 2026-12-27, run A B C C B A with one binary. A compares
+the full span. B skips the gap. C also changes the texture hash multiplier
+from 31 to 7. Time the renderer thread over records with matching
+upper and lower draw counts and mesh reuse in all six runs, excluding
+the first ten records. Count misses over the whole run.
+
+| Guest interval | Matched records | A ms/record | B ms/record | C ms/record | Misses A → B |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `024458` 9901–10082 (`dkF`) | 166 | 9.279 / 9.246 | 9.146 / 9.110 | 9.291 / 9.229 | 10942 / 10730 → 4344 / 4344 |
+| `020004` 13251–13504 (`dkP`) | 219 | 7.572 / 7.534 | 7.493 / 7.473 | 7.498 / 7.569 | 14498 / 14277 → 7784 / 7887 |
+| `020004` 13505–13665 (`dkS`) | 146 | 8.804 / 8.768 | 8.783 / 8.731 | 8.766 / 8.656 | 9352 / 9481 → 5395 / 5459 |
+
+Keep B. C had fewer misses in all three scenes but higher CPU time
+than B in the first two. The upper rates overlapped. All 18 runs had
+zero inserted silence, xruns, dropped audio blocks and queue timeouts.
+
+### Expanding packed vertices
+
+On a mesh miss, the renderer finds the smallest and largest index
+before gathering the vertices. Use the same range to check each array
+once and set its source pointer and stride. The entire draw uses one
+layout. Fixed inputs must still equal the exact default, including the
+sign of zero. Drivers without scaled integer fetch keep the float path.
+
+On the Plus on 2026-12-27 the packed draws of at least 350 vertices
+at Kokiri record 2948 totalled 24,045 vertices. Their expansion took
+4.41 / 4.30 ms before and 2.46 / 2.32 ms after the change
+(`short27/pkA1`, `pkB1`, `pkB2`, `pkA2`, 2690–3010). The top
+picture arrived two refreshes late instead of three in both trials.
+The first A run built two pipelines, the other three built none.
+Separate fixed-pose readbacks in Kokiri through 180 matched all
+178 pictures per panel with both packing and the
+[texture decoders](06-graphics.md#textures-decoded-on-the-cpu) enabled.
 
 ## Separate the caches
 
@@ -347,6 +880,62 @@ The device ranks the variants using the same rules as the private host
 experiment. On the host, all 3,644 fixed states, layouts and fragment
 keys matched the private catalogue in order on 2026-12-23.
 
+The USA Rev 1 walk has 22,346 material variants but only 1,094 distinct
+ordered register sequences (`shader-list --words`, 2026-12-27). Use
+1,024 temporary slots to remember successful translations within one
+walk. A hit compares every register and value in order, then repeats
+the observations with the current row. A collision, a failed translation
+or a missing allocation runs the ordinary decoders. Code templates
+are outside the lifetime of these slots.
+
+On the host all 44,740 observations including templates, 1,078 programs,
+3,644 packed-capable and 3,165 expanded-only jobs matched the uncached
+walk in order (`short27/materialtest`, initially 128 slots). On the Plus, warm Kokiri
+preparation without tracing fell from 4.359 / 4.405 s to 2.906 / 2.914 s
+(`mA1`, `mB1`, `mB2`, `mA2`). Each restored 1,095 stages and five learned
+variants and ran through record 140 with the same warm Mesa directory.
+
+All recipes from a single live catalogue share the vertex source.
+Remember the shader pair ID beside each fragment source until the
+catalogue is released. This registers 1,073 pairs for 3,644 jobs on
+USA Rev 1. Each job still selects its own vertex layout, instance mode
+and pipeline. The snapshot and screenshot CRC now use the same four
+lookup tables, consuming four bytes at a time.
+
+A separate warm Plus trial through Kokiri record 135 used tracing
+and the same 1,095 stages and 31 learned variants throughout
+(`short27/bs`, order A B C C B A). A took 3.125 / 3.147 s to prepare.
+The CRC change alone took 3.023 / 3.058 s (B), with verification down
+from 132 to 20 ms. Reusing the pair IDs too took 2.817 / 2.807 s (C).
+Registration including pipeline lookup fell from 396–399 to 174–175 ms.
+On the host, program IDs, stage sources, SPIR-V, jobs and slots agreed
+with both layouts enabled and with only the expanded layout.
+
+The live catalogue now copies each distinct fragment source at the
+first translation, before the list releases its temporary text. Other
+callers can still generate the text on demand. On the host the larger
+temporary table reduced material translations from 1,685 to 1,234 per
+walk at a cost of 371 KiB extra until the walk returns. Both sets of
+pipeline keys still matched the host in order.
+
+On 2026-12-27 the Plus replayed Kokiri through record 135 with warm
+caches and no Vulkan cost trace. Order A B D C C D B A. All runs
+restored 1,095 stages and five learned pipelines (`short27/catx`).
+
+| Catalogue change | Catalogue ms | Whole preparation ms |
+| --- | ---: | ---: |
+| A, 128 slots and a second translation | 445 / 438 | 2,157 / 2,157 |
+| B, copy first translation | 420 / 420 | 2,138 / 2,140 |
+| C, 1,024 slots | 404 / 403 | 2,122 / 2,122 |
+| D, both | 384 / 377 | 2,099 / 2,099 |
+
+After preparation, `catxB2` took 200 ms to prime only 17 of 22 audio
+blocks and inserted 812 silent output frames. The other seven trials
+primed all 22 in 58–63 ms without silence. The cause of the delay
+is unknown. Repeating A B D D B A primed all 22 in 58–60 ms every
+time without silence. The two D runs took 2,105 and 2,094 ms to
+prepare, versus 2,142 and 2,165 for A.
+
 The first 768 jobs select the resident states. If another job uses the
 same shader pair and fixed state with the other vertex layout, keep
 that handle too. On the Plus the first 768 jobs selected 642 states.
@@ -432,6 +1021,15 @@ Measure the cost of misses as well as their count. In [cold Kokiri][routes],
 retaining only the prefix started in 56.11 s but introduced 17 new fragment
 sources during play and 579 underruns.
 
+On 2026-12-27, halving the weight of override jobs in the current
+catalogue covered 212 instead of 198 of these 382 variants at 768 jobs.
+On the Plus, two first visits to Kokiri through 1050 with each ranking
+gave 21 versus 18 pipeline builds during play, saving 2.5–2.7 ms total
+(`short27/sl`, A B B A, application snapshots from record 3). The
+three uninterrupted runs all reached 57.46 upper FPS. The first A
+run stalled near the start, with three app timeouts and 3.8 s of
+silence. Its cause is unknown. Keep the existing ranking.
+
 ### Schedule the work
 
 The host compiles distinct converted fragment text once. On 2026-12-22
@@ -458,6 +1056,91 @@ The original host experiment kept 768 jobs and warmed 2,876 transient
 jobs. The release player now keeps 884 and warms 2,760 on a fresh cache.
 Four workers run only during preparation. Compare one, two, three and four
 under the same memory and thermal constraints before choosing a count.
+
+With a live catalogue and parallel preparation, one worker reads the
+shader snapshot while the render thread builds the catalogue. The
+render thread opens the file and copies the key and sampler choice.
+The reader checks the file and builds private tables. Join it even
+on cancellation. Publish both stage tables and the learned jobs only
+after successful validation. Without a worker, use the same reader
+on the render thread. A missing file starts no worker.
+
+On the Plus on 2026-12-27, warm both caches with a Kokiri start
+through 125, then repeat without tracing in A B B A B A A B order
+(`short27/ws`). All eight starts restored 1,095 stages and five
+learned pipelines and prepared 647 states. Mean Vulkan preparation
+fell from 2,122.1 ms with serial reading (2,114.8–2,135.2) to
+2,046.4 ms with the worker (2,029.4–2,064.6). No audio loss or
+queue timeouts. This measures warm preparation on the Plus only.
+
+Count occurrences of all seven vertex outputs in one pass over the
+fragment source before checking which declarations can be made private.
+In eight more warm starts (`short27/vary`, same order, 651 states),
+median preparation fell from 2,064.7 to 2,038.0 ms. The ranges overlap
+(2,044–2,284 and 2,027–2,065 ms). On the host the two implementations
+produced the same stage text, jobs and slots for both vertex layouts.
+
+The live catalogue registers distinct stages on the render thread.
+Workers compile missing stages, join, then build pipelines from immutable
+SPIR-V. A warm snapshot skips the compiler queue. Capture and a live miss
+during play still compile synchronously.
+
+After compilation the pipeline queue can share vertex modules across
+its workers. The immutable SPIR-V pointer identifies the stage, including
+the instance variant. Hold at most 32 vertex modules, use ordinary
+creation for any others, and release them after all workers join, even
+on cancellation. No module survives into play.
+
+On the Plus, 3,644 warm Kokiri jobs used 21 distinct vertex modules.
+Sharing them cut module creations from 7,288 to 3,665 and preparation
+from 2.804 / 2.793 to 2.311 / 2.326 s (`short27/msA1`, `msB1`, `msB2`,
+`msA2`, 2026-12-27). Without tracing, the same comparison went from
+2.594 / 2.609 to 2.140 / 2.257 s (`msQa` through `msQd`, A B B A).
+All eight runs restored 1,095 stages and five learned pipelines and
+ended at record 135 without silence or timeouts.
+
+On the Plus on 2026-12-27, with warm Mesa and an empty application
+snapshot each time, 1,088 stages and 3,644 pipeline jobs took 28.519 and
+28.949 s with serial stage compilation versus 12.717 and 13.144 s with
+four stage workers (`short27/sA1`, `sB1`, `sB2`, `sA2`). Pipeline creation
+used four workers in both cases. The resulting snapshots were identical.
+Reported app RSS rose from about 116,100 to 126,200 KiB.
+
+With both caches empty, the Plus prepared Kokiri in 187.722 s on
+`1950fb5` and 125.665 s with specialized outputs, parallel compilation,
+texture changes and adjacent instances (`short27/fullColdA`, `fullColdB`).
+Both built 3,644 jobs. Time summed across the pipeline workers fell from
+637.7 to 447.6 s. Both reached 70.6 °C and throttled to 1,416 MHz.
+Their first warm restarts took 6.294 and 4.675 s, respectively, with
+no stage misses. These are preparation times, one pair each, measured
+with tracing through record 140. Each build used a separate Mesa directory.
+
+For the live catalogue, give the workers the first job for each material
+source before the remaining jobs. Keep both groups in catalogue order.
+The first registration of a material already identifies its first job.
+Slot assignment and promotion of learned recipes still use the original
+indices. The permutation ends before the extra learned jobs. A missing
+index buffer leaves the queue in its original order.
+
+On the Plus on 2026-12-27, replay Kokiri through 140 with separate
+empty Mesa and application caches. The private comparison identified
+first appearances by program ID. On this catalogue the first 1,073
+jobs matched the order by material source for both vertex layouts.
+The trial preceded the two white intensity jobs. Each start built
+3,644 pipelines with four workers, with tracing on. Restart once per
+trial without tracing using both populated caches.
+
+| Run | Order | Cold s | Calls over 16 ms | Warm restart s |
+| --- | --- | ---: | ---: | ---: |
+| `cd21A` | Ranked | 121.273 | 1,194 | 2.042 |
+| `cd21B` | First appearances | 116.864 | 1,172 | 2.039 |
+| `rev21B` | First appearances | 119.880 | 1,172 | 2.384 |
+| `rev21A` | Ranked | 122.634 | 1,195 | 4.874 |
+
+Both first runs briefly reached a 1,608 MHz CPU cap. Neither of the
+reverse runs showed a cap. No queue timeouts or sound loss. The
+ordering reduced the number of long calls in both pairs. The spread
+on the first restarts leaves the warm effect unresolved.
 
 **Rejected shortcut.** Combining fog on and off in one shader reduced
 1,073 distinct modules to 539. Scheduling different binaries first then cut
@@ -519,14 +1202,16 @@ separately. A fast average can hide a burst of missed poses.
   upper rate went from 52.45 to 56.50 pictures per second. Test the final
   scale, alpha and orientation when combining passes.
 - The [pacing experiment][pace] primes audio once before playback. The
-  initial wait is bounded to 200 ms after the first block arrives and can
+  initial wait is bounded to 750 ms after the first block arrives and can
   end on pause or shutdown. Playback never waits for a refill. One source
   block is 160 stereo samples at 32,728 Hz, about 4.89 ms. The output
   stream runs at 48 kHz. Count inserted silence in output frames.
 - With at least 14 unread source blocks, the experimental guest can limit
   publication to two outstanding records. When audio runs low it can use
-  all three slots. The Vulkan player at the 22-block target requires
-  16 unread blocks for an optional pose. Other configurations still
+  all three slots. At the 22-block target the Vulkan player normally
+  requires 16 unread blocks for an optional pose. It can accept
+  [one step at 15](09-performance.md#an-isolated-dip-in-the-audio-reserve)
+  after two ready steps with time to spare. Other configurations still
   use eleven. In two Plus trials from frame 11601 of 20261221-232821,
   this raised the fifth percentile of the reserve from eight to 14
   blocks without increasing the fill target. See the [paired replays](

@@ -592,6 +592,91 @@ separable programs. `tests/pica/t_blocks.cpp` compares the two paths' processors
 Dividing the render thread was considered from the same numbers and not done: the three cores left
 are the guest's.
 
+### Paired uniform commands
+
+The host capture at 9921–9940 of `20261221-024458` averaged 6,337
+float uniform index commands per record. Each was followed by a
+complete float32 DATA0 run. On the Plus on 2026-12-27, compare the
+previous block path (A) to [reading these pairs together](06-graphics.md#command-lists)
+(B) in one binary, A B B A. Keep the adaptive poses. For CPU times,
+discard the first ten records and match the guest record number,
+nonempty upper picture, both draw counts and command reuse across all
+four runs. Rates cover the full intervals.
+
+| Recording and inclusive records | Matches | Render CPU A → B (ms/record) | Upper FPS A → B |
+| --- | ---: | ---: | ---: |
+| `024458` 9901–10082 (`short27/pairF`) | 166 | 10.55 / 10.67 → 10.16 / 10.21 | 58.32 / 58.66 → 58.99 / 58.32 |
+| `020004` 13251–13504 (`pairP`) | 216 | 8.38 / 8.39 → 8.22 / 8.31 | 58.32 / 57.84 → 56.40 / 59.28 |
+
+No silence, xruns or queue timeouts. The CPU saving was clearer than
+the change in display rate. An ARM64 differential test for both target
+builds compared 34,145 statuses and complete processor states against
+individual register writes. It included truncations and partial FIFOs.
+
+On the same two intervals, test adjacent two-word commands in a loop
+(B), batching fixed attributes (C), and both (D). Use A B C D D C B A,
+matching across all eight runs on 2026-12-27. Only B gave a consistent
+saving on its own. Keep the ordinary fixed attribute handler.
+
+| Plus run | Matches | Render CPU A → B (ms/record) | Upper FPS A → B |
+| --- | ---: | ---: | ---: |
+| `short27/lfxF` | 164 | 10.08 / 10.06 → 9.82 / 9.88 | 57.65 / 57.99 → 57.99 / 58.99 |
+| `short27/lfxP` | 228 | 8.09 / 8.13 → 7.91 / 8.05 | 58.57 / 58.80 → 59.28 / 58.32 |
+
+No silence, xruns or queue timeouts. All 30,352 status and saved
+state comparisons passed on both ARM64 builds with B. The tools
+tests also run the block comparison with the Vulkan decoder enabled.
+
+### Fog table validation
+
+The 20 host records starting 20 records into the `020004` restore at
+13251 wrote 20,608 fog table words per record on average. In a block
+only the first word can be before the command header. Validate it
+separately so the compiler can check the remaining contiguous words
+in vectors. Invalid data still falls back to the per-word handlers.
+
+On the Plus on 2026-12-27 the same A B B A matching rule as for
+paired uniform commands gave 10.23 / 10.20 → 10.16 / 10.17 ms of
+render CPU over 167 records at 9901–10082 (`short27/fgF`) and
+8.29 / 8.33 → 8.15 / 8.15 ms over 226 at 13251–13504 (`fgP`).
+Upper rates overlapped. Neither scene had silence or timeouts. Both
+ARM64 builds matched individual writes in 39,344 comparisons including
+truncation, invalid words and nonzero starting indices.
+
+### Empty GL target tables during Vulkan play
+
+Seven host captures made 1,570,932 `owes` and 1,059,239 sync checks
+before any GL bind (`short27/drawanalysis`). On the Plus, [skipping the
+empty tables](06-graphics.md#framebuffers-as-a-cache-of-vram) alone
+reduced mean render CPU from 10.26 / 10.21 to 10.14 / 10.04 ms in
+162 matched records at 9901–10082 (`emgF`) and from 8.28 / 8.26 to
+8.11 / 8.06 ms in 212 at 13251–13504 (`emgP`). Same matching rule
+and order as the uniform test on 2026-12-27. No silence or timeouts.
+The upper rates still varied from 56.40 to 58.80 FPS across the runs.
+
+### Combined player after the command and memory changes
+
+On the Plus on 2026-12-27, compare the two packaged Vulkan builds in
+`short27` with warm caches, 2× and the same adaptive 60 Hz settings.
+Build A (`5f5e5a593840`) preceded the changes to memory recording and
+uniform commands. Build B (`f5b09b0ca330`) includes both. Use A B B A.
+
+| Guest interval | Upper FPS A → B | Intermediate poses A → B |
+| --- | ---: | ---: |
+| `024458` 9901–10082 (`pv8F`) | 57.65 / 57.65 → 57.99 / 58.66 | 83 / 83 → 84 / 86 of 91 |
+| `020004` 13251–13504 (`pv8P`) | 56.40 / 59.28 → 55.92 / 56.40 | 110 / 122 → 108 / 110 of 127 |
+
+The second interval still varied. Apart from one camera cut, every
+omitted pose in B coincided with a low audio reserve. In a separate
+confirmation at 15301–16394 of `024458`, B drew 541 intermediate poses
+in 547 steps and reached 59.83 upper FPS (`pv8Late`). None of these
+timed runs inserted silence, hit an xrun or timed out on a queue.
+
+With fixed poses, `ip8F`, `ip8S` and `ip8H` matched `ibdFlash`, `icpA`
+and `ihyrA` respectively on the graphics and audio streams and all
+1,038 panel checksums. The inclusive guest ranges were 9901–10079,
+13505–13665 and 7651–7829. Readbacks are separate from timing.
+
 ### The cadence over a load pause
 
 The late pictures of the Ganondorf fight fall on the same guest frames in every replay, and several of
@@ -685,6 +770,539 @@ sequence for 100 s under the same load, with nothing of it in memory: 1080 files
 Not removed: a place whose game files are not in memory yet is read from the card, and the game waits
 for that read. The loaded run with nothing in memory read 48 MB and was locked.
 
+### Kokiri reads between audio writes
+
+On 2026-12-27 on external power, restore `20261213-165552-kokiri`
+at 761 or 2690 with the Vulkan renderer at 2× and adaptive intermediate
+pictures. A guest probe kept timestamps of mixer writes and large or
+slow file reads in memory until shutdown. The app kept the first empty
+audio callback on the same clock. Two restores reproduced the gap.
+
+| Log in `short27` | Record | Interval between writes (ms) | In RomFS (ms) | Of that, one archive (ms) | Silence at 48 kHz |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| flowSeed | 945 | 94.03 | 89.78 | 77.24 | 271 samples |
+| flowW1 | 2920 | 92.73 | 76.40 | 75.59 | 2,320 samples |
+
+Both reads covered the 5,055,916 bytes of `/actor/zelda_link_child_new.zar`.
+At 2920 the guest started with 15 unread blocks. The first empty callback
+came 77.64 ms into the interval, after 785 blocks had been produced
+and consumed. The renderer does not supply these blocks. The same read
+can also take under 10 ms. With `POSIX_FADV_WILLNEED` accepted for the
+whole archive, one restore still spent 76.07 ms in the read, including
+65.63 ms off CPU, with an empty callback at 2923 (`hintWB2`).
+
+In A B B A order, compare regular reads (A) to a private copy made
+before the game starts (B). Match the entire archive by offset and size
+in the RomFS, leaving all other reads alone. No change to audio buffering.
+
+| Records, logs | Read A (ms) | Copy B (ms) | Silence A → B (ms) |
+| --- | ---: | ---: | ---: |
+| 761–1050, preG | 7.62 / 75.95 | 6.91 / 6.47 | 0 / 0 → 0 / 0 |
+| 2690–3040, preW | 75.71 / 73.17 | 1.94 / 2.09 | 38.33 / 38.33 → 0 / 0 |
+
+The private copy cost 4.82 MiB and 8.54–76.71 ms at launch. At 2920
+both B runs still had two intervals above 50.5 ms per panel. The worst
+upper interval reached 116.65 ms. A fast read alone does not ensure a
+steady picture. No system cache was cleared for these tests.
+
+Both panels, command stream and audio stream matched for 761–979 with
+fixed poses (`iprefA`, `iprefB`). In the second window the long intervals
+at 2930 and 2948 occur during the fade. A host digest from the same
+state shows both panels black from 2896 to 3008. The upper panel's
+last 31 intervals were each one refresh in all four `preW` runs. The
+first of those 32 flips occurred 33.3 ms earlier with the copy.
+
+The guest now reads the file once into a reusable 64 KiB buffer and
+frees that buffer. It leaves no private copy. In `wcStart` the startup
+read took 82.64 ms and the game's read took 8.86 ms. Repeat with
+regular reads, the private copy and this smaller buffer, in A B C C B A
+order from both states (`wcG`, `wcW`). For C, preparation took 3.68–4.03 ms
+and the game reads took 7.21–8.40 ms and 4.91–5.18 ms respectively.
+The A runs were already warm too and none of the twelve inserted
+silence. These runs cannot establish how long the pages stay resident.
+
+### Sound archive at boot
+
+The title reads 7,023,928 bytes from `/sound/QueenSound.bcsar` before
+the first VBlank on the Plus. Request read-ahead on startup with a
+boundary, a recognized title and a RomFS. Skip the hint when loading a
+state. The guest still makes the same FSFile read. The hint never
+advances an input anchor. The diagnostic byte count means the OS
+accepted the request. It cannot say how many pages became resident.
+
+On the Plus on 2026-12-27, start Kokiri through record 48. Copy just
+that file to a private, unlinked file with the same page offset. Verify
+the bytes, sync it and check that none of its 1,716 pages are resident.
+Redirect only its read and hint. Subtract the time to prepare the
+private copy from guest start to first publication. Include the hint
+itself. In A B B A order (`bh`), no hint gave 396 / 392 ms versus
+299 / 311 ms for 128 KiB requests.
+
+Repeat A B C D D C B A with two larger request sizes (`sz`).
+
+| Request | Time issuing hints (ms) | Game read (ms) | First record less setup (ms) |
+| --- | ---: | ---: | ---: |
+| A, none | 0 / 0 | 223 / 223 | 391 / 392 |
+| B, 128 KiB | 118 / 113 | 22 / 22 | 299 / 308 |
+| C, 512 KiB | 41 / 94 | 183 / 42 | 389 / 307 |
+| D, whole file | 1 / 1 | 210 / 226 | 381 / 394 |
+
+Preparing the private file took up to 3,668 ms. Ten of the twelve
+cold probes logged app timeouts before the first record. No subsequent
+wait exceeded 33 ms and no run lost sound. With the original file
+warm, A B B A gave 177 / 182 ms without the hint and 181 / 181 ms
+with it, no timeouts. This tests one cold archive on the Plus.
+Check Android storage and the complete cold boot separately.
+
+### The second actor archive
+
+On the Plus, restore the 2026-12-13 boss recording at 2841. At
+3003 the game reads the 5,199,320 bytes of `/actor/zelda_link_boy_new.zar`.
+In `bfDoor1/2` that took 75.79 / 76.02 ms and the unread count
+fell from 17 to one. The same file took 4.82 ms at 3386 in the
+first run. In a subsequent A B B A comparison through 3110
+(`adrD`), even the controls read it in 5.83 / 6.36 ms. With the
+cache warm, bringing in the second archive before play took
+4.56 / 4.32 ms. Neither these trials nor the matching Kokiri
+2690–3040 trials inserted silence.
+
+For a cold comparison (`cldD`, 2026-12-27), use a temporary file
+in the test directory on the same card. Copy only this range from
+the owner's ROM, preserve its alignment within a page, compare the
+bytes, finish writing and evict only that private copy. Before each
+trial `mincore` reported zero of 1,270 pages resident. Both the
+optional startup read and the game read used the same file. All
+other reads used the original ROM.
+
+| 2841–3110, A B B A | Child archive only | Both archives |
+| --- | ---: | ---: |
+| Additional read at startup (ms) | — | 99.09 / 96.67 |
+| Read at 3003 (ms) | 262.24 / 267.14 | 5.63 / 5.63 |
+| Maximum interval between mixer writes after 2855 (ms) | 266.75 / 271.48 | 24.48 / 24.35 |
+| Maximum upper interval (ms) | 233.34 / 250.01 | 66.67 / 66.67 |
+| Silence (48 kHz frames) | 8,953 / 8,953 | 0 / 0 |
+
+Two timeouts in `cldDA2` preceded the first record (2,933 ms).
+The cold copy exaggerates the delay relative to the original ROM.
+Read both archives before play, with the same per-file bounds.
+The kernel can reclaim the pages at any time.
+
+### DMA during the Kokiri transition
+
+The other long gap between mixer writes was CPU work. On the Plus
+on 2026-12-27 the guest made 140 IPC calls between publishing 2930 and
+mixing the next block. Of these, 128 submitted one RequestDMA each,
+copying a total of 1,208,848 bytes into VRAM. A separate probe timed
+the parts of those transfers in `short27/dciW1` and `dciW2`. Changing
+permissions on the full VRAM mapping took 45.62 / 43.69 ms. The copies
+themselves took 0.94 / 0.95 ms.
+
+Restore at 2690 through 3040 with the same input and RomFS warm read.
+Compare changing permissions on all 6 MiB (A) to only the destination
+pages (B) in A B B A order (`dmW`). Measure between publishing the
+record and the next completed audio write. The first B run had a
+longer shader preparation before the restore.
+
+| Published record | A (ms) | B (ms) |
+| ---: | ---: | ---: |
+| 2922 | 55.05 / 59.09 | 18.21 / 18.63 |
+| 2930 | 74.32 / 79.02 | 25.03 / 25.30 |
+
+After the second interval, the ring held 8 / 6 unread blocks in A
+and 19 / 19 in B. All four runs had identical IPC and fault counts
+at 2930 and no silence. A host replay matched the complete capture,
+frame index and audio byte for byte.
+
+Repeat with the two Linux packages `2dacb5a65141` and `5f5e5a593840`
+without the probes (`vDW`). The 298th upper flip arrived after
+5,266.8 ms in both A runs and 5,250.1 ms in both B runs. The longest
+upper interval fell from 100 ms to 83.3 / 66.7 ms. The number above
+50.5 ms rose from two to three, all within the black transition.
+
+With the guest's stage counters enabled (`--profile-off 1`), Hyrule
+7651–7999 stayed at 59.82–59.83 upper FPS (`vDH`). Across the first
+three complete 100-record intervals, mean time in the guest's `game`
+stage fell from 6.17 / 6.02 to 5.66 / 5.64 ms. Kokiri 0–280 stayed
+at 54.04 upper FPS including the opening load (`vDK`). The second
+A runs in Hyrule and at boot each counted one app timeout waiting
+for the first frame. None of the twelve timed runs inserted silence.
+
+### Repeated writes during DMA
+
+The same Kokiri restore on the Plus still spent 9.37 / 9.39 ms in
+heap comparisons between publishing 2930 and writing the next audio
+block. That includes copying the differences. With the destination
+permission change above in both builds, compare protecting all pages
+again (A) to [retaining the first repeatedly changed page](06-graphics.md#write-tracking)
+within each frame (B). Use A B B A order (`short27/dtyW`, 2026-12-27).
+
+| Published record | Until next audio write A → B (ms) | Write faults A → B | Protection calls after comparison A → B |
+| ---: | ---: | ---: | ---: |
+| 2922 | 17.89 / 18.44 → 12.82 / 12.58 | 110 → 9 | 114 → 14 |
+| 2930 | 24.46 / 24.71 → 17.94 / 17.97 | 142 → 9 | 145 → 13 |
+
+At 2930 comparisons took 6.18 / 6.07 ms with B. The 298th upper
+flip still came at 5,250.0–5,250.1 ms in all four runs. The three
+gaps over 50.5 ms on the upper panel were still in the fade. No
+inserted silence. In Hyrule 7651–7999 (`dtyH`) the first complete
+100-record window took 3.15 / 3.19 ms per record in the guest compare
+stage with A and 2.94 / 2.85 ms with B. Both gave 59.83 upper FPS.
+
+Do not use the same guest stage counters for acceptance in the
+lightning attack. At 9901–10082 (`dtyF`) the guest reported 30–33
+low-audio signals without other pressure and the upper panel reached
+48.94–49.61 FPS. Both second runs had two app timeouts. The production
+comparison needs `--profile-off 5`, which leaves the guest counters off.
+
+Keeping the hint across frame boundaries saved one more write fault
+and one protection call at 2930 (`ctW`). The time until the next audio
+write fell from 18.47 / 18.09 to 17.74 / 17.66 ms. The Hyrule ranges
+overlapped (`ctH`). Over six host replays the second change alone
+avoided 15,528 page comparisons and 1,941 faults over 2,020 measured
+records. The captures, indexes and PCM output of all 2,032 records
+were byte-identical.
+
+### Recording a memory range
+
+Reserve a complete `MEMORY` record at once. For the linear heap the
+guest can use each load twice, for the frame and the shadow. The
+`copy` stage now includes both writes and one pair of clock reads
+per range instead of six. Older `compare` and `copy` stages are
+therefore unsuitable as controls.
+
+On the Plus on 2026-12-27, use `--profile-off 5` and sample process CPU
+at the start of each game step. Restore at 9901 or 13251 and exclude
+the first eight steps. Keep intervals with a subsequent timestamp and
+an intermediate pose in every run. Compare two copies (A) to the
+combined write (B), A B B A. Both use the same renderer.
+
+| Records | Matched steps | Guest CPU A → B (ms/step) | Upper FPS, full window A → B |
+| --- | ---: | ---: | ---: |
+| 9901–10082 (`short27/pvF`) | 77 | 25.10 / 24.87 → 24.59 / 24.55 | 57.65 / 57.99 → 57.99 / 58.32 |
+| 13251–13504 (`pvP`) | 102 | 18.77 / 18.51 → 18.49 / 18.60 | 57.12 / 57.12 → 56.40 / 56.88 |
+
+No silence, xruns or timeouts. The second interval showed no clear
+CPU benefit and delivered fewer pictures. In a separate ARM32 replay
+from 2690 through 3040 all 351 direct records and 1,193 audio blocks
+matched the previous capture, including with the history hint enabled.
+
+On the Plus, a flush often repeats a large, still protected command
+buffer. Keep the entire record but skip the second copy when
+[the shadow already matches](06-graphics.md#why-flushes-are-not-enough).
+Repeat the step measurements with the newer mixer and the two-step
+reserve check on both sides, A B B A. In Hyrule start at 7651.
+
+| Guest interval | Matched steps | Guest CPU A → B (ms/step) | Upper FPS A → B |
+| --- | ---: | ---: | ---: |
+| `024458` 9901–10082 (`shwF`) | 77 | 23.18 / 23.52 → 21.94 / 22.48 | 57.65 / 58.32 → 58.99 / 58.66 |
+| `020004` 13251–13504 (`shwP`) | 109 | 16.85 / 16.80 → 16.35 / 16.25 | 58.32 / 59.04 → 59.04 / 59.04 |
+| Hyrule 7651–7829 (`shwH`) | 81 | 12.72 / 12.65 → 12.50 / 12.44 | 59.66 / 59.66 → 59.66 / 59.66 |
+
+No sound loss. `shwHB1` had one timeout waiting 1,637 ms for the
+first record. Host ARM32 captures, indexes and PCM matched over
+these three scenes (starting the first at 9641) and Kokiri
+2690–3040. A test flush spans two guarded pages, then changes
+only the final byte. Missing the last page leads to a spurious
+32-byte record at the next comparison.
+
+### Repeated command lists in the live queue
+
+On the Plus on 2026-12-27, compare four ways to publish a frame. A builds
+locally and copies into the queue. B records directly into a free slot.
+C adds a byte comparison to reuse an earlier MEMORY for a LIST. D uses
+the shadow and guards instead. These first trials looked back three
+records. Run A B D C C D B A. Measure guest process CPU between consecutive
+game steps after the first eight steps, keeping only steps with an extra
+pose in every run.
+
+| Guest interval | Steps | A (ms) | B (ms) | C (ms) | D (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `024458` 9901–10082 (`lstF`) | 63 | 25.12 / 24.82 | 21.70 / 21.60 | 22.50 / 22.58 | 20.37 / 20.41 |
+| `020004` 13251–13504 (`lstP`) | 100 | 17.33 / 17.40 | 16.30 / 16.07 | 16.63 / 16.69 | 15.65 / 15.58 |
+
+No silence or timeouts. Over the whole first interval the upper panel
+reached 57.99 / 58.99 FPS with B and 58.99 / 58.99 with D. In the
+second it reached 58.32 / 58.33 and 59.28 / 58.08 respectively.
+The CPU saving was more consistent than the change in presentation rate.
+
+The [live encoding](08-boundary-and-app.md#the-frame-queue) tracks
+overlaps up to the next LIST. With the packaged Android guests under QEMU,
+expand each reference and compare complete frames to ordinary `--boundary`
+for the same state and input, with intermediate poses off. For ARM32,
+Kokiri through 180, the boss
+recording at 2841–3510 and 11201–11640, the fights at 9641–10082 and
+13251–13504, and Hyrule
+7651–7829 gave 3,429 references, saving 358,496,384 of 900,164,172 bytes.
+All 2,166 expanded frames and 7,377 PCM blocks matched. In the ARM64
+Kokiri opening, 277 references saved 7,383,088 bytes. All 181 frames
+and 613 PCM blocks matched.
+
+Repeat with `app_interp` set before starting the guests. In the same
+ARM32 intervals, 6,713 references saved 703,589,952 of 1,650,082,940
+bytes (42.64%). The ARM64 opening used 472 references and saved
+13,796,912 bytes. All expanded frames and PCM again matched for
+each architecture. QEMU checks the data path only.
+
+On the Plus, switch only this encoding with the same instrumented guest
+and renderer, A B B A. A already writes directly into a free slot. Match
+game steps as above. Upper FPS covers the whole interval.
+
+| Guest interval | Steps | Guest CPU A → B (ms/step) | Upper FPS A → B |
+| --- | ---: | ---: | ---: |
+| `024458` 9901–10082 (`lvF`) | 80 | 21.95 / 22.96 → 21.28 / 21.14 | 58.99 / 58.66 → 58.99 / 58.99 |
+| `020004` 13251–13504 (`lvP`) | 101 | 16.19 / 16.30 → 15.88 / 15.82 | 58.80 / 58.08 → 58.32 / 57.12 |
+| `232821` 9181–9575 (`lvS`) | 187 | 18.77 / 18.81 → 17.94 / 17.89 | 59.69 / 59.85 → 59.85 / 59.85 |
+
+No silence, xruns, drops or queue timeouts. In `lvPB2` the steps ending
+at 13375 and 13393 took 49 ms each. Of that, 34 ms went to waiting
+for the frame queue and 11 ms to game thread CPU. Both decisions saw
+15 unread blocks. The game skipped both intermediate poses.
+
+In separate fixed-pose readbacks, compare `ip12` to `lvIp` on both
+panels in the first fight through 10079, the second at 13505–13665,
+Hyrule and the Kokiri opening. The guest checked all 2,026 references
+against the submitted lists. All 1,394 panel images and the four PCM
+hashes matched. The Kokiri readback waited 2,620 ms for the first
+record, with two app timeouts. Readbacks stall presentation and sound.
+Use only the unblocked runs above to measure them.
+
+### CPU time in the audio mixer
+
+On the Plus on 2026-12-27, measure thread CPU time around
+`dsp_voices_frame` over the whole restored interval, excluding the
+wait to publish audio. Use A B B A in one guest binary per experiment
+with adaptive poses and warm caches. The two independent changes to
+[the mixer](07-audio.md#the-mixer) were to carry the resampling
+remainder and to skip silent sends to aux buses. In a separate trace
+of `020004` at 13101–13301, 29,211 of 32,580 voice/bus combinations
+had four zero gains.
+
+| Guest interval | Change and local runs in `short27` | CPU µs per 160 samples, A → B |
+| --- | --- | ---: |
+| `024458` 9901–10082 | Remainder (`dsF`) | 568 / 561 → 516 / 512 |
+| `020004` 13251–13504 | Remainder (`dsP`) | 579 / 579 → 525 / 524 |
+| `024458` 9901–10082 | Silent sends (`axF`) | 568 / 568 → 472 / 468 |
+| `020004` 13251–13504 | Silent sends (`axP`) | 576 / 577 → 485 / 485 |
+| `024458` 9901–10082 | Both (`mxoF`) | 571 / 564 → 422 / 421 |
+| `020004` 13251–13504 | Both (`mxoP`) | 578 / 580 → 434 / 431 |
+| Hyrule 7651–7829 | Both (`mxoH`) | 227 / 225 → 185 / 185 |
+
+After eight warm-up steps, match the steps that drew an intermediate
+pose in all four trials and have a following timestamp. Whole guest
+process CPU fell from 24.95 / 24.80 to 23.78 / 23.78 ms across 76
+matches in `mxoF`, and from 18.81 / 18.79 to 17.47 / 17.80 ms across
+97 in `mxoP`. Display rates still varied. There was no silence, xrun
+or audio drop. `mxoFB2` logged one app timeout waiting 1,399 ms for
+the first record and consumed all 617 blocks. On repeating it the
+first wait was 230 ms and the longest subsequent wait was 2 ms
+(`mxoFB3`). The paired ARM guest runs on the host matched byte for byte
+on PCM, graphics captures and indexes for 3,345 blocks in four
+intervals (`mixprobe`).
+
+In a separate experiment all 3,032,596 decoded samples at
+13101–13301 of `020004` used ADPCM. Its scaled signed nibble fits
+in 32 bits. Sum both predictor products in 64 bits as before, then
+clamp before shifting. With a separate decoder for each variant,
+repeat A B B A. Compare timings within this binary only.
+
+| Guest interval | CPU µs per 160 samples, previous → new |
+| --- | ---: |
+| `024458` 9901–10082 (`mxnF`) | 390 / 395 → 376 / 376 |
+| `020004` 13251–13504 (`mxnP`) | 409 / 407 → 385 / 384 |
+| Hyrule 7651–7829 (`mxnH`) | 177 / 176 → 168 / 169 |
+
+No silence, xruns or dropped blocks. `mxnHB2` had two app timeouts
+before the first record (2,359 ms) and no later wait over 1 ms.
+An independent ARM32 comparison covered 6,652,416 combinations
+including the limits of both saturation branches. The synthetic
+ADPCM test mixes a second voice whose predictor reaches 2³¹.
+
+On the Plus on 2026-12-27, compare that mixer (A) to [decoding through
+the last required sample](07-audio.md#the-mixer) in each source buffer
+(B). Same binary, A B B A. Include every measured audio block.
+
+| Guest interval | Blocks per trial | Mixer CPU µs/block A → B |
+| --- | ---: | ---: |
+| `024458` 9901–10082 (`short27/dwF`) | 617 | 376.7 / 368.4 → 278.2 / 279.5 |
+| `020004` 13251–13504 (`dwP`) | 863 | 378.4 / 377.8 → 286.5 / 288.6 |
+| Hyrule 7651–7829 (`dwH`) | 607 | 166.6 / 167.0 → 136.6 / 135.8 |
+| Kokiri 2690–3010 (`dwW`) | 1,091 | 70.9 / 71.2 → 63.2 / 60.8 |
+
+No silence, xruns, dropped audio or timeouts. Upper FPS ranges
+overlapped on all four intervals. The NDK stack reports for
+`dsp_audio_frame` grew from 3,224 to 4,240 bytes on ARM32 and
+3,280 to 4,320 on ARM64. The same space serves successive voices.
+On the host both ARM builds passed 82,447 voice comparisons each,
+including invalid headers, buffer limits, main and aux output and
+the final decoder state (`short27/guest12`). The guest test changes
+the header for sample 224 between blocks. At a rate of 225/160,
+sample 223 is the last one mixed before that change.
+
+On the host, compare the actual guest executables extracted from
+Android templates `short27/and8` and `and10` under QEMU. With the
+32-bit guest, Kokiri through 180, `boss` 2841–3510 and 11201–11640,
+`020004` 13251–13504 and Hyrule 7651–7829 gave byte-identical
+captures, indexes and PCM (1,724 records and 5,860 audio blocks).
+The 64-bit guest also matched its earlier version through 180.
+Across architectures, compare decoded output because the guest
+memory records differ. Both gave the same 613 audio blocks and
+178 host-rendered pictures on each panel. These are correctness
+checks only, without an Android driver or display.
+
+On the Plus, check package `79ab71110aa7` with fixed poses. At
+9901–10079 of `024458`, 13505–13665 of `020004`, Hyrule 7651–7829
+and Kokiri through 180 (`ip10F/S/H/K`), all 697 pictures per panel
+matched `ip8F/S/H` and `ikLod`. The command and audio hashes also
+matched for each pair. The readbacks stall the player, so use
+separate runs for timing.
+
+### An isolated dip in the audio reserve
+
+At 13251–13504 of `020004`, the Plus often withheld an intermediate
+pose at exactly 15 unread blocks with two queued records and the
+renderer below 70% CPU. Keep the 22-block target and the usual
+16-block threshold. In free play with ready-only recovery, allow 15
+for one step following two ready steps if the same queue and CPU
+conditions hold, the last step took under 18 ms of guest thread CPU
+and 38 ms elapsed, and the last two took under 72 ms together.
+Camera cuts, late checks and the pause refill still apply.
+
+Restore the same state and input in A B B A order on 2026-12-27.
+A uses the 16-block minimum throughout. Initially B required only
+one preceding ready step. The first pair of runs per
+variant (`eg`) had the new resampling step. The longer comparison
+(`ae`) included both mixer changes. Rates cover the full intervals.
+Sample the reserve at each decision after the first eight steps.
+
+| Guest interval | Upper FPS A → B | Fifth percentile of unread blocks A → B |
+| --- | ---: | ---: |
+| `020004` 13251–13504 (`egP`) | 55.44 / 55.92 → 58.80 / 58.80 | 15 / 15 → 15 / 15 |
+| `020004` 13251–13762 (`aeP`) | 58.23 / 58.23 → 59.17 / 59.17 | 15 / 15 → 15 / 15 |
+| `024458` 9901–10240 (`aeF`) | 59.46 / 59.11 → 58.75 / 59.11 | 17 / 17 → 17 / 17 |
+| `232821` 11601–12640 (`aeO`) | 59.83 / 59.71 → 59.77 / 59.83 | 17 / 16 → 17 / 17 |
+
+Both `aeP` runs drew 118 instead of 110 intermediate poses in the
+first 127 steps, then all 129 during recovery. The exception never
+applied in `aeF`. It applied twice per B run in `aeO`, where the
+minimum fell from 15 to 14. No silence, xrun, queue timeout or
+upper interval above 50.5 ms. Check sustained pressure separately.
+
+Starting earlier changes the result. At 13101–13504 (`pwarmP`)
+the upper rate rose from 58.80 / 58.80 to 59.40 / 59.40. After
+eight steps the minimum stayed at 14 and the fifth percentile fell
+from 16 to 15. Both controls already drew all 127 extra poses at
+13251–13504, compared with 127 / 125 in B. At 9641–10082 (`pwarmF`)
+the rates overlapped at 59.73 / 59.86 and 59.45 / 59.86. In the
+last 91 steps A drew 90 / 91 extra poses and B drew 89 / 91.
+The short restore amplifies the dip. None of the eight runs lost
+audio. The two timeouts in `pwarmFA2` came before the first record
+after a 2,492 ms wait.
+
+Finally compare packages `f5b09b0ca330` and `b43152eaca26` without
+the step and mixer probes, A B B A. The second includes both mixer
+changes and the isolated dip rule. Count upper KMS intervals above
+25 ms as well as mean upper FPS. No sound loss or queue timeout in
+the twelve runs.
+
+| Guest interval | Upper FPS A → B | Intervals above 25 ms A → B |
+| --- | ---: | ---: |
+| `024458` 9641–10082 (`pv9F`) | 59.86 / 56.85 → 59.31 / 59.86 | 1 / 23 → 5 / 1 |
+| `020004` 13101–13504 (`pv9P`) | 57.15 / 58.80 → 59.40 / 59.10 | 19 / 8 → 4 / 6 |
+| `020004` 13251–13504 (`pv9S`) | 56.40 / 58.80 → 58.80 / 58.80 | 15 / 5 → 5 / 5 |
+
+With the faster ADPCM path, compare A and B to two stricter variants
+in A B C D D C B A order (`pc`). C tightens the two-step limit to
+69 ms. D keeps 72 ms and requires two consecutive ready steps before
+the dip. On `020004` at 13251–13504, A had 15 / 15 upper intervals
+of at least 25 ms, B had 7 / 7, C had 8 / 8 and D had 4 / 8.
+The reserve's fifth percentile stayed at 15 in all eight runs.
+
+On `232821` at 11601–12540, B allowed two extra poses at 15 blocks
+in each run. Each time the reserve fell to 14 within three steps of
+one of them. D allowed one per run, kept the minimum at 15 from
+11901 on and matched B's 59.81 upper FPS twice. Use D to avoid
+relaxing the threshold on alternating low and ready steps. No audio
+loss or queue timeouts in these sixteen runs.
+
+The earlier restore at 13101–13504 (`pdS`) gave overlapping rates
+of 58.65 / 59.55 in A and 59.25 / 58.80 in D, minimum 14 after the
+first eight steps in all four. In `boss` 11201–11640 (`pdR`) neither
+variant took the exception. Both kept at least 15 blocks after the
+first eight steps and delivered 59.31–59.45 upper FPS. Neither
+variant used it at the two doors either (`pdG`, 2841–3510). One
+D trial there (`pdGD1`) lost 104.90 ms of audio near the second
+transition. Upper intervals reached 216.68 ms, with 203.65 ms
+reported in parse at 3418. The other three trials had no silence
+and a maximum of 83.37 ms. The cause of the outlier remains open.
+
+In a further test (`ph`), vary only the publication threshold, which
+leaves one frame slot free when the sound reserve reaches it. Keep
+the fill target of 22 and the pose threshold of 16. Use 14, 16, 12,
+12, 16 and 14 blocks. In `020004` 13251–13504, the control at 14
+gave 59.04 / 59.28 upper FPS, 16 gave 59.04 twice and 12 gave
+58.32 / 59.28. Starting at 13101 gave 58.80 / 59.55, 59.55 / 59.40
+and 59.55 / 59.10 respectively. At 9901–10082 in `024458` the
+control reached 58.99 twice with a minimum reserve of 15 after
+the first eight steps. Neither variant exceeded that rate, and the
+minimum fell to 12 in one trial at 12. Keep 14. All 18 runs were
+free of sound loss. The two app timeouts in `phSB2` came during a
+2,788 ms wait for the first record.
+
+### Short checks of the combined Vulkan player
+
+On the Plus on 2026-12-27, run the player and guest of package
+`8d573bd56986` in an isolated folder, with 2× rendering, adaptive
+poses and a shared warm Mesa cache. Start Kokiri through 115 to
+populate the application cache. Restore each state once in the
+order below. Count all upper KMS flip intervals after restore,
+including the transition and recovery. No sound loss, xruns, drops
+or queue timeouts. The peak sampled CPU temperature was 55 °C and
+the minimum sampled available memory was 503,444 KiB.
+
+| Recording | Guest interval | Run | Upper FPS | Intervals above 25 ms | Longest ms |
+| --- | ---: | --- | ---: | ---: | ---: |
+| `232821` | 9181–9630 | `v13S` | 59.86 | 1 | 33.36 |
+| `020004` | 9781–10240 | `v13A` | 59.74 | 2 | 33.34 |
+| `121725` | 18021–18480 | `v13M` | 59.87 | 1 | 33.38 |
+| `024458` | 9901–10082 | `v13F` | 58.99 | 3 | 33.34 |
+| `020004` | 13251–13504 | `v13P` | 57.60 | 10 | 33.34 |
+| `121725` | 19901–20780 | `v13Menu` | 59.93 | 1 | 33.33 |
+| Hyrule | 7651–7829 | `v13H` | 59.66 | 1 | 33.34 |
+| Boss | 2841–3110 | `v13D` | 56.15 | 11 | 66.67 |
+| Boss | 3296–3509 | `v13R` | 54.81 | 11 | 66.67 |
+| Boss | 11201–11640 | `v13B` | 59.45 | 4 | 33.35 |
+
+During the second door transition, the host screen digest repeated
+the same upper image at 3382–3414 and lower image at 3384–3416.
+The two instrumented
+Plus restores (`mpR`) placed four long intervals between publications
+3393 and 3416 in each run. They did not reproduce the 203.65 ms
+outlier at 3418. A separate fixed-pose check (`ip13`) matched all
+1,394 panel images and both stream hashes per scene from `lvIp`.
+These short checks leave the full-route frame and sound targets open.
+
+The same setup with package `1c605654320d` on 2026-12-27 included
+the longer ALSA priming limit, the shorter fragment shaders and
+the pose history in new savestates. Start Kokiri through 125 to
+fill the cache. Restore in the order below. All five runs finished
+without silence, xruns, dropped audio or queue timeouts.
+
+| Recording | Guest interval | Run | Upper FPS | Intervals above 25 ms | Longest ms |
+| --- | ---: | --- | ---: | ---: | ---: |
+| Kokiri | 4300–4790 | `v19Tree` | 58.14 | 11 | 83.36 |
+| `024458` | 9651–10082 | `v19J` | 59.86 | 1 | 33.37 |
+| Boss Rush | 57592–57916 | `v19S` | 58.32 | 9 | 33.35 |
+| Boss Rush | 63960–64320 | `v19T` | 55.96 | 24 | 33.40 |
+| `020004` | 13251–13504 | `v19P` | 58.80 | 5 | 33.34 |
+
+During the Kokiri transition, the host screen digest from the same
+state and input held both images unchanged at 4446–4571 and again
+at 4612–4774. A long flip interval there need not hide a change on
+screen. Separate fixed-pose comparisons in `024458`, Boss Rush and
+Kokiri (`ip19J`, `ip19V`, `ip19K`) matched all 516 panel images
+and both stream hashes per scene against `prLoad16`, `ipVA` and
+`ipTEK` respectively.
+
 ### A savestate on the RG DS Plus
 
 A savestate held the game for seconds, with the sound gone. The cause is the card: 55 MB written to
@@ -717,6 +1335,28 @@ the game file for 2.5 s. So the thread writes 256 KiB at a time and waits for ea
 
 Ended 2 s after the chord, the game closed 3.2 s later with the new state in place. With the guest
 killed at the same moment, the older state was still there, whole.
+
+On the Plus on 2026-12-27, compare each renderer page with a static
+zero page using `memcmp` instead of a byte loop. Both methods wrote
+identical renderer files before Kokiri records 4324 and 4340 on the
+host. On the Plus a private app requested a quick save after 9776
+in `024458` from the state at 9641, using the normal shared copy
+and background writer. All four copies started at 9779. Times in
+milliseconds, original A and page comparison B, in replay order.
+
+| Run | Renderer copy | Guest copy including the wait for the renderer |
+| --- | ---: | ---: |
+| `q22A1b` | 277 | 320 |
+| `q22B2` | 155 | 197 |
+| `q22B3` | 159 | 202 |
+| `q22A4` | 277 | 319 |
+
+These are copy times. In A1b the first presentation after the
+copy took another 5.25 s. In B2 and A4 the guest reached the last
+record at 10228 before the writer had finished. It waited for the
+writer before publishing that record on exit. The app waited 1.98
+and 2.97 s respectively with the sound device still running.
+In B3 the writer finished before that point. All four saves completed.
 
 ### The first picture after loading a savestate
 

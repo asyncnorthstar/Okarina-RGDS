@@ -353,10 +353,10 @@ every record. It makes realtime audio and timing comparisons invalid.
 | Adaptive 60 FPS, lever 1080 | 269–458 | 183/190 | 190/190 |
 | All eligible intermediate poses, lever 1080 | 266–430 | 163/165 | 165/165 |
 
-At adaptive 60 the upper hashes differed at 273–279. The first four
+In this earlier test at adaptive 60 the upper hashes differed at 273–279. The first four
 and every frame from 280 matched. With 90 ones in `BOSS_PATTERN`,
 the first restored picture matched, 267 repeated 266 and 268 showed
-the original 267. Every frame from 269 matched. A fresh guest starts
+the original 267. Every frame from 269 matched. With formats 3 and 4 the guest starts
 without the previous camera and model history. `interp_begin` in
 `runtime/hle/interp.cpp` needs a previous camera to blend a pose even
 when the pattern asks for one. The adaptive path also depends on live
@@ -376,6 +376,35 @@ Two starts of the final Linux package in the isolated test directory
 loaded slot 1 at 174 and ended at 720. Both delivered 1861/1861 audio
 blocks. The first learned 30 shaders and logged 107 underruns (50719
 silent frames). The repeat with the same cache logged zero underruns.
+
+### First pose after loading on the Plus
+
+On 2026-12-27, start at 9641 in `20261221-024458` with the same input,
+2× Vulkan and all eligible poses (`BOSS_PATTERN` set to 90 ones).
+Save at 9651, run through 9666, then restore in a fresh player.
+The two uninterrupted runs matched in all 52 panel hashes and both
+streams. The restored audio matched across versions (52 PCM blocks).
+
+| Saved guest | Upper hashes equal | Lower hashes equal | Extra poses in eight steps |
+| --- | ---: | ---: | ---: |
+| 4 (`short27/prSave15`, `prLoad15`) | 14/16 | 16/16 | 7 |
+| 5 (`short27/prRetry16`, `prLoad16`) | 16/16 | 16/16 | 8 |
+
+With 4, frame 9652 repeated 9651 and 9653 showed the original 9652.
+Format 5 carries the last real camera and pose into the first draw.
+For these image checks the saving player used the longer diagnostic
+timeout from [the replay instructions](../../../docs/savestate.md#replaying-recorded-input-from-a-savestate-on-the-plus).
+The direct synchronous write took longer than five seconds on the
+card. Both restores used the normal player. Image readback and this
+synchronous save preclude timing or sound quality comparisons.
+
+Also check 9651–9666, 13261–13276 of `020004` and 63970–63985 of
+Boss Rush with host states. Remove only POSE and set the format to 4
+for the control. The first upper and first two lower pictures differ
+in both versions because the host state lacks the Vulkan panels.
+Of the other 45 upper pictures, 39 matched with 4 and 45 with 5.
+All 42 remaining lower pictures matched both ways (`pdFull16`,
+`pdOld16`, `pdNew16`). Adaptive play still depends on live pressure.
 
 ### GX 4 colour readback on the Plus
 
@@ -821,15 +850,24 @@ archives.json to put their union first within the same limit. This host
 experiment does not detect scene changes at runtime.
 For validation only, append --reference FILE once per
 capture in chronological order. Each group excludes every preceding group.
-The generator finishes selection before reading captures. It compares both
-GLSL strings byte for byte, the twelve State fields after program, and the
-packing bit. A process-local program number is meaningless across runs.
+The generator finishes selection before reading captures. For material
+coverage it removes the live player's instance and sampler bias markers
+and restores varying declarations before comparing the two source texts,
+the twelve State fields after program and the packing bit. Several
+specializations can describe the same material. A process-local program
+number is meaningless across runs.
 Repeat --snapshot FILE to report learned jobs and missing variants in
 a local vulkan.bin. This reads the snapshot after selection and checks
 its size, CRC, stage framing and indices. The reported cache identity is
 informational. A snapshot can span multiple plays and stops learning at
-256 jobs. With --spirv the report also compares exact SPIR-V bytes by
-GLSL source, listing vertex counts first and fragment counts second.
+256 jobs. With --spirv the report also counts exact binary matches
+against the offline SPIR-V for each material, vertex first and fragment
+second. A specialized stage can match the material and differ in bytes.
+The comparison uses the base recipes. The live player also prepares
+the [white IA8 alternative](../../../docs/architecture/12-vulkan.md#constant-colour-through-smoke)
+after ranking. Its generated fragment is absent from sources.bin, so
+--snapshot counts it as unknown and lists a learned use as missing.
+Check the stage-miss trace to tell whether play required compilation.
 
 sources.bin contains the vertex source then each 16-digit fragment key
 immediately followed by its source, all NUL terminated. catalog.json lists

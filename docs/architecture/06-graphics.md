@@ -62,6 +62,21 @@ the framebuffer layout. Some registers are transfer ports. The game
 uploads the vertex shader's code, its float uniforms, the fog table and the lighting tables
 through them, one word after the other.
 
+The command processor handles a complete float32 uniform index and
+the following DATA0 command together. Require full masks, the exact
+two headers, a complete previous uniform and enough room through c95.
+The length check includes the padding word. Leave partial commands
+and other modes to the ordinary handlers. Both paths preserve the
+last four transfer words even when the FIFO is empty, because the
+renderer state saves those words.
+
+The Vulkan player reads adjacent two-word commands in a loop. Only
+registers with no side effects use a masked store. Pass triggers,
+transfer ports and unknown registers to the ordinary write handler.
+Leave a uniform index to the paired path above. After FINALIZE, even
+a single trailing word must report the FINALIZE error before checking
+the length of another command.
+
 ### Memory the GPU reads
 
 The PICA200 reads two memory regions:
@@ -126,15 +141,46 @@ The 32-byte block keeps the records small. The game has many vertex buffers of a
 whole-page record would carry 4 KiB for each of them. A 32-byte block keeps a 16-byte record
 header at a third of the record.
 
+Reserve the header, payload and padding together. On ARM with NEON,
+read each complete changed block once and write the bytes to the frame
+and to the shadow. A flush can start at any byte. Single vector loads
+and stores work at those addresses. In an ARM32 test, the NDK 27.2
+compiler generated a 32-byte alignment requirement for the grouped
+intrinsics, causing a bus error on the first unaligned transfer.
+The tail of a flush uses ordinary byte copies and only the recorded
+payload gets padding.
+
+For a linear range of at least one page, check the page containing
+each end and every page in between. If all have already been compared,
+remain guarded and have no dirty bit, their shadow already holds the
+right bytes. Skip that copy. The `MEMORY` record still contains the
+full flush, including when a GPU write has changed the renderer's copy.
+
 ### Write tracking
 
-Comparing the whole heap before each command costs too much. So the recorder compares only pages
-that the game wrote since their last compare:
+The same guard check lets the [live queue](08-boundary-and-app.md#the-frame-queue)
+refer to a command list already recorded in this frame. At a flush, the
+recorded bytes and shadow agree. Any subsequent change to those shadow
+bytes emits an overlapping MEMORY and invalidates or replaces the candidate.
+Check every page again after recording the changes before GX 1. If any page
+is unseen, unguarded or dirty, write the full LIST. In a fixed-pose proof
+run the guest also compares each referenced payload with the submitted
+bytes and stops on a difference.
 
-1. After a page is compared, the recorder makes it read-only with `mprotect`.
+Comparing the whole heap before each command costs too much. The recorder compares pages
+that might differ from its copy of the heap.
+
+1. After comparing a writable page, the recorder normally makes it read-only with `mprotect`.
 2. The game's first write to it causes a fault.
 3. The fault handler marks the page as written and makes it writable again.
 4. Before the next GX command that reads memory, the recorder compares only the marked pages.
+
+When two consecutive comparisons find their first difference on the
+same page, keep that page marked and writable. Compare it again at the
+next command, even across a frame boundary. Protect it again as soon as
+it stops being the first changed page. No page with a pending comparison
+can be included in a gap between protected pages. A restored state
+starts without this hint and still compares every new page.
 
 The records are the same bytes as a full compare would give. On the device this tracking is a
 large part of the guest process's own cost. A profile from 2026-12-01 put the write faults and
@@ -380,9 +426,11 @@ holds the PICA200's depth.
 
 ### Textures: decoded on the CPU
 
-The renderer decodes every texture format on the CPU into linear RGBA8, then uploads it with all
+The GLES renderer decodes every texture format on the CPU into linear RGBA8, then uploads it with all
 its mipmap levels. The decoders take the 8x8 tiled layout of the PICA200 and the 14 formats from
 RGBA8 to ETC1A4. A cache keys each GL texture by address, format, size and mipmap levels.
+The [Vulkan player](12-vulkan.md#compact-texture-uploads) can also request
+linear RGBA4 or single-channel alpha with the same row order.
 
 The cache must know when memory changes. Every writer of the renderer's memory tells it: the
 `MEMORY` records, the destinations of DisplayTransfer, and the framebuffer write-back. The cache
@@ -408,6 +456,36 @@ GLES can sample ETC1 directly, so we tried to keep it compressed:
 What remains is a faster CPU decoder: it decodes each ETC1 block's eight colours once, straight
 into the image. That made the ETC1 decode 4.3 times faster (measurement log, 2026-12-01). On arm64
 it uses NEON since 2026-12-16, and every format is decoded with its rows already in GL's order.
+
+On arm64 the shared decoder now widens RGBA4 eight pixels at a time
+and A4 in 8×4 rectangles. For ETC1 and ETC1A4, validate the three
+differential colour channels together before writing anything, then
+walk the four blocks of each tile in memory order. The arm64 path also
+widens all three colour channels together.
+
+On the Plus on 2026-12-27 the Vulkan Kokiri replay through record 1050
+decoded the same mip chains in 67.66 and 34.88 ms total, respectively
+before and after the change (`short27/deA2`, `deB2`). RGBA4 fell from
+18.54 to 6.03 ms for 995,328 texels and A4 from 26.79 to 8.22 ms for
+1,835,008. ETC1 and ETC1A4 together fell from 15.47 to 13.84 ms.
+At record 50, two pairs gave 10.32 / 10.61 versus 7.70 / 7.57 ms for
+the whole burst. These are decode timings. An interleaved diagnostic
+line in `deA2` prevents using its full display trace for a rate comparison.
+
+Select the ETC1 or ETC1A4 loop at the start of the mip level. On
+the Plus on 2026-12-27, compare dispatch inside the loop (A), two
+loops with a packed modifier table (S) and two loops alone (T) in
+A S T T S A order. From Kokiri 2690 through 3010 (`short27/etcW`)
+decoding took 15.77 / 15.61 ms with A, 15.94 / 16.31 with S and
+14.72 / 14.88 with T. Render CPU at 2948 fell from 37.03 / 36.42
+to 35.79 / 35.27 ms with T. Keep T. The ranges overlapped at boot
+and in the boss room. None of the 18 runs inserted silence.
+
+Splitting the larger mips between two threads instead (`short27/tfW`)
+took 14.35 / 14.95 ms against 17.48 / 16.86 in the same binary.
+The helper had access to all four cores when created before pinning
+the render thread and just one when created afterwards. All four
+trials still had eleven upper intervals above 25 ms. Leave it out.
 
 **On Panfrost the upload was the main cost.** The driver keeps a `GL_RGBA8` texture in AFBC, Arm's
 framebuffer compression. On the RG DS Plus a bench of 41 textures with 172 levels took 39.7 ms to
@@ -443,6 +521,13 @@ framebuffer object, the size that `FRAMEBUFFER_DIM` gives. They are a cache of V
 So VRAM stays the one truth for every reader, but the common path never reads pixels back from
 the GPU. The first plan never read a framebuffer back at all. That is not enough: some readers
 need VRAM to hold what was drawn.
+
+Until the first GL buffer pair is bound, the held pairs, transfer
+outputs and copies are all empty. Both kinds of output require a held
+source pair. `Targets::owes` and `sync_but` can therefore return before
+scanning those tables. In dual Vulkan play no GL pair is bound. After
+the first GL bind, all three tables are checked even if the last pair
+has since been released.
 
 Up to four pairs of buffers are held at once. The game draws the two screens into separate
 buffers, and switching between them then neither writes back nor loads. A DisplayTransfer from a
@@ -782,6 +867,25 @@ is (0, 0, 0, 1). Its box comes from running the vertex shader on its vertices on
 across the whole screen (fades, black backgrounds, the title logo) stays stretched. A box in one
 half is anchored at that half's edge. A box across the middle is squashed about the centre. On the
 host, a spike found no torn element in 31,766 2D draws.
+
+The CPU interpreter records which float uniforms it reads, including
+the resolved addresses for relative operands. Reuse an earlier HUD
+vertex's clip x and w only with the same code, descriptors, entry,
+Boolean uniforms, output mapping, input registers and values for all
+the float uniforms read. The mesh address and count only narrow the
+search. Fitting and checking the box still use the current vertices.
+
+On the host on 2026-12-27, seven scenes with 7,373 HUD draws needed
+51,112 interpreter runs without reuse and 4,659 with it. All classes
+and box limits matched. Holding 13 probes for each of 16 recent draws
+gave the same hits as 16 probes (`short27/cpu12`). Fixed attributes
+are already in the draw key. Storing only v0–v3 per probe and running
+the interpreter for arrays outside those registers reduced the extra
+space from 94 to 46.4 KiB on the host without losing a hit. The Plus
+tested the larger table in A B B A order. At Hyrule 7651–7829, mean render
+CPU for 160 matched records fell from 5.96 / 6.13 to 5.79 / 5.78 ms
+(`hudH`). At `020004` 13251–13504 the 218 matches took 7.70 / 7.78
+and 7.59 / 7.65 ms (`hudP`). The upper FPS ranges overlapped.
 
 Both levers together are the app's default value `lever 24`. `lever 0` gives the letterboxed top
 screen at 1.6x. `lever 8` gives the full panel with a stretched HUD.
