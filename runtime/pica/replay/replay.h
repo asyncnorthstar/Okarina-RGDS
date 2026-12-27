@@ -1,4 +1,4 @@
-// Replays a --capture recording (docs/pica-capture.md) through runtime/pica (ROADMAP D13, D16).
+// Replays a --capture recording (docs/pica-capture.md) through runtime/pica.
 #pragma once
 
 #include <stdint.h>
@@ -24,7 +24,7 @@ struct Shot {
 // loaded yet.
 int replay(const char* dir, const Shot* shot);
 
-// The same replay fed one frame record at a time (round 078): by the boundary's reader on the
+// The same replay fed one frame record at a time by the boundary's reader on the
 // host (pica-live) and the app on the device, each frame as it arrives in a slot of the frame
 // queue (runtime/shared/boundary.h). The GLES 3.2 context is the caller's, current on the
 // calling thread for every call here (on the host headless::open, on the device the app's window
@@ -37,8 +37,9 @@ Session* session_open();
 // screens are written as replay() writes them. Returns 0, or 3 for a STOP and 2 for a FAIL, whose
 // line session_line() returns ("pica: STOP ..." as replay() prints it, or the FAIL's text); after
 // either, every later call returns 2.
+// Only a reader paired with --boundary-refs may accept a live list reference.
 int session_frame(Session* session, const uint8_t* frame, uint32_t size, uint32_t k,
-                  const Shot* shot);
+                  const Shot* shot, bool live_lists = false);
 // Writes the two screens at the end of frame shot->frame, the frame session_frame() replayed
 // last, as replay() writes them; false (the reason in session_line()) when it is not that frame
 // or a screen is not loaded.
@@ -49,7 +50,7 @@ const char* session_line(const Session* session);
 // DisplayTransfer has loaded it (or when GL fails writing it to memory, the reason in
 // session_line()). Valid until the next session_frame().
 const uint8_t* session_screen(Session* session, int screen, uint32_t* rows);
-// The same screen as a GL texture of the session's context (Targets::screen_texture, round 081):
+// The same screen as a GL texture of the session's context (Targets::screen_texture):
 // 240 x *rows texels, texel (p, r) pixel p of row r, its R, G, B in r, g, b; the texture a
 // DisplayTransfer in GL wrote, so that it is presented without a read-back, else one loaded from
 // memory. 0 while no DisplayTransfer has loaded it, or when GL fails (session_line()). Valid
@@ -73,7 +74,7 @@ uint32_t session_screen_changes(const Session* session);
 uint32_t session_screen_changes_of(const Session* session, int screen);
 void session_close(Session* session);
 
-// ROADMAP item 158 (D59), the player's mode, which only the app's release build turns on (the
+// Player mode, which only the app's release build turns on (the
 // compile-time flag OOT3D_PLAYER_MODE: app/build.sh --template and tools/linux/build.sh); every
 // host tool keeps the hard STOP. From this call on, a draw of `session` that would stop - a GPUREG_DRAWELEMENTS write of
 // the game's form whose register, vertex shader or renderer case has no implementation (rc 3,
@@ -95,7 +96,7 @@ uint64_t session_left_out_draws(const Session* session);
 // session_leave_out_draws(), ending the replay (rc 3) otherwise. Once.
 void session_force_draw_stop(Session* session, uint32_t frame);
 
-// The renderer's part of a savestate (ROADMAP D43, docs/savestate.md "The renderer's part"),
+// The renderer's part of a savestate (docs/savestate.md "The renderer's part"),
 // at the end of the frame session_frame() replayed last: the processor's state (pica::Gpu), which
 // screens are shown from where, and VRAM and the linear heap as the replay has them, after
 // everything GL holds of them was written back (Targets::finish). Written to `path` (made anew
@@ -120,5 +121,5 @@ uint32_t session_next(const Session* session);
 // Turns a screen's framebuffer as session_screen() returns it (`rows` rows of 240 pixels B, G, R)
 // into the image the 3DS held normally shows (card 077, ledger A164): `rows` x 240 pixels, rows
 // top first, 4 bytes R, G, B, A per pixel, written to `rgba` (rows * 240 * 4 bytes). The PNGs of
-// replay() and session_shot() are these images, and the app presents the same (round 079).
+// replay() and session_shot() are these images, and the app presents the same.
 void screen_shown(const uint8_t* framebuffer, uint32_t rows, uint8_t* rgba);

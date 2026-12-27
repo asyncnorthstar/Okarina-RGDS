@@ -1,11 +1,12 @@
 # The `--capture` recording — format, version 1
 
-What the guest writes with `--capture DIR` (`ROADMAP.md`
-D13): per frame, everything the game hands to the GPU, so that `pica-replay` can render the
-frames headless on the host. A frame record is also the unit that one frame slot of the
-boundary carries (D17, `docs/spikes/S11-frame-handover.md`): it holds its own size and the
-number of its records; from the frames before it, a reader needs only the memory their `MEMORY`
-records built (below).
+With `--capture DIR` the guest writes everything the game hands to the GPU
+per frame, so that `pica-replay` can render it headless on the host. Each
+frame holds its size and record count. From previous frames the reader
+needs only the memory built by their `MEMORY` records. Capture files always
+use types 1–4 with complete lists. Selecting `--capture` also disables
+[live list references](architecture/08-boundary-and-app.md#the-frame-queue)
+when writing to the boundary at the same time.
 
 The recording is written by `runtime/hle/capture.cpp` and read by `tests/capture-check.py`,
 which checks the rules below.

@@ -67,6 +67,74 @@ bool draw_frame(uint32_t n, F blend, std::vector<uint8_t>* px) {
   return ok;
 }
 
+// A live list borrows one complete MEMORY from this frame. Files still require LIST bytes.
+void live_lists() {
+  enum : uint32_t { addr = kLinear + 4096, size = 4096 };
+  auto ref = [](Frame f, uint32_t a = addr, uint32_t n = size, uint32_t gx = 0) {
+    f.gx({1, gx ? gx : a, n});
+    f.head(5, 16);
+    f.word(a);
+    f.word(n);
+    return f;
+  };
+  auto run = [](std::initializer_list<Frame> frames, bool live = true) {
+    Session* s = session_open();
+    CHECK(s);
+    uint32_t k = 0;
+    int rc = 0;
+    for (auto f : frames) {
+      CHECK(rc == 0);
+      f.fbinfo(false);
+      auto r = f.record(k);
+      rc = live ? session_frame(s, r.data(), r.size(), k, nullptr, true)
+                : session_frame(s, r.data(), r.size(), k, nullptr);
+      ++k;
+    }
+    if (!live) CHECK(rc == 2 && strstr(session_line(s), "unknown type 5"));
+    if (rc == 3) CHECK(!strcmp(session_line(s), "pica: STOP list without FINALIZE frame 0"));
+    session_close(s);
+    return rc;
+  };
+  List l;
+  for (uint32_t i = 0; i < size / 8; ++i) l.put(0x103, 1);  // BLEND_COLOR
+  Frame plain, source;
+  plain.list(addr, l.w);
+  source.memory_bytes(addr, l.w.data(), size);
+  CHECK(run({plain}) == 3 && run({ref(source)}) == 3);
+  l.w.back() = hdr(0x010, 15, 0, false);  // FINALIZE
+  source.memory_bytes(addr, l.w.data(), size);  // replace the earlier list at the same address
+  source.memory(addr + size, 32);
+  Frame good = ref(source);
+  CHECK(run({good}) == 0 && run({good}, false) == 2);
+  CHECK(run({ref(source, addr, size, addr + 8)}) == 2);  // GX mismatch
+  CHECK(run({ref(source, addr + 8)}) == 2 && run({ref(source, addr, size + 8)}) == 2);
+  CHECK(run({source, ref({})}) == 2);
+  CHECK(run({ref(good)}) == 2);
+  Frame f = source;
+  f.list(addr, l.w);
+  CHECK(run({f}) == 0 && run({ref(f)}) == 2);
+  f = source;
+  f.memory(addr + size - 4, 8);
+  CHECK(run({ref(f)}) == 2);
+  f = source;
+  f.memory(addr + size, size);
+  CHECK(run({ref(f)}) == 2);
+  for (auto a : {kVram, addr + 4}) {
+    Frame bad;
+    bad.memory_bytes(a, l.w.data(), size);
+    CHECK(run({ref(bad, a)}) == 2);
+  }
+  for (auto n : {size - 8, size + 4}) {
+    Frame bad;
+    bad.memory(addr, n);
+    CHECK(run({ref(bad, addr, n)}) == 2);
+  }
+  source.gx({1, addr, size});
+  source.head(5, 12);
+  source.word(addr);
+  CHECK(run({source}) == 2);
+}
+
 }  // namespace
 
 int main() {
@@ -74,6 +142,7 @@ int main() {
   const bool opened = headless::open(&why);
   if (!opened) printf("no GLES 3.2 context: %s\n", why);
   CHECK(opened);
+  live_lists();
   Session* s = session_open();
   CHECK(s != nullptr);
   uint32_t k = 0;

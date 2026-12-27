@@ -9,7 +9,7 @@
 // each, 0x14000000 + 0x1000 * n): P0..P19 read-write, P20 read-write and freed in frame 1 after a
 // compare guarded it (its guard bit stays, stale), P21 read-write, P22 committed read-only (never
 // guarded, compared at every command), P23 read-write; nothing is committed after P23.
-//   frame 0: every writable page written; the compare guards them (not in a window).
+//   frame 0: leave P0 zero so P1 changes first. Guard all writable pages (not in a window).
 //   frame 1: P20 freed; P0..P11 written in order. The fault on P0 unguards P0..P8, the one on P9
 //            P9..P17: 2 faults; one guard call of the 18 pages (the 6 written ahead compare
 //            equal, no record).
@@ -44,7 +44,7 @@ void test_main(void) {
   commit(23, 1, 3);
   vb_done = gsp_new_event();
   CHECK(vb_start_reader() == 0);
-  for (uint32_t n = 0; n < 24; ++n)                   // frame 0
+  for (uint32_t n = 1; n < 24; ++n)                   // frame 0
     if (n != 22) PAGE(n)[0] = (uint8_t)(n + 1);
   dma_wait();
   idle();

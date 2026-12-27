@@ -1,6 +1,6 @@
 #include "dma_test.h"
 
-// Round 054: VRAM is mapped at start, zero-filled, and read-only for the game (ledger A76).
+// VRAM is mapped at start, zero-filled, and read-only for the game (ledger A76).
 // GX command 0, RequestDMA, copies its bytes into VRAM, and its end queues DMA (id 6) by rule
 // D9, like a DisplayTransfer's PPF (ledger A77).
 void test_main(void) {
@@ -47,6 +47,21 @@ void test_main(void) {
   CHECK(vb_count == 4 && vb_seen[1] == 6 && vb_seen[2] == 4 && vb_seen[3] == 6);
   same = 1;                                           // no source byte changed
   for (uint32_t i = 0; i < 0x2000; ++i) same &= mem[i] == (uint8_t)(i * 7 + 1);
+  CHECK(same);
+
+  // An unaligned copy spans three 4 KiB pages and a 16 KiB boundary.
+  // Then shift almost all of it forward within VRAM, overlapping the source.
+  dma_entry(4, DT_LINEAR, DT_VRAM + 0x3FFF, 0x2000, 1);
+  GSP_QUEUE[1] = 1;
+  CHECK(gsp_trigger(dt_gsp) == 0 && t_cmd()[1] == 0);
+  same = vb[0x3FFE] == 0 && vb[0x5FFF] == 0;
+  for (uint32_t i = 0; i < 0x2000; ++i) same &= vb[0x3FFF + i] == mem[i];
+  CHECK(same);
+  dma_entry(5, DT_VRAM + 0x3FFF, DT_VRAM + 0x4001, 0x1FFF, 0);
+  GSP_QUEUE[1] = 1;
+  CHECK(gsp_trigger(dt_gsp) == 0 && t_cmd()[1] == 0);
+  same = vb[0x4000] == mem[1] && vb[0x6000] == 0;
+  for (uint32_t i = 0; i < 0x1FFF; ++i) same &= vb[0x4001 + i] == mem[i];
   CHECK(same);
   PASS("gsp_request_dma");
 }

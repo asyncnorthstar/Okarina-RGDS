@@ -316,6 +316,13 @@ inline void store(uint32_t& word, uint32_t value) {
   __atomic_store_n(&word, value, __ATOMIC_RELEASE);
 }
 
+// UINT32_MAX and 0 both use slot zero. Drain the last frame before
+// reusing that slot, even though the unsigned backlog can be just one.
+inline bool frame_slot_free(const Control& c, uint32_t k, uint32_t limit = kFrameSlots) {
+  const uint32_t done = load(c.frame_done);
+  return k >= done && k - done < limit;
+}
+
 // futex(2): FUTEX_WAKE of every waiter; FUTEX_WAIT with a relative CLOCK_MONOTONIC timeout.
 inline void wake(uint32_t& word) {
   syscall(SYS_futex, &word, FUTEX_WAKE, 0x7FFFFFFF, nullptr, nullptr, 0);
@@ -944,10 +951,10 @@ inline Publish publish(Map& m, uint32_t k, const void* record, uint32_t size) {
     // Keep a slot for the next record when the DSP is ahead. If the
     // reserve falls, allow the guest to use all slots again.
     const bool pace = pace_reserve && load(c.audio_written) - load(c.audio_read) >= pace_reserve;
-    if (k - load(c.frame_done) < kFrameSlots - unsigned(pace)) break;
+    if (frame_slot_free(c, k, kFrameSlots - unsigned(pace))) break;
     BossWait timer(frame_wait_ns);
 #else
-    if (k - load(c.frame_done) < kFrameSlots) break;
+    if (frame_slot_free(c, k)) break;
 #endif
     if (!wait(c.app_signal, seen, c.wait_ms)) {
       store(c.guest_timeouts, c.guest_timeouts + 1);
@@ -956,12 +963,9 @@ inline Publish publish(Map& m, uint32_t k, const void* record, uint32_t size) {
   }
   uint8_t* s = slot(m, k);
   SlotHeader* h = reinterpret_cast<SlotHeader*>(s);
-#ifdef BOSS_GAME
   // The producer may have filled the free slot itself. The header and
   // frame_seq below still publish it only once the record is complete.
-  if (record != s + kSlotHeaderBytes)
-#endif
-    memcpy(s + kSlotHeaderBytes, record, size);
+  if (record != s + kSlotHeaderBytes) memcpy(s + kSlotHeaderBytes, record, size);
   h->seq = k;
   h->bytes_used = size;
   // The time it becomes readable, after the copy and any wait for a free slot.

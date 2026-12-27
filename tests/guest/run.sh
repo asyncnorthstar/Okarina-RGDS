@@ -756,7 +756,7 @@ sys.exit(0 if d == bytes(want) else 1)' "$FIX/save/t_fs_save_write/savedata/new.
     set -e
     if [ "$(cat "$FIX/guest-cap-e.code")" -eq 4 ] && [ "$(cat "$FIX/guest-cap-f.code")" -eq 4 ] &&
        cmp -s "$FIX/cap-e/capture.bin" "$FIX/cap-f/capture.bin" && cmp -s "$FIX/cap-e/index.bin" "$FIX/cap-f/index.bin" &&
-       grep -qx 'CAPTURE CHECK: PASS 4 frames, 25 records' "$FIX/capture-check-e.txt"; then
+       grep -qx 'CAPTURE CHECK: PASS 4 frames, 29 records' "$FIX/capture-check-e.txt"; then
       echo "ok:   the capture holds what f_capture sent, field by field, the same in two runs"
     else
       echo "FAIL: the capture of f_capture (exit $(cat "$FIX/guest-cap-e.code")):"; cat "$FIX/capture-check-e.txt"; fail=1
@@ -1166,6 +1166,55 @@ sys.exit(ctypes.CDLL(None, use_errno=True).syscall(nr, int(sys.argv[1]), int(sys
       echo "ok:   guest refuses a boundary file it cannot open"
     else
       echo "FAIL: guest accepted a missing boundary file (exit $rrc)"; tail -n 2 "$LV/refuse.txt"; fail=1
+    fi
+    # Three published frames leave frame 1 in slot 1. Read it after t_input
+    # and the guest exit, including the bytes after the faulting store.
+    list_frame() {
+      list_tag=$1 list_option=$2
+      shift 2
+      timeout -s KILL 120 "$BUILD/boundary/t_input" live "$LV/$list_tag.bin" 0 0 0 -- \
+        sh tools/run-guest.sh "$FIX/guest/f_live_list.elf" 30 "$FIX/guest/guest" \
+        --save-dir "$LV/$list_tag.sd" --frames 2 --measure 1 "$list_option" "$LV/$list_tag.bin" "$@" \
+        >"$LV/$list_tag.txt" 2>&1 &&
+        grep -qx 't_input: 3 frames' "$LV/$list_tag.txt" &&
+        grep -qx 't_input: command exit 4' "$LV/$list_tag.txt" &&
+        grep -q '^guest: MEASURE faults frames 1-1, per frame: 1\.0 faults,' "$LV/$list_tag.txt"
+    }
+    if list_frame list-full --boundary && list_frame list-ref --boundary-refs &&
+       list_frame list-file --boundary-refs --capture "$LV/list-cap" &&
+       python3 - "$LV" <<'EOF'
+import struct, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+addr, size = 0x14000000, 4096
+def words(*values):
+    return struct.pack("<%dI" % len(values), *values)
+end = words(1, 0xF0010)
+page = words(1, 0xF0103) * 511 + end
+changed = page[:-16] + words(0xA5, 0xF0103) + end
+flush = words(1, 40, 5, addr, size) + bytes(20) + words(3, 16 + size, addr, size) + page
+submit = words(1, 40, 1, addr, size) + bytes(20)
+overlap = words(3, 48, addr + size - 32, 32) + changed[-32:]
+def expected(ref):
+    first = words(5, 16, addr, size) if ref else words(2, 16 + size, addr, size) + page
+    second = words(2, 16 + size, addr, size) + changed
+    records = flush + submit + first + flush + overlap + submit + second + words(4, 136) + bytes(128)
+    return words(0x4D415246, 1, 16 + len(records), 10) + records
+for tag in ("list-full", "list-ref", "list-file"):
+    with (root / (tag + ".bin")).open("rb") as f:
+        f.seek(4096 + (8 << 20))
+        seq, used = struct.unpack_from("<2I", f.read(64))
+        if seq != 1 or f.read(used) != expected(tag == "list-ref"):
+            sys.exit(tag + ": unexpected frame in slot 1")
+cap = root / "list-cap"
+seq, used, offset = struct.unpack_from("<IIQ", (cap / "index.bin").read_bytes(), 32)
+if seq != 1 or (cap / "capture.bin").read_bytes()[offset:offset + used] != expected(False):
+    sys.exit("recording differs from full LIST frame")
+EOF
+    then
+      echo "ok:   only the unchanged live list reuses its MEMORY record, captures keep both lists"
+    else
+      echo "FAIL: guest LIST records (see $LV/list-*.txt)"; fail=1
     fi
     # --- input from the app through the boundary's input block ----
     # tests/guest/b_hid_boundary.c under tests/boundary/t_input (the app's side: it creates the
@@ -1689,12 +1738,12 @@ fi
 
 # --- --measure's second line counts the faults' shape and the
 # re-guard. f_measure_shape writes a known pattern (its header comment); under --capture --measure 1
-# the frames 1-3 have the counts below, and without --measure no "MEASURE" line is printed at all.
+# the frames 1-7 have the counts below, and without --measure no "MEASURE" line is printed at all.
 if [ -x "$FIX/guest/guest" ] && [ -e "$FIX/guest/f_measure_shape.elf" ]; then
   rm -rf "$FIX/cap-ms" "$FIX/cap-ms0"
   set +e
-  sh tools/run-guest.sh "$FIX/guest/f_measure_shape.elf" 30 "$FIX/guest/guest" --romfs "$FIX/guest/romfs.bin:0x1000:0x1800" --save-dir "$(mktemp -d)" --frames 4 --capture "$FIX/cap-ms" --measure 1 >"$FIX/guest-measure-shape.txt" 2>&1; msr=$?
-  sh tools/run-guest.sh "$FIX/guest/f_measure_shape.elf" 30 "$FIX/guest/guest" --romfs "$FIX/guest/romfs.bin:0x1000:0x1800" --save-dir "$(mktemp -d)" --frames 4 --capture "$FIX/cap-ms0" >"$FIX/guest-measure-shape0.txt" 2>&1; ms0r=$?
+  sh tools/run-guest.sh "$FIX/guest/f_measure_shape.elf" 30 "$FIX/guest/guest" --romfs "$FIX/guest/romfs.bin:0x1000:0x1800" --save-dir "$(mktemp -d)" --frames 8 --capture "$FIX/cap-ms" --measure 1 >"$FIX/guest-measure-shape.txt" 2>&1; msr=$?
+  sh tools/run-guest.sh "$FIX/guest/f_measure_shape.elf" 30 "$FIX/guest/guest" --romfs "$FIX/guest/romfs.bin:0x1000:0x1800" --save-dir "$(mktemp -d)" --frames 8 --capture "$FIX/cap-ms0" >"$FIX/guest-measure-shape0.txt" 2>&1; ms0r=$?
   set -e
   ms_ok=$(python3 - "$FIX/guest-measure-shape.txt" <<'PY'
 import re, sys
@@ -1707,8 +1756,12 @@ got = [pat.search(l) for l in lines]
 want = [  # faults distinct refaults adjacent hot calls pages multi bridge
     (2, 1, 1, 0, 0, 1, 8, 1, 0),
     (2, 2, 0, 0, 1, 2, 16, 2, 0),
-    (0, 0, 0, 0, 0, 0, 0, 0, 0)]
-ok = len(lines) == 3 and all(got)
+    (0, 0, 0, 0, 0, 0, 0, 0, 0),
+    (2, 1, 1, 0, 0, 2, 9, 2, 0),
+    (0, 0, 0, 0, 0, 0, 0, 0, 0),
+    (2, 2, 0, 0, 0, 2, 8, 2, 0),
+    (2, 1, 1, 0, 1, 3, 10, 2, 0)]
+ok = len(lines) == len(want) and all(got)
 if ok:
     for m, w in zip(got, want):
         g = tuple(float(m.group(k)) for k in (3, 4, 5, 6, 7, 10, 11, 12, 13))
@@ -1718,10 +1771,11 @@ print(1 if ok else 0)
 PY
 )
   if [ "$msr" -eq 4 ] && grep -aqx 'debug: PASS measure_shape' "$FIX/guest-measure-shape.txt" && [ "$ms_ok" = 1 ] &&
-     [ "$ms0r" -eq 4 ] && ! grep -aq 'MEASURE' "$FIX/guest-measure-shape0.txt"; then
+     [ "$ms0r" -eq 4 ] && ! grep -aq 'MEASURE' "$FIX/guest-measure-shape0.txt" &&
+     cmp "$FIX/cap-ms/capture.bin" "$FIX/cap-ms0/capture.bin" && cmp "$FIX/cap-ms/index.bin" "$FIX/cap-ms0/index.bin"; then
     echo "ok:   --measure counts the faults' shape (re-faults, distinct, adjacent, hot pages) and the re-guard's mprotect calls; nothing without --measure"
   else
-    echo "FAIL: --measure's fault shape (exit $msr, $ms0r, counts $ms_ok):"; grep -a '^guest: MEASURE faults\|^debug:' "$FIX/guest-measure-shape.txt" | tail -n 5; fail=1
+    echo "FAIL: --measure's fault shape (exit $msr, $ms0r, counts $ms_ok):"; grep -a '^guest: MEASURE faults\|^debug:' "$FIX/guest-measure-shape.txt" | tail -n 8; fail=1
   fi
 fi
 

@@ -1,9 +1,10 @@
 // The graphics service "gsp::Gpu" (docs/overnight/035-gsp-acquire-relay.md). Command headers:
 // docs/reference/GSP Services - 3dbrew.html; request and reply of each command: its own saved
 // page. Only the commands the game's own run has asked for are answered.
-// HLE-STATUS [gsp::Gpu] partial: GX commands acknowledged (A55, A71), TextureCopy (4) with bit 3 only, MemoryFill (2) stops; VBlank at idle (D9); HOME: SaveVramSysArea, ImportDisplayCaptureInfo (round 132), ReleaseRight, RestoreVramSysArea (round 135); savestate: stored, VRAM's bytes with the memory (state_memory.cpp)
+// HLE-STATUS [gsp::Gpu] partial: GX commands acknowledged (A55, A71), TextureCopy (4) with bit 3 only, MemoryFill (2) stops; VBlank at idle (D9); HOME: SaveVramSysArea, ImportDisplayCaptureInfo, ReleaseRight, RestoreVramSysArea; savestate: stored, VRAM's bytes with the memory (state_memory.cpp)
 #include <string.h>
 #include <sys/mman.h>
+#include <unistd.h>
 
 #include "handles.h"
 #include "ipc.h"
@@ -119,10 +120,14 @@ void gx_request_dma(const uint32_t* entry) {
     hle_stop("RequestDMA 0x%08x to 0x%08x size 0x%x flush %u", unsigned(src), unsigned(dst),
              unsigned(size), unsigned(entry[7]));
   // Only the thread that holds the guest lock runs, so no game code sees VRAM writable.
-  void* vram = reinterpret_cast<void*>(kVram);
-  if (mprotect(vram, kVramSize, PROT_READ | PROT_WRITE) != 0) hle_stop("RequestDMA: mprotect");
+  // Change just the destination's host pages. mprotect needs an aligned
+  // start and includes the last page even if the copy ends partway into it.
+  const uint32_t first = dst & ~(uint32_t(getpagesize()) - 1);
+  void* vram = reinterpret_cast<void*>(uintptr_t(first));
+  const uint32_t span = dst - first + size;
+  if (mprotect(vram, span, PROT_READ | PROT_WRITE) != 0) hle_stop("RequestDMA: mprotect");
   memmove(reinterpret_cast<void*>(dst), reinterpret_cast<const void*>(src), size);
-  if (mprotect(vram, kVramSize, PROT_READ) != 0) hle_stop("RequestDMA: mprotect");
+  if (mprotect(vram, span, PROT_READ) != 0) hle_stop("RequestDMA: mprotect");
   capture_memory(dst, size);   // VRAM's new bytes: the copy, read where it landed
   gsp_complete(kInterruptDMA);
 }
@@ -142,7 +147,7 @@ void gx_process_command_list(const uint32_t* entry) {
   if (entry[3] != 0 || entry[7] > 1)   // a flush has nothing to flush, as in ledger A54
     hle_stop("ProcessCommandList gas 0x%x flush 0x%x", unsigned(entry[3]), unsigned(entry[7]));
   capture_list(addr, size);
-  hid_input_gx_list(reinterpret_cast<const void*>(uintptr_t(addr)), size);   // round 150
+  hid_input_gx_list(reinterpret_cast<const void*>(uintptr_t(addr)), size);
   gsp_raise_interrupt(kInterruptP3D);
 }
 
@@ -271,7 +276,7 @@ void gsp_vram_map() {
 // VBlank, are written after the unread entries, in the order the commands finished, and the
 // event is returned; "skip PDC" does not hold them back. A full list (0x34) stops. *pair says
 // whether the VBlank pair was queued: only then does the scheduler count a frame (the DSP's
-// audio frames have their own grid since round 101, D23).
+// audio frames have their own grid, D23).
 KObject* gsp_vblank(bool* pair) {
   *pair = false;
   if (g_interrupt_event == nullptr || g_shared->b == 0) return nullptr;
@@ -351,7 +356,7 @@ void gsp_request(uint32_t* cmd) {
       // Word 1 the flag ("normally zero"; non-zero asks for more hardware initialization),
       // 2 the descriptor 0x0, 3 the process handle. The game sends 0 and the current process
       // (site 0x0030DDD0). Only one process exists here, so nobody else holds the rights.
-      // Round 135: on its wake-up from the Home Menu the game acquires the rights twice with no
+      // On its wake-up from the Home Menu the game acquires the rights twice with no
       // release between: sub_0030D69C calls 0x002DC008(1) at 0x0030D85C and again at 0x0030D9C0
       // for the wake-up commands 10 and 11, and takes a failed AcquireRight as fatal (0x002DC024,
       // 0x002DC060). So a holder's AcquireRight succeeds and changes nothing (one ReleaseRight
@@ -371,7 +376,7 @@ void gsp_request(uint32_t* cmd) {
       // once the DSP sleeps (from 0x002DC048, site 0x00489E9C), so that the Home Menu can take
       // them; a GX command or SaveVramSysArea without them stops, as before AcquireRight, and
       // AcquireRight may come again. VBlanks go on: "PDC interrupts are sent to all processes",
-      // with or without the rights (GSP Shared Memory - 3dbrew.html, Interrupt Queue). Round 135.
+      // with or without the rights (GSP Shared Memory - 3dbrew.html, Interrupt Queue).
       if (!g_right) hle_stop("ReleaseRight without the rendering rights");
       g_right = false;
       cmd[0] = ipc_header(0x17, 1, 0);
@@ -380,7 +385,7 @@ void gsp_request(uint32_t* cmd) {
     case 0x00190000:  // SaveVramSysArea (docs/reference/GSPGPU_SaveVramSysArea - 3dbrew.html)
       // No request words; the reply is the result. "This saves the contents of VRAM. This also
       // DMAs the current framebuffers' data into VRAM." The game sends it after a HOME
-      // notification, before JumpToHomeMenu (round 132). Only this process writes VRAM here
+      // notification, before JumpToHomeMenu. Only this process writes VRAM here
       // (through GSP), and while the Home Menu would run nothing does, so there is nothing to
       // save. ASSUMPTION: the framebuffers' copy into VRAM is for the Home Menu, which is
       // absent, and the game does not read it; flips if the game is seen to read VRAM for it.
@@ -394,7 +399,7 @@ void gsp_request(uint32_t* cmd) {
       // GSPGPU:SaveVramSysArea." The game sends it on its wake-up from the Home Menu, after
       // AcquireRight (site 0x00493E48 from 0x0030D868). No Home Menu ran here, so neither VRAM
       // nor the LCD registers were touched since SaveVramSysArea (which saved nothing): there is
-      // nothing to restore, and nothing is done. Round 135.
+      // nothing to restore, and nothing is done.
       if (!g_right) hle_stop("RestoreVramSysArea without the rendering rights");
       cmd[0] = ipc_header(0x1A, 1, 0);
       cmd[1] = 0;               // result

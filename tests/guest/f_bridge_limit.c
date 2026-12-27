@@ -9,7 +9,8 @@
 // "guest: MEASURE faults" line (faults, re-guard mprotect calls, pages). Heap pages P0..P29
 // (0x1000 bytes each, 0x14000000 + 0x1000 * n), all read-write.
 //   frame 0: every page written; the compare guards them (not in a window).
-//   frame 1: P0, P8, P17, P25 written. The fault on P0 unguards P0..P8, the one on P17
+//   frame 1: P0, P8, P17, P25 written. Store zero again on P0 so P8 is the first page
+//            that differs and P0 is guarded again. The fault on P0 unguards P0..P8, the one on P17
 //            P17..P25 (P8 and P25, the 8th page ahead, are written without a fault): 2 faults; the gap P9..P16 is 8 guarded pages,
 //            bridged: one guard call of 26 pages.
 //   frame 2: P0, P18, P26 written: 2 faults
@@ -35,7 +36,7 @@ void test_main(void) {
   for (uint32_t n = 0; n < 30; ++n) PAGE(n)[0] = (uint8_t)(n + 1);   // frame 0
   dma_wait();
   idle();
-  PAGE(0)[1] = 1; PAGE(8)[1] = 8; PAGE(17)[1] = 17; PAGE(25)[1] = 25;   // frame 1
+  PAGE(0)[1] = 0; PAGE(8)[1] = 8; PAGE(17)[1] = 17; PAGE(25)[1] = 25;   // frame 1
   dma_wait();
   idle();
   PAGE(0)[2] = 2; PAGE(18)[2] = 18; PAGE(26)[2] = 26;   // frame 2

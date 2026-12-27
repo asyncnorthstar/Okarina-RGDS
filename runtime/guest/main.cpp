@@ -1,6 +1,6 @@
 // guest <code.elf> [--romfs <file>:<offset>:<size>] [--save-dir <dir>] [--frames <n>]
 //       [--stop-at-frame <n>]
-//       [--input-script <file>] [--capture <dir>] [--boundary <file>] [--measure <n>]
+//       [--input-script <file>] [--capture <dir>] [--boundary <file> | --boundary-refs <file>] [--measure <n>]
 //       [--record-input <file>] [--gx-hash <n>] [--lever <mask>]
 //       [--state-save-at <frame> <dir>] [--state-load <dir>] [--state-saves live|copy]
 //       [--state-part-fd <n>]
@@ -16,23 +16,24 @@
 // (docs/guest-process.md §11); without it no button is ever pressed.
 // --capture names a directory that receives a recording of what the game hands to the GPU,
 // frame by frame (docs/pica-capture.md); without it nothing is recorded.
-// --boundary names the boundary file the app created (runtime/shared/boundary.h, ROADMAP D17):
+// --boundary-refs also accepts LIST references on the queue, unless --capture is active.
+// --boundary names the boundary file the app created (runtime/shared/boundary.h):
 // the same frame records are published into its frame queue, one per frame, waiting for the app
-// while its three slots are full (round 078).
+// while its three slots are full.
 // --measure, with --capture or --boundary, prints the guest's frame time split into stages as a
-// mean per frame over every n frames: "guest: MEASURE frames a-b ..." (round 089).
-// --gx-hash <n> (round 150) prints the GX fingerprint (the command lists handed to the GPU,
+// mean per frame over every n frames: "guest: MEASURE frames a-b ...".
+// --gx-hash <n> prints the GX fingerprint (the command lists handed to the GPU,
 // counted and hashed) every n frames: "guest: gx frame <f> lists <c> hash <h>".
-// --record-input (round 150) names a file that receives the input the game was given from the
+// --record-input names a file that receives the input the game was given from the
 // app (--boundary) as an --input-script that replays it; refused with --input-script and with
 // --state-load (a save goes on recording; a loaded run's recording would not replay from the start).
 // --audio-out names a WAV file (32728 Hz, stereo, s16) that receives every audio frame the
-// DSP's mixer makes (round 098); without it nothing is written, and the run is the same.
-// --lever <mask> (ROADMAP D39) turns experimental levers on, one bit each (ipc.h kLever*); a lever
+// DSP's mixer makes; without it nothing is written, and the run is the same.
+// --lever <mask> turns experimental levers on, one bit each (ipc.h kLever*); a lever
 // changes how fast the guest runs, never what it does, so nothing is printed and the log is the
 // same with and without it - except kLeverDivider1, which makes the game draw every VBlank and so
-// run twice as fast (ROADMAP item 111): it prints "guest: lever divider 1".
-// --state-save-at <frame> <dir> (ROADMAP D43, docs/savestate.md) writes a savestate into <dir>
+// run twice as fast: it prints "guest: lever divider 1".
+// --state-save-at <frame> <dir> (docs/savestate.md) writes a savestate into <dir>
 // at that VBlank pair and the run goes on ("guest: STATE saved ..."); a moment that cannot be
 // saved is refused by name ("guest: STATE refused at frame <n>: ...") and the run goes on as
 // well. --state-load <dir> starts the process from such a state, with the same image; a state
@@ -40,10 +41,10 @@
 // frame records go on from the state's frame (docs/savestate.md, "Frame records"); with
 // --boundary a save asks the app for the renderer's part, and the app may ask for a save or a
 // load at any VBlank pair (runtime/shared/boundary.h, "Savestates"). --state-saves (with
-// --state-load; ROADMAP D43) says what the load does with --save-dir: "copy" (the default, the
+// --state-load) says what the load does with --save-dir: "copy" (the default, the
 // host's) brings the state's save files into an empty one; "live" (the app's on the device)
 // leaves the player's save files in it as they are.
-// The title (runtime/guest/title.h, ROADMAP item 145): the row whose hash is the decoded image's
+// The title (runtime/guest/title.h): the row whose hash is the decoded image's
 // gives the addresses the guest patches and cfg:u's region and language. An image without a row
 // gets none of them: a lever that patches is refused, and its first region or language request to
 // cfg:u stops naming the image's hash. --title usa|eur|jpn names the row for an image without
@@ -80,8 +81,8 @@ __thread GuestCpu g_cpu __attribute__((tls_model("local-exec")));
 extern "C" void svc_common();   // entry.s
 
 namespace {
-// The poll yield (ROADMAP D30 as amended by the owner on 2026-12-04, round 200): the game's movie
-// thread (a Sheikah stone's vision; made by CreateThread at priority 0x34 after the y2r:u set-up
+// The poll yield: the game's movie thread (a Sheikah stone's vision,
+// made by CreateThread at priority 0x34 after the y2r:u set-up
 // sub_004934D0) runs the state loop sub_004946B4, which reads its state byte under a lock
 // (sub_00306A34 / 0x003069CC) and branches back while it is above 1 - `bhi 0x004946D8` at
 // 0x00494BE4 - without a service call in states 2, 6, 10 and 11's waits (REA
@@ -166,7 +167,7 @@ bool poll_patch(const Image& image, const Title* title, unsigned stub_bytes, con
   return true;
 }
 
-// --lever's kLeverDivider1 (ROADMAP item 111, docs/spikes/S22-frame-divider.md): the game's frame
+// --lever's kLeverDivider1 (docs/spikes/S22-frame-divider.md): the game's frame
 // start (0x0041AF08, called from 0x00419928) sets its present's earliest VBlank to the top-VBlank
 // count + 2 (`add r0, r0, #2` at 0x0041AF74), and the present (0x003FD27C) waits in 0x003101DC
 // until the count reaches it, then adds count - earliest + 2 to a saturating field (`add r1, r1,
@@ -220,7 +221,7 @@ bool divider_patch(const Image& image, const Title* title, uint64_t image_hash, 
   return true;
 }
 
-// --lever's kLeverPanel (ROADMAP item 111 (b), docs/spikes/S23-full-panel-top.md): the game's
+// --lever's kLeverPanel (docs/spikes/S23-full-panel-top.md): the game's
 // camera update 0x00478DEC builds the camera's three perspective matrices (at camera+84, +148,
 // +212) from a vertical angle: y = cos/sin of half of it (sincos 0x0036C258, quotient at 0x00478EDC,
 // 0x00479000-0x0047900C), x = y / aspect (aspect = viewport width / height, 400/240, at camera+36),
@@ -536,6 +537,7 @@ int main(int argc, char** argv) {
        boots = false;
   const char* capture = nullptr;
   const char* boundary = nullptr;
+  bool live_lists = false;
   bool svc_trace = false;
   const char* state_load_dir = nullptr;
   bool state_saves = false;
@@ -653,13 +655,15 @@ int main(int argc, char** argv) {
       }
     } else if (strcmp(argv[i], "--title") == 0 && title_option == nullptr) {
       title_option = argv[i + 1];   // checked once the image's hash is known
-    } else if (strcmp(argv[i], "--boundary") == 0 && boundary == nullptr) {
-      boundary = argv[i + 1];  // the same
+    } else if (boundary == nullptr && (strcmp(argv[i], "--boundary") == 0 ||
+                                       strcmp(argv[i], "--boundary-refs") == 0)) {
+      boundary = argv[i + 1];
+      live_lists = strcmp(argv[i], "--boundary-refs") == 0;
     } else {
       usage = true;
     }
   }
-  // Round 113: an "@ romfs" anchor of the script names a file of the RomFS, which --romfs (in
+  // An "@ romfs" anchor of the script names a file of the RomFS, which --romfs (in
   // any order of the arguments) gives.
   if (!usage && input && record) {
     fprintf(stderr, "guest: FAIL record-input: with --input-script the script is the record\n");
@@ -692,7 +696,7 @@ int main(int argc, char** argv) {
   if (usage) {
     fprintf(stderr, "usage: guest <code.elf> [--romfs <file>:<offset>:<size>] [--save-dir <dir>] "
                     "[--frames <n>] [--stop-at-frame <n>] [--input-script <file>] [--capture <dir>] "
-                    "[--boundary <file>] [--measure <n>] [--audio-out <file.wav>] [--svc-trace <file>] "
+                    "[--boundary <file> | --boundary-refs <file>] [--measure <n>] [--audio-out <file.wav>] [--svc-trace <file>] "
                     "[--record-input <file>] [--gx-hash <n>] [--lever <mask>] "
                     "[--state-save-at <frame> <dir>] [--state-load <dir>] [--state-saves live|copy] "
                     "[--state-part-fd <n>] [--title usa|eur|jpn] [--language <code>] [--interp-offer 1] [--boots <n>]\n");
@@ -823,7 +827,7 @@ int main(int argc, char** argv) {
     fprintf(stderr, "guest: capture %s\n", capture);
   }
   if (boundary != nullptr) {
-    if (!capture_boundary_set(boundary, &why)) {
+    if (!capture_boundary_set(boundary, &why, live_lists)) {
       fprintf(stderr, "guest: FAIL boundary: %s\n", why);
       return 2;
     }

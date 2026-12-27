@@ -112,7 +112,8 @@ def synthetic():
     later[0x100:0x104] = words(0xDEAD)
     later[0x400:0x43C] = bytes(0xC0 + i for i in range(0x3C))
     return [
-        (0, [(MEMORY, L + 0x80, mem(0x80, 0xA1)),                       # FlushDataCache
+        (0, [(MEMORY, L, b''),
+             (MEMORY, L + 0x80, mem(0x80, 0xA1)),                       # FlushDataCache
              (MEMORY, L, bytes(heap)),                                  # changed since recorded
              (GX, (0x01000100, L, V + 0x100, 0x40, 0, 0, 0, 1)),         # RequestDMA
              (MEMORY, V + 0x100, mem(0, 0x40)),                         #   what landed in VRAM
@@ -123,8 +124,11 @@ def synthetic():
              (LIST, L + 0x100, list_a),
              (GX, (0x01000103, V, L + 0x1000, dim, dim, 0x1000, 0, 0)),  # DisplayTransfer
              (FBINFO, fb_a),                                            #   what GSP would load
+             (MEMORY, L + 0x800, mem(0x800, 0x1801)),                   # two guarded pages
+             (MEMORY, L + 0x800, mem(0x800, 0x1800) + b'\x77'),         # dirty last page
              (FBINFO, fb_a)]),                                          # the frame's end
-        (1, [(GX, (0x01000105, L + 0x200, 0x20, 0, 0, 0, 0, 0)),
+        (1, [(MEMORY, L + 0x1F9F, bytes((i ^ 0xA5) & 255 for i in range(0x1F9F, 0x2000))),
+             (GX, (0x01000105, L + 0x200, 0x20, 0, 0, 0, 0, 0)),
              (MEMORY, L + 0x200, list_b),
              (MEMORY, L, bytes(later[0:0x20])),                         # changed since recorded
              (MEMORY, L + 0x40, bytes(later[0x40:0x60])),

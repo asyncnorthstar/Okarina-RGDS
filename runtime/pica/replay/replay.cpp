@@ -5,10 +5,8 @@
 //           heap, which start as zeros (the document's "The memory a replay starts from");
 //           anywhere else stops by name. No assumption about which event wrote it. The GPU's
 //           own writes land in the same image: flushed GL targets, DisplayTransfer. Every
-//           reader and writer of either memory here calls Targets::sync() first (card 068-a;
-//           since round 081 also of the linear heap, where a transfer's output may be held in
-//           GL), and the replay's end Targets::finish(), so that what a flush or a transfer in
-//           GL left reaches memory in time;
+//           reader and writer of either memory calls Targets::sync() first. Targets::finish()
+//           at the end of replay also writes back transfers held in GL.
 //           every writer of either memory tells the pipeline's texture cache (Pipeline::written,
 //           card 074-b), and the targets tell it of their own writes.
 //   LIST    fed to runtime/pica as one command list (pica::Gpu::submit_list), in order; its
@@ -19,15 +17,15 @@
 //           follow them, ProcessCommandList through its LIST; each must be followed by those
 //           records, in order, before the next GX or FBINFO record (other MEMORY records may come
 //           between them). DisplayTransfer (card 067-b) is done here, from our image to our image
-//           (runtime/pica/transfer.h), or in GL from a held colour buffer (Targets::transfer,
-//           round 081), and is followed by its FBINFO. TextureCopy (GX 4) is done here on the CPU
+//           (runtime/pica/transfer.h), or in GL from a held colour buffer (Targets::transfer).
+//           Its FBINFO follows. TextureCopy (GX 4) is done here on the CPU
 //           from our image to our image (pica::texture_copy), after both ranges are synced, or in
 //           GL (Targets::texture_copy), and is followed by its FBINFO too. Every other GX command, and
-//           a transfer of another kind, has no implementation yet and stops by name (ROADMAP D16;
-//           ledger A108).
+//           a transfer of another kind, stops by name.
 //   FBINFO  the one a DisplayTransfer causes loads the screens (load_screens); the others, at a
 //           frame's end, are what the game wrote and change nothing.
 #include "replay.h"
+#include "../../shared/live-list.h"
 
 #include <GLES3/gl32.h>
 #include <new>
@@ -64,7 +62,7 @@ const char* const kGxNames[] = {"RequestDMA",      "ProcessCommandList", "Memory
 
 // The FAIL or STOP line. The longest the code makes is a GL failure's text, which a Targets
 // (targets.h) holds in 448 bytes at most, with its prefix and frame number; or a path the caller
-// gave, which is at most PATH_MAX (4096) with its reason; none is cut at this size (round 090).
+// gave, which is at most PATH_MAX (4096) with its reason; none is cut at this size.
 char g_line[8192];
 
 __attribute__((format(printf, 1, 2))) bool bad(const char* format, ...) {
@@ -105,7 +103,7 @@ struct State {
   // (session_screen_changes_of()).
   uint32_t screen_changes_of[2] = {0, 0};
   uint32_t k = 0;  // the frame being replayed (one_frame)
-  // ROADMAP item 158 (D59), the player's mode (session_leave_out_draws, leave_out_draw()): the
+  // Player mode (session_leave_out_draws, leave_out_draw()): the
   // draws left out, and the first STOP line of each kind (the line without " frame <n>"), at
   // most kKinds kinds; draws of a kind beyond them are left out and counted only.
   static constexpr uint32_t kKinds = 32, kKindBytes = 320;
@@ -122,30 +120,29 @@ struct State {
 };
 
 // The STOP line of `st` (a register's or the vertex shader's) as the replay ends with it: the
-// register's line (pica::format_stop), or in its place the case the targets (round 086), the
-// pipeline (round 100) or item 158's test hook named. One place for both the hard stop (act())
+// register's line (pica::format_stop), or in its place the case the targets, the
+// pipeline or the test hook named. One place for both the hard stop (act())
 // and the line of a draw left out (leave_out_draw()), so that the two cannot differ.
 void stop_line(const State& s, const pica::Status& st, uint32_t k, char* buf, size_t size) {
   pica::format_stop(st, buf, size);
-  // A draw's reader or an INVALIDATE that met a buffer drawn into after a FLUSH (round 086):
+  // A draw's reader or an INVALIDATE that met a buffer drawn into after a FLUSH:
   // the case, not the register the handler stopped at.
   if (s.targets->stop_case() != nullptr)
     snprintf(buf, size, "pica: STOP %s frame %u", s.targets->stop_case(), k);
-  // A draw stopped for one of round 100's cases (Pipeline::stop_case): the case.
+  // A draw stopped for a pipeline case (Pipeline::stop_case): the case.
   if (st.stop == pica::Stop::kRegister && s.pipeline->stop_case() != nullptr)
     snprintf(buf, size, "pica: STOP %s frame %u", s.pipeline->stop_case(), k);
   if (st.stop == pica::Stop::kRegister && s.forced != nullptr)
     snprintf(buf, size, "pica: STOP %s frame %u", s.forced, k);
 }
 
-// ROADMAP item 158 (D59): the player's mode's answer to pica::Renderer::left_out (pipeline.h,
+// The player mode response to pica::Renderer::left_out (pipeline.h,
 // leave_out). A draw that would stop is left out, its STOP line kept once per kind; true.
 // False - the replay stops as before - for a stop that names FRAMEBUFFER_INVALIDATE or _FLUSH
 // (0x110, 0x111) or that comes with a GL failure: draw() names 0x111 for GL's failures and for a
 // write-back it could not make (pipeline.h), ours and not the game's, after which GL's state is
-// not known. D59's flip condition (a skipped draw the game could see) cannot hold here: the game
-// never reads the replay's memory or GL (the boundary carries frames one way, ROADMAP D17;
-// ledger A169), so a draw left out changes the picture only, never what the game does.
+// unknown. The game never reads the replay's memory or GL. Frames go one way across the
+// boundary, so leaving out a draw affects only the picture.
 bool leave_out_draw(void* ctx, const pica::Gpu&, uint32_t stop) {
   State& s = *static_cast<State*>(ctx);
   if (stop == 0x110 || stop == 0x111 || s.targets->gl_failure() != nullptr) return false;
@@ -209,7 +206,7 @@ const char* const kScreen[2] = {"top", "bottom"};
 
 // The frame record at `frame` (its header included, `size` bytes): every record's type and size
 // as docs/pica-capture.md allows them, the count in the header, and an FBINFO last.
-bool check_frame(const uint8_t* frame, uint32_t size, uint32_t k) {
+bool check_frame(const uint8_t* frame, uint32_t size, uint32_t k, bool live_lists) {
   if (size < 16 || u32(frame) != kFrameMagic || u32(frame + 4) != k || u32(frame + 8) != size)
     return bad("frame %u: the frame header is not \"FRAM\", %u, %u bytes", k, k, size);
   uint32_t count = 0, last = 0;
@@ -229,7 +226,11 @@ bool check_frame(const uint8_t* frame, uint32_t size, uint32_t k) {
     }
     if (type == kFbInfo && rsize != 8 + kFbInfoBytes)
       return bad("frame %u record %u: FBINFO of %u bytes", k, count, rsize);
-    if (type < kGx || type > kFbInfo) return bad("frame %u record %u: unknown type %u", k, count, type);
+    if (live_lists && type == live_list::kReference) {
+      if (rsize != 16) return bad("frame %u record %u: LIST reference of %u bytes", k, count, rsize);
+    } else if (type < kGx || type > kFbInfo) {
+      return bad("frame %u record %u: unknown type %u", k, count, type);
+    }
     last = type;
     p += rsize;
   }
@@ -312,8 +313,9 @@ bool load_screens(State& s, const uint8_t* info, uint32_t k) {
 }
 
 // One record. Returns false with g_line set: *stop tells a STOP line from a FAIL.
-bool act(State& s, const uint8_t* r, uint32_t k, uint32_t index, bool* stop) {
-  const uint32_t type = u32(r), addr = u32(r + 8), size = u32(r + 12);
+bool act(State& s, const uint8_t* r, uint32_t k, uint32_t index, bool* stop,
+         const uint8_t* referenced) {
+  const uint32_t type = referenced ? kList : u32(r), addr = u32(r + 8), size = u32(r + 12);
   const bool expecting = s.expect_next < s.expect_end;
   const Expected* want = expecting ? &s.expected[s.expect_next] : nullptr;
   const char* gx = s.gx < 6 ? kGxNames[s.gx] : "";
@@ -322,7 +324,7 @@ bool act(State& s, const uint8_t* r, uint32_t k, uint32_t index, bool* stop) {
       ++s.expect_next;
       *stop = true;
       if (!load_screens(s, r + 8, k)) return false;
-      ++s.screen_changes;  // round 115: a DisplayTransfer's output, now on the screens
+      ++s.screen_changes;  // a DisplayTransfer's output, now on the screens
       *stop = false;
       return true;
     }
@@ -353,7 +355,7 @@ bool act(State& s, const uint8_t* r, uint32_t k, uint32_t index, bool* stop) {
       if (from == nullptr || to == nullptr || (from < to + out_bytes && to < from + in_bytes))
         return bad("pica: STOP GX DisplayTransfer 0x%08X+0x%X to 0x%08X+0x%X frame %u", w[1],
                    in_bytes, w[2], out_bytes, k);
-      // In GL when the source is a held colour buffer (round 081): nothing is read back.
+      // In GL when the source is a held colour buffer: nothing is read back.
       bool in_gl = false;
       if (!s.targets->transfer(t, physical(w[1]), in_bytes, physical(w[2]), out_bytes, &in_gl) ||
           (!in_gl && (!sync(s, w[1], in_bytes, false) || !sync(s, w[2], out_bytes, true)))) {
@@ -361,7 +363,7 @@ bool act(State& s, const uint8_t* r, uint32_t k, uint32_t index, bool* stop) {
           *stop = false;
           return bad("GL: frame %u GX DisplayTransfer: %s", k, s.targets->gl_failure());
         }
-        if (s.targets->stop_case() != nullptr)  // round 086: its source drawn into after a FLUSH
+        if (s.targets->stop_case() != nullptr)  // its source drawn into after a FLUSH
           return bad("pica: STOP GX DisplayTransfer %s frame %u", s.targets->stop_case(), k);
         return bad("pica: STOP GX DisplayTransfer into render targets not flushed frame %u", k);
       }
@@ -384,7 +386,7 @@ bool act(State& s, const uint8_t* r, uint32_t k, uint32_t index, bool* stop) {
         return bad("pica: STOP GX TextureCopy 0x%08X+0x%X to 0x%08X+0x%X frame %u", w[1], in_bytes,
                    w[2], out_bytes, k);
       // It copies bytes as they are, alpha included: a source that holds a colour buffer whose
-      // alpha was left unknown stops (Pipeline::alpha_unknown, round 100, A292).
+      // alpha was left unknown stops (Pipeline::alpha_unknown, A292).
       if (s.pipeline->alpha_unknown(physical(w[1]), in_bytes))
         return bad("pica: STOP GX TextureCopy read of 0x%08X+0x%X in a colour buffer of unknown "
                    "alpha frame %u", physical(w[1]), in_bytes, k);
@@ -435,8 +437,9 @@ bool act(State& s, const uint8_t* r, uint32_t k, uint32_t index, bool* stop) {
     if (!matches)
       return bad("frame %u record %u: LIST 0x%08X+0x%X, but GX %s names %s 0x%08X+0x%X", k, index,
                  addr, size, gx, want->type == kList ? "LIST" : "MEMORY", want->addr, want->size);
+    const uint8_t* payload = referenced ? referenced : r + 16;
     const pica::Status& st =
-        s.gpu.submit_list(reinterpret_cast<const uint32_t*>(r + 16), size / 4);
+        s.gpu.submit_list(reinterpret_cast<const uint32_t*>(payload), size / 4);
     if (st.stop == pica::Stop::kNone) return true;
     *stop = true;
     // A GL failure in bind(), invalidate() or sync() is ours, not the game's: the FAIL line names
@@ -464,7 +467,7 @@ bool act(State& s, const uint8_t* r, uint32_t k, uint32_t index, bool* stop) {
   }
   memcpy(to, r + 16, size);
   s.pipeline->written(physical(addr), size);
-  for (int i = 0; i < 2; ++i)  // round 115: bytes written into a screen's framebuffer
+  for (int i = 0; i < 2; ++i)  // bytes written into a screen's framebuffer
     if (s.screen[i] != nullptr && addr < s.screen_addr[i] + kRowPixels * 3 * kRows[i] &&
         s.screen_addr[i] < addr + size)
       ++s.screen_changes;
@@ -488,7 +491,7 @@ void screen_shown(const uint8_t* framebuffer, uint32_t rows, uint8_t* rgba) {
 
 namespace {
 
-// ROADMAP item 109 (targets::native_screens): screen i as the app presents it, from its GL texture
+// targets::native_screens returns screen i as the app presents it, from its GL texture
 // (Targets::screen_texture) at the panel's size, turned as screen_shown() turns a framebuffer:
 // image pixel (x, y) is texel (gw - 1 - y, x); gh x gw pixels (640x384, 640x480).
 bool native_screen(State& s, int i, png::Image* image) {
@@ -526,7 +529,7 @@ bool native_screen(State& s, int i, png::Image* image) {
 
 // The two screens at the end of frame k (replay.h, Shot), turned by screen_shown(): rows x 240
 // pixels (400x240 top, 320x240 bottom), from memory after a sync (a transfer's output held in GL
-// is written there first). The app presents the same images from GL (round 081). With
+// is written there first). The app presents the same images from GL. With
 // targets::native_screens on, the GL textures at the panels' size instead (native_screen()).
 bool write_screens(State& s, const Shot& shot, uint32_t k) {
   for (int i = 0; i < 2; ++i) {
@@ -550,7 +553,7 @@ bool write_screens(State& s, const Shot& shot, uint32_t k) {
       continue;
     }
     const bool synced = sync(s, s.screen_addr[i], kRowPixels * 3 * kRows[i], false);
-    if (!synced && s.targets->stop_case() != nullptr)  // round 086
+    if (!synced && s.targets->stop_case() != nullptr)
       return bad("pica: STOP %s screen %s frame %u", kScreen[i], s.targets->stop_case(), k);
     if (!synced)
       return bad("GL: frame %u %s screen: %s", k, kScreen[i],
@@ -572,8 +575,8 @@ bool write_screens(State& s, const Shot& shot, uint32_t k) {
 // Frame record k (`size` bytes at `frame`, read whole): checked, then each record acted on, then
 // the screens written if `shot` names frame k. False with g_line set, *stop as in act().
 bool one_frame(State& s, const uint8_t* frame, uint32_t size, uint32_t k, const Shot* shot,
-               bool* stop) {
-  bool ok = check_frame(frame, size, k);
+               bool* stop, bool live_lists = false) {
+  bool ok = check_frame(frame, size, k, live_lists);
   s.gpu.begin_frame(k);
   s.k = k;
   if (s.force != nullptr && k >= s.force_from) s.gpu.set_renderer(s.force);
@@ -581,11 +584,25 @@ bool one_frame(State& s, const uint8_t* frame, uint32_t size, uint32_t k, const 
   // the GL state it set is not to be trusted after that.
   s.pipeline->forget_gl_state();
   s.pipeline->new_frame();
-  for (uint32_t p = 16, n = 0; ok && p < size; p += u32(frame + p + 4), ++n)
-    ok = act(s, frame + p, k, n, stop);
+  live_list::Source source;
+  for (uint32_t p = 16, n = 0; ok && p < size; p += u32(frame + p + 4), ++n) {
+    const uint8_t* r = frame + p;
+    const uint8_t* referenced = nullptr;
+    if (live_lists) {
+      const uint32_t type = u32(r);
+      if (type == kMemory) source.memory(u32(r + 8), u32(r + 12), p + 16);
+      if (type == live_list::kReference) {
+        if (!source.matches(u32(r + 8), u32(r + 12)))
+          return bad("frame %u record %u: LIST reference without matching MEMORY", k, n);
+        referenced = frame + source.offset;
+      }
+      if (type == kList || referenced) source = {};
+    }
+    ok = act(s, r, k, n, stop, referenced);
+  }
   // The draw the pipeline holds (pipeline.h, repeats) is drawn before the frame ends:
   // the app draws its own between frames.
-  if (s.force != nullptr && s.force_done) {  // item 158's test hook has stopped its draw
+  if (s.force != nullptr && s.force_done) {  // the test hook has stopped its draw
     s.gpu.set_renderer(s.pipeline);
     s.force = nullptr;
   }
@@ -594,7 +611,7 @@ bool one_frame(State& s, const uint8_t* frame, uint32_t size, uint32_t k, const 
     ok = bad("frame %u: GX %s is not followed by the records it causes", k, kGxNames[s.gx]);
   if (ok && shot != nullptr && k == shot->frame) {
     ok = write_screens(s, *shot, k);
-    if (!ok) *stop = s.targets->stop_case() != nullptr;  // round 086: a STOP, not a FAIL
+    if (!ok) *stop = s.targets->stop_case() != nullptr;  // a STOP, not a FAIL
   }
   return ok;
 }
@@ -710,14 +727,14 @@ int replay(const char* dir, const Shot* shot) {
   return code;
 }
 
-// --- one frame at a time (replay.h, Session; round 078) ----------------------------------------
+// --- one frame at a time (replay.h, Session) ----------------------------------------
 struct Session {
   State s;
   targets::Targets targets;
   pipeline::Pipeline pipeline;
   uint32_t next = 0;  // the frame record expected next
   bool over = false;  // a STOP or FAIL ended the replay
-  Forced forced{s};   // item 158's test hook (session_force_draw_stop)
+  Forced forced{s};   // the test hook (session_force_draw_stop)
   Session(uint8_t* vram, uint8_t* linear) : targets(vram, linear), pipeline(targets, vram, linear) {
     s.vram = vram;
     s.linear = linear;
@@ -741,7 +758,7 @@ Session* session_open() {
 }
 
 int session_frame(Session* session, const uint8_t* frame, uint32_t size, uint32_t k,
-                  const Shot* shot) {
+                  const Shot* shot, bool live_lists) {
   if (session->over) {
     bad("the replay has ended");
     return 2;
@@ -749,7 +766,7 @@ int session_frame(Session* session, const uint8_t* frame, uint32_t size, uint32_
   bool stop = false;
   if (k != session->next) {
     bad("frame %u: frame %u was expected", k, session->next);
-  } else if (profile::Scope parse(profile::kParse); one_frame(session->s, frame, size, k, shot, &stop)) {
+  } else if (profile::Scope parse(profile::kParse); one_frame(session->s, frame, size, k, shot, &stop, live_lists)) {
     ++session->next;
     return 0;
   }
@@ -785,7 +802,7 @@ const uint8_t* session_screen(Session* session, int screen, uint32_t* rows) {
   *rows = kRows[screen];
   if (s.screen[screen] == nullptr) return nullptr;
   if (!sync(s, s.screen_addr[screen], kRowPixels * 3 * kRows[screen], false)) {
-    if (s.targets->stop_case() != nullptr)  // round 086
+    if (s.targets->stop_case() != nullptr)
       bad("pica: STOP %s screen %s", kScreen[screen], s.targets->stop_case());
     else
       bad("GL: the %s screen: %s", kScreen[screen],
@@ -812,7 +829,7 @@ uint32_t session_screen_texture(Session* session, int screen, uint32_t* rows, ui
   if (s.screen[screen] == nullptr) return 0;
   const uint32_t texture =
       s.targets->screen_texture(physical(s.screen_addr[screen]), kRows[screen], screen, gl_w, gl_h);
-  if (texture == 0 && s.targets->stop_case() != nullptr)  // round 086
+  if (texture == 0 && s.targets->stop_case() != nullptr)
     bad("pica: STOP %s screen %s", kScreen[screen], s.targets->stop_case());
   else if (texture == 0)
     bad("GL: the %s screen: %s", kScreen[screen],

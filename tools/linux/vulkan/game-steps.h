@@ -109,12 +109,25 @@ static bool within_budget() {
          s.cpu - last.cpu < 27000000 && s.cpu - prev.cpu < 49000000;
 }
 
+// ASSUMPTION: one isolated dip to 15 blocks can cover a second pose if
+// both producers have time to spare. See 09-performance.md for the Plus
+// measurements. Recheck on longer gaps or a lower sustained audio reserve.
+static bool isolated_dip(const Sample &s) {
+  if (!playing || count < 3 || s.unread != 15 || s.backlog != 2 ||
+      s.busy < 0 || s.busy >= 70)
+    return false;
+  const Sample &last = samples[count - 2], &prior = samples[count - 3];
+  return prior.ready && last.ready && s.cpu - last.cpu < 18000000 &&
+         s.wall - last.wall < 38000000 && s.wall - prior.wall < 72000000;
+}
+
 // ASSUMPTION: with three queued records and some render CPU spare,
 // nine audio blocks (44 ms) can cover a second draw. Reject on silence
 // or longer panel gaps in the paired flash measurements.
 static bool eligible(bool even, bool full, boundary::InterpAudio audio) {
   const Sample &s = samples[count - 1];
-  if (ready_only && audio == boundary::InterpAudio::kLow && within_budget())
+  if (ready_only && audio == boundary::InterpAudio::kLow &&
+      (within_budget() || isolated_dip(s)))
     return true;
   const bool reserve = short_reserve && full &&
                        audio == boundary::InterpAudio::kLow && s.unread >= 9 &&

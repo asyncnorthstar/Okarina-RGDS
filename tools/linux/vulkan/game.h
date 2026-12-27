@@ -36,6 +36,7 @@ void main() {
 }
 )";
 #ifdef PLUS_VULKAN
+bool live_lists();
 void reset_game();
 #endif
 void with_game(void (*play)(void *), void *arg);

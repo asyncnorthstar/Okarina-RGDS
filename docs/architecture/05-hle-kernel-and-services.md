@@ -353,6 +353,15 @@ extracts the RomFS. The guest process gets a byte range of the user's own ROM fi
 (`--romfs <file>:<offset>:<size>`). Each read of the game is a `pread` from that range into game
 memory. The buffer that the game names is checked like any other game pointer.
 
+With `--boundary`, a known title and a RomFS, the guest first looks for
+`/actor/zelda_link_child_new.zar` and `/actor/zelda_link_boy_new.zar`
+in the same directory tables used by input anchors. Each
+[read before play](09-performance.md#kokiri-reads-between-audio-writes)
+uses a temporary 64 KiB buffer to bring the file into the OS page cache.
+Each lookup stops after 4,096 entries and skips files over 6 MiB. A miss,
+allocation failure or short file leaves the game on the same read path.
+Only the game's actual reads can fire an input anchor.
+
 **Save data.** Each guest file is one plain file under the directory that `--save-dir` names, in
 `savedata/`. Plain files are easy to inspect and need no container format. The game writes
 through to these files, so its own reads see its writes at once.
@@ -395,7 +404,12 @@ handlers check each command and its addresses:
 
 Each command queues its completion interrupt (PSC0, PSC1, PPF or P3D) by the clock rules above.
 VRAM is mapped at `0x1F000000`, zero-filled and read-only for the game, as the extended header of
-the game asks.
+the game asks. During RequestDMA the guest lock excludes game code.
+Temporarily enable writes on just the [destination pages](09-performance.md#dma-during-the-kokiri-transition).
+Round the start down to a host page boundary and include the leading
+bytes in the length. Restore read-only access before recording the bytes
+and queuing the completion interrupt. The copy still uses the original
+addresses and length, including for overlapping VRAM ranges.
 The guest process draws nothing: it hands each frame record to the app. [Graphics](06-graphics.md)
 explains the drawing.
 

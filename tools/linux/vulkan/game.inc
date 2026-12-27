@@ -63,11 +63,14 @@ static void drain_game() {
 }
 
 #ifdef PLUS_VULKAN
+bool live_lists() { return dual; }
+
 void reset_game() {
   if (!dual) return;
   drain_game();
   glFinish();
-  if (frames) play_clear_textures();
+  // A failed first record can leave uploads and a partial screen pass.
+  if (frames || buffers->frame->textures) play_clear_textures();
   debts.clear();
   shown[0] = shown[1] = -1;
   prefix_reads = panel_reads = 0;
@@ -262,7 +265,7 @@ int game_frame(Session *s, const uint8_t *record, uint32_t size, uint32_t k) {
   // sequence. A record without draws must not age out a live mesh.
   if (defer_idle)
     buffers->frame->frame = k - idle_records;
-  int rc = session_frame(s, record, size, k, nullptr);
+  int rc = session_frame(s, record, size, k, nullptr, true);
   if (rc)
     return rc;
   TEST(!pending);

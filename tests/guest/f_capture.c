@@ -1,14 +1,13 @@
 // frames: 3
 #include "dma_test.h"
 
-// Round 058: --capture DIR records what the program hands to the GPU (docs/pica-capture.md).
+// --capture DIR records what the program hands to the GPU (docs/pica-capture.md).
 // This program sends hand-written work in frames 0 and 1 and nothing after; tests/run.sh runs it
 // once without --capture (here: PASS, END after 3 frames) and twice with it, and
-// tests/capture-check.py compares the recording, field by field, with what is sent here. Each
-// range recorded from the linear heap is changed after it was sent, so a late copy is caught;
-// the change is recorded before the next GX command that reads memory, with the bytes the guest
-// holds then. VERTS is never flushed and rewritten between the two lists, as the game does with
-// its vertex buffers (review 119): the second list must see its second contents.
+// tests/capture-check.py compares the recording, field by field, with what is sent here. Change
+// several ranges after sending them to catch a late copy. Record each change before the next GX
+// command that reads memory, with the bytes the guest holds then. Rewrite VERTS between
+// the two lists without a flush. The second list must see its second contents.
 #define MEM ((volatile uint8_t*)DT_LINEAR)            // 0x2000 bytes: byte i is i * 7 + 1
 #define LIST_A ((volatile uint32_t*)(DT_LINEAR + 0x100))
 #define LIST_B ((volatile uint32_t*)(DT_LINEAR + 0x200))
@@ -63,7 +62,8 @@ void test_main(void) {
   LIST_A[0] = 0x00000001u; LIST_A[1] = 0x000F0080u;   // hand-written words GSP does not read
   LIST_A[2] = 0x12345678u; LIST_A[3] = 0x000F0010u;
 
-  // Frame 0: a flush outside the queue, then four GX commands in one request.
+  // Frame 0: two flushes outside the queue, then four GX commands in one request.
+  CHECK(flush_data(DT_LINEAR, 0) == 0);               // empty record before the shadow exists
   CHECK(flush_data(DT_LINEAR + 0x80, 0x21) == 0);     // an odd size: the record is padded
   MEM[0x80] = 0;                                      // after the flush: recorded at the next command
   entry(0, 0x01000100u, DT_LINEAR, DT_VRAM + 0x100, 0x40, 0, 0, 0, 1);              // RequestDMA
@@ -73,6 +73,11 @@ void test_main(void) {
   GSP_QUEUE[1] = 4;
   CHECK(gsp_trigger(dt_gsp) == 0 && t_cmd()[1] == 0);
   CHECK(GSP_QUEUE[0] == 4 && GSP_QUEUE[1] == 0);
+  // Both pages are guarded. Dirty only the last byte of this flush,
+  // on the second page. The next comparison must find it in the shadow.
+  CHECK(flush_data(DT_LINEAR + 0x800, 0x1001) == 0);
+  MEM[0x1800] = 0x77;
+  CHECK(flush_data(DT_LINEAR + 0x800, 0x1001) == 0);
   MEM[0] = 0; MEM[0x40] = 0; LIST_A[0] = 0xDEADu;     // after the request: recorded at frame 1
   wait_pairs(1);
 
@@ -81,6 +86,10 @@ void test_main(void) {
   for (uint32_t i = 0; i < 32; ++i) FBINFO[i] = 0xFB100000u | i;
   for (uint32_t i = 0; i < 0x3C; ++i) VERTS[i] = (uint8_t)(0xC0 + i);
   for (uint32_t i = 0; i < 8; ++i) LIST_B[i] = 0xB0000000u | i;
+  // An unaligned flush ending at the heap limit. Both copies must include
+  // the last byte. The following comparison must find no difference here.
+  for (uint32_t i = 0x1F9F; i < 0x2000; ++i) MEM[i] = (uint8_t)(i ^ 0xA5);
+  CHECK(flush_data(DT_LINEAR + 0x1F9F, 97) == 0);
   entry(4, 0x01000105u, DT_LINEAR + 0x200, 0x20, 0, 0, 0, 0, 0);
   entry(5, 0x01000101u, DT_LINEAR + 0x200, 0x20, 0, 0, 0, 0, 0);
   // A TextureCopy with gaps (GSP Shared Memory): followed by the framebuffer info GSP loads.

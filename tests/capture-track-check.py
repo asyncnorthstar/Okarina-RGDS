@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The recording of tests/guest/f_capture_track.c (round 089): every writer of the linear heap
+"""The recording of tests/guest/f_capture_track.c: every writer of the linear heap
 reaches it under the write tracking.
 
   capture-track-check.py DIR    replays the MEMORY records onto a model of the linear heap and
@@ -31,6 +31,7 @@ def expected_heaps():
     h1[0x0123] = 0x5A
     h1[0x0FE0:0x1020] = bytes((p ^ (p >> 8)) & 0xFF for p in range(ROMFS_AT + 0x200, ROMFS_AT + 0x240))
     h1[0x2201] = 1
+    h1[0x3123] = 0x5A
     h1[0x4010] = 0x33
     h2 = bytearray(h1)
     h2[0x0124] = 0x6B
@@ -54,7 +55,7 @@ def check(directory):
                     raise cc.Bad('frame %d record %d: heap record past the heap' % (frame, k))
                 # A record is a run of 32-byte blocks that differ from the heap the recording
                 # holds (capture.cpp record_changes): each block of it differs from the model,
-                # so a run that crosses pages not compared (round 145 upkeep, review 186 M5)
+                # so a run that crosses pages not compared
                 # shows as unchanged blocks inside a record.
                 if a % 32 != 0 or len(r[2]) % 32 != 0:
                     raise cc.Bad('frame %d record %d: heap record at 0x%04x length %d is not whole blocks' % (frame, k, a, len(r[2])))
@@ -67,6 +68,8 @@ def check(directory):
             elif r[0] == cc.GX and r[1][0] == 0x01000100:
                 if seen == 4:
                     raise cc.Bad('a fifth RequestDMA in frame %d' % frame)
+                if frame != seen:
+                    raise cc.Bad('RequestDMA in frame %d, want frame %d' % (frame, seen))
                 if bytes(model) != want[seen]:
                     bad = [i for i in range(HEAP_SIZE) if model[i] != want[seen][i]]
                     raise cc.Bad('frame %d record %d: the model heap differs from the guest heap '

@@ -111,15 +111,59 @@ then             audio ring     (32 entries x 640 bytes)
 | events and marks | app process | guest process | HOME, SLEEP, the player's marks |
 | savestates | both | both | requests, answers, the renderer's part (see [Savestates](#savestates)) |
 
-The frame queue uses the same record format as a frame recording on the host. So the app and
-the host tool `pica-replay` read the same bytes, and the header does not define a frame's
-content a second time.
-
 ### The frame queue
+
+The frame queue starts with the [capture format](../pica-capture.md). Ordinary
+`--boundary` and every file capture use that format unchanged. The two-screen
+Vulkan player can request `--boundary-refs` instead. Only that live reader
+also accepts a 16-byte record with four little-endian words, type 5, size 16,
+guest address and byte count. It stands in for a LIST that repeats a MEMORY
+payload. The boundary layout and savestate formats stay the same.
+
+Both ends use `live_list::Source`. Within one frame remember the last MEMORY
+of at least 4096 bytes since the previous LIST. Even a one-byte overlap by
+a later small MEMORY cancels it. A reference must match its address and
+length exactly, both multiples of eight, wholly in the linear heap. Consume
+the candidate at every LIST. The reader uses the bytes in the immutable
+frame because intervening GPU work could change the renderer's copy. It
+still checks the GX request and executes the list in full. An unmatched
+reference fails the frame. The [recorder](06-graphics.md#write-tracking)
+also checks that the game's bytes still agree before emitting a reference.
+Frame stream hashes cover the transmitted bytes, so compare expanded lists
+or panel images across encodings.
 
 The queue has three slots: one that the guest process writes, one that the app process renders,
 and one ready. Frame `k` goes into slot `k % 3`. The guest process counts published frames in
 `frame_seq`; the app process counts finished frames in `frame_done`.
+
+The guest checks `frame_done` before starting a frame. When its slot
+is already free, the producer can build the record there. Only the
+release store to `frame_seq` makes it readable. A busy slot means
+using a local buffer and copying at publication as usual. On Android,
+if a record outgrows a free slot, move its prefix into the local
+buffer and finish the record there. A simultaneous recording still
+receives every byte and publication still refuses the oversized frame.
+The Plus player already uses direct writes and stops on slot overflow.
+At the 32-bit counter wrap, both UINT32_MAX and zero use slot zero.
+Both direct recording and publication wait for ownership of that slot.
+Until the consumer finishes UINT32_MAX, only the local buffer is safe.
+
+On 2026-12-27 the two Android guests ran Kokiri through frame 60
+under QEMU with a fast reader. They built all 61 records directly
+in the slots, avoiding 16,110,056 bytes of copying for ARM32 and
+16,111,496 for ARM64. Each matched its own control's records and
+204 audio blocks. With the reader held back, both switched to a
+local buffer and preserved frame order. Slot availability under
+Android display load remains unmeasured.
+
+Then compare the packaged guest binaries in Android templates
+`short27/and11` and `and12` to `and10` under QEMU. The ARM32 guest gave
+byte-identical live records and PCM for Kokiri through 180,
+`boss` 2841–3510 and 11201–11640, `024458` 9641–10082,
+`020004` 13251–13504 and Hyrule 7651–7829, for 2,166 records and
+7,377 blocks in total. The ARM64 guest matched its control for
+181 records and 613 blocks in Kokiri. The test read the queue
+with file capture disabled.
 
 A slot holds 8 MiB. The largest frame record we measured is 7.2 MB (frame 2 of the game, when
 the first heap comparison records all that the game put there). The 95th percentile is 373 KB
@@ -234,8 +278,9 @@ Android) keeps the run's threads away from that:
 | a savestate | copied into memory at the frame boundary; a thread of the guest writes it, on every device (`runtime/hle/state.cpp`) |
 | the shader cache | read ahead by an idle thread while the game runs (`app/jni/read_ahead.h`), so a draw finds its program in memory |
 
-What the game reads from its RomFS still comes from the card, and the game waits for it. The
-measurements are in [Performance](09-performance.md), "The card on the RG DS Plus".
+The guest warms the file cache for the [actor archive used in Kokiri](09-performance.md#kokiri-reads-between-audio-writes)
+and [another in the boss recording](09-performance.md#the-second-actor-archive).
+Every RomFS read still waits for any pages missing from the cache.
 
 ## Starting the guest process
 

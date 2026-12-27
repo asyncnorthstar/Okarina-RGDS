@@ -1,6 +1,6 @@
-// The boundary's protocol (runtime/shared/boundary.h, round 078-a), with both sides in two host
+// The boundary's protocol (runtime/shared/boundary.h), with both sides in two host
 // processes on one file, as the guest and the app run it (the 32-bit guest under qemu against
-// the 64-bit reader is tests/run.sh's round 078-b check). Review 117 asked for each part:
+// the 64-bit reader is covered separately by tests/run.sh).
 //   frames     2000 frames cross, the app waiting for the guest in the first half and the guest
 //              for the app (a full ring) in the second; each frame's payload is made from its
 //              own number and checked against the number the app expects next, so a lost,
@@ -13,8 +13,8 @@
 //              app gone (its lock released) — the guest's defined behaviour, then it ends;
 //   refuse     a file of another layout is refused at attach, a frame larger than a slot is
 //              refused by publish.
-// Round 153: in "frames" every frame's publish time (published_ns) is the guest's, after the
-// app's start and no later than the app's receive, in order. Falsify round 153: "waited", a
+// In "frames" every frame's publish time (published_ns) is the guest's, after the
+// app's start and no later than the app's receive, in order. In "waited", a
 // frame's publish time is taken after publish()'s wait for a free slot; "refuse" also refuses a
 // file of layout version 6.
 // Every wait here uses 2000 ms, so a lost wake-up is a counted timeout, not a slow pass.
@@ -165,7 +165,7 @@ void stop() {
   close(m.fd);
 }
 
-// "waited" (falsify round 153, C1): the guest fills the ring (3 frames, the app reads none) and
+// "waited" fills the ring (3 frames, the app reads none) and the guest
 // waits in publish for frame 3; 50 ms later the app frees frame 0's slot. Frame 3's publish time
 // is after that (publish_ns is taken after the wait for a free slot), frame 2's before it.
 void waited() {
@@ -299,7 +299,7 @@ void refuse() {
   CHECK(!attach(g_path, &g, &why) && strcmp(why, "the boundary file's identity or sizes are "
                                                 "not this build's") == 0);
   store(m.control->magic, kMagic);
-  // Falsify round 153 (C3): a file of layout version 6 (no publish_ns) is refused by name.
+  // A file of layout version 6 (no publish_ns) is refused by name.
   m.control->layout_version = 6;
   Map v6;
   CHECK(!attach(g_path, &v6, &why) && strcmp(why, "the boundary file's identity or sizes are "
@@ -319,6 +319,23 @@ void refuse() {
   close(m.fd);
 }
 
+void wrap() {
+  Map m;
+  const char* why;
+  CHECK(create(g_path, 2000, &m, &why, false, kAudioHighWater, UINT32_MAX));
+  static uint8_t frame[0x10000];
+  CHECK(frame_slot_free(*m.control, UINT32_MAX));
+  CHECK(publish(m, UINT32_MAX, frame, make_frame(UINT32_MAX, frame)) == Publish::kOk);
+  CHECK(load(m.control->frame_seq) == 0);
+  CHECK(!frame_slot_free(*m.control, 0));
+  done(m, UINT32_MAX);
+  CHECK(frame_slot_free(*m.control, 0));
+  CHECK(publish(m, 0, frame, make_frame(0, frame)) == Publish::kOk);
+  CHECK(load(m.control->frame_seq) == 1);
+  munmap(m.base, kFileBytes);
+  close(m.fd);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -329,6 +346,7 @@ int main(int argc, char** argv) {
   snprintf(g_path, sizeof g_path, "%s/boundary.bin", argv[1]);
   setvbuf(stdout, nullptr, _IONBF, 0);
   frames();
+  wrap();
   stop();
   waited();
   state();

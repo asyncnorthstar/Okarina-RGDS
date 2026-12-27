@@ -3409,7 +3409,11 @@ void play(Run& r, EGLDisplay display, EGLContext context, Screen* screen, GLuint
     argv[argc++] = stop_frame;
     LOG("guest: --stop-at-frame %d (the intent's stop_frame): a STOP is forced there", g_opt.stop_frame);
   }
+#ifdef PLUS_VULKAN
+  argv[argc++] = const_cast<char*>(boss::live_lists() ? "--boundary-refs" : "--boundary");
+#else
   argv[argc++] = const_cast<char*>("--boundary");
+#endif
   argv[argc++] = path;
   if (r.part_fd >= 0) {  // state_part.h
     argv[argc++] = const_cast<char*>("--state-part-fd");

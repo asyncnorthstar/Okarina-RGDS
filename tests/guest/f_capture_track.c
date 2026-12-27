@@ -2,20 +2,19 @@
 #include "cfg_test.h"
 #include "dma_test.h"
 
-// Round 089: --capture finds the linear heap's changes by write tracking (capture.cpp: a page
-// compared with the recording is write-protected, a write to it faults once and marks it for the
-// next compare). Every way the heap is written must still reach the recording, checked by
+// --capture finds changes by tracking writes to the linear heap. A fault marks the page for
+// comparison. If it changes first twice in a row it stays writable and marked for the next
+// comparison. Every way the heap is written must reach the recording, checked by
 // tests/capture-track-check.py, which replays the MEMORY records onto a model heap and compares
 // it, at each of the four RequestDMAs, with the heap this program holds then:
 //   frame 0: four pages written, one RequestDMA: everything new, every page protected after;
-//   frame 1: each kind of writer once, each into a page protected at frame 0's compare:
-//     0x0123  the program's own store (the fault path);
-//     0x0FE0  0x40 bytes FSFile Read puts there, across the border of pages 0 and 1, both protected (pread:
-//             the kernel writes, so both pages must lose their protection before the call, or the
-//             read fails; round 145 upkeep: it was 0x40 bytes inside one page);
+//   frame 1: write the protected pages in this order so fault-ahead cannot mask a missing check:
+//     0x3123  the program's own store (the fault path);
+//     0x0FE0  FSFile Read across two protected pages. The kernel's pread needs both writable;
+//     0x0123  another store on page 0, already writable after the read;
 //     0x2201  the byte CFG's GetConfigInfoBlk2 copies there (a service's own store, memcpy);
 //     0x4010  a page committed after the tracking began (never compared, never protected);
-//   frame 2: a second store into page 0 (protected again by frame 1's compare) and the last
+//   frame 2: another store into page 0 (first changed twice, still writable) and the last
 //     byte of the page committed in frame 1 (protected by frame 1's compare); the last byte of
 //     page 0 and the first byte of page 4 with pages 1-3 untouched between them, so a run of
 //     changed blocks must end at the page's end and not reach across the pages not compared;
@@ -62,13 +61,14 @@ void test_main(void) {
   const uint32_t cfg = cfg_session();
   for (uint32_t i = 0; i < 0x4000; ++i) HEAP[i] = (uint8_t)(i * 7 + 1);
   dma_and_two_idles();                                // frame 0 ends
-  HEAP[0x0123] = 0x5A;
+  HEAP[0x3123] = 0x5A;
   uint32_t* cmd = t_cmd();
   cmd[0] = 0x080200C2u; cmd[1] = 0x200; cmd[2] = 0; cmd[3] = 0x40; cmd[4] = (0x40 << 4) | 0xC;
   cmd[5] = DT_LINEAR + 0x0FE0;
   struct Regs f = {{file, 0, 0, 0, 0, 0}};
   svc_call(0x32, &f);
   CHECK(f.r[0] == 0 && cmd[1] == 0 && cmd[2] == 0x40);
+  HEAP[0x0123] = 0x5A;
   CHECK(cfg_get_block(cfg, 0x000A0002u, 1, DT_LINEAR + 0x2201) == 0 && t_cmd()[1] == 0);
   CHECK(HEAP[0x2201] == 1);                           // "1 EN"
   struct Regs m = {{0x10003, 0, 0, 0x1000, 3, 0}};    // one more page

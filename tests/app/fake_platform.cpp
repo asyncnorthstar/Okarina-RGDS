@@ -762,9 +762,10 @@ Session* session_open() {
   ++g_sessions;
   return new Session;
 }
-// As the replay does after its GL work (round 111): an error left in GL's flag fails the frame.
-int session_frame(Session* s, const uint8_t*, uint32_t, uint32_t, const Shot*) {
-  if (const int ms = g_frame_ms.load(); ms > 0) {  // round 111: a replay of a given length
+// The GL reader takes full lists only. A GL error also fails the frame.
+int session_frame(Session* s, const uint8_t*, uint32_t, uint32_t, const Shot*, bool live_lists) {
+  if (live_lists) return 2;
+  if (const int ms = g_frame_ms.load(); ms > 0) {
     struct timespec t = {ms / 1000, long(ms % 1000) * 1000000L};
     nanosleep(&t, nullptr);
   }

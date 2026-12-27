@@ -58,40 +58,40 @@ bool gsp_idle_possible();
 // channel 2, once the start-up pipe write has started the DSP; nullptr before (ledger A78);
 // ipc_dsp.cpp.
 KObject* dsp_audio_frame();
-// True once the start-up pipe write has started the DSP and while it is not asleep (round 135,
-// D30): then the scheduler raises an audio frame every 160/32728 s of the virtual clock (D23,
-// ledger A299); ipc_dsp.cpp.
+// True once the start-up pipe write has started the DSP and while it is awake (D30).
+// The scheduler then raises an audio frame every 160/32728 s of the virtual clock
+// (D23, ledger A299, ipc_dsp.cpp).
 bool dsp_started();
 // The guest's --audio-out argument: a WAV file (32728 Hz, stereo, s16) that receives every
-// audio frame the DSP's mixer makes (round 098). Called by main() before the game starts; false,
+// audio frame the DSP's mixer makes. Called by main() before the game starts; false,
 // with *why the reason, if the file cannot be created. Without it nothing is written; the mixer
 // runs the same either way; ipc_dsp.cpp.
 bool dsp_audio_out_set(const char* path, const char** why);
 // With --input-script, once the game has mapped HID's shared memory: at the idle of VBlank pair
 // `frame` (from 1), write one PAD entry with the buttons the script holds then, stamped with the
 // virtual clock's `ticks`; put the two events to signal into events[0..1] and return 2. Without
-// the script but with --boundary (round 082): the same, with the app's latest buttons, and one
+// the script but with --boundary: the same, with the app's latest buttons, and one
 // touch-screen entry with its latest touch. Else return 0 and write nothing (ledgers A66, A81,
 // A177); ipc_hid.cpp.
-// Round 132: a script line "<frame> HOME" or "<frame> SLEEP" that is due (like every line, once
+// A script line "<frame> HOME" or "<frame> SLEEP" that is due (like every line, once
 // the shared memory is mapped): its notification is queued with APT (apt_notify) and APT's
 // notification event comes first in events[], so up to three events come back.
-// Round 138: without the script, the app's HOME or SLEEP (the boundary's app_event,
+// Without the script, the app's HOME or SLEEP (the boundary's app_event,
 // capture_boundary_event) is queued the same way, at the first frame APT can take it
 // (apt_can_notify).
-// Round 146: once the game asked for EnableAccelerometer, with or without an input source, one
+// Once the game asked for EnableAccelerometer, with or without an input source, one
 // accelerometer update is written and its event comes last in events[], so up to four.
-// Round 210: once the game asked for EnableGyroscopeLow (and no DisableGyroscopeLow since), the
+// Once the game asked for EnableGyroscopeLow (and no DisableGyroscopeLow since), the
 // gyroscope's event after it, so up to kHidFrameEvents; one more stops by name, never overruns.
 constexpr uint32_t kHidFrameEvents = 5;
 uint32_t hid_input_frame(uint32_t frame, uint64_t ticks, KObject** events);
-// Round 132: the system's notification for the application (docs/reference/NS and APT Services -
+// The system's notification for the application (docs/reference/NS and APT Services -
 // 3dbrew.html, "Notification": 1 HOME_BUTTON_1, 3 SLEEP_QUERY) is queued for InquireNotification
 // and the notification event of Initialize is returned for the caller to signal (the caller
 // holds the scheduler's lock: hid_input_frame from idle_vblank). Stops by name before
 // Initialize or while a notification is still queued; ipc_apt.cpp.
 KObject* apt_notify(uint32_t notification);
-// Round 138: whether APT can take a notification now (ipc_apt.cpp): Initialize was answered and
+// Whether APT can take a notification now (ipc_apt.cpp): Initialize was answered and
 // its start parameter received, none is queued, and neither a HOME (from its notification to the
 // Home Menu's wake-up being received) nor a sleep (from SLEEP_QUERY to SLEEP_AWAKE being asked
 // for) is on its way. The app's events wait while it is false; the script's lines do not.
@@ -134,23 +134,23 @@ void state_save_end();
 // rule D12, docs/guest-process.md §11). Called by main() before the game starts; false, with
 // *why the reason, if the file cannot be read or a line is malformed; ipc_hid.cpp.
 bool hid_input_script_set(const char* path, const char** why);
-// Round 150 (ROADMAP item 104): the guest's --record-input argument: a file, made anew (0600),
+// The guest's --record-input argument: a file, made anew (0600),
 // that receives the input HID takes from the app's samples (--boundary without --input-script),
 // as an --input-script that replays it (ipc_hid.cpp, record_sample). False, with *why the
 // reason, if the file cannot be made.
 bool hid_input_record_set(const char* path, const char** why);
-// Round 150: --gx-hash <n>: keep the GX fingerprint (the command lists handed to the GPU, counted
+// --gx-hash <n>: keep the GX fingerprint (the command lists handed to the GPU, counted
 // and hashed) and print it every n frames as "guest: gx frame <f> lists <c> hash <h>", as
 // --record-input writes it into the record every 600 frames. False, with *why, for a bad n.
 bool hid_input_gx_hash_set(const char* every, const char** why);
-// Round 150: one ProcessCommandList of `size` bytes at `list` (ipc_gsp.cpp) into the fingerprint,
+// One ProcessCommandList of `size` bytes at `list` (ipc_gsp.cpp) into the fingerprint,
 // when one is kept.
 void hid_input_gx_list(const void* list, uint32_t size);
-// Round 113: after every argument is read, look up the RomFS file of each "@ romfs" anchor of the
+// After every argument is read, look up the RomFS file of each "@ romfs" anchor of the
 // script (fs_romfs_file) when --romfs was given; false, with *why the reason, if one is not a
 // file there.
 bool hid_input_script_resolve(const char** why);
-// The events an anchor of the script waits for (round 113, docs/guest-process.md section 11):
+// The events an anchor of the script waits for (docs/guest-process.md section 11):
 // the game asked to open the save file `name` ("/" and its name; ipc_fs.cpp, OpenFile), and the
 // game read `size` bytes of the RomFS level-3 image at `offset` (FSFile Read).
 void hid_input_open_seen(const char* name);
@@ -178,7 +178,7 @@ bool fs_romfs_given();
 bool threads_frames_set(const char* text, const char** why);
 // The guest's --stop-at-frame argument, the same kind of number: the run stops at the point
 // --frames would end it, with "guest: STOP forced at frame N (test)" (exit 3) - a STOP the app's
-// end screen and log can be tried with (ROADMAP item 126). threads.cpp.
+// end screen and log can be tried with. threads.cpp.
 bool threads_stop_at_set(const char* text, const char** why);
 // The guest's --lever argument is a mask of experimental levers, one bit each, as a
 // decimal number; the app passes its --ei lever extra here. Without it every bit is 0. Called by
@@ -220,44 +220,43 @@ bool lever_set(const char* text, const char** why);
 // Without it every capture_* call below does nothing; capture.cpp.
 bool capture_set(const char* dir, const char** why);
 // The guest's --boundary argument: the boundary file the app created (runtime/shared/
-// boundary.h, ROADMAP D17); each frame record is published into its frame queue as well (round
-// 078). Called by main() before the game starts; false, with *why the reason, if the file cannot
+// boundary.h); each frame record is published into its frame queue as well.
+// Called by main() before the game starts; false, with *why the reason, if the file cannot
 // be opened or is not this build's layout; capture.cpp.
-bool capture_boundary_set(const char* path, const char** why);
-// The guest's --measure argument (round 089): with --capture or --boundary, a line "guest: MEASURE
+bool capture_boundary_set(const char* path, const char** why, bool live_lists);
+// The guest's --measure argument: with --capture or --boundary, a line "guest: MEASURE
 // frames a-b ..." every that many frames, the guest's frame time split into stages; capture.cpp.
 // False, with *why the reason, unless it is a number from 1 to 100000.
 bool capture_measure_set(const char* text, const char** why);
 // The code the process is about to exit with (0 ExitProcess, 3 STOP, 4 END), for the boundary's
 // control page; called just before each exit().
 void capture_exit_code(int code);
-// --boundary (round 103): one audio frame of the DSP's mixer (2 x 160 s16, left, right), raised
+// --boundary: one audio frame of the DSP's mixer (2 x 160 s16, left, right), raised
 // at an idle, into the boundary's audio ring when the app reads it (runtime/shared/boundary.h,
 // "Audio"): waits while the app has the high-water mark's frames unread; may end the run (the
 // app's stop request, the app gone, a broken ring). Returns at once without --boundary or
 // without a consumer; capture.cpp.
 void capture_boundary_audio(const int16_t* frame);
-// Round 151 (--measure): around each audio frame of the DSP (ipc_dsp.cpp, dsp_audio_frame), so
+// --measure: around each audio frame of the DSP (ipc_dsp.cpp, dsp_audio_frame), so
 // that the MEASURE line names its time inside the game's; capture.cpp. Nothing without --measure.
 void capture_dsp_begin();
 void capture_dsp_end();
-// --boundary (round 082): the input sample the app wrote last into the boundary's input block
+// --boundary: the input sample the app wrote last into the boundary's input block
 // (runtime/shared/boundary.h, "Input"), read without waiting for the app; false, and nothing
-// set, without --boundary. *pad is this frame's buttons with the latch applied (round 096,
-// boundary::take_input: a button pressed and released since the last read is in it once),
+// set, without --boundary. *pad is this frame's buttons with the latch applied
+// (boundary::take_input: a button pressed and released since the last read is in it once),
 // *latched the sample's latch word as written (for the guest's check of the sample), *cpad the
 // circle pad (X s16 in bits 0-15, Y s16 in 16-31), gyro[0..2] the sample's accumulated angles
-// yaw, pitch, roll (round 210; boundary.h, "Motion"), grav[0..2] the sample's gravity x, y, z
-// (round 214, the same section).
+// yaw, pitch, roll (boundary.h, "Motion"), grav[0..2] the sample's gravity x, y, z.
 bool capture_boundary_input(uint32_t* pad, uint32_t* latched, uint32_t* touch_xy,
                             uint32_t* touch_down, uint32_t* cpad, uint32_t* gyro, int32_t* grav);
-// --boundary (round 138): the app's system event (runtime/shared/boundary.h, "System events"),
+// --boundary: the app's system event (runtime/shared/boundary.h, "System events"),
 // as APT's notification: 1 (HOME_BUTTON_1) for HOME, 3 (SLEEP_QUERY) for SLEEP, the values of a
 // script's HOME and SLEEP lines; 0 when the app wrote none since the last one taken, without
 // --boundary, or when `can_take` is false - the event is then held (named once in the log) and
 // returned at a later call. A word that is not an event the app writes stops by name.
 uint32_t capture_boundary_event(uint32_t frame, bool can_take);
-// Round 150: --boundary's app_mark, the count of the player's marks the app wrote last
+// --boundary's app_mark, the count of the player's marks the app wrote last
 // (boundary.h, "Marks"); 0 without the boundary. capture.cpp.
 uint32_t capture_boundary_mark();
 // --boundary's backlog: the frames published that the app has not finished reading (0 to
@@ -288,7 +287,7 @@ void capture_list(uint32_t addr, uint32_t size);        // ProcessCommandList's 
 void capture_memory(uint32_t addr, uint32_t size);      // guest bytes the GPU sees from now on
 void capture_framebuffer_info();                        // GSP's framebuffer info, as it is now
 // A system call is about to write these guest bytes (FSFile Read's pread): with --capture or
-// --boundary the write tracking's read-only pages there become writable first (round 089).
+// --boundary the write tracking's read-only pages there become writable first.
 void capture_will_write(uint32_t addr, uint32_t size);
 void capture_frame(uint32_t frame);                     // VBlank pair `frame` was raised
 // The end of the linear heap handed out so far: every linear allocation of ControlMemory lies
