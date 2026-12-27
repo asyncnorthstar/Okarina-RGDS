@@ -72,8 +72,21 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
 - **Test the standalone Okarina.apk on both handhelds.** On 2026-12-26
   a clean RG DDS install with a card opened the picker. L/R switched
   between 510 MB internal and 500 MB on SD plus 10 MB internal. Both
-  choices showed 75.5 GB free internally and 247.9 GB on SD. No volume
-  was confirmed. Repeat on RG DS and without a card. Check that the launcher
+  choices showed 75.5 GB free internally and 247.9 GB on SD.
+  The RG DDS SD test on `0902ddd` recreated the missing folder, found
+  a USA Rev 1 copy on manual rescan and imported it in 18.296 s. A second
+  tap on the same row cancelled deletion. X then Y deleted the 512 MiB
+  copy. SHA-256 confirmed the library original was unchanged and the
+  installed RomFS matched its source range. Vulkan at 2x reached file
+  selection. From run start to first frame took 171.801 s initially and
+  1.833 s after automatic launch in a fresh process, excluding the launcher
+  countdown. Both runs ended cleanly through Quit game.
+  On the RG DDS replacement test, Install & Play showed the volume above
+  the long name. The animated finishing message replaced 100% while
+  `romfs.bin.part` was still on the card. Import took 17.989 s. After
+  deleting the copy, both hashes matched the first test. With cached
+  shaders the first frame took 2.901 s and 1.826 s on automatic restart.
+  Repeat on RG DS and without a card. Check that the launcher
   creates `Okarina-RGDS` only on the chosen volume. Switch with Y, verify
   separate saves and states, then remove or swap the card while the app
   is closed. Check that the picker returns and reinserting the original
@@ -82,8 +95,7 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   Compare the free space shown before and after a ROM transfer against
   each volume. Check the warning and import refusal with either volume
   low on space, then launch an existing game.
-  Verify RomFS writes and directory sync on the card, internal free space,
-  the private link and both renderers with the original ROM removed.
+  Repeat the SD test with GLES and verify internal free space.
   Interrupt a replacement and recheck the previous game on both volumes.
   With a spare ROM copy, verify keep, cancel and confirmed removal on both
   volumes, including a double tap and a file replaced during confirmation.

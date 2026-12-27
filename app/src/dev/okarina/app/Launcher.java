@@ -386,13 +386,14 @@ final class Launcher {
         } else {
             File rom = files.get(selected);
             String name = rom == null ? prefs.getString(gameKey("name"), "") : rom.getName();
-            title = "Ocarina of Time 3D  /  " + regions.get(selected) + "\n\n" + name;
+            // Put the volume and instructions before the variable-length file name.
+            title = "Ocarina of Time 3D  /  " + regions.get(selected) + "\n" + locationName(volumeId());
             if (rom != null) {
-                title += "\n\n" + words("The first start can take several minutes.",
-                        "Der erste Start kann mehrere Minuten dauern.",
-                        "Le premier lancement peut prendre plusieurs minutes.",
-                        "El primer inicio puede tardar varios minutos.",
-                        "Il primo avvio puo durare alcuni minuti.")
+                title += "\n\n" + words("First launch may take a few minutes.",
+                        "Der erste Start kann Minuten dauern.",
+                        "Premier lancement en quelques min.",
+                        "El primer inicio tarda unos minutos.",
+                        "Il primo avvio dura alcuni minuti.")
                         + "\n" + words("Keep a backup of your ROM.", "Bewahre eine Kopie der ROM auf.",
                                 "Gardez une copie de la ROM.", "Guarda una copia de la ROM.",
                                 "Conserva una copia della ROM.");
@@ -400,6 +401,7 @@ final class Launcher {
                 title += "\n\n" + words("Starting automatically...", "Automatischer Start...",
                         "Demarrage automatique...", "Inicio automatico...", "Avvio automatico...");
             }
+            title += "\n\n" + name;
             button(Input.A, "A  " + (rom == null ? words("Play", "Spielen", "Jouer", "Jugar", "Gioca")
                     : words("Install & Play", "Installieren + Spielen", "Installer et jouer",
                             "Instalar y jugar", "Installa e gioca")));
@@ -412,7 +414,6 @@ final class Launcher {
                 : words("Change storage", "Speicherort wechseln", "Changer le stockage",
                         "Cambiar memoria", "Cambia memoria")));
         languageAndExit();
-        if (!files.isEmpty() && !folderUnavailable) title += "\n\n" + locationName(volumeId());
         if (automatic) button(Input.SELECT, "SELECT  " + words("Pause", "Pause", "Pause", "Pausa", "Pausa"));
         show(title);
     }
@@ -553,6 +554,17 @@ final class Launcher {
 
     void progress(int percent) {
         reset();
+        // The last progress callback counts verified bytes. File sync,
+        // executable creation and publication still have to complete.
+        if (percent >= 100) {
+            String dots = "...".substring(0, 1 + (int)(SystemClock.uptimeMillis() / 400 % 3));
+            actions = words("Please wait", "Bitte warten", "Veuillez patienter",
+                    "Espera un momento", "Attendi") + dots;
+            show(words("Finishing installation", "Installation wird abgeschlossen",
+                    "Fin de l'installation", "Finalizando la instalacion", "Completamento installazione")
+                    + dots + "\n\n" + locationName(volumeId()));
+            return;
+        }
         button(Input.B, "B  " + words("Cancel", "Abbrechen", "Annuler", "Cancelar", "Annulla"));
         int n = Math.min(20, percent / 5);
         show(words("Checking game", "Pruefe Spiel", "Verification du jeu", "Verificando juego",
