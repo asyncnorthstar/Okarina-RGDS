@@ -166,10 +166,17 @@ class List {
   // Internal: one decoded variant (walk()'s visitor).
   void add(const Row& row);
 
+  // Borrow the first translation of each distinct fragment source during
+  // make() and add_code(). The text is valid only for this call.
+  void (*on_program)(uint64_t hash, const char* text) = nullptr;
+
   // Optional inspection before deduplication. Row storage is borrowed.
   void (*observe)(const Row&, uint64_t hash, bool unknown_alpha, bool fog) = nullptr;
 
  private:
+  struct Material;
+  Material* recent_ = nullptr;
+  Material* recording_ = nullptr;
   const Row* origin_ = nullptr;
   // One variant's words through the decoders (add()'s body); a variant that makes no program
   // counts in `skips`, and the function returns false.

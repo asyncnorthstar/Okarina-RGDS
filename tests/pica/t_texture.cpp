@@ -92,9 +92,9 @@ const int s1[4][3] = {{233, 35, 26}, {239, 41, 32}, {229, 31, 22}, {223, 25, 16}
 const int s2[4][3] = {{207, 58, 33}, {227, 78, 53}, {189, 40, 15}, {169, 20, 0}};
 
 
-// Round 157: the ETC1 decode written the plain way, pixel by pixel from the Khronos text
-// (Tables 3.17.1-3.17.3) and gbatek's tile order, as runtime/pica/texture.cpp decoded until round
-// 157. `blk` is the block's 8 bytes as stored (byte-reversed), `alpha` the ETC1A4 word's 8 bytes
+// Scalar ETC1 decode, pixel by pixel from the Khronos text (Tables 3.17.1-3.17.3)
+// and gbatek's tile order. `blk` is the block's 8 bytes as stored (byte-reversed),
+// `alpha` the ETC1A4 word's 8 bytes
 // or null; writes the 4x4 pixels of block k of a w-wide image to img. False for a differential
 // colour outside 0..31.
 bool etc1_reference(const uint8_t* blk, const uint8_t* alpha, uint32_t k, uint32_t w, uint8_t* img) {
@@ -203,7 +203,7 @@ int main() {
   CHECK(decode(pica::kTexA8, 1) == TexResult::kOk);
   for (uint32_t y = 0; y < kH; ++y)
     for (uint32_t x = 0; x < kW; ++x) CHECK(same(px(x, y), 0, 0, 0, int(raw(x, y) & 255)));
-  // IA4 (round 084): one byte a pixel, grey from bits 4-7 and alpha from bits 0-3, each x 0x11
+  // IA4: one byte a pixel, grey from bits 4-7 and alpha from bits 0-3, each x 0x11
   // (gbatek's "LA44": colour "Bit7-4", alpha "Bit3-0").
   CHECK(pica::texture_bytes(pica::kTexIA4, kW, kH) == kW * kH);
   CHECK(decode(pica::kTexIA4, 1) == TexResult::kOk);
@@ -223,7 +223,7 @@ int main() {
     CHECK(pica::texture_decode(pica::kTexIA4, kW, kH, mem, kW * kH - 1, out) == TexResult::kBadSize);
     CHECK(out[0] == 0x5A);
   }
-  // RGBA5551 (round 119): R bits 15-11, G 10-6, B 5-1, A bit 0 (gbatek), 5 bits widened as
+  // RGBA5551: R bits 15-11, G 10-6, B 5-1, A bit 0 (gbatek), 5 bits widened as
   // RGB565's, the alpha bit 0 or FF; raw(x, y) is odd or even by x, so both alphas occur.
   CHECK(pica::texture_bytes(pica::kTexRGBA5551, kW, kH) == kW * kH * 2);
   CHECK(decode(pica::kTexRGBA5551, 2) == TexResult::kOk);
@@ -242,7 +242,7 @@ int main() {
     CHECK(same(px(0, 0), 132, 0, 0, 0) && same(px(1, 0), 0, 8, 0, 0) &&
           same(px(2, 0), 0, 0, 8, 0) && same(px(3, 0), 0, 0, 0, 255));
   }
-  // HILO8 (round 119): R from bits 15-8 (the second byte), G from bits 7-0, B 00, A FF (gbatek).
+  // HILO8: R from bits 15-8 (the second byte), G from bits 7-0, B 00, A FF (gbatek).
   CHECK(pica::texture_bytes(pica::kTexHILO8, kW, kH) == kW * kH * 2);
   CHECK(decode(pica::kTexHILO8, 2) == TexResult::kOk);
   for (uint32_t y = 0; y < kH; ++y)
@@ -250,7 +250,7 @@ int main() {
       const int v = int(raw(x, y));
       CHECK(same(px(x, y), v >> 8, v & 255, 0, 255));
     }
-  // I4 (round 119; gbatek's "L4"): two pixels to a byte in A4's order (A361), grey from the 4
+  // I4 (gbatek's "L4"): two pixels to a byte in A4's order (A361), grey from the 4
   // bits x 0x11, alpha FF.
   {
     memset(mem, 0xEE, sizeof mem);
@@ -275,7 +275,7 @@ int main() {
     CHECK(pica::texture_decode(pica::kTexI4, kW, kH, mem, kW * kH / 2 - 1, out) ==
           TexResult::kBadSize);
   }
-  // A4 (round 083): two pixels to a byte in the tile order, the even memory position in bits
+  // A4: two pixels to a byte in the tile order, the even memory position in bits
   // 0-3 and the odd one in bits 4-7 (A187); black, the 4 bits x 0x11 as alpha. Pixel (x, y) at
   // memory position pos(x, y) holds raw(x, y) & 15, so a byte's two nibbles always differ.
   {
@@ -403,7 +403,27 @@ int main() {
     CHECK(pica::texture_decode(pica::kTexETC1, 16, 8, etc, sizeof etc, out) == TexResult::kBadBlock);
     CHECK(out[0] == 0x5A && out[16 * 8 * 4 - 1] == 0x5A);
   }
-  // Round 157: random ETC1 and ETC1A4 images, 32 x 24 (twelve tiles) and 8 x 8, decoded as the
+  // Sweep every possible differential byte in each channel independently.
+  // A bad value in the final block must leave the entire output unchanged.
+  for (int channel = 5; channel <= 7; ++channel) {
+    uint8_t src[32]{};
+    src[24 + 4] = 2;
+    for (int value = 0; value < 256; ++value) {
+      src[24 + channel] = uint8_t(value);
+      int delta = value & 7;
+      if (delta >= 4) delta -= 8;
+      const int second = (value >> 3) + delta;
+      memset(out, 0x5A, 8 * 8 * 4);
+      auto status = pica::texture_decode(pica::kTexETC1, 8, 8, src, sizeof src, out);
+      if (second < 0 || second > 31) {
+        CHECK(status == TexResult::kBadBlock);
+        for (int i = 0; i < 8 * 8 * 4; ++i) CHECK(out[i] == 0x5A);
+      } else {
+        CHECK(status == TexResult::kOk);
+      }
+    }
+  }
+  // Random ETC1 and ETC1A4 images, 32 x 24 (twelve tiles) and 8 x 8, decoded as the
   // plain pixel-by-pixel reference does, every byte compared. Blocks whose differential colour
   // leaves 0..31 are made individual (the diff bit cleared) so that the image is accepted; both
   // modes, both flips, all tables and indices occur. Then one block is made bad again: refused,
@@ -438,6 +458,30 @@ int main() {
           CHECK(got[0] == 0x5A && got[size_t(w) * h * 4 - 1] == 0x5A);
         }
   }
+  // Every RGBA4 word, odd addresses, both row orders and a short input.
+  {
+    constexpr size_t n = 256 * 256;
+    static uint8_t src[2 * n + 1], packed[2 * n + 2], rgba[4 * n];
+    for (size_t i = 0; i < n; ++i) {
+      src[2 * i + 1] = uint8_t(i);
+      src[2 * i + 2] = uint8_t(i >> 8);
+    }
+    memset(packed, 0x5A, sizeof packed);
+    CHECK(pica::texture_rgba4(256, 256, src + 1, 2 * n - 1, packed + 1) == TexResult::kBadSize);
+    CHECK(pica::texture_rgba4(255, 256, src + 1, 2 * n, packed + 1) == TexResult::kBadSize);
+    for (uint8_t b : packed) CHECK(b == 0x5A);
+    for (int flip = 0; flip < 2; ++flip) {
+      CHECK(pica::texture_rgba4(256, 256, src + 1, 2 * n, packed + 1, flip) == TexResult::kOk);
+      CHECK(packed[0] == 0x5A && packed[2 * n + 1] == 0x5A);
+      CHECK(pica::texture_decode(pica::kTexRGBA4, 256, 256, src + 1, 2 * n, rgba, flip) ==
+            TexResult::kOk);
+      for (size_t i = 0; i < n; ++i) {
+        const unsigned word = packed[2 * i + 1] | unsigned(packed[2 * i + 2]) << 8;
+        for (int c = 0; c < 4; ++c)
+          CHECK(rgba[4 * i + c] == ((word >> (12 - 4 * c)) & 15) * 17);
+      }
+    }
+  }
   // last_first: the same rows the other way round, for every format, on random bytes.
   {
     static uint8_t src[32 * 24 * 4], down[32 * 24 * 4], up[32 * 24 * 4];
@@ -451,6 +495,22 @@ int main() {
       CHECK(pica::texture_decode(f, 32, 24, src, sizeof src, up, true) == TexResult::kOk);
       for (uint32_t y = 0; y < 24; ++y)
         CHECK(memcmp(down + y * 32 * 4, up + (23 - y) * 32 * 4, 32 * 4) == 0);
+
+      uint8_t alpha[32 * 24 + 2];
+      memset(alpha, 0x5A, sizeof alpha);
+      const size_t bytes = pica::texture_bytes(f, 32, 24);
+      const bool mask = f == pica::kTexA4 || f == pica::kTexA8;
+      CHECK(pica::texture_alpha(f, 32, 24, src, mask ? bytes - 1 : bytes, alpha + 1) ==
+            (mask ? TexResult::kBadSize : TexResult::kNotHandled));
+      for (uint8_t b : alpha) CHECK(b == 0x5A);
+      if (mask) {
+        for (int flip = 0; flip < 2; ++flip) {
+          CHECK(pica::texture_alpha(f, 32, 24, src, bytes, alpha + 1, flip) == TexResult::kOk);
+          CHECK(alpha[0] == 0x5A && alpha[sizeof alpha - 1] == 0x5A);
+          for (size_t i = 0; i < 32 * 24; ++i)
+            CHECK(alpha[1 + i] == (flip ? up : down)[4 * i + 3]);
+        }
+      }
     }
   }
   return pass("texture");

@@ -817,6 +817,29 @@ bool vertex_from_shbin(const uint8_t* d, size_t n, Vertex* out, char* err, size_
 }
 
 // --- the list -----------------------------------------------------------------------------------
+// Within a walk the vertex configuration and initial lighting are fixed.
+// Most rows repeat a previous sequence of register writes. Cache successful
+// translations only, and replay every observation against the current row
+// so layout, override and archive weights still reach the Vulkan catalogue.
+struct List::Material {
+  static constexpr unsigned slots = 1024;  // Plus catalogue timings in 12-vulkan.md
+  Word words[kMaxWords];
+  uint32_t n, count;
+  struct Result {
+    uint64_t hash;
+    bool unknown_alpha, fog;
+  } results[4];  // fog off/on, each with optional fragment counting
+
+  bool matches(const Row& row) const {
+    if (!count || n != row.n) return false;
+    // Word has padding between the register and value.
+    for (uint32_t i = 0; i < n; ++i)
+      if (words[i].reg != row.words[i].reg || words[i].value != row.words[i].value)
+        return false;
+    return true;
+  }
+};
+
 List::~List() {
   free(vertex_glsl_);
   free(programs_);
@@ -882,9 +905,20 @@ bool List::add_program(const pica::Combiner& c, const char* text, uint8_t alpha_
   if (pica::combiner_glsl(c, vertex_.config, text, &source, alpha_func, count) != pica::kNumRegs)
     return false;
   const uint64_t hash = fnv(source, strlen(source));
-  free(source);
+  if (recording_) {
+    auto& m = *recording_;
+    if (m.count < sizeof m.results / sizeof *m.results) {
+      m.results[m.count++] = {hash, c.unknown_alpha, c.fog};
+    } else {
+      m.count = 0;
+      recording_ = nullptr;
+    }
+  }
   if (observe && origin_) observe(*origin_, hash, c.unknown_alpha, c.fog);
-  if (seen(hash) || failed_) return true;
+  const bool known = seen(hash);
+  if (!known && !failed_ && on_program) on_program(hash, source);
+  free(source);
+  if (known || failed_) return true;
   if (n_ == cap_) {
     const uint32_t cap = cap_ ? 2 * cap_ : 256;
     Program* p = static_cast<Program*>(realloc(programs_, cap * sizeof *p));
@@ -914,9 +948,28 @@ constexpr uint32_t kLights[][2] = {{0x1C0, 0},          {0x1C2, 0},          {0x
 // past fragment_ops() and lighting_off_shown() (the sweep's MAYBE), the draw counts its
 // fragments; under zero_factor() with the kCountFactorNonZero program, listed too.
 void List::add(const Row& row) {
-  origin_ = &row;
   ++variants_;
-  add_variant(row.words, row.n, skips_);
+  if (recent_ && row.n && row.n <= kMaxWords) {
+    uint32_t key = 0;
+    for (uint32_t i = 0; i < row.n; ++i)
+      key = (key ^ row.words[i].reg ^ row.words[i].value) * 2654435761u;
+    auto& m = recent_[(key ^ (key >> 16)) % Material::slots];
+    if (m.matches(row)) {
+      if (observe)
+        for (uint32_t i = 0; i < m.count; ++i) {
+          const auto& r = m.results[i];
+          observe(row, r.hash, r.unknown_alpha, r.fog);
+        }
+      return;
+    }
+    memcpy(m.words, row.words, row.n * sizeof *row.words);
+    m.n = row.n;
+    m.count = 0;
+    recording_ = &m;
+  }
+  origin_ = &row;
+  if (!add_variant(row.words, row.n, skips_) && recording_) recording_->count = 0;
+  recording_ = nullptr;
   origin_ = nullptr;
 }
 
@@ -1000,7 +1053,11 @@ bool List::make(const RomFs& fs, char* err, size_t err_size) {
   free(d);
   if (!vertex)
     return say(err, err_size, "%s: %s", kVertexShbin, read ? why : "cannot be read"), false;
-  if (!walk(fs, add_row, this, &counts_, err, err_size)) return false;
+  recent_ = static_cast<Material*>(calloc(Material::slots, sizeof(Material)));
+  const bool ok = walk(fs, add_row, this, &counts_, err, err_size);
+  free(recent_);
+  recent_ = nullptr;
+  if (!ok) return false;
   if (failed_) return say(err, err_size, "no memory for the list"), false;
   return true;
 }

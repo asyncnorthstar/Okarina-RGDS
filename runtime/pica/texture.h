@@ -19,7 +19,7 @@ enum TexFormat : uint32_t {
 
 enum class TexResult {
   kOk,
-  kNotHandled,  // a format number above 13 (no format on the pages)
+  kNotHandled,  // unsupported format for the requested decoder
   kBadSize,     // width or height not a multiple of 8, zero, or above 1024; or too few bytes
   kBadBlock     // an ETC1 block whose differential colour leaves 0..31 (undefined on the page)
 };
@@ -37,14 +37,25 @@ size_t texture_bytes(uint32_t format, uint32_t w, uint32_t h);
 // kOk. Formats: RGBA8 and RGB8 as 32 and 24 bit words, little endian, so the bytes in memory are
 // A, B, G, R and B, G, R; RGBA4, RGB565 and IA8 likewise as 16 bit words (IA8: alpha in bits
 // 0-7, intensity in bits 8-15); I8 is grey with alpha FF; A8 is black with the byte as alpha;
-// narrower channels widen by replicating their top bits (A145). A4 (round 083) packs two pixels
+// narrower channels widen by replicating their top bits (A145). A4 packs two pixels
 // into a byte, the even memory position in bits 0-3 and the odd one in bits 4-7 (A187), and is
-// black with the 4 bits as alpha (gbatek's table: colour "00h", alpha "Bit3-0"). IA4 (round 084)
+// black with the 4 bits as alpha (gbatek's table: colour "00h", alpha "Bit3-0"). IA4
 // is one pixel to a byte, grey from bits 4-7 and alpha from bits 0-3 (gbatek's "LA44": colour
-// "Bit7-4", alpha "Bit3-0"). Round 119: RGBA5551 as a 16 bit word, R bits 15-11, G 10-6, B 5-1,
+// "Bit7-4", alpha "Bit3-0"). RGBA5551 is a 16 bit word, R bits 15-11, G 10-6, B 5-1,
 // A bit 0 (0 or FF); HILO8 as a 16 bit word, R bits 15-8, G bits 7-0, B 00, A FF; I4 (gbatek's
 // "L4") two pixels to a byte in A4's order (A361), grey from the 4 bits, alpha FF.
 TexResult texture_decode(uint32_t format, uint32_t w, uint32_t h, const uint8_t* src,
                          size_t src_len, uint8_t* dst, bool last_first = false);
+
+// Untile RGBA4 to w * h little-endian words, R in bits 15-12, A in 3-0.
+// The row order matches texture_decode(). No output is written on failure.
+TexResult texture_rgba4(uint32_t w, uint32_t h, const uint8_t* src, size_t src_len,
+                        uint8_t* dst, bool last_first = false);
+
+// Decode only A4 and A8 to w * h bytes, one per texel. Each byte matches
+// the alpha channel of texture_decode() with the same row order. Other
+// formats return kNotHandled. No output is written on failure.
+TexResult texture_alpha(uint32_t format, uint32_t w, uint32_t h, const uint8_t* src,
+                        size_t src_len, uint8_t* dst, bool last_first = false);
 
 }  // namespace pica
