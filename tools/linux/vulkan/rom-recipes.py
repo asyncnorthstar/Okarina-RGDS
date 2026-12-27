@@ -11,7 +11,7 @@ import tempfile
 import time
 import zlib
 
-from recipes import compile_stages, recipes
+from recipes import compile_stages, material_source, recipes
 
 # pipeline.cpp kBlendFactors and kBlendEquations, in PICA order.
 FACTORS = (0, 1, 768, 769, 774, 775, 770, 771, 772, 773, 32769, 32770, 32771, 32772)
@@ -206,7 +206,8 @@ def score_snapshot(path, vertex, keys, rank, selected, spirv=None):
             if (not text.startswith('#version 310 es\n') or '\0' in text or words < 5
                     or not code.startswith(struct.pack('<I', 0x07230203))):
                 raise ValueError(f'{path}: invalid cached shader')
-            key = keys.get(text) if i else ('main' if text == vertex else None)
+            source = material_source(text)
+            key = keys.get(source) if i else ('main' if source == vertex else None)
             stage.append(key)
             if key and spirv:
                 filename = key + ('.frag.spv' if i else '.vert.spv')
@@ -311,7 +312,7 @@ def main():
         stats['spirv_bytes'] = compile_stages(out, sources)
         stats['spirv_seconds'] = time.monotonic() - before
     print(json.dumps({k: v for k, v in stats.items() if k != 'fixed_counts'}))
-    # Only now read any captures. Match exact text for both stages.
+    # Only now read captures. recipes() strips live markers before the material comparison.
     keys = {source: key for key, source in sources.items()}
     seen = set()
     for path in args.reference:

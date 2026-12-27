@@ -2,6 +2,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
+import re
 import shutil
 import struct
 import subprocess
@@ -37,6 +38,14 @@ def compile_stages(out, sources, directory=None):
         return sum(pool.map(compile_one, [['main.vert'], *groups.values()]))
 
 
+def material_source(text):
+    """Undo only the specialization markers added by the live player."""
+    text = text.removesuffix("\n// Vulkan vertex instances\n")
+    text = text.removesuffix("\n// Vulkan sampler bias\n")
+    return re.sub(r'^(/\*out\*/|//in)( vec4 pica_o[0-6];)$',
+                  lambda m: ('out' if m[1] == '/*out*/' else 'in') + m[2], text, flags=re.M)
+
+
 def recipes(path):
     with Path(path).open("rb") as stream:
         while header := stream.read(56):
@@ -50,7 +59,7 @@ def recipes(path):
                 if (len(source) != size or not source.startswith(b"#version 310 es\n")
                         or b"\0" in source):
                     raise ValueError("Invalid shader capture")
-                sources.append(source.decode("ascii"))
+                sources.append(material_source(source.decode("ascii")))
             yield tuple(state), packed, tuple(sources)
 
 
