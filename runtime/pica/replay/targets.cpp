@@ -780,6 +780,9 @@ bool Targets::sync_texture(const pica::TexUnit& t, Patch* patch) {
 }
 
 bool Targets::owes(uint32_t addr, uint32_t size) const {
+  // Every GL transfer or copy needs a held pair. Until the first bind
+  // (the whole dual Vulkan session), these three tables are empty.
+  if (current_ < 0) return false;
   for (const Set& s : set_) {
     if (!s.held) continue;
     const uint64_t bytes = uint64_t(s.width) * s.height * 4;
@@ -797,9 +800,10 @@ bool Targets::owes(uint32_t addr, uint32_t size) const {
 bool Targets::sync_but(uint32_t addr, uint32_t size, bool write, const Copy* but) {
   gl_failure_ = stop_case_ = nullptr;
   Entry entry(*this, "sync");
+  if (current_ < 0) return true;  // no GL pair yet, as in owes()
   const uint64_t end = uint64_t(addr) + size;
   // Only the pair bound last can hold changes not flushed (bind() stops before it moves away).
-  if (write && current_ >= 0) {
+  if (write) {
     const Set& s = set_[current_];
     const uint64_t bytes = uint64_t(s.width) * s.height * 4;
     if (s.held && (s.changed[0] || s.changed[1]) &&

@@ -1,5 +1,4 @@
-// Round 088: checks that g_targets leaves open (review 180; docs/findings.md, round 081): what
-// the render targets owe memory and where they must pay it. Each block pins one place of
+// Check what render targets owe memory and when they write it back. Each block pins one place of
 // runtime/pica/replay/targets.cpp that a mutation could remove without any other test failing:
 //   (1) finish() writes the transfer outputs still held in GL;
 //   (2) a fifth pair of buffers evicts the oldest and writes back what its flush left, at once;
@@ -16,8 +15,8 @@
 // the end of this file).
 // Every block uses only the order bind, draws, FLUSH and then readers or writers of memory, and
 // never draws into a pair again after its FLUSH before the reader meets it, so it holds in the
-// model where a FLUSH copies the changed buffers (round 081) and in the one where it only marks
-// them as owed to memory (round 086).
+// model where a FLUSH copies the changed buffers and in the one where it only marks
+// them as owed to memory.
 #include <GLES3/gl32.h>
 
 #include "egl.h"
@@ -151,8 +150,7 @@ int main() {
 
   // (2) Five pairs that share no byte: the fifth bind evicts the pair bound longest ago, and the
   // bytes its FLUSH left are in VRAM when the bind returns, not only at the end. The others are
-  // still held, not written. Only colour is drawn (depth reads and writes off, as g_targets'
-  // review-146 block).
+  // still held, not written. Only colour is drawn with depth reads and writes off.
   {
     pica::Gpu h;
     targets::Targets u(vram);
@@ -162,6 +160,8 @@ int main() {
       colour[k] = 0x18100000 + k * 0x2000, depth[k] = colour[k] + 0x1000;
       memset(vram + (colour[k] - pica::kVramPhysical), 0, 16 * 16 * 4);
     }
+    CHECK(!u.owes(colour[0], 1024));
+    CHECK(u.sync(colour[0], 1024, false) && u.sync(colour[0], 1024, true));
     setup_at(h, 16, 16, colour[0], depth[0]);
     put(h, 0x114, 0);
     put(h, 0x115, 0);
@@ -171,6 +171,7 @@ int main() {
       CHECK(u.bind(h) == pica::kNumRegs);
       paint(0x10 + k, 0x20, 0x30, 0x40);
       put(h, 0x111, 1);
+      CHECK(u.owes(colour[k], 1024));
     }
     CHECK(h.status().stop == pica::Stop::kNone);
     for (uint32_t k = 0; k < 4; ++k) CHECK(first_word(colour[k]) == 0);  // none paid yet
@@ -178,6 +179,7 @@ int main() {
     put(h, 0x11C, depth[4] >> 3);
     CHECK(u.bind(h) == pica::kNumRegs);
     CHECK(first_word(colour[0]) == 0x10203040u);  // the evicted pair paid at the bind
+    CHECK(!u.owes(colour[0], 1024) && u.owes(colour[1], 1024));
     for (uint32_t k = 1; k < 5; ++k) CHECK(first_word(colour[k]) == 0);
     paint(0x14, 0x20, 0x30, 0x40);
     put(h, 0x111, 1);

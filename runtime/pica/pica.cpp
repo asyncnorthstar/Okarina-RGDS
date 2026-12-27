@@ -4,6 +4,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#ifdef BOSS_GAME
+#include <array>
+#endif
 #include <type_traits>
 
 #include "vsh.h"
@@ -181,6 +184,14 @@ constexpr uint32_t byte_mask(uint32_t mask) {
   return ((mask & 1) ? 0x000000FFu : 0) | ((mask & 2) ? 0x0000FF00u : 0) |
          ((mask & 4) ? 0x00FF0000u : 0) | ((mask & 8) ? 0xFF000000u : 0);
 }
+
+#ifdef BOSS_GAME
+constexpr auto kByteMasks = [] {
+  std::array<uint32_t, 16> masks{};
+  for (uint32_t m = 0; m < masks.size(); ++m) masks[m] = byte_mask(m);
+  return masks;
+}();
+#endif
 
 }  // namespace
 
@@ -523,6 +534,26 @@ bool word_by_word = false;
 bool quick_store = false;
 #endif
 
+// One or more complete float32 uniforms. The first W can precede a command
+// header. All the remaining words (ZYX, WZYX, ...) are contiguous.
+void Gpu::float_run(uint32_t reg, uint32_t w, const uint32_t* p, uint32_t vectors) {
+  const uint32_t start = float_at_;
+  float_at_ += vectors;
+  for (uint32_t j = start;; ++j) {
+    const uint32_t xyzw[] = {p[2], p[1], p[0], w};
+    vsh_.f[j] = {p[2], p[1], p[0], w, true};
+    memcpy(vsh_floats_[j], xyzw, sizeof xyzw);
+    if (j + 1 == float_at_) break;
+    p += 4;
+    w = p[-1];
+  }
+  // Keep the last FIFO words even with pending_n_ zero. Savestates include them.
+  pending_[0] = w;
+  memcpy(pending_ + 1, p, 3 * sizeof(uint32_t));
+  regs_[reg] = p[2];
+  written_[reg] = 0xF;
+}
+
 // Of the 61000 parameters a picture of the Ganondorf fight's lightning writes (the recording's
 // frames 16800-16999), 30 % are float uniforms, 16 % the fog table, 7 % fixed attributes, and most of
 // the rest runs of registers that are only stored. One by one, each with its handler's call, they
@@ -557,31 +588,16 @@ uint32_t Gpu::block(const uint32_t* words, uint32_t k, uint32_t left, uint32_t r
     uint32_t n = left / 4;
     if (n > kFloatUniforms - float_at_) n = kFloatUniforms - float_at_;
     if (n == 0) return 0;
-    uint32_t first[4];
-    const uint32_t* p = nullptr;
-    for (uint32_t v = 0; v < n; ++v) {
-      const uint32_t at = k + 4 * v;
-      if (at == 0) {
-        first[0] = words[0], first[1] = rest[1], first[2] = rest[2], first[3] = rest[3];
-        p = first;
-      } else {
-        p = &rest[at];
-      }
-      const uint32_t xyzw[4] = {p[3], p[2], p[1], p[0]};
-      vsh_.f[float_at_] = {p[3], p[2], p[1], p[0], true};
-      memcpy(vsh_floats_[float_at_], xyzw, sizeof xyzw);
-      ++float_at_;
-    }
-    memcpy(pending_, p, sizeof pending_);  // as write() leaves it: save_state() copies it
-    regs_[reg] = p[3];
-    written_[reg] = 0xF;
+    float_run(reg, param(k), rest + k + 1, n);
     return 4 * n;
   }
   if (reg >= 0x0E8 && reg <= 0x0EF && !consecutive) {  // the fog table, once complete (fog_lut)
     if (fog_written_ != kFogEntries || fog_at_ >= kFogEntries || left > kFogEntries - fog_at_)
       return 0;
-    uint32_t any = 0;
-    for (uint32_t j = k; j < k + left; ++j) any |= param(j);
+    // Only parameter zero can precede the header. Check the contiguous
+    // tail without choosing the address again for each entry.
+    uint32_t any = param(k);
+    for (uint32_t j = 1; j < left; ++j) any |= rest[k + j];
     if ((any >> 24) != 0) return 0;
     uint32_t j = 0;
     if (k == 0) fog_lut_[fog_at_] = words[0], j = 1;
@@ -653,30 +669,62 @@ Status Gpu::submit(const uint32_t* words, size_t count) {
     }
     const uint32_t id = header & 0xFFFF, mask = (header >> 16) & 0xF;
     const bool consecutive = (header >> 31) != 0;
-#ifdef BOSS_GAME
-    // A pure store never triggers a handler. The common single-register case
-    // needs neither the parameter loop nor a variable-size copy. A repeated
-    // write to the same register leaves only the last masked value visible.
-    if (quick_store && !word_by_word && id < kNumRegs && kStored.n[id]) {
-      if (!extra || !consecutive) {
-        const uint32_t value = words[i + (extra ? extra + 1 : 0)];
-        if (mask == 0xF) {
-          regs_[id] = value;
-          written_[id] = 0xF;
-        } else {
-          const uint32_t bytes = byte_mask(mask);
-          regs_[id] = (regs_[id] & ~bytes) | (value & bytes);
-          written_[id] |= uint8_t(mask);
-        }
-        i += size;
+    constexpr uint32_t kFloatIndex = 0x000F02C0;
+    // A single float32 INDEX followed by a whole DATA0 run. Check both
+    // headers, the FIFO and the final padding word before consuming either
+    // command. Otherwise write() and block() keep the exact stop position.
+    if (header == kFloatIndex && !word_by_word && pending_n_ == 0 && count - i >= 4) {
+      const uint32_t index = words[i] - 0x80000000u;  // rejects other modes and reserved bits
+      const uint32_t data = words[i + 3], n = (data >> 20) + 1;
+      if ((data & 0xF00FFFFF) == 0x000F02C1 && n % 4 == 0 &&
+          index < kFloatUniforms && n / 4 <= kFloatUniforms - index && n + 4 <= count - i) {
+        regs_[0x2C0] = words[i];
+        written_[0x2C0] = 0xF;
+        float32_ = true;
+        float_at_ = index;
+        float_run(0x2C1, words[i + 2], words + i + 4, n / 4);
+        i += n + 4;
         continue;
       }
-      if (mask == 0xF && extra < kStored.n[id]) {
-        regs_[id] = words[i];
-        memcpy(regs_ + id + 1, words + i + 2, extra * sizeof(uint32_t));
-        memset(written_ + id, 0xF, extra + 1);
-        i += size;
+    }
+#ifdef BOSS_GAME
+    if (quick_store && !word_by_word) {
+      auto store_masked = [&](uint32_t reg, uint32_t value, uint32_t m) {
+        const uint32_t bytes = kByteMasks[m];
+        regs_[reg] = (regs_[reg] & ~bytes) | (value & bytes);
+        written_[reg] |= uint8_t(m);
+      };
+      // Single-parameter commands are two words each. Leave the next uniform
+      // index to the paired path above, and all side effects to write().
+      if (!extra) {
+        uint32_t h = header;
+        do {
+          const uint32_t reg = h & 0xFFFF, m = (h >> 16) & 0xF;
+          if (reg < kNumRegs && kStored.n[reg])
+            store_masked(reg, words[i], m);
+          else if (!write(reg, words[i], m))
+            break;
+          i += 2;
+          finalized_ = reg == kFinalize;
+          if (finalized_ || count - i < 2 || status_.stop != Stop::kNone) break;
+          h = words[i + 1];
+        } while ((h & 0x0FF00000) == 0 && h != kFloatIndex);
         continue;
+      }
+      if (id < kNumRegs && kStored.n[id]) {
+        if (!consecutive) {
+          // Repeated stores under the same mask leave only the last value.
+          store_masked(id, words[i + extra + 1], mask);
+          i += size;
+          continue;
+        }
+        if (mask == 0xF && extra < kStored.n[id]) {
+          regs_[id] = words[i];
+          memcpy(regs_ + id + 1, words + i + 2, extra * sizeof(uint32_t));
+          memset(written_ + id, 0xF, extra + 1);
+          i += size;
+          continue;
+        }
       }
     }
 #endif

@@ -273,6 +273,7 @@ class Gpu {
   friend bool fog_lut(Gpu& gpu, uint32_t id, uint32_t param, uint32_t mask);
   friend bool lighting_lut(Gpu& gpu, uint32_t id, uint32_t param, uint32_t mask);
   bool write(uint32_t id, uint32_t param, uint32_t mask);
+  void float_run(uint32_t reg, uint32_t w, const uint32_t* rest, uint32_t vectors);
   // Takes the parameters of one command from number `k` on as one run, if they are of a kind it
   // knows and nothing in them stops: `words` the command, `left` how many are left, `reg` the
   // register of the first. Returns how many it took; 0: write() takes the next one.

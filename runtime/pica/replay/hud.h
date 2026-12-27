@@ -1,5 +1,5 @@
-// The top screen's 2D draws under the panel lever (docs/spikes/S24-hud-aspect.md, ROADMAP item
-// 111 (b), D45/D46). With the guest's lever bit 3 (runtime/hle/ipc.h kLeverPanel) the game's 3D
+// The top screen's 2D draws under the panel lever (docs/architecture/06-graphics.md,
+// "The full-panel view"). With guest lever bit 3 (runtime/hle/ipc.h kLeverPanel) the game's 3D
 // view covers 1.25 times more along the top's vertical axis and the app stretches the 400x240 top
 // onto the 4:3 panel (docs/spikes/S23-full-panel-top.md); the game's 2D layout (HUD, text boxes,
 // menus) keeps its 400x240 placement and comes out 1.25 times too tall. This finds those draws
@@ -153,6 +153,8 @@ class Classifier {
   uint32_t fits_n_ = 0;
   uint8_t* seen_ = nullptr;  // 65536 flags, by index, for the per-vertex runs
   Key key_ = {};
+  struct Runs;
+  Runs* runs_ = nullptr;  // recent HUD vertex shader results, allocated on first use
 };
 
 }  // namespace hud

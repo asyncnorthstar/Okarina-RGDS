@@ -1,4 +1,4 @@
-// The vertex shader of a draw (cards 070-b, 070-c; S12 card 7; ROADMAP D13, D16): its
+// The vertex shader of a draw (docs/architecture/06-graphics.md): its
 // configuration decoded, its program translated into GLSL ES 3.10 source, and the same program
 // run on the CPU by a reference interpreter, which the tests compare the GLSL with. Both take
 // only the instructions runtime/pica implements; any other stops by name. No GL here.
@@ -63,6 +63,9 @@ uint32_t vsh_glsl(const Gpu& gpu, const VshConfig& v, char** source, uint32_t* i
 // v0-v15, `out` gets o0-o15 as the program leaves them. Returns kNumRegs, or the vsh_stop() id of
 // the instruction it cannot run, which vsh_glsl() stops at too; vsh_glsl() also stops on
 // programs whose flow it cannot express as GLSL, which this runs.
-uint32_t vsh_run(const Gpu& gpu, const VshConfig& v, const float in[16][4], float out[16][4]);
+// With reads, accumulate the float uniforms read on the path taken. Bit i of
+// reads[j] stands for c[32*j + i], after resolving any relative address.
+uint32_t vsh_run(const Gpu& gpu, const VshConfig& v, const float in[16][4], float out[16][4],
+                 uint32_t reads[3] = nullptr);
 
 }  // namespace pica

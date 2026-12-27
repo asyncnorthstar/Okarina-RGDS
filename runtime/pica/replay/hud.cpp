@@ -1,4 +1,4 @@
-// The top screen's 2D draws under the panel lever (hud.h, docs/spikes/S24-hud-aspect.md).
+// The top screen's 2D draws under the panel lever (hud.h, docs/architecture/06-graphics.md).
 #include "hud.h"
 
 #include <math.h>
@@ -136,18 +136,96 @@ Class of_box(float x0, float x1) {
   return Class::kCentre;
 }
 
+// HUD draws often differ only in uniforms the program never reads. Index
+// address, count and probe order only predict a hit. Equal input registers,
+// program, descriptors and values of every previous uniform read guarantee
+// that branches and relative reads follow the same path.
+struct Classifier::Runs {
+  // The seven-scene comparison in 06-graphics.md retained every hit at this size.
+  static constexpr uint32_t kDraws = 16, kProbes = 13, kInputs = 4;
+  struct Probe {
+    float in[kInputs][4], x, w;
+    bool valid;
+  };
+  struct Draw {
+    Key key;
+    uint32_t addr, count, reads[3];
+    Probe probes[kProbes];
+
+    bool matches(const Key& other, const pica::Draw& d) const {
+      if (addr != d.index_addr || count != d.count || memcmp(&key, &other, offsetof(Key, c)))
+        return false;
+      for (uint32_t j = 0; j < 3; ++j)
+        for (uint32_t bits = reads[j]; bits; bits &= bits - 1) {
+          const uint32_t i = 32 * j + __builtin_ctz(bits);
+          if (memcmp(key.c[i], other.c[i], sizeof key.c[i])) return false;
+        }
+      return true;
+    }
+  };
+  // The program is the code and operand descriptors preceding the uniforms.
+  uint8_t program[offsetof(pica::ShaderMemory, f)];
+  Draw recent[kDraws];
+  Draw* active;
+  uint32_t next, at;
+
+  void begin(const pica::ShaderMemory& m, const Key& key, const pica::Draw& d) {
+    // The key covers every fixed value. Save just the first input
+    // registers per probe and run normally for arrays outside them.
+    active = nullptr;
+    for (uint32_t i = 0; i < d.attributes; ++i)
+      if (!d.attr[i].fixed && d.attr[i].reg >= kInputs) return;
+    if (memcmp(program, &m, sizeof program)) {
+      memcpy(program, &m, sizeof program);
+      next = 0;
+    }
+    for (uint32_t i = 0; i < next && i < kDraws; ++i)
+      if (recent[i].matches(key, d)) {
+        active = &recent[i];
+        break;
+      }
+    if (!active) {
+      active = &recent[next++ % kDraws];
+      active->addr = d.index_addr;
+      active->count = d.count;
+      memset(active->reads, 0, sizeof active->reads);
+      for (Probe& p : active->probes) p.valid = false;
+    }
+    at = 0;
+    // A changed input can cause a read of a previously unused uniform.
+    memcpy(&active->key, &key, sizeof key);
+  }
+};
+
 Classifier::~Classifier() {
+  free(runs_);
   free(fits_);
   free(seen_);
 }
 
 bool Classifier::run(const pica::Gpu& gpu, const pica::VshConfig& v, const float in[16][4],
                      float* x, float* w) {
+  Runs::Probe* p = nullptr;
+  if (path_ == Path::kAuto && runs_ && runs_->active && runs_->at < Runs::kProbes) {
+    p = &runs_->active->probes[runs_->at++];
+    if (p->valid && !memcmp(p->in, in, sizeof p->in)) {
+      *x = p->x;
+      *w = p->w;
+      return true;
+    }
+  }
   float out[16][4];
   ++stats.runs;
-  if (pica::vsh_run(gpu, v, in, out) != pica::kNumRegs) return false;
+  if (pica::vsh_run(gpu, v, in, out, p ? runs_->active->reads : nullptr) != pica::kNumRegs)
+    return false;
   *x = out[key_.pos_x / 4][key_.pos_x % 4];
   *w = out[key_.pos_w / 4][key_.pos_w % 4];
+  if (p) {
+    memcpy(p->in, in, sizeof p->in);
+    p->x = *x;
+    p->w = *w;
+    p->valid = true;
+  }
   return true;
 }
 
@@ -245,6 +323,10 @@ Class Classifier::classify(const pica::Gpu& gpu, const pica::VshConfig& v, const
     if (a.fixed) memcpy(key_.fixed[c], a.value, 16);
   }
   memcpy(key_.c, v.c, sizeof key_.c);
+  if (path_ == Path::kAuto && d.count) {
+    if (!runs_) runs_ = static_cast<Runs*>(calloc(1, sizeof(Runs)));
+    if (runs_) runs_->begin(gpu.vsh(), key_, d);
+  }
   float b0 = INFINITY, b1 = -INFINITY;
   bool ok = false;
   const bool fit = path_ == Path::kFit || (path_ == Path::kAuto && m.hi - m.lo + 1 > kSmall);

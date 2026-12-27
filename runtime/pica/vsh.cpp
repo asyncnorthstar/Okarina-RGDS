@@ -346,6 +346,8 @@ void condition(Text& t, const Ins& i) {
 struct State {
   float r[16][4], o[16][4];
   int32_t a0[2];
+  static_assert(kFloatUniforms == 3 * 32);
+  uint32_t* reads;
   bool cmp[2];
 };
 
@@ -377,6 +379,7 @@ void read(const State& st, const VshConfig& v, const float in[16][4], const Ins&
     int32_t a = s == i.rel && i.idx != 0 ? st.a0[i.idx - 1] : 0;
     if (a < -128 || a > 127) a = 0;
     const uint32_t k = uint32_t(int32_t(raw - 0x20) + a) & 0x7F;
+    if (st.reads && k < kFloatUniforms) st.reads[k >> 5] |= 1u << (k & 31);
     p = k > 95 ? kOnes : v.c[k];
   }
   for (uint32_t c = 0; c < 4; ++c) {
@@ -650,7 +653,7 @@ uint32_t vsh_config(const Gpu& g, VshConfig* v) {
   }
   if ((seen & 0xF) != 0xF) return 0x050;
   v->semantics = seen;
-  memcpy(v->c, g.vsh_floats(), sizeof v->c);  // round 152: decoded once per uniform write
+  memcpy(v->c, g.vsh_floats(), sizeof v->c);  // decoded once per uniform write
   return kNumRegs;
 }
 
@@ -682,7 +685,7 @@ uint32_t vsh_glsl(const Gpu& g, const VshConfig& v, char** source, uint32_t* inp
     return stop;
   }
   Text t;
-  // Round 126: GLSL ES 3.10, linked as a separate program (replay/fshader.h); Mesa did not
+  // GLSL ES 3.10, linked as a separate program (replay/fshader.h). Mesa did not
   // validate a pipeline of two separate 3.00 programs.
   put(t,
       "#version 310 es\n"
@@ -773,9 +776,11 @@ uint32_t vsh_glsl(const Gpu& g, const VshConfig& v, char** source, uint32_t* inp
 }
 
 // The interpreter follows the page's control flow as it is written (next_pc), with no structure.
-uint32_t vsh_run(const Gpu& g, const VshConfig& v, const float in[16][4], float out[16][4]) {
+uint32_t vsh_run(const Gpu& g, const VshConfig& v, const float in[16][4], float out[16][4],
+                 uint32_t reads[3]) {
   State st;
   memset(&st, 0, sizeof st);
+  st.reads = reads;
   Flow f = {};
   uint32_t steps = 0;
   for (uint32_t pc = v.entry;;) {

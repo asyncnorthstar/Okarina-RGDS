@@ -67,6 +67,40 @@ int main() {
     CHECK(!same({stores}));
   }
 
+  // Single commands may mix masked stores and triggers. FINALIZE takes
+  // precedence over a trailing fragment, even a lone parameter word.
+  {
+    List singles;
+    for (uint32_t m = 0; m < 16; ++m) {
+      command(singles, 0x081, m, m & 1, {0x11111111u * (15 - m)});
+      CHECK(!same({singles}));
+    }
+    command(singles, 0x25F, 0xF, false, {1});
+    CHECK(!same({singles}));
+    List bad = singles;
+    command(bad, 0x231, 0xF, false, {0});
+    CHECK(same({bad}));
+    command(singles, 0x010, 0xF, false, {1});
+    CHECK(!same({singles}));
+    singles.push_back(1);
+    CHECK(same({singles}));
+  }
+
+  // A repeated fixed index overwrites its attribute. The last whole command
+  // leaves its FIFO words visible even if the next one lacks only padding.
+  {
+    List attrs, partial;
+    for (uint32_t i : {3u, 11u, 3u})
+      command(attrs, 0x232, 0xF, true, {i, uint32_t(attrs.size()), 2, 3});
+    CHECK(!same({attrs}));
+    for (size_t cut = 1; cut < attrs.size(); ++cut)
+      CHECK(same({List(attrs.begin(), attrs.begin() + cut)}) == (cut % 6 != 0));
+    command(partial, 0x232, 0xF, true, {0, 1});
+    CHECK(same({partial, attrs}));
+    command(attrs, 0x232, 0xF, true, {12, 0, 0, 0});
+    CHECK(same({attrs}));
+  }
+
   // The forms of the Ganondorf fight, then the same again over what they left.
   List game;
   for (int twice = 0; twice < 2; ++twice) {
@@ -108,6 +142,19 @@ int main() {
     command(l, 0x0E6, 0xF, false, {0});
     command(l, 0x0E8, 0xF, false, p);
     CHECK(same({fog_set(), l}));
+  }
+  // Fill the missing entry with parameter zero, then enter the block path
+  // after the header. Check both the tail and an invalid word within it.
+  {
+    List partial;
+    command(partial, 0x0E6, 0xF, false, {1});
+    command(partial, 0x0E8, 0xF, false, words(127, 0xFFFFFF));
+    CHECK(!same({partial, fog_set()}));
+    List l, p = words(128, 0xFFFFFF);
+    p[126] |= 0x80000000;
+    command(l, 0x0E6, 0xF, false, {0});
+    command(l, 0x0E8, 0xF, false, p);
+    CHECK(same({partial, l}));
   }
   {
     List l;
@@ -164,5 +211,17 @@ int main() {
   }
   CHECK(went_on > 400 && went_on < 3600);  // both kinds of run, in number
   printf("%u of 4000 random runs went to their end\n", went_on);
+  // An incomplete INDEX+DATA pair still consumes INDEX if its two words
+  // are present. Include the missing padding word and the largest DATA.
+  for (uint32_t n : {4u, 8u, 16u, 256u}) {
+    const uint32_t index = 0x80000000u | (pica::kFloatUniforms - n / 4);
+    List pair = floats(index, n, 0xF);
+    pair.back() = 0xDEADBEEF;
+    for (size_t cut = 1; cut < pair.size(); ++cut)
+      CHECK(same({List(pair.begin(), pair.begin() + cut)}) == (cut != 2));
+    CHECK(!same({pair, pair}));
+    CHECK(same({floats(index + 1, n, 0xF)}));
+    CHECK(same({floats(0x80000000, 3, 0xF), pair}));
+  }
   return pass("blocks");
 }

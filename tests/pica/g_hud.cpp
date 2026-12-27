@@ -1,5 +1,5 @@
 // The top's 2D draws under the panel lever (runtime/pica/replay/hud.h, pipeline.h kLeverHud;
-// docs/spikes/S24-hud-aspect.md), on draws and programs we wrote. First the classification on
+// docs/architecture/06-graphics.md), on draws and programs we wrote. First the classification on
 // the CPU: the box classes and their boundaries, the squash of each class, the renderer's levers
 // of the app's mask, the fitted box against the per-vertex box, a fit whose check fails (made or
 // kept) falling back to the per-vertex box, every component probed, and the draws left
@@ -219,6 +219,55 @@ void cpu() {
     CHECK(n.classify(g, vc, a->d, a->m) == hud::Class::kNone);
     a->m.bytes[0] = 40 * 16;
     CHECK(n.classify(g, vc, a->d, a->m) == hud::Class::kCentre);
+  }
+  // A relative read newly selected by a vertex must use the latest c95 and
+  // make its next change visible. Identical vertex inputs can reuse a run.
+  {
+    const uint32_t code[] = {f1(kMova, 0, v(0), 0, 1), f1(kMov, o(0), c(0), 0, 0, 1), kEnd};
+    const float left[4] = {-0.5f, 0, 0, 1};
+    program(g, code, 3, left, &vc);
+    mesh(a, 3);
+    for (unsigned i = 0; i < 3; ++i) a->v[i][0] = 4;
+    hud::Classifier cached;
+    auto classify = [&] { return cached.classify(g, vc, a->d, a->m); };
+    CHECK(classify() == hud::Class::kLow);
+    const uint64_t before = hud::stats.runs;
+    vc.c[95][0] = 0.5f;
+    vc.c[95][3] = 1;
+    CHECK(classify() == hud::Class::kLow && hud::stats.runs == before);
+    a->v[2][0] = 95;
+    CHECK(classify() == hud::Class::kCentre && hud::stats.runs == before + 1);
+    vc.c[95][0] = -0.5f;
+    CHECK(classify() == hud::Class::kLow);
+    vc.c[4][0] = 0.5f;
+    CHECK(classify() == hud::Class::kCentre);
+    put(g, 0x2D5, 0);
+    put(g, 0x2D6, desc(kAll, kXyzw, true));  // negative w
+    CHECK(classify() == hud::Class::kNone);
+    put(g, 0x2D5, 0);
+    put(g, 0x2D6, desc(kAll));
+    CHECK(classify() == hud::Class::kCentre);
+    put(g, 0x2CB, 0);
+    put(g, 0x2CC, kEnd);  // no position written
+    CHECK(classify() == hud::Class::kNone);
+  }
+  // A fixed v9 is in the key. An array feeding v9 bypasses the probe cache.
+  {
+    const uint32_t code[] = {f1(kMov, o(0), v(9), 0, 0), kEnd};
+    program(g, code, 2, c4, &vc);
+    mesh(a, 3);
+    hud::Classifier cached;
+    a->d.attributes = 2;
+    a->d.attr[1] = {true, 9, 0, 0, 0, 0, {-0.5f, 0, 0, 1}};
+    CHECK(cached.classify(g, vc, a->d, a->m) == hud::Class::kLow);
+    a->d.attr[1].value[0] = 0.5f;
+    CHECK(cached.classify(g, vc, a->d, a->m) == hud::Class::kHigh);
+    a->d.attributes = 1;
+    a->d.attr[0].reg = 9;
+    for (unsigned i = 0; i < 3; ++i) a->v[i][0] = -0.5f, a->v[i][3] = 1;
+    CHECK(cached.classify(g, vc, a->d, a->m) == hud::Class::kLow);
+    a->v[1][0] = 0.5f;
+    CHECK(cached.classify(g, vc, a->d, a->m) == hud::Class::kCentre);
   }
   free(a);
   free(b);
