@@ -49,8 +49,22 @@ check(downloads == [("Okarina.apk", "Android"), ("Okarina.sh", "Linux (BananaOS)
 check('id="install-android"' in page and 'id="install-linux"' in page
       and "on RG DS and RG DDS" in page and "on RG DS and RG DS Plus" in page,
       "site-render: RG DS owners can follow either installation path")
-check(all((out / "images" / f"linux-{part}.png").is_file() for part in ("top", "bottom", "check")),
-      "site-render: Linux installation screenshots are copied")
+screens = {
+    "linux": ("package", "top", "bottom", "check", "install", "again", "options"),
+    "android": ("access-top", "access-bottom", "storage-top", "storage-bottom", "copy-top",
+                "copy-bottom", "select-top", "select-bottom", "check-top", "finish-top",
+                "keep-top", "keep-bottom", "confirm-top", "confirm-bottom"),
+}
+readme = (ROOT / "README.md").read_text()
+for platform, parts in screens.items():
+    paths = [f"images/{platform}-{part}.png" for part in parts]
+    check(re.findall(rf'<img [^>]*src="(images/{platform}-[a-z-]+\.png)"', page) == paths
+          and all((out / path).is_file() and f'href="{path}"' in page for path in paths),
+          f"site-render: {platform} screenshots appear in order and open at full size")
+    check(all(f"site/{path}" in readme for path in paths), f"README: {platform} screenshots")
+check(all(word in page for word in ("Choose where to keep your game", "Search again",
+                                   "Finishing installation", "Keep and play", "Delete and play")),
+      "site-render: Android storage, import and original file choices")
 check(page.count('class="release"') == 2 and "Second &lt;one&gt;." in page and "20 December 2026" in page,
       "site-render: the changelog lists both releases, newest first, notes escaped")
 check((out / "style.css").exists() and (out / "fonts").is_dir(), "site-render: the stylesheet and fonts are copied")

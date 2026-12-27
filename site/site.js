@@ -32,10 +32,21 @@
   addEventListener("scroll", mark, { passive: true });
   mark();
 
-  // A link to one question (the hero's "Is this legal?") opens that question.
+  // Without JavaScript the links lead to two consecutive guides.
+  const guides = [...document.querySelectorAll("#install .guide")];
+  const choices = document.querySelectorAll(".platforms a");
   const openTarget = () => {
-    const t = location.hash && document.getElementById(location.hash.slice(1));
-    if (t && t.tagName === "DETAILS") t.open = true;
+    const target = location.hash && document.getElementById(location.hash.slice(1));
+    if (target && target.tagName === "DETAILS") target.open = true;
+    if (guides.includes(target) || !document.querySelector(".platforms [aria-current]")) {
+      const current = guides.includes(target) ? target : guides[0];
+      for (const guide of guides) guide.hidden = guide !== current;
+      for (const link of choices) {
+        if (link.hash === "#" + current.id) link.setAttribute("aria-current", "location");
+        else link.removeAttribute("aria-current");
+      }
+    }
+    if (guides.includes(target)) target.scrollIntoView();
   };
   addEventListener("hashchange", openTarget);
   openTarget();

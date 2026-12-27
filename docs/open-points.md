@@ -11,9 +11,12 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   Verify both 640×480 panels, touch, buttons, sound and save loading.
   The Linux player currently has no gyro input, even on the RG DS.
 - **Check the remaining launcher controls.** The maintainer tested the
-  clean Install & Play flow on the Plus on 2026-12-25. Check automatic
-  start, SELECT, language switching and uninstall separately. Confirm
-  the storage reserve after a cold start with each renderer.
+  clean Install & Play flow on the Plus on 2026-12-25. On 2026-12-27 an
+  isolated US installation on the Plus reached the first frame both after
+  Install & Play and on automatic restart. SELECT paused automatic start,
+  X switched to German and B returned to the shelf. Vulkan preparation
+  took 120.38 s cold and 2.11 s warm. Check uninstall separately and
+  confirm the storage reserve after a cold start with each renderer.
 - **Play through the game.** No one has played from start to finish on the port.
   Check first visits, boss fights, inventory and song effects. Keep the recording
   and logs for any missing draw, pause or audio gap. The [boss room tests](open-points-history.md#13-boss-rooms)
@@ -86,7 +89,12 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   `romfs.bin.part` was still on the card. Import took 17.989 s. After
   deleting the copy, both hashes matched the first test. With cached
   shaders the first frame took 2.901 s and 1.826 s on automatic restart.
-  Repeat on RG DS and without a card. Check that the launcher
+  On 2026-12-27, after a UID permission reset on RG DS, Allow access
+  reopened Android settings. Without an SD card, a separate test package
+  showed the internal folder, found the file on Search again and reached
+  Game installed. X followed by X cancelled deletion. The original ROM,
+  saves and states had unchanged hashes.
+  Repeat with an SD card on RG DS. Check that the launcher
   creates `Okarina-RGDS` only on the chosen volume. Switch with Y, verify
   separate saves and states, then remove or swap the card while the app
   is closed. Check that the picker returns and reinserting the original
