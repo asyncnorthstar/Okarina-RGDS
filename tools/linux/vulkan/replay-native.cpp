@@ -1,10 +1,18 @@
 // The benchmark looks up captured shaders and textures. PLUS_VULKAN
 // resolves them from the running game, starting with empty caches.
 #include "replay-native.h"
+#include "play-vertices.h"
+#include "play-draw-state.h"
+#ifdef LIVE_CATALOG
+#include "play-intensity.h"
+#endif
 #ifdef BOSS_GAME
 #include "game.h"
 #ifdef PLUS_VULKAN
 #include "panel-state.h"
+#include "play-groups.h"
+#include <memory>
+#include <span>
 #endif
 #include <sched.h>
 #endif
@@ -212,21 +220,29 @@ struct Source {
 };
 static std::vector<Source> sources;
 #ifdef PLUS_VULKAN
-static std::vector<uint8_t> play_pixels;
-static int add_image(Texture t, const std::vector<uint8_t> &rgba) {
+static constexpr size_t PixelLimit = 64u << 20;
+static std::unique_ptr<uint8_t[]> play_pixels;
+static size_t pixel_bytes;
+#ifdef LIVE_CATALOG
+static bool white_rgb[MaxTextures];
+#endif
+static int add_image(Texture t, std::span<const uint8_t> pixels) {
   auto &s = *buffers->frame;
-  constexpr size_t limit = 64u << 20;
-  TEST(s.textures < MaxTextures && play_pixels.size() + rgba.size() <= limit);
-  // Reserve address space once. Growing the vector during a scene change
-  // would copy every previous texture while the next frame waits.
-  if (play_pixels.empty()) play_pixels.reserve(limit);
-  t.offset = int(play_pixels.size());
-  play_pixels.insert(play_pixels.end(), rgba.begin(), rgba.end());
-  buffers->textures = play_pixels.data();
+  TEST(s.textures < MaxTextures && pixels.size() <= PixelLimit - pixel_bytes);
+  if (!play_pixels) play_pixels.reset(new (std::nothrow) uint8_t[PixelLimit]);
+  TEST(play_pixels);
+  t.offset = int(pixel_bytes);
+  auto *dst = play_pixels.get() + pixel_bytes;
+  if (dst != pixels.data()) memcpy(dst, pixels.data(), pixels.size());
+  pixel_bytes += pixels.size();
+  buffers->textures = play_pixels.get();
   int id = s.textures++;
   s.t[id] = t;
+#ifdef LIVE_CATALOG
+  white_rgb[id] = t.texel_bytes == 4 && intensity::white(pixels);
+#endif
   PLAY_START(beginCost);
-  play_upload(id, rgba.data(), rgba.size());
+  play_upload(id, pixels.data(), pixels.size());
   PLAY_END(UploadCost, beginCost);
   return id;
 }
@@ -331,6 +347,11 @@ static int texture(const pica::TexUnit &t, const uint8_t *src,
                                          : GL_LINEAR_MIPMAP_NEAREST)
                          : (t.mip_linear ? GL_NEAREST_MIPMAP_LINEAR
                                          : GL_NEAREST_MIPMAP_NEAREST);
+  int texel = 4;
+#ifdef PLUS_VULKAN
+  if (play_alpha && (t.format == pica::kTexA4 || t.format == pica::kTexA8)) texel = 1;
+  if (play_rgba4 && t.format == pica::kTexRGBA4) texel = 2;
+#endif
   Texture key = {int(t.width),
                  int(t.height),
                  min,
@@ -339,28 +360,52 @@ static int texture(const pica::TexUnit &t, const uint8_t *src,
                  wrap(t.wrap_t),
                  int(t.min_level),
                  int(t.levels) - 1,
-                 0};
+                 0,
+#ifdef PLUS_VULKAN
+                 texel,
+#endif
+  };
   PLAY_START(tDecodeCost);
   auto decode = stamp();
-  std::vector<uint8_t> rgba;
+  size_t size = 0;
+  for (uint32_t j = 0; j < t.levels; ++j)
+    size += (t.width >> j) * (t.height >> j) * texel;
+#ifdef PLUS_VULKAN
+  // Decode into the unused tail. Only a miss commits the bytes. A match
+  // must still be possible when the cache is too full to hold another copy.
+  std::unique_ptr<uint8_t[]> scratch;
+  if (size > PixelLimit - pixel_bytes) {
+    scratch.reset(new (std::nothrow) uint8_t[size]);
+    TEST(scratch);
+  }
+  std::span<uint8_t> pixels(scratch ? scratch.get() : play_pixels.get() + pixel_bytes, size);
+#else
+  std::vector<uint8_t> pixels(size);
+#endif
   uint32_t off = 0;
+  size_t at = 0;
   for (uint32_t j = 0; j < t.levels; ++j) {
     auto w = t.width >> j, h = t.height >> j;
-    auto at = rgba.size();
-    rgba.resize(at + w * h * 4);
     const auto bytes = pica::texture_bytes(t.format, w, h);
 #ifdef PLUS_VULKAN
-    if (t.format == pica::kTexRGBA8 && bytes && off + bytes <= t.bytes)
-      decode_colour(rgba.data() + at, src + off, w, h);
+    if (texel == 1)
+      TEST(pica::texture_alpha(t.format, w, h, src + off, t.bytes - off,
+                               pixels.data() + at, true) == pica::TexResult::kOk);
+    else if (texel == 2)
+      TEST(pica::texture_rgba4(w, h, src + off, t.bytes - off,
+                               pixels.data() + at, true) == pica::TexResult::kOk);
+    else if (t.format == pica::kTexRGBA8 && bytes && off + bytes <= t.bytes)
+      decode_colour(pixels.data() + at, src + off, w, h);
     else
 #endif
       TEST(pica::texture_decode(t.format, w, h, src + off, t.bytes - off,
-                                rgba.data() + at, true) == pica::TexResult::kOk);
+                                pixels.data() + at, true) == pica::TexResult::kOk);
     off += bytes;
+    at += w * h * texel;
   }
   decode.split(Decode);
   PLAY_END(DecodeCost, tDecodeCost);
-  decoded += rgba.size();
+  decoded += pixels.size();
   ++refreshes;
   for (int id = 0; id < buffers->frame->textures; ++id) {
     const auto &image = buffers->frame->t[id];
@@ -371,11 +416,11 @@ static int texture(const pica::TexUnit &t, const uint8_t *src,
 #ifdef PLUS_VULKAN
     // Successive framebuffer copies can share many rows of padding.
     // Reject a changed centre quickly. A hit still requires every byte.
-    const size_t mid = rgba.size() / 2;
-    if (mid >= 64 && memcmp(rgba.data() + mid, old + mid, 64))
+    const size_t mid = pixels.size() / 2;
+    if (mid >= 64 && memcmp(pixels.data() + mid, old + mid, 64))
       continue;
 #endif
-    if (memcmp(rgba.data(), old, rgba.size()))
+    if (memcmp(pixels.data(), old, pixels.size()))
       continue;
     if (found == sources.end())
       add_source(t, id);
@@ -384,7 +429,7 @@ static int texture(const pica::TexUnit &t, const uint8_t *src,
     return id;
   }
 #if defined(BOSS_CATALOGUE) || defined(PLUS_VULKAN)
-  const int id = add_image(key, rgba);
+  const int id = add_image(key, pixels);
   if (found == sources.end()) add_source(t, id);
   else found->id = id;
   return id;
@@ -613,76 +658,6 @@ static bool layout(const Mesh &m, const pica::Draw &d) {
   return true;
 }
 
-static uint16_t index_at(const uint8_t *list, uint32_t j) {
-  uint16_t x;
-  memcpy(&x, list + 2 * j, 2);
-  return x;
-}
-
-// Copy integer arrays without converting them to float on the CPU.
-// The scaled Vulkan formats retain the integer magnitude. Fixed inputs
-// must match the defaults exactly, including the sign of zero.
-static bool packable(const pica::Draw &d) {
-  constexpr float defaults[] = {0, 0, 0, 1};
-  unsigned seen = 0;
-  for (uint32_t k = 0; k < d.attributes; ++k) {
-    auto &a = d.attr[k];
-    if (a.reg >= 8 || (seen & (1u << a.reg)))
-      return false;
-    seen |= 1u << a.reg;
-    if (a.fixed) {
-      if (memcmp(a.value, defaults, sizeof defaults))
-        return false;
-      continue;
-    }
-    switch (a.reg) {
-    case 0:
-      if (a.type != 3 || a.size != 3)
-        return false;
-      break;
-    case 1:
-      if (a.type != 0 || a.size != 3)
-        return false;
-      break;
-    case 2:
-    case 6:
-    case 7:
-      if (a.type != 1 || !a.size || a.size > 4)
-        return false;
-      break;
-    case 3:
-      if (a.type != 2 || a.size != 2)
-        return false;
-      break;
-    default:
-      return false;
-    }
-  }
-  return seen == 255;
-}
-
-static void pack_vertices(const pica::Draw &d, const hud::Vertices &m,
-                          uint8_t *dst) {
-  // Byte4 inputs need an explicit w of one when the array has fewer
-  // than four components. Float3 and short2 get z/w defaults on fetch.
-  for (uint32_t j = 0; j < d.count; ++j, dst += buffers->packed_stride) {
-    uint32_t ix = index_at(m.indices, j) - m.lo;
-    uint8_t row[PackedStride] = {};
-    for (int reg : {1, 2, 4, 6, 7})
-      row[packed_offset[reg] + 3] = 1;
-    for (uint32_t k = 0; k < d.attributes; ++k) {
-      auto &a = d.attr[k];
-      if (a.fixed)
-        continue;
-      uint32_t bytes = a.size * (a.type == 3 ? 4 : a.type == 2 ? 2 : 1);
-      uint32_t pos = ix * d.buffer[a.buffer].stride + a.offset;
-      TEST(pos + bytes <= m.bytes[a.buffer]);
-      memcpy(row + packed_offset[a.reg], m.array[a.buffer] + pos, bytes);
-    }
-    memcpy(dst, row, sizeof row);
-  }
-}
-
 static uint32_t expand(const pica::Draw &d, const hud::Vertices &m,
                        const kept::Arrays *held) {
   bool packed = buffers->packed_stride && packable(d);
@@ -736,7 +711,7 @@ static uint32_t expand(const pica::Draw &d, const hud::Vertices &m,
   auto *dst = buffers->mapped + mesh.offset;
   mesh.index = 0;
   if (packed) {
-    pack_vertices(d, m, dst);
+    pack_vertices(d, m, dst, stride);
     rebuilt += d.count;
     return slot;
   }
@@ -797,43 +772,6 @@ static uint32_t expand(const pica::Draw &d, const hud::Vertices &m,
 }
 
 #if defined(BOSS_GAME) || defined(BOSS_CATALOGUE)
-// Compare the input registers of vsh_config, combiner_config,
-// fragment_ops and texunit_config. The transfer ports require separate
-// comparisons of the shader program and active fog table. Float uniforms
-// are always live, including specialization guards and HUD classification.
-struct DrawState {
-  uint32_t regs[0x119 - 0x047], light, shader[16], lut[pica::kFogEntries];
-  uint64_t program;
-  pica::VshConfig v;
-  pica::Combiner c;
-  pica::Fog fog;
-  pica::Fragment f;
-  pica::TexUnit tex[3];
-  uint32_t inputs;
-  int id;
-  size_t source[3];
-  int material;
-  bool valid;
-  bool same(const pica::Gpu &gpu) const {
-    // Light uniforms and the D0 table can change outside the cached register ranges.
-    return valid && !c.lit &&
-           !memcmp(regs, gpu.regs() + 0x047, sizeof regs) &&
-           light == gpu.reg(0x1C6) &&
-           !memcmp(shader, gpu.regs() + 0x2B0, sizeof shader) &&
-           program == gpu.vsh_program_hash() &&
-           (!fog.on || (gpu.fog_table_complete() &&
-                        !memcmp(lut, gpu.fog_table(), sizeof lut)));
-  }
-  void remember(const pica::Gpu &gpu) {
-    memcpy(regs, gpu.regs() + 0x047, sizeof regs);
-    light = gpu.reg(0x1C6);
-    memcpy(shader, gpu.regs() + 0x2B0, sizeof shader);
-    program = gpu.vsh_program_hash();
-    if (fog.on)
-      memcpy(lut, gpu.fog_table(), sizeof lut);
-    valid = true;
-  }
-};
 // The selector only predicts a slot. DrawState::same checks the full key,
 // including fog, even when two draws use the same texture addresses.
 static bool reuse_state, state_table;
@@ -987,7 +925,7 @@ void draw(const pica::Gpu &gpu, const pica::Draw &d,
   auto &fog = state.fog;
   auto &f = state.f;
   auto &inputs = state.inputs;
-  auto &id = state.id;
+  int id = repeat ? state.id : 0;
   auto &tex_units = state.tex;
 #else
   constexpr bool repeat = false;
@@ -1081,10 +1019,18 @@ void draw(const pica::Gpu &gpu, const pica::Draw &d,
       id = gl_id;
     }
 #if defined(BOSS_GAME) || defined(BOSS_CATALOGUE)
+    state.id = id;
     if (reuse_state)
       state.remember(gpu);
 #endif
   }
+#ifdef LIVE_CATALOG
+  // A texture write can change the choice even on a DrawState hit.
+  // Keep the original program and constants in the cached state.
+  const int white = units == 1 && tex_units[0].format == pica::kTexIA8 &&
+                    white_rgb[tex[0]] ? intensity_program(id) : 0;
+  if (white) id = white;
+#endif
   if (variant)
     check_guard(id, v);
   drawTime.split(Catalogue);
@@ -1103,6 +1049,9 @@ void draw(const pica::Gpu &gpu, const pica::Draw &d,
     auto &mat = buffers->materials[slot];
     auto &s = mat.state;
     if (s.program != id || memcmp(mat.tex, tex, sizeof tex) || s.mask != mask ||
+#ifdef LIVE_CATALOG
+        (play_sampler_bias && memcmp(mat.sampler_bias, bias, sizeof bias)) ||
+#endif
         s.mode != (d.primitive == pica::Primitive::kTriangles
                        ? GL_TRIANGLES
                        : GL_TRIANGLE_STRIP) ||
@@ -1138,7 +1087,7 @@ void draw(const pica::Gpu &gpu, const pica::Draw &d,
       s.ae = eq[f.eq[1]];
     }
 #ifdef PLUS_VULKAN
-    play_material(slot, s, tex);
+    play_material(slot, s, tex, bias);
 #else
     add_material(s, tex);
 #endif
@@ -1152,6 +1101,13 @@ void draw(const pica::Gpu &gpu, const pica::Draw &d,
     *material_hint = slot;
   int i = frame.draws++;
 #ifdef PLUS_VULKAN
+  // Only a hit in the very same DrawState as the previous draw preserves
+  // all fragment constants, texture biases and active fog data. A lit
+  // material always misses. Recheck the live texture bindings at record time.
+  static const DrawState *previous;
+  frame.same_fragment[i] = i > first_draw && repeat && previous == &state &&
+                           instance_material(buffers->materials[slot].state);
+  previous = &state;
   memcpy(frame.blend[i], f.colour, sizeof f.colour);
 #endif
   buffers->slots[i] = slot;
@@ -1184,6 +1140,14 @@ void draw(const pica::Gpu &gpu, const pica::Draw &d,
   auto *u = buffers->mapped + frame.d[i].uniform;
   memcpy(u, v.c, sizeof v.c);
   memcpy(u + 96 * 16, c.constant, sizeof c.constant);
+#ifdef LIVE_CATALOG
+  if (white) {
+    float rgb[3];
+    for (int j = 0; j < 3; ++j)
+      rgb[j] = intensity::channel(c.constant[0][j], c.constant[1][j]);
+    memcpy(u + 96 * 16, rgb, sizeof rgb);
+  }
+#endif
   if (fog.on) {
     memcpy(u + 102 * 16, fog.lut, sizeof fog.lut);
     float colour[] = {fog.colour[0], fog.colour[1], fog.colour[2],

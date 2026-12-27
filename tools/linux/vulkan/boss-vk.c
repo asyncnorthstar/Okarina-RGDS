@@ -22,16 +22,30 @@ typedef struct {
 #include "dmabuf.h"
 
 #ifdef PLUS_VULKAN
+#include <unistd.h>
+#include "play-groups.h"
+#include "texture-memory.h"
 static VkPipelineCache play_cache;
+static int allow_instances;
+int play_sampler_bias;
+int play_alpha;
+int play_rgba4;
+static int use_instances(State state) {
+  return allow_instances && instance_material(state);
+}
 #else
 #define play_cache VK_NULL_HANDLE
 #endif
+
+#include "texture-upload.h"
 
 static Image make_image(VkDevice device,
                         const VkPhysicalDeviceMemoryProperties *mem, uint32_t w,
                         uint32_t h, VkImageUsageFlags usage, unsigned levels,
                         VkFormat format, int shared) {
   Image im = {0};
+  VkDeviceMemory block = VK_NULL_HANDLE;
+  VkDeviceSize offset = 0;
   VkImageCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
                           .imageType = VK_IMAGE_TYPE_2D,
                           .format = format,
@@ -89,14 +103,20 @@ static Image make_image(VkDevice device,
     if (shared)
       ai.pNext = &export;
 #endif
-    CHECK(vkAllocateMemory(device, &ai, NULL, &im.memory));
+#ifdef PLUS_VULKAN
+    // Shared panels and render targets retain their own allocations.
+    if (!shared && usage == (VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT))
+      block = texture_memory(device, ai, req.alignment, &offset);
+#endif
+    if (!block) CHECK(vkAllocateMemory(device, &ai, NULL, &im.memory));
   }
-  CHECK(vkBindImageMemory(device, im.image, im.memory, 0));
+  CHECK(vkBindImageMemory(device, im.image, block ? block : im.memory, offset));
   VkImageViewCreateInfo vc = {
       .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
       .image = im.image,
       .viewType = VK_IMAGE_VIEW_TYPE_2D,
       .format = ci.format,
+      .components = texture_components(format),
       .subresourceRange = {
           format == VK_FORMAT_D24_UNORM_S8_UINT
               ? (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)
@@ -108,7 +128,8 @@ static Image make_image(VkDevice device,
 static void release_image(VkDevice device, Image im) {
   vkDestroyImageView(device, im.view, NULL);
   vkDestroyImage(device, im.image, NULL);
-  vkFreeMemory(device, im.memory, NULL);
+  // Suballocated textures have no allocation of their own.
+  if (im.memory) vkFreeMemory(device, im.memory, NULL);
 #ifdef __ANDROID__
   if (im.panel) AHardwareBuffer_release(im.panel);
 #endif
@@ -160,31 +181,17 @@ static VkSamplerAddressMode wrap(int x) {
     TEST(0);
   }
 }
-static void upload_texture(VkDevice device, const VkPhysicalDeviceMemoryProperties *mem,
-                         VkCommandBuffer command, VkBuffer buf, Texture t,
-                         Image *src, VkDescriptorImageInfo *images, int i) {
-  TEST((t.mag == 9728 || t.mag == 9729) &&
-       t.min >= 9984 && t.min <= 9987);
-  VkSamplerCreateInfo si = {
-      .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-      // GL minification modes 9984..9987 encode the texel filter
-      // in bit zero and the mip filter in bit one.
-      .minFilter = (t.min & 1) ? VK_FILTER_LINEAR : VK_FILTER_NEAREST,
-      .magFilter = t.mag == 9729 ? VK_FILTER_LINEAR : VK_FILTER_NEAREST,
-      .mipmapMode = (t.min & 2) ? VK_SAMPLER_MIPMAP_MODE_LINEAR
-                                : VK_SAMPLER_MIPMAP_MODE_NEAREST,
-      .minLod = t.lo,
-      .maxLod = t.hi,
-      .addressModeU = wrap(t.s),
-      .addressModeV = wrap(t.t)};
-  CHECK(vkCreateSampler(device, &si, NULL, &images[i].sampler));
+#include "play-samplers.h"
+
+static VkImageMemoryBarrier create_texture(VkDevice device, const VkPhysicalDeviceMemoryProperties *mem,
+                                            Texture t, Image *src, VkDescriptorImageInfo *images, int i) {
   src[i] =
       make_image(device, mem, t.w, t.h,
                  VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-                 t.hi + 1, VK_FORMAT_R8G8B8A8_UNORM, 0);
+                 t.hi + 1, texture_format(t), 0);
   images[i].imageView = src[i].view;
   images[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-  VkImageMemoryBarrier barrier = {
+  return (VkImageMemoryBarrier){
       .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
       .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
       .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
@@ -192,26 +199,26 @@ static void upload_texture(VkDevice device, const VkPhysicalDeviceMemoryProperti
       .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
       .image = src[i].image,
       .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, t.hi + 1, 0, 1}};
+}
+
+// All images are new and distinct. One barrier before and after the
+// copies covers every image in this chunk, including all its mip levels.
+static void copy_textures(VkCommandBuffer command, VkBuffer buffer, uint32_t count,
+                          const Texture *textures, VkImageMemoryBarrier *barriers) {
   vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-                       VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1,
-                       &barrier);
-  for (int j = 0; j <= t.hi; j++) {
-    int w = t.w >> j, h = t.h >> j;
-    VkBufferImageCopy copy = {
-        .bufferOffset = t.offset,
-        .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, j, 0, 1},
-        .imageExtent = {w, h, 1}};
-    vkCmdCopyBufferToImage(command, buf, src[i].image, barrier.newLayout, 1,
-                           &copy);
-    t.offset += w * h * 4;
+                       VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, count, barriers);
+  for (uint32_t i = 0; i < count; ++i) {
+    VkImageMemoryBarrier *b = &barriers[i];
+    VkBufferImageCopy copy[TextureLevels];
+    uint32_t levels = texture_regions(textures[i], copy);
+    vkCmdCopyBufferToImage(command, buffer, b->image, b->newLayout, levels, copy);
+    b->srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    b->dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    b->oldLayout = b->newLayout;
+    b->newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
   }
-  barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-  barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-  barrier.oldLayout = barrier.newLayout;
-  barrier.newLayout = images[i].imageLayout;
   vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                       VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, NULL, 0,
-                       NULL, 1, &barrier);
+                       VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, NULL, 0, NULL, count, barriers);
 }
 
 static void bind_material(VkDevice device, VkDescriptorPool pool, VkDescriptorSetLayout layout,
@@ -225,6 +232,10 @@ static void bind_material(VkDevice device, VkDescriptorPool pool, VkDescriptorSe
   CHECK(vkAllocateDescriptorSets(device, &sa, &sets[i]));
   VkDescriptorBufferInfo uniform = {buf, d->uniform,
                                     instanced ? Batch * Block : Block};
+#ifdef PLUS_VULKAN
+  if (use_instances(d->state)) uniform.range = PlayInstances * Block;
+#endif
+  VkDescriptorImageInfo sampled[3];
   VkWriteDescriptorSet writes[4];
   for (int k = 0; k < 4; k++) {
     writes[k] = (VkWriteDescriptorSet){
@@ -238,8 +249,17 @@ static void bind_material(VkDevice device, VkDescriptorPool pool, VkDescriptorSe
     if (k == 3)
       writes[k].pBufferInfo = &uniform;
     // Inactive sampler bindings are never accessed by the shader.
-    else
-      writes[k].pImageInfo = &images[d->tex[k] < 0 ? 0 : d->tex[k]];
+    else {
+      int id = d->tex[k] < 0 ? 0 : d->tex[k];
+      float bias = 0.f;
+#ifdef LIVE_CATALOG
+      if (play_sampler_bias) bias = d->sampler_bias[k];
+#endif
+      sampled[k] = (VkDescriptorImageInfo){
+          texture_sampler(device, scene.t[id], bias),
+          images[id].imageView, images[id].imageLayout};
+      writes[k].pImageInfo = &sampled[k];
+    }
   }
   vkUpdateDescriptorSets(device, 4, writes, 0, NULL);
 }
@@ -259,10 +279,22 @@ enum { panel_export = 1 };
 #else
 enum { panel_export = 0 };
 #endif
+static VkShaderModule make_module(VkDevice device, const void *code, size_t length) {
+  VkShaderModule shader_handle;
+  VkShaderModuleCreateInfo sc = {
+      .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+      .codeSize = length,
+      .pCode = code};
+  PLAY_START(module);
+  CHECK(vkCreateShaderModule(device, &sc, NULL, &shader_handle));
+  PLAY_END(ModuleCost, module);
+  return shader_handle;
+}
+
 static VkPipeline make_pipeline(VkDevice device,
                                 VkPipelineLayout pipeline_layout,
                                 VkRenderPass pass, State s, int instanced,
-                                uint32_t packed_stride) {
+                                uint32_t packed_stride, VkShaderModule vertex) {
   TEST(s.mode == 4 || s.mode == 5);
   TEST(s.depth >= 512 && s.depth <= 519);
   VkVertexInputBindingDescription vb = {
@@ -279,6 +311,14 @@ static VkPipeline make_pipeline(VkDevice device,
       .depthCompareOp = s.depth - 512};
   VkPipelineShaderStageCreateInfo stages[2] = {0};
   for (int i = 0; i < 2; i++) {
+    stages[i].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    stages[i].pName = "main";
+    stages[i].stage =
+        i ? VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_VERTEX_BIT;
+    if (!i && vertex) {
+      stages[i].module = vertex;
+      continue;
+    }
     size_t len;
     const char *suffix = instanced ? (i ? "frag.inst.spv" : "vert.inst.spv")
                                    : (i ? "frag.spv" : "vert.spv");
@@ -286,21 +326,11 @@ static VkPipeline make_pipeline(VkDevice device,
     const void *code;
 #ifdef PLUS_VULKAN
     if (s.program)
-      code = play_spirv(s.program, i, &len);
+      code = play_spirv(s.program, i, use_instances(s), &len);
     else
 #endif
       code = file = source(s.program, suffix, &len);
-    VkShaderModuleCreateInfo sc = {
-        .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-        .codeSize = len,
-        .pCode = code};
-    stages[i].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    stages[i].pName = "main";
-    stages[i].stage =
-        i ? VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_VERTEX_BIT;
-    PLAY_START(module);
-    CHECK(vkCreateShaderModule(device, &sc, NULL, &stages[i].module));
-    PLAY_END(ModuleCost, module);
+    stages[i].module = make_module(device, code, len);
     free(file);
   }
   VkPipelineVertexInputStateCreateInfo vi = {
@@ -374,7 +404,7 @@ static VkPipeline make_pipeline(VkDevice device,
                                   &pipeline));
   PLAY_END(PipelineCost, tPipelineCost);
 
-  for (int i = 0; i < 2; i++)
+  for (int i = vertex ? 1 : 0; i < 2; i++)
     vkDestroyShaderModule(device, stages[i].module, NULL);
   return pipeline;
 }
@@ -427,7 +457,7 @@ static int draw_range(DrawContext *ctx, VkCommandBuffer c, int first, int end,
     VkDeviceSize offset = ctx->out.offsets[i];
     int slot = sequence ? seq.slot[i] : i;
 #ifdef PLUS_VULKAN
-    instanced = 0;
+    (void)instanced;
     if (i == first || memcmp(scene.blend[i], scene.blend[i - 1], sizeof scene.blend[i]))
       vkCmdSetBlendConstants(c, scene.blend[i]);
     const int32_t *vp = scene.viewport[i];
@@ -435,11 +465,17 @@ static int draw_range(DrawContext *ctx, VkCommandBuffer c, int first, int end,
       VkViewport viewport = {vp[0], vp[1], vp[2], vp[3], 0, 1};
       vkCmdSetViewport(c, 0, 1, &viewport);
     }
-#endif
+    int n = use_instances(seq.materials[slot].state) ? instance_count(&ctx->out, i, end) : 1;
+#else
     int n = instanced ? instances(i, ctx->out.offsets) : 1;
-    // Instancing requires the same cache offset, hence the same layout.
-    int key = slot + (ctx->out.packed[i] ? MaxDraws : 0);
+#endif
+    // Every group has one vertex layout and pipeline.
+    int key = slot + (ctx->out.packed[i] ? MaxMaterials : 0);
+#ifdef PLUS_VULKAN
+    VkPipeline pipeline = ctx->pipelines[key];
+#else
     VkPipeline pipeline = n > 1 ? ctx->batches[key] : ctx->pipelines[key];
+#endif
     if (bound != pipeline) {
       vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
       bound = pipeline;
@@ -454,6 +490,12 @@ static int draw_range(DrawContext *ctx, VkCommandBuffer c, int first, int end,
 #endif
     if (indexed)
       vkCmdDrawIndexed(c, d->count, n, d->index / 2, 0, 0);
+#ifdef PLUS_VULKAN
+    else if (n > 1 && ctx->out.offsets[i + 1] != offset)
+      // The first instance beyond the ordinary range tags a single
+      // triangle list. Each original sublist selects its own uniforms.
+      vkCmdDraw(c, n * PlayGroupVertices, 1, 0, PlayInstances);
+#endif
     else
       vkCmdDraw(c, d->count, n, 0, 0);
     i += n;
@@ -598,7 +640,7 @@ static int submit(int i) {
 
 // Match all varying inputs to record(), including the ownership acquire.
 // The session owns one immutable set of pipelines, descriptors, attachments
-// and buffer handles. Instances depend only on adjacent slots and offsets.
+// and buffer handles. The live key also includes fragment-state continuity.
 // Bytes may change without changing the commands. In overlap mode the
 // CPU writes a different bank until the last submission completes.
 #ifdef PLUS_VULKAN
@@ -613,9 +655,18 @@ typedef struct {
 } Recording;
 static Recording recordings[2][2];
 static int keep_commands, recent[2];
+static int sent = -1;
 #ifdef PLUS_VULKAN
 #include "play-resources.h"
 #endif
+
+static uint32_t command_layout(const ReplayBuffers *out, int i) {
+  uint32_t key = out->packed[i];
+#ifdef PLUS_VULKAN
+  if (allow_instances) key |= (uint32_t)out->frame->same_fragment[i] << 1;
+#endif
+  return key;
+}
 
 #ifdef BOSS_GAME
 // A changed mesh address alone invalidates a whole primary. Give moving
@@ -637,7 +688,7 @@ static void anchor_vertices(void) {
     if (j < old->count && !d->index && !out->packed[j] &&
         old->draws[j][0] != out->offsets[j] &&
         old->draws[j][1] == (uint32_t)seq.slot[j] &&
-        old->draws[j][2] == out->packed[j] &&
+        old->draws[j][2] == command_layout(out, j) &&
         old->draws[j][3] == (uint32_t)d->count &&
         bytes <= StreamBytes - cursor) {
       TEST(out->offsets[j] >= 2 * MaxDraws * Block &&
@@ -729,7 +780,7 @@ static int replay_commands(ReplayTimes *times, int first, int screen) {
     TEST(live->out.offsets[i] <= UINT32_MAX);
     next[i][0] = (uint32_t)live->out.offsets[i];
     next[i][1] = seq.slot[i];
-    next[i][2] = live->out.packed[i];
+    next[i][2] = command_layout(&live->out, i);
     next[i][3] = d->count;
     next[i][4] = d->index;
     next[i][5] = d->uniform;
@@ -796,7 +847,6 @@ void record_screen(int screen, int slot, int first, ReplayTimes *times) {
 // On a two-screen frame, submit the first completed pass while decoding
 // the second. Uniform ranges are disjoint, and live geometry cannot be
 // recycled in the same frame. The final fence covers both queue submissions.
-static int sent = -1;
 void submit_first(int screen, int slot) {
   TEST(sent < 0 && slot == panel_slot[screen] && screens.recorded[screen]);
   VkCommandBuffer list[] = {screens.recorded[screen], VK_NULL_HANDLE};
@@ -846,6 +896,10 @@ void restore_panel(int screen, int slot, const uint8_t *rgba) {
 // Only verification reads the two completed Vulkan output images. Return
 // each to its sampling layout so a held screen can be inspected again.
 const uint8_t *read_screen(int i, int slot) {
+#ifdef PLUS_VULKAN
+  flush_uploads();
+  wait_upload();
+#endif
   VkCommandBuffer c = live->cmd[2];
   VkCommandBufferBeginInfo begin = {
       .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -994,6 +1048,20 @@ int main(int argc, char **argv) {
        VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT);
   vkGetPhysicalDeviceProperties(gpu, &props);
   TEST(!instanced || props.limits.maxUniformBufferRange >= Batch * Block);
+#ifdef LIVE_CATALOG
+  allow_instances = props.limits.maxUniformBufferRange >= PlayInstances * Block;
+  // The PICA field is signed with 13 bits and eight fractional bits
+  // (texunit.cpp). Only move the bias if the entire range fits.
+  play_sampler_bias = sampler_bias_supported(props.limits.maxSamplerLodBias,
+                                             props.limits.maxSamplerAllocationCount);
+  VkFormatProperties alpha, rgba4;
+  vkGetPhysicalDeviceFormatProperties(gpu, VK_FORMAT_R8_UNORM, &alpha);
+  vkGetPhysicalDeviceFormatProperties(gpu, VK_FORMAT_R4G4B4A4_UNORM_PACK16, &rgba4);
+  const VkFormatFeatureFlags needed = VK_FORMAT_FEATURE_TRANSFER_DST_BIT |
+      VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+  play_alpha = (alpha.optimalTilingFeatures & needed) == needed;
+  play_rgba4 = (rgba4.optimalTilingFeatures & needed) == needed;
+#endif
 #ifdef __ANDROID__
   VK_LOG("Vulkan: %s, %dx\n", props.deviceName, PanelScale);
 #else
@@ -1065,6 +1133,14 @@ int main(int argc, char **argv) {
   CHECK(vkBindBufferMemory(device, buf, allocation, 0));
   void *mapped;
   CHECK(vkMapMemory(device, allocation, 0, bytes, 0, &mapped));
+#ifdef PLUS_VULKAN
+  // Pay the first page faults before playback. The first half covers
+  // the large Kokiri uploads measured in 12-vulkan.md. Only touch the
+  // dedicated staging range, before any transfer can read it.
+  volatile uint8_t *staging = (uint8_t *)mapped + bytes - UploadBytes;
+  const unsigned page = (unsigned)getpagesize();
+  for (unsigned i = 0; i < UploadBytes / 2; i += page) staging[i] = 0;
+#endif
   if (scene.bytes) memcpy(mapped, data, scene.bytes);
   if (!sequence && !stream && (linear || !indexed))
     expand(mapped, offsets, linear);
@@ -1152,7 +1228,7 @@ int main(int argc, char **argv) {
   CHECK(vkCreateDescriptorSetLayout(device, &lc, NULL, &layout));
   int set_count = scene.draws + (dual ? 2 : 0);
 #ifdef PLUS_VULKAN
-  set_count += MaxDraws;
+  set_count += MaxMaterials;
 #endif
   VkDescriptorPoolSize sizes[] = {{bindings[0].descriptorType, 3 * set_count},
                                   {bindings[3].descriptorType, set_count}};
@@ -1173,7 +1249,8 @@ int main(int argc, char **argv) {
   VkDescriptorImageInfo images[MaxTextures];
   for (int i = 0; i < scene.textures; i++) {
     Texture t = scene.t[i];
-    upload_texture(device, &mem, cmd[0], buf, t, src, images, i);
+    VkImageMemoryBarrier b = create_texture(device, &mem, t, src, images, i);
+    copy_textures(cmd[0], buf, 1, &t, &b);
   }
   uint32_t packed_stride = 0;
 #ifdef BOSS_REPLAY
@@ -1202,8 +1279,8 @@ int main(int argc, char **argv) {
     }
   }
 #endif
-  VkPipeline pipelines[2 * MaxDraws], batches[2 * MaxDraws];
-  VkDescriptorSet sets[MaxDraws];
+  VkPipeline pipelines[2 * MaxMaterials], batches[2 * MaxMaterials];
+  VkDescriptorSet sets[MaxMaterials];
   int owner[MaxDraws];
   for (int i = 0; i < scene.draws; i++) {
     Draw *d = &scene.d[i];
@@ -1211,16 +1288,16 @@ int main(int argc, char **argv) {
     while (j < i && memcmp(&scene.d[j].state, &d->state, sizeof(State)))
       j++;
     owner[i] = j;
-    for (int base = 0; base <= (packed_stride ? MaxDraws : 0);
-         base += MaxDraws) {
+    for (int base = 0; base <= (packed_stride ? MaxMaterials : 0);
+         base += MaxMaterials) {
       uint32_t stride = base ? packed_stride : 0;
       pipelines[base + i] = j < i ? pipelines[base + j]
                                   : make_pipeline(device, pipeline_layout, pass,
-                                                  d->state, 0, stride);
+                                                  d->state, 0, stride, VK_NULL_HANDLE);
       if (instanced)
         batches[base + i] = j < i ? batches[base + j]
                                   : make_pipeline(device, pipeline_layout, pass,
-                                                  d->state, 1, stride);
+                                                  d->state, 1, stride, VK_NULL_HANDLE);
     }
     bind_material(device, pool, layout, buf, d, images, sets, i, instanced, sequence);
   }
@@ -1359,6 +1436,7 @@ int main(int argc, char **argv) {
 #endif
   resources = (Resources){.mem = &mem, .src = src, .images = images, .layout = layout,
                           .pool = pool, .staging = bytes - UploadBytes};
+  CHECK(vkCreateFence(device, &fence_info, NULL, &resources.upload_fence));
 #endif
 #ifdef PLAY_PREPARE
 #ifdef __ANDROID__
@@ -1456,17 +1534,19 @@ int main(int argc, char **argv) {
   vkDestroyDescriptorPool(device, pool, NULL);
   for (int i = 0; i < materials; i++)
     if (i == owner[i]) {
-      for (int base = 0; base <= (packed_stride ? MaxDraws : 0);
-           base += MaxDraws) {
+      for (int base = 0; base <= (packed_stride ? MaxMaterials : 0);
+           base += MaxMaterials) {
         vkDestroyPipeline(device, pipelines[base + i], NULL);
         if (instanced)
           vkDestroyPipeline(device, batches[base + i], NULL);
       }
     }
-  for (int i = 0; i < scene.textures; i++) {
-    vkDestroySampler(device, images[i].sampler, NULL);
+  release_samplers(device);
+  for (int i = 0; i < scene.textures; i++)
     release_image(device, src[i]);
-  }
+#ifdef PLUS_VULKAN
+  release_texture_blocks(device);
+#endif
   release_image(device, color);
   release_image(device, depth);
   vkDestroyRenderPass(device, pass, NULL);

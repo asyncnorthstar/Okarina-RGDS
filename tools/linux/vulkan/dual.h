@@ -75,7 +75,7 @@ static void create_screens(DrawContext *ctx,
   CHECK(vkCreateRenderPass(device, &rc, NULL, &screens.pass));
   State copy = {.mode = 4, .depth = 519, .eq = 32774, .ae = 32774, .mask = 15};
   if (!direct_panel)
-    screens.pipeline = make_pipeline(device, ctx->layout, screens.pass, copy, 0, 0);
+    screens.pipeline = make_pipeline(device, ctx->layout, screens.pass, copy, 0, 0, VK_NULL_HANDLE);
   VkSamplerCreateInfo si = {
       .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
       .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,

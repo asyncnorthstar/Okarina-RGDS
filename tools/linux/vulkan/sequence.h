@@ -8,7 +8,7 @@ enum { FrameLimit = 32 * 1024 * 1024 };
 static struct {
   FILE *file;
   int first, frames, states, maximum, verify;
-  Draw materials[MaxDraws];
+  Draw materials[MaxMaterials];
   int slot[MaxDraws], span[MaxDraws];
 } seq;
 

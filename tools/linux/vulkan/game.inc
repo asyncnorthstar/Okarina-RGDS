@@ -43,6 +43,9 @@ void with_game(void (*play)(void *), void *arg) {
   // Native IDs index this session's stage pairs. A second Activity can
   // restore a different snapshot in the same process.
   reset_shaders();
+#ifdef LIVE_CATALOG
+  reset_intensity_programs();
+#endif
   native_pairs.clear();
   for (auto &set : draw_sets)
     for (auto &entry : set.entries) entry.valid = false;
@@ -78,7 +81,7 @@ void reset_game() {
   texture_pages.reset();
   meshes.new_store();
   used = end = 0;
-  play_pixels.clear();
+  pixel_bytes = 0;
   memset(output, 0, sizeof output);
   memset(cropped, 0, sizeof cropped);
   frames = idle_records = top_frames = bottom_frames = upper_hits = 0;
@@ -205,6 +208,9 @@ static void play_game(ReplayBuffers *b) {
 #endif
 #ifdef PLUS_VULKAN
   VK_LOG("Vulkan: colour reads %u prefix %u panel\n", prefix_reads, panel_reads);
+  play_pixels.reset();
+  pixel_bytes = 0;
+  b->textures = nullptr;
 #endif
   delete[] b->shadow;
   b->shadow = nullptr;
@@ -224,20 +230,23 @@ int game_frame(Session *s, const uint8_t *record, uint32_t size, uint32_t k) {
 #ifdef PLUS_VULKAN
   // Bound retained resources across scene changes. Evict only before the
   // first draw, never while a deferred screen is still using a slot.
+  // Leave room for a full record of new materials, including changes
+  // of sampler bias on an otherwise unchanged image.
   auto &scene = *buffers->frame;
-  if (scene.textures > MaxTextures / 2 || buffers->states > MaxDraws / 2 ||
-      sources.size() > 2048 || play_pixels.size() > (32u << 20)) {
+  if (scene.textures > MaxTextures / 2 || buffers->states > RetainedMaterials ||
+      sources.size() > 2048 || pixel_bytes > (32u << 20)) {
     drain_game();
     play_clear_textures();
-    play_pixels.clear();
+    pixel_bytes = 0;
     sources.clear();
     texture_pages.reset();
   }
   if (!scene.textures) {
     // All four layout bindings must be valid even for an untextured draw.
     // The shader only declares and reads the actual PICA sampler units.
+    static constexpr uint8_t black[4] = {};
     add_image({1, 1, GL_NEAREST_MIPMAP_NEAREST, GL_NEAREST, GL_REPEAT,
-               GL_REPEAT, 0, 0, 0}, {0, 0, 0, 0});
+               GL_REPEAT, 0, 0, 0, 4}, black);
   }
   if (used > 1400 || end > buffers->capacity / 2u) {
     drain_game();

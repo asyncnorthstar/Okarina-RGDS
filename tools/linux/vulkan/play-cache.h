@@ -1,9 +1,25 @@
 // Private to play-shader.cpp. Treat a snapshot as one transaction: check
 // the entire file before publishing any source, SPIR-V or learned state.
+#pragma once
+#include "native.h"
+#include "play-glsl.h"
+#include <vector>
+#include <pthread.h>
 #include <unistd.h>
 #include "png_store.h"
 
 namespace {
+struct Stage {
+  std::string source;
+  std::vector<uint32_t> words;
+};
+std::vector<Stage> stages[2];
+struct Pair {
+  size_t stage[2];
+  size_t instanced = SIZE_MAX;
+};
+std::vector<Pair> pairs;
+
 constexpr size_t MaxFile = 16 << 20;
 constexpr unsigned MaxLearned = 256;
 struct Learned {
@@ -28,8 +44,18 @@ struct Reader {
   }
 };
 
-bool restore(Reader r) {
+// The reader owns its temporary tables until the render thread joins it.
+// Opening, option lookup and publication stay on the render thread.
+struct Snapshot {
+  FILE *file;
+  char key[64];
+  bool bias, valid;
   std::vector<Stage> loaded[2];
+  std::vector<Learned> jobs;
+  bool restore(Reader);
+};
+
+bool Snapshot::restore(Reader r) {
   for (auto &list : loaded) {
     uint32_t count;
     if (!r.take(&count, 4) || count > MaxDraws) return false;
@@ -42,6 +68,12 @@ bool restore(Reader r) {
         return false;
       Stage stage;
       stage.source.assign(reinterpret_cast<const char *>(r.p), length);
+      // A driver update can change the sampler limit without changing the
+      // build key. Do not retain both fragment catalogues in one snapshot.
+      if (&list == &loaded[1]) {
+        const bool selected = sampler_bias_source(stage.source, bias);
+        if (stage.source.ends_with(SamplerMarker) != selected) return false;
+      }
       r.p += length;
       r.left -= length;
       stage.words.resize(words);
@@ -51,15 +83,11 @@ bool restore(Reader r) {
     }
   }
   if (r.left % sizeof(Learned) || r.left / sizeof(Learned) > MaxLearned) return false;
-  std::vector<Learned> jobs(r.left / sizeof(Learned));
+  jobs.resize(r.left / sizeof(Learned));
   for (auto &job : jobs)
     if (!r.take(&job, sizeof job) || unsigned(job.packed) > 1 ||
         job.vertex >= loaded[0].size() || job.fragment >= loaded[1].size())
       return false;
-  for (int i = 0; i < 2; ++i) stages[i].swap(loaded[i]);
-  learned.swap(jobs);
-  savedStages = stages[0].size() + stages[1].size();
-  savedJobs = learned.size();
   return true;
 }
 
@@ -84,30 +112,72 @@ extern "C" void reset_shaders() {
   savedStages = savedJobs = 0;
 }
 
-extern "C" unsigned load_shaders() {
+namespace {
+bool open_snapshot(Snapshot &s) {
   const char *key = play_option("VK_PLAY_KEY"), *dir = play_option("XDG_CACHE_HOME");
   if (!key || strlen(key) != 64 || !dir || *dir != '/' ||
-      play_option("VK_SKIP_PREPARE") || getenv("VK_CAPTURE_RECIPES")) return 0;
+      play_option("VK_SKIP_PREPARE") || getenv("VK_CAPTURE_RECIPES")) return false;
   snapshot = std::string(dir) + "/vulkan.bin";
-  FILE *f = fopen(snapshot.c_str(), "rb");
-  if (!f) return 0;
+  memcpy(s.key, key, sizeof s.key);
+  s.bias = play_sampler_bias;
+  s.file = fopen(snapshot.c_str(), "rb");
+  return s.file != nullptr;
+}
+
+void *read_snapshot(void *arg) {
+  auto &s = *static_cast<Snapshot *>(arg);
+  FILE *f = s.file;
   long n = fseek(f, 0, SEEK_END) ? -1 : ftell(f);
   rewind(f);
   std::vector<uint8_t> data(n > 68 && n <= long(MaxFile) ? n : 0);
   bool ok = !data.empty() && fread(data.data(), 1, data.size(), f) == data.size();
   fclose(f);
-  uint32_t crc;
   if (ok) {
+    uint32_t crc;
     memcpy(&crc, data.data(), 4);
-    ok = !memcmp(data.data()+4, key, 64) &&
-         crc == png_store::crc32(0, data.data()+4, n-4) &&
-         restore({data.data()+68, data.size()-68});
+    s.valid = !memcmp(data.data()+4, s.key, sizeof s.key) &&
+              crc == png_store::crc32(0, data.data()+4, n-4) &&
+              s.restore({data.data()+68, data.size()-68});
   }
-  if (ok) VK_LOG("Vulkan: restored %zu stages and %zu learned pipelines\n",
-                  savedStages, savedJobs);
-  else VK_LOG("Vulkan: ignoring stale or damaged shader cache\n");
+  return nullptr;
+}
+
+unsigned publish_snapshot(Snapshot &s) {
+  if (!s.valid) {
+    VK_LOG("Vulkan: ignoring stale or damaged shader cache\n");
+    return 0;
+  }
+  for (int i = 0; i < 2; ++i) stages[i].swap(s.loaded[i]);
+  learned.swap(s.jobs);
+  savedStages = stages[0].size() + stages[1].size();
+  savedJobs = learned.size();
+  VK_LOG("Vulkan: restored %zu stages and %zu learned pipelines\n", savedStages, savedJobs);
   return learned.size();
 }
+} // namespace
+
+#ifdef LIVE_CATALOG
+extern "C" unsigned load_catalog(const BootRecipe **recipes, int packed, unsigned *learned_count) {
+  Snapshot s{};
+  const bool present = open_snapshot(s);
+  pthread_t worker;
+  const bool parallel = present && play_option("VK_PARALLEL_BOOT") &&
+                        !pthread_create(&worker, nullptr, read_snapshot, &s);
+  const unsigned built = build_catalog(recipes, packed);
+  // No early return on cancellation: the worker borrows s until joined.
+  if (parallel) TEST(!pthread_join(worker, nullptr));
+  else if (present) read_snapshot(&s);
+  *learned_count = present ? publish_snapshot(s) : 0;
+  return built;
+}
+#else
+extern "C" unsigned load_shaders() {
+  Snapshot s{};
+  if (!open_snapshot(s)) return 0;
+  read_snapshot(&s);
+  return publish_snapshot(s);
+}
+#endif
 
 extern "C" State learned_state(unsigned i, int *packed) {
   const auto &job = learned[i];

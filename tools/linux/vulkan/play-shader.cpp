@@ -2,7 +2,7 @@
 // specializations, every uniform and branch remains live during play.
 #include "native.h"
 #include "app_log.h"
-#include "play-glsl.h"
+#include "play-cache.h"
 #ifdef __ANDROID__
 #include <shaderc/shaderc.h>
 #else
@@ -10,6 +10,7 @@
 #include <glslang/Public/resource_limits_c.h>
 #endif
 #include <string>
+#include <string_view>
 #include <vector>
 #include <time.h>
 
@@ -30,7 +31,7 @@ double play_clock() {
 void play_cost(PlayCost cost, double start) {
   if (!tracing) return;
   static const char *names[] = {"source", "convert", "compile", "spirv", "module",
-    "pipeline", "decode", "upload", "upload_wait", "fence", "stage_hit",
+    "pipeline", "decode", "upload", "upload_record", "upload_wait", "fence", "stage_hit",
     "stage_miss", "pipeline_hit", "pipeline_miss"};
   static_assert(sizeof names / sizeof *names == CostCount);
   double end = play_clock();
@@ -42,28 +43,7 @@ void play_cost(PlayCost cost, double start) {
 }
 
 namespace {
-struct Stage {
-  std::string source;
-  std::vector<uint32_t> words;
-};
-std::vector<Stage> stages[2];
-struct Pair { size_t stage[2]; };
-std::vector<Pair> pairs;
-
-size_t compile(const char *text, int index, const uint32_t *words = nullptr, size_t count = 0) {
-  auto &cache = stages[index];
-  for (size_t i = 0; i < cache.size(); ++i)
-    if (cache[i].source == text) {
-      play_cost(StageHit, 0);
-      return i;
-    }
-  if (words) {
-    TEST(index == 1 && count >= 5 && words[0] == 0x07230203);
-    cache.push_back({text, std::vector<uint32_t>(words, words + count)});
-    play_cost(StageHit, 0);
-    return cache.size() - 1;
-  }
-  play_cost(StageMiss, 0);
+void compile_stage(Stage &stage, int index) {
   PLAY_START(init);
 #ifdef __ANDROID__
   static shaderc_compiler_t compiler = shaderc_compiler_initialize();
@@ -74,7 +54,7 @@ size_t compile(const char *text, int index, const uint32_t *words = nullptr, siz
 #endif
   PLAY_END(CompileCost, init);
   PLAY_START(conversion);
-  auto body = play_glsl(text, !index);
+  auto body = play_glsl(stage.source.c_str(), !index);
   PLAY_END(ConvertCost, conversion);
   PLAY_START(parse);
 #ifdef __ANDROID__
@@ -88,8 +68,8 @@ size_t compile(const char *text, int index, const uint32_t *words = nullptr, siz
   PLAY_END(CompileCost, parse);
   size_t bytes = shaderc_result_get_length(result);
   TEST(bytes && bytes % sizeof(uint32_t) == 0);
-  cache.push_back({text, std::vector<uint32_t>(bytes / sizeof(uint32_t))});
-  memcpy(cache.back().words.data(), shaderc_result_get_bytes(result), bytes);
+  stage.words.resize(bytes / sizeof(uint32_t));
+  memcpy(stage.words.data(), shaderc_result_get_bytes(result), bytes);
   shaderc_result_release(result);
 #else
   glslang_input_t input{};
@@ -122,22 +102,72 @@ size_t compile(const char *text, int index, const uint32_t *words = nullptr, siz
   glslang_program_SPIRV_generate(program, input.stage);
   size_t size = glslang_program_SPIRV_get_size(program);
   TEST(size);
-  cache.push_back({text, std::vector<uint32_t>(size)});
-  glslang_program_SPIRV_get(program, cache.back().words.data());
+  stage.words.resize(size);
+  glslang_program_SPIRV_get(program, stage.words.data());
   PLAY_END(SpirvCost, generate);
   glslang_program_delete(program);
   glslang_shader_delete(shader);
 #endif
+}
+
+size_t stage_slot(const char *text, int index, bool defer,
+                  const uint32_t *words = nullptr, size_t count = 0) {
+  auto &cache = stages[index];
+  const std::string_view source(text);
+  for (size_t i = 0; i < cache.size(); ++i)
+    if (cache[i].source == source) {
+      play_cost(StageHit, 0);
+      return i;
+    }
+  if (words) {
+    TEST(index == 1 && count >= 5 && words[0] == 0x07230203);
+    cache.push_back({text, std::vector<uint32_t>(words, words + count)});
+    play_cost(StageHit, 0);
+    return cache.size() - 1;
+  }
+  play_cost(StageMiss, 0);
+  cache.push_back({text, {}});
+  if (!defer) compile_stage(cache.back(), index);
   return cache.size() - 1;
 }
 } // namespace
 
-int play_shader(const char *vertex, const char *fragment) {
-  return play_boot_shader(vertex, fragment, nullptr, 0);
+// The boot thread has finished growing both tables. On a warm start
+// there is no work. Otherwise each slot has a single worker, including
+// stages shared across many pipeline layouts and fixed states.
+unsigned play_stage_jobs() {
+  for (const auto &list : stages)
+    for (const auto &stage : list)
+      if (stage.words.empty()) return stages[0].size() + stages[1].size();
+  return 0;
 }
 
-int play_boot_shader(const char *vertex, const char *fragment, const uint32_t *words, size_t count) {
-  Pair pair{{compile(vertex, 0), compile(fragment, 1, words, count)}};
+void play_compile_stage(unsigned i) {
+  const int index = i >= stages[0].size();
+  auto &stage = stages[index][index ? i - stages[0].size() : i];
+  if (stage.words.empty()) compile_stage(stage, index);
+}
+
+int play_shader(const char *vertex, const char *fragment) {
+  return play_boot_shader(vertex, fragment, nullptr, 0, 0);
+}
+
+int play_boot_shader(const char *vertex, const char *fragment, const uint32_t *words, size_t count,
+                     int defer) {
+#ifdef LIVE_CATALOG
+  // Keep the exact specialized sources as the stage keys, also on snapshot
+  // restore. Embedded SPIR-V already has a fixed input interface.
+  std::string vs, fs;
+  if (!words) {
+    vs = vertex;
+    fs = fragment;
+    trim_varyings(vs, fs);
+    sampler_source(fs, play_sampler_bias);
+    vertex = vs.c_str();
+    fragment = fs.c_str();
+  }
+#endif
+  Pair pair{{stage_slot(vertex, 0, defer), stage_slot(fragment, 1, defer, words, count)}};
   for (size_t i = 0; i < pairs.size(); ++i)
     if (pairs[i].stage[0] == pair.stage[0] && pairs[i].stage[1] == pair.stage[1])
       return int(i + 1);
@@ -145,9 +175,21 @@ int play_boot_shader(const char *vertex, const char *fragment, const uint32_t *w
   return int(pairs.size());
 }
 
-const uint32_t *play_spirv(int id, int index, size_t *bytes) {
+void play_instance_shader(int id, int defer) {
   TEST(id > 0 && size_t(id) <= pairs.size());
-  auto &words = stages[index][pairs[id - 1].stage[index]].words;
+  auto &pair = pairs[id - 1];
+  if (pair.instanced != SIZE_MAX) return;
+  auto vertex = stages[0][pair.stage[0]].source + InstanceMarker;
+  pair.instanced = stage_slot(vertex.c_str(), 0, defer);
+}
+
+const uint32_t *play_spirv(int id, int index, int instanced, size_t *bytes) {
+  TEST(id > 0 && size_t(id) <= pairs.size());
+  const auto &pair = pairs[id - 1];
+  auto slot = instanced && !index ? pair.instanced : pair.stage[index];
+  TEST(slot < stages[index].size());
+  auto &words = stages[index][slot].words;
+  TEST(!words.empty());
   *bytes = words.size() * sizeof(uint32_t);
   return words.data();
 }
@@ -165,5 +207,3 @@ extern "C" void save_recipe(State state, int packed) {
   }
   TEST(!fflush(out));
 }
-
-#include "play-cache.h"

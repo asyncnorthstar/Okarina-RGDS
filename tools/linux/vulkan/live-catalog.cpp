@@ -1,6 +1,7 @@
 // Device counterpart of rom-recipes.py. Only the player's imported game
 // supplies shader sources. Ranking affects residency, never draw state.
 #include "native.h"
+#include "play-intensity.h"
 #include "shaderlist.h"
 #include <algorithm>
 #include <array>
@@ -15,7 +16,16 @@ namespace {
 using Fixed = std::array<int, 12>;
 using Job = std::tuple<Fixed, int, uint64_t>;
 std::map<Job, unsigned> ranks;
-std::map<uint64_t, std::string> sources;
+// Every recipe in this catalogue uses the same vertex shader. Cache
+// the pair ID beside its fragment text for this one preparation only.
+struct Material {
+  std::string text;
+  int program;
+  std::string white;
+  int white_program;
+};
+std::map<uint64_t, Material> sources;
+std::vector<std::pair<int, int>> white_programs;
 std::string vertex;
 std::vector<BootRecipe> catalog;
 
@@ -132,12 +142,20 @@ void read_game(shaderlist::List &list) {
 unsigned build_catalog(const BootRecipe **recipes, int allow_packed) {
   shaderlist::List list;
   list.observe = observe;
+  list.on_program = [](uint64_t hash, const char *text) {
+    sources.emplace(hash, Material{text, 0, {}, 0});
+  };
   read_game(list);
   vertex = list.vertex_glsl();
-  for (unsigned i = 0; i < list.size(); ++i) {
-    char *text;
-    TEST(list.glsl(i, &text));
-    sources.emplace(list[i].glsl_hash, text);
+  for (uint32_t i = 0; i < list.size(); ++i) {
+    const auto &p = list[i];
+    if (p.count != pica::kCountNone || p.alpha_func != 1 || !intensity::matches(p.c)) continue;
+    auto c = p.c;
+    intensity::specialize(c);
+    char *text = nullptr;
+    TEST(pica::combiner_glsl(c, list.vertex().config, p.textures, &text, p.alpha_func, p.count)
+         == pica::kNumRegs);
+    sources.at(p.glsl_hash).white = text;
     free(text);
   }
   TEST(!ranks.empty() && ranks.size() <= 4096);
@@ -156,15 +174,46 @@ unsigned build_catalog(const BootRecipe **recipes, int allow_packed) {
   for (auto &[job, score] : ordered) {
     auto &[state, packed, key] = job;
     auto &[mode,cull,depth,write,blend,sr,dr,sa,da,eq,ae,mask] = state;
+    auto &source = sources.at(key);
     catalog.push_back({{0,mode,cull,depth,write,blend,sr,dr,sa,da,eq,ae,mask}, packed,
-                       vertex.c_str(), sources.at(key).c_str(), nullptr, 0});
+                       vertex.c_str(), source.text.c_str(), &source.program});
   }
   VK_LOG("Vulkan: %zu material shaders, %zu variants\n", sources.size(), catalog.size());
   *recipes = catalog.data();
   return catalog.size();
 }
 
+// Preserve the ranked prefix, both vertex layouts and every ordinary
+// material. An alternative needs the same pipeline states as its source.
+unsigned append_intensity_jobs(const BootRecipe **recipes) {
+  const size_t count = catalog.size();
+  for (auto &[key, source] : sources) {
+    if (source.white.empty()) continue;
+    for (size_t i = 0; i < count; ++i) {
+      auto recipe = catalog[i];
+      if (recipe.program != &source.program) continue;
+      recipe.program = &source.white_program;
+      recipe.fragment = source.white.c_str();
+      catalog.push_back(recipe);
+    }
+  }
+  *recipes = catalog.data();
+  return catalog.size();
+}
+
+int intensity_program(int program) {
+  for (auto [base, white] : white_programs)
+    if (program == base) return white;
+  return 0;
+}
+
+void reset_intensity_programs() { white_programs.clear(); }
+
 void release_catalog() {
+  reset_intensity_programs();
+  for (const auto &[key, source] : sources)
+    if (source.program && source.white_program)
+      white_programs.emplace_back(source.program, source.white_program);
   ranks.clear();
   sources.clear();
   vertex.clear();

@@ -39,16 +39,36 @@ typedef struct {
   State state;
   int packed;
   const char *vertex, *fragment;
+#ifdef LIVE_CATALOG
+  int *program;
+#else
   const uint32_t *words;
   size_t count;
+#endif
 } BootRecipe;
 
+extern int play_sampler_bias;
+extern int play_alpha;
+extern int play_rgba4;
 #ifdef LIVE_CATALOG
 unsigned build_catalog(const BootRecipe **recipes, int allow_packed);
+unsigned append_intensity_jobs(const BootRecipe **recipes);
+int intensity_program(int program);
+void reset_intensity_programs(void);
 void release_catalog(void);
+// The prefix lists the first job of each material in catalogue order.
+// Append the remaining indices in that same order, leaving learned
+// jobs outside the permutation.
+static inline void complete_boot_order(uint16_t *order, unsigned first, unsigned built) {
+  unsigned read = 0, write = first;
+  for (unsigned i = 0; i < built; ++i) {
+    if (read < first && order[read] == i) ++read;
+    else order[write++] = (uint16_t)i;
+  }
+}
 #endif
 enum PlayCost { SourceCost, ConvertCost, CompileCost, SpirvCost, ModuleCost,
-                PipelineCost, DecodeCost, UploadCost, UploadWait, FenceWait,
+                PipelineCost, DecodeCost, UploadCost, UploadRecord, UploadWait, FenceWait,
                 StageHit, StageMiss, PipelineHit, PipelineMiss, CostCount };
 double play_clock(void);
 void play_trace_live(void);
@@ -56,17 +76,25 @@ void play_cost(enum PlayCost cost, double start);
 #define PLAY_START(var) double var = play_clock()
 #define PLAY_END(cost, var) play_cost(cost, var)
 void reset_shaders(void);
+#ifdef LIVE_CATALOG
+unsigned load_catalog(const BootRecipe **recipes, int packed, unsigned *learned_count);
+#else
 unsigned load_shaders(void);
+#endif
 State learned_state(unsigned i, int *packed);
 void start_learning(void);
 void learn_state(State state, int packed);
 void store_shaders(void);
 void save_recipe(State state, int packed);
-int play_boot_shader(const char *vertex, const char *fragment, const uint32_t *words, size_t count);
+unsigned play_stage_jobs(void);
+void play_compile_stage(unsigned i);
+void play_instance_shader(int id, int defer);
+int play_boot_shader(const char *vertex, const char *fragment, const uint32_t *words, size_t count,
+                     int defer);
 int play_shader(const char *vertex, const char *fragment);
-const uint32_t *play_spirv(int id, int index, size_t *bytes);
+const uint32_t *play_spirv(int id, int index, int instanced, size_t *bytes);
 void play_upload(int id, const uint8_t *pixels, size_t size);
-void play_material(int slot, State state, const int tex[3]);
+void play_material(int slot, State state, const int tex[3], const float bias[3]);
 void play_clear_textures(void);
 void restore_panel(int screen, int slot, const uint8_t *rgba);
 #else

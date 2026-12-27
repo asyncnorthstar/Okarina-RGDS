@@ -251,7 +251,7 @@ printf 'a 7 top missing.png 8\n' >"$RCD/cp-missing.txt"
 expect 2 "route-compare: a missing reference is an ERROR, not END" env CHECKPOINTS="$RCD/cp-missing.txt" REF="$RCD/ref" OURS="$RCD/ours" sh tools/route-compare.sh synth
 case "$LAST_OUT" in *"picture: ERROR checkpoint a"*) echo "ok:   route-compare names the failed checkpoint" ;; *) echo "FAIL: route-compare ERROR line: $LAST_OUT"; fail=1 ;; esac
 
-# (6b) Round 149: a route started from a save (SAVE). No ROM and no game: a stand-in qemu-arm on
+# (6b) Start a route from a save (SAVE). Without a ROM or game, a stand-in qemu-arm on
 # PATH (tools/run-guest.sh runs the guest through it) ends with END only when its --save-dir holds
 # the seed (a file and a link to it), then writes into that dir; a stand-in pica-replay writes the
 # reference image as our frame. Two runs from one seed must each get a fresh copy, and the seed
@@ -584,7 +584,7 @@ printf '0x200:0x350\n' >"$DS/st/romfs-tree.range"; : >"$DS/st/t_bad.elf"
 : >"$DS/st/t_rc.elf"; : >"$DS/st/s_rc.elf"; : >"$DS/st/s_pass.elf"; : >"$DS/st/f_rc.elf"; : >"$DS/st/c_rc.elf"
 printf 's_rc|svc 0x99 unknown\ns_pass|svc 0x99 unknown\n' >>"$DS/st/expect.lst"
 printf 'f_rc|2|\n' >>"$DS/st/frames.lst"
-# Round 149: one program per group that is right except that it never prints the seccomp line
+# One program per group that is right except that it never prints the seccomp line
 # (each must fail and count seccomp=0/1), and t_tail, whose failing run's FAILRUN line must carry
 # its last 6 lines without the "svc " trace lines.
 for f in t_nosec s_nosec f_nosec c_nosec c_none c_two c_other t_tail; do : >"$DS/st/$f.elf"; done
@@ -631,7 +631,7 @@ if [ "$ra_got" = "$ra_want" ]; then
 else
   echo "FAIL: device-runall verdicts: [$ra_got]"; fail=1
 fi
-# Round 149: the FAILRUN lines. Exactly the failing runs have one (seccomp=off on the four
+# Exactly the failing runs have a FAILRUN line (seccomp=off on the four
 # without the line), and t_tail's is followed by its last 6 output lines, no svc trace lines.
 ra_fr=$(grep '^FAILRUN ' "$DS/st/rr.txt" 2>/dev/null | cut -d' ' -f2-4 | sort | tr '\n' ';')
 ra_frw="c_none run1 rc=139;c_nosec run1 rc=139;c_other run1 rc=139;c_rc run1 rc=1;c_two run1 rc=139;f_nosec run1 rc=4;f_rc run1 rc=0;s_nosec run1 rc=3;s_pass run1 rc=3;s_rc run1 rc=4;t_bad run1 rc=0;t_nosec run1 rc=0;t_rc run1 rc=1;t_tail run1 rc=5;"
@@ -674,7 +674,7 @@ if [ -x "$GUEST_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ] &&
     echo "FAIL: the pty test's guest or hang program does not build:"; tail -n 5 "$PTY/build.txt"; fail=1
   fi
   # --- the guest's --lever <mask> and run-guest.sh's GUEST_LEVER ------------------
-  # (tests/guest/run.sh was another round's): a mask is a decimal number of known lever bits
+  # A mask is a decimal number of known lever bits
   # (runtime/hle/ipc.h kLeversKnown: none; bits 0 and 1 are retired, so 1, 2 and 3 are refused, and
   # so is 4, a bit no lever has), given once; GUEST_LEVER appends it to every run; a lever changes no line of the log (smoke.s with and without
   # --lever 0). The two runs that are compared get a --save-dir of their own: without one the guest
@@ -767,7 +767,7 @@ fi
 # --- tools/perf-attribute.py on synthetic logs --------------------
 # (tests/tools/perf-tools-check.py): END and SLOW by D31 - the worse screen, late by 2+, the
 # silence, underruns only in load-pause seconds - the worst second and its largest stage of the
-# app's and the guest's, a round-150 log by D31's stand-in, a window ended early, a bad profile
+# app's and the guest's, a legacy log by D31's stand-in, a window ended early, a bad profile
 # and a log with no WINDOW line refused with no perf: line.
 if bgwait perf-tools &&
    tail -n 1 "$FIX/perf-tools.txt" | grep -q '^PERF TOOLS CHECK: PASS [0-9]* cases$'; then
@@ -918,6 +918,91 @@ if "${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -Itools/linux/vulkan -Iruntime
   echo "ok:   Vulkan colour readback and tiled TextureCopy"
 else
   echo "FAIL: Vulkan colour readback"
+  fail=1
+fi
+
+if "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -O2 -DBOSS_GAME -Iruntime/pica -Itests/pica \
+    tests/pica/t_blocks.cpp runtime/pica/pica.cpp runtime/pica/draw.cpp runtime/pica/vsh.cpp \
+    -o "$FIX/vulkan-blocks" && "$FIX/vulkan-blocks"; then
+  echo "ok:   Vulkan command decoder matches single register writes"
+else
+  echo "FAIL: Vulkan command decoder"
+  fail=1
+fi
+
+if "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -Itools/linux/vulkan -Iruntime/pica \
+    -Itests/pica tests/tools/vulkan-draw-state.cpp "$BUILD/libpica.a" -o "$FIX/vulkan-draw-state" &&
+    "$FIX/vulkan-draw-state"; then
+  echo "ok:   Vulkan draw cache matches fresh PICA decoding"
+else
+  echo "FAIL: Vulkan draw cache"
+  fail=1
+fi
+
+if "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -DBOSS_GAME -Itools/linux/vulkan \
+    -Iruntime/shared tests/tools/vulkan-steps.cpp -o "$FIX/vulkan-steps" && "$FIX/vulkan-steps"; then
+  echo "ok:   Vulkan audio reserve and recent step times"
+else
+  echo "FAIL: Vulkan pose decisions"
+  fail=1
+fi
+
+if "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -Itools/linux/vulkan \
+    tests/tools/vulkan-varyings.cpp -o "$FIX/vulkan-varyings" && "$FIX/vulkan-varyings"; then
+  echo "ok:   Vulkan vertex outputs match fragment reads and preserve position"
+else
+  echo "FAIL: Vulkan shader varyings"
+  fail=1
+fi
+
+if "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -DPLUS_VULKAN -Itools/linux/vulkan \
+    -Iruntime/pica -Iruntime/pica/replay tests/tools/vulkan-vertices.cpp \
+    -o "$FIX/vulkan-vertices" && "$FIX/vulkan-vertices"; then
+  echo "ok:   Vulkan packed vertex attributes, sparse indices and defaults"
+else
+  echo "FAIL: Vulkan packed vertex attributes"
+  fail=1
+fi
+
+if "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -DPLUS_VULKAN -Itools/linux/vulkan \
+    tests/tools/vulkan-groups.c -o "$FIX/vulkan-groups" && "$FIX/vulkan-groups"; then
+  echo "ok:   Vulkan draw grouping, material selection and pass boundaries"
+else
+  echo "FAIL: Vulkan draw grouping"
+  fail=1
+fi
+
+if "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Itools/linux/vulkan \
+    tests/tools/vulkan-texture-memory.c -o "$FIX/vulkan-texture-memory" && "$FIX/vulkan-texture-memory"; then
+  echo "ok:   Vulkan texture block allocation, fallback and release"
+else
+  echo "FAIL: Vulkan texture memory"
+  fail=1
+fi
+
+if "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -DPLUS_VULKAN -Itools/linux/vulkan \
+    tests/tools/vulkan-upload.c -o "$FIX/vulkan-upload" && "$FIX/vulkan-upload"; then
+  echo "ok:   Vulkan texture formats, view channels and mip offsets"
+else
+  echo "FAIL: Vulkan texture uploads"
+  fail=1
+fi
+
+if "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -DPLUS_VULKAN -DLIVE_CATALOG -Itools/linux/vulkan \
+    tests/tools/vulkan-samplers.c -o "$FIX/vulkan-samplers" && "$FIX/vulkan-samplers"; then
+  echo "ok:   Vulkan sampler reuse, filter modes, mip limits and LOD bias"
+else
+  echo "FAIL: Vulkan sampler cache"
+  fail=1
+fi
+
+if "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -pthread -DLIVE_CATALOG -DPLUS_VULKAN \
+    -Itools/linux/vulkan -Iapp/jni tests/tools/vulkan-cache.cpp -o "$FIX/vulkan-cache" &&
+    (cd "$FIX" && ./vulkan-cache 2>vulkan-cache.log); then
+  echo "ok:   Vulkan shader cache round trip and invalid job rejection"
+else
+  echo "FAIL: Vulkan shader cache"
+  [ ! -f "$FIX/vulkan-cache.log" ] || cat "$FIX/vulkan-cache.log"
   fail=1
 fi
 
