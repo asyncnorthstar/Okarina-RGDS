@@ -1,4 +1,4 @@
-// okarina-linux's command line (ROADMAP item 147, D63) and the run it starts: the core's Start
+// okarina-linux's command line and the run it starts: the core's Start
 // (app_core.h) as Main.java fills it for a player's run, from the options instead of an intent.
 #ifndef APP_LINUX_CLI_H
 #define APP_LINUX_CLI_H
@@ -79,7 +79,7 @@ struct Options {
   // rows of 2026-12-11). ASSUMPTION: a TIME_ELAPSED query's begin, end or availability check waits
   // for the GPU on Panfrost; flips if a run with --profile-off 0 there keeps its frame rate.
   int profile_off = core::kProfileOffGpuTimer;
-  // The sound (audio_alsa.cpp, ROADMAP item 147 slice 4): 1 the guest's sound to the ALSA PCM
+  // The sound (audio_alsa.cpp): 1 the guest's sound to the ALSA PCM
   // `audio_device`, its reading pacing the guest in real time (D24); 0 none, the guest then runs
   // unpaced. "default" is the output BananaOS has chosen (its /etc/asound.conf).
   int audio = 1;
@@ -92,21 +92,21 @@ struct Options {
   // against 97.6 %, and 922 top pictures queued "later" against 333 (2026-12-13, one A/B pair).
   // prelink pays those waits before play instead.
   const char* pan_debug = "-";
-  // The sound's slack against a stall of the guest (a screening lever, ROADMAP D39): the ring's
+  // The sound's slack against a stall of the guest (a screening lever): the ring's
   // high-water mark in audio frames of 4.9 ms (the core's audio_hw, 1-32) and the ALSA buffer
   // asked for in ms (10-500). Default 16 frames and 40 ms (audio_linux.h's ASSUMPTION: the
   // screening on the RG DS Plus of 2026-12-14; Android keeps 8 frames). Sound then lags the
   // picture by up to about 120 ms (it was 24 frames and 80 ms, about 200 ms, before the flip
   // thread).
   int audio_hw = 16, audio_buffer_ms = 40;
-  // The input (evdev.h, ROADMAP item 147 slice 3): the bottom touchscreen is the one whose sysfs
+  // The input (evdev.h): the bottom touchscreen is the one whose sysfs
   // path holds `touch` (BananaOS's BANANADS_TOUCH default; spike S28); input_log 1 logs every
   // event of an opened device as it arrives; input_check > 0 runs no game: the devices are
   // opened and every event logged with what it maps to for that many seconds (a self-check on
   // the device; --files, --image and --romfs are then not needed).
   const char* touch = "fe5e0000.i2c";
   int input_log = 0, input_check = 0;
-  // --message TEXT runs no game (message.h, ROADMAP item 167): TEXT on the top panel, the keys
+  // --message TEXT runs no game (message.h): TEXT on the top panel, the keys
   // that answer it on the bottom one (message_bottom, else "Press A or Y"), until one of
   // message_keys ("a,y", "any"; the home key always answers) is pressed or message_timeout
   // seconds have passed (0: no limit). --files, --image and --romfs are then not needed.
@@ -123,7 +123,7 @@ int parse(int argc, char** argv, Options* o, char* err, size_t err_size);
 const char* usage();
 
 // The core's Start for `o`: a player's run unless a measurement or an input script is given, with
-// sound unless --audio 0, no gyro (the RG DS Plus has no motion sensor, standins.cpp). A RomFS
+// sound unless --audio 0, no gyro (Linux uses standins.cpp on both models). A RomFS
 // file given with an absolute path goes as the core's packaged RomFS ("<file>:<offset>:<size>" with that file as the
 // source, apk_romfs.h's exact shape: both numbers decimal, the core refuses any other by name); a
 // name goes as the RomFS in `files` (the guest checks its numbers).

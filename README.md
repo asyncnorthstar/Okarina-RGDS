@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/devices-RG%20DS%20%C2%B7%20RG%20DS%20Plus%20%C2%B7%20RG%20DDS-8b8ed8?style=flat-square" alt="Devices: Anbernic RG DS, RG DS Plus, RG DDS">
+  <img src="https://img.shields.io/badge/platforms-Android%20%C2%B7%20Linux%20%28BananaOS%29-8b8ed8?style=flat-square" alt="Android and Linux (BananaOS)">
   <img src="https://img.shields.io/badge/status-pre--release-a5a7ae?style=flat-square" alt="Status: pre-release">
   <img src="https://img.shields.io/badge/frame%20rate-30%20%2F%2060%20fps-8b8ed8?style=flat-square" alt="Frame rate: 30 or 60 fps">
   <img src="https://img.shields.io/badge/game%20data-none%20included-a5a7ae?style=flat-square" alt="Game data: none included">
@@ -20,36 +20,39 @@ Pre-release. The game runs on the RG DS, the RG DS Plus and the RG DDS with pict
 
 If the game uses a graphics effect that the port does not have yet, the port leaves that effect out and shows a short note. The game continues.
 
+## Choose your download
+
+Choose the operating system installed on your handheld. **The RG DS can run either version.**
+
+| Operating system | Download | Handhelds | Default at 2× |
+| --- | --- | --- | --- |
+| [Android](#android) | [Okarina.apk](https://github.com/asyncnorthstar/Okarina-RGDS/releases) | RG DS, RG DDS | 30 FPS on RG DS, up to 60 FPS on RG DDS |
+| [Linux (BananaOS)](#linux-bananaos) | [Okarina.sh](https://github.com/asyncnorthstar/Okarina-RGDS/releases) | RG DS, RG DS Plus | 30 FPS |
+
 ## Frame rate and resolution
 
-| Handheld | Download | Resolution | Default frame rate |
-| --- | --- | --- | --- |
-| RG DS | Okarina.apk | 2× | 30 FPS |
-| RG DDS | Okarina.apk | 2× | Up to 60 FPS |
-| RG DS Plus | Okarina.sh for BananaOS | 2× | 30 FPS |
-
-With v0.0.4, all three regions support interpolation. Choose **Pictures a second** in the in-game menu to switch between 30 and 60 FPS. The top screen can show an extra frame between game updates. The game still runs at its original speed. On RG DS Plus, adaptive interpolation skips extra frames to protect audio playback. For steadier pacing in demanding scenes, choose 30 FPS. The v0.0.3 release supports 60 FPS only with US Rev 1.
+With v0.0.4, all three regions support interpolation. Choose **Pictures a second** in the in-game menu to switch between 30 and 60 FPS. The top screen can show an extra frame between game updates. The game still runs at its original speed. On Linux, adaptive interpolation skips extra frames to protect audio playback. For steadier pacing in demanding scenes, choose 30 FPS. The v0.0.3 release supports 60 FPS only with US Rev 1.
 
 ## Features
 
 - Both screens. The bottom screen is a touch screen.
 - The top screen uses the full panel. On the RG DS and the RG DS Plus the view is widened to 4:3; the RG DDS's top panel has the 3DS screen's own shape.
-- Aim by motion (gyro) on the RG DS and the RG DDS. The RG DS Plus has no motion sensor.
+- Motion aiming works on Android. The Linux player has no gyro input, even on the RG DS.
 - Item slots I and II on L2 and R2, and the Iron and Hover Boots on the D-pad. You can change these buttons in the in-game menu.
 - Save states. A state loads only on the kind of device that saved it: the RG DS and the RG DDS cannot load each other's.
-- On Android, saves and save states are in the `Okarina-RGDS` folder. They stay when you remove the game. On the RG DS Plus, saves are in `/data/okarina`.
+- On Android, saves and save states are in the `Okarina-RGDS` folder. They stay when you remove the game. On Linux, saves are in `/data/okarina`.
 
 ## What you need
 
-- An Anbernic RG DS or RG DDS with its Android, or an RG DS Plus with BananaOS. Other devices are not supported.
+- A [supported handheld and operating system](#choose-your-download).
 - Your own copy of the game, decrypted, as a `.cci` or `.3ds` file: the US version (Rev 1), the European version or the Japanese version. Make this file from your own game card with your own 3DS.
-- On Android, allow 1.5 GB for the import. On RG DS Plus, leave 256 MiB free after copying both files for setup and initial caches.
+- On Android, allow 1.5 GB for the import. On Linux, leave 256 MiB free after copying both files for setup and initial caches.
 
-`.cia` and `.cxi` files are not accepted. The game uses the language of your device if your version has it: English, French or Spanish in the US version; English, French, German, Italian or Spanish in the European version. If your version does not have it, the game is in English. The Japanese version is always in Japanese. Choose **Game language** in the in-game menu and restart to apply a change. On the RG DS Plus the game is in English until you choose another language there.
+`.cia` and `.cxi` files are not accepted. On Android, the game uses the language of your device if your version has it: English, French or Spanish in the US version; English, French, German, Italian or Spanish in the European version. If your version does not have it, the game is in English. The Japanese version is always in Japanese. Choose **Game language** in the in-game menu and restart to apply a change. On Linux, the game defaults to English for US and European copies.
 
 ## Install
 
-### RG DS and RG DDS
+### Android
 
 1. Download [Okarina.apk](https://github.com/asyncnorthstar/Okarina-RGDS/releases) on the handheld. Open the APK and confirm the installation. If Android asks, allow installation from the app that opened the file.
 2. Open **Okarina**, grant **All files access** and return to the app. If a writable SD card is available on first launch, use **L/R** to choose internal storage or the card and **A** to confirm. Without a card, Okarina uses internal storage. It creates `Okarina-RGDS` there automatically.
@@ -69,7 +72,7 @@ If Okarina cannot identify the original file reliably, it skips the deletion pro
 
 US Rev 1 uses Vulkan at 2× and at 3× on RG DDS. Other regions use GLES. To load a Vulkan save state, use Vulkan at the same resolution again.
 
-### RG DS Plus
+### Linux (BananaOS)
 
 1. Download `Okarina.sh` from the Releases page on your computer.
 2. Copy it and your decrypted `.cci` or `.3ds` game file to `roms/3ds` on the handheld's card. Leave both files there.
@@ -77,7 +80,7 @@ US Rev 1 uses Vulkan at 2× and at 3× on RG DDS. Other regions use GLES. To loa
 
 | Check the file on the top screen | Press A on the handheld | Wait for verification |
 | --- | --- | --- |
-| ![Detected game and region](site/images/plus-top.png) | ![Install and Play, language and back controls](site/images/plus-bottom.png) | ![Game verification progress](site/images/plus-check.png) |
+| ![Detected game and region](site/images/linux-top.png) | ![Install and Play, language and back controls](site/images/linux-bottom.png) | ![Game verification progress](site/images/linux-check.png) |
 
 These screens were rendered on the host with a test file. If you have multiple compatible files, use **L/R** to choose. **X** switches the launcher between English, German, French, Spanish and Italian. The in-game menu controls the game language separately.
 
@@ -112,7 +115,7 @@ The game checks both parts of a state before loading it. If either part is incom
 
 When you quit, the game waits up to 30 seconds for an in-game save or a save state to finish. Leave the device on until the game closes. If you see an in-game save warning, check your progress the next time you start.
 
-The game goes on while a state is saved. Leave the device on until the bottom screen says "Saved". On the RG DS Plus that takes a few seconds, because its memory card is slow.
+The game goes on while a state is saved. Leave the device on until the bottom screen says "Saved". On Linux, this can take several seconds depending on the memory card.
 
 To change L2, R2 and the D-pad, open the in-game menu with the key that has Anbernic's mark and select **Controls**. L2 and R2 can also open the Ocarina or the View. The boots on the D-pad work in the US version only, and only when Link is an adult and has the boots.
 
@@ -124,7 +127,7 @@ On Android, Okarina starts at 2× with motion aiming enabled. The RG DS uses 4:3
 
 ## Problems
 
-Open an issue. Tell us where in the game the problem occurred and what you did.
+Open an issue. Include your handheld model and operating system. Tell us where in the game the problem occurred and what you did.
 
 ## Legal
 
@@ -134,7 +137,9 @@ Not affiliated with or endorsed by Nintendo.
 
 ## For developers: build with the CLI
 
-You can build the game APK on a Linux computer. Then you install it with `adb`.
+For Linux, follow the [BananaOS package instructions](docs/toolchain.md#linux-bananaos).
+
+For Android, you can build the game APK on a Linux computer. Then you install it with `adb`.
 
 ### What you need
 
@@ -195,27 +200,27 @@ sh tools/preflight.sh
 More information: [docs/development.md](docs/development.md). How the port works, from the 3DS hardware to the renderer: [docs/architecture/](docs/architecture/README.md).
 
 For developers porting a renderer to another device, [Vulkan on a small Linux handheld](docs/architecture/12-vulkan.md)
-explains how the experimental Plus backend shares images, prepares pipelines and measures frame pacing and audio.
+explains how the Linux backend shares images, prepares pipelines and measures frame pacing and audio.
 
 ## License
 
 GPL-3.0-or-later. See [LICENSE](LICENSE).
 
 Open Okarina.apk, the builder APK or the game template as a ZIP and look in
-`assets/licenses/` for `LICENSE` and `THIRD-PARTY.txt`. On the Plus both files
+`assets/licenses/` for `LICENSE` and `THIRD-PARTY.txt`. On Linux both files
 are in `/data/okarina/` after installation.
 
 - [Android runtime notices](licenses/Android.txt) apply to the template, the
-  builder (including its embedded template) and the Plus guest. Packaging
+  builder (including its embedded template) and the Linux guest. Packaging
   copies the NDK's `sysroot/NOTICE` and LLVM `NOTICE` from
   `toolchains/llvm/prebuilt/linux-x86_64/`. Keep the build NDK available
   when packaging prebuilt programs with `tools/linux/package.sh --bin`.
-- The Plus also includes [GCC runtime notices](licenses/Plus.txt) and the
+- The Linux package also includes [GCC runtime notices](licenses/Linux.txt) and the
   [runtime library exception](licenses/GCC-exception.txt). BananaOS provides
   glibc, EGL, GLES, GBM, DRM and ALSA dynamically. Android provides its
   platform APIs. Neither package ships these system libraries.
 
 For the matching build scripts and sources, follow the source link next
 to the download or check out the release tag. Only the game-free Android launcher
-and Plus installer are release downloads. Keep locally generated game APKs
+and Linux installer are release downloads. Keep locally generated game APKs
 private.

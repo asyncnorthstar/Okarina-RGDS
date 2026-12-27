@@ -233,9 +233,9 @@ size, one with a stop or a partial word count no list leaves, a screen or a page
 memory, bytes after END. `pica-replay digest <capture-dir> --save <frame> <file>` writes it from
 a recording, `--load <file>` replays a recording made after a load from it.
 
-### Vulkan panels on the RG DS Plus
+### Vulkan panels on Linux
 
-The Plus Vulkan player reads version 1 and writes renderer version 2. The
+The Linux Vulkan player reads version 1 and writes renderer version 2. The
 guest format is unchanged. GLES refuses version 2 at the version check.
 The current Vulkan passes clear depth on entry. Only the direct colour
 attachments persist between records. Changing the load operations or
@@ -342,7 +342,7 @@ for its syncs holds the game for 4.3 to 6.4 s there, against 0.36 to 0.42 s with
   100 % save) into a state that changes to an entrance on its first frame, with Link's age, the
   room's save record reset (a beaten boss fights again) and the HID record of a run without
   `--input-script` (the app has none); `push` puts it into `files/states/<name>` for `--es state`.
-- **On the RG DS Plus**: `okarina-linux --state <name>` starts from `<files>/states/<name>` (not with
+- **On Linux**: `okarina-linux --state <name>` starts from `<files>/states/<name>` (not with
   `--input`). `tools/linux/play.sh state <state> <save> <name>` copies a state and a save into
   `/data/okarina/replay/boss` and starts the game there, as slot 1 of the in-game menu.
 - **A boss again**: `python3 tools/boss.py` is a window with the eight dungeon bosses; a click makes

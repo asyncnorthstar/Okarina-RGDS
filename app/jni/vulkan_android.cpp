@@ -1,4 +1,4 @@
-// The Android equivalent of the Plus launcher's renderer options. The app
+// The Android equivalent of the Linux launcher's renderer options. The app
 // process can run several Activities in succession. Keep paths and options
 // local to the renderer, out of the process and guest environments.
 #include "game.h"

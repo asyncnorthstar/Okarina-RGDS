@@ -316,8 +316,8 @@ About 60 % of those draws repeat the draw before them in everything but three ve
 
 ### Short replays from a savestate
 
-The [Plus Vulkan player](12-vulkan.md#run-a-controlled-comparison) restores the
-colour attachments from a [version 2 renderer state](../savestate.md#vulkan-panels-on-the-rg-ds-plus).
+The [Linux Vulkan player](12-vulkan.md#run-a-controlled-comparison) restores the
+colour attachments from a [version 2 renderer state](../savestate.md#vulkan-panels-on-linux).
 Its [trace example](12-vulkan.md#read-a-free-play-trace) measures displayed FPS and
 separates preparation from pipeline creation during play. Exclude the run that creates
 the state from timing comparisons. Saving reads the panels back and writes them to the card.
@@ -1658,7 +1658,7 @@ the whole 85 s averaged 47.29 versus 43.26 pictures/s with zero underruns, zero 
 and zero ALSA xruns in both runs. The first pair's audio windows also show no loss.
 The counters for the whole process include silence as the saved state starts up.
 
-The regular Plus player then ran the same recording from boot with the packaged guest.
+The regular Linux player then ran the same recording from boot with the packaged guest.
 After the first 10 s, all 238 measured seconds had zero underruns, zero silence and zero
 ALSA xruns. The seven underruns already counted by second 10 (3244 silent output frames,
 67.6 ms) were unchanged at exit, as in the earlier replay. The full window averaged

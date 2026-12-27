@@ -1,9 +1,9 @@
 # Okarina RGDS
 
 Clean-room native port of **The Legend of Zelda: Ocarina of Time 3D**
-(Nintendo 3DS, `CTR-P-AQEE` Rev 1) to the **Anbernic RG DS** and **RG DDS** (Android) and **RG DS Plus**
-(BananaOS, Linux). Both screens, no
-emulator: the CPU of the RG DS and the RG DS Plus executes the game's own 32-bit ARM
+(Nintendo 3DS, `CTR-P-AQEE` Rev 1) for **Android** and **Linux (BananaOS)**.
+Android uses `Okarina.apk` on RG DS and RG DDS. Linux uses `Okarina.sh` on RG DS
+and RG DS Plus. The CPU of the RG DS and the RG DS Plus executes the game's own 32-bit ARM
 code directly. The RG DDS's CPU cannot, so our own translator turns that code into 64-bit ARM code
 there.
 
@@ -25,13 +25,13 @@ and hands on only notes in its own words (`docs/architecture/10-method.md`).
   savestates (`docs/savestate.md`).
 - **30 fps** in three measured scenes on the RG DS, accepted on the device on 2026-12-02. The
   default is 2x internal resolution with the top screen on its whole panel.
-- **Two ways onto the RG DS** (`docs/builder.md`): a builder on the player's computer packages
+- **Two ways to install on Android** (`docs/builder.md`): a builder on the player's computer packages
   their own dump into an APK (command line only for now), or the shell APK imports the dump on
   the device.
 - **The RG DDS plays the same APK** at 3x and, by default, 60 pictures a second, with savestates
   (checked on the device on 2026-12-19, `docs/savestate.md`). Its CPU has no 32-bit state: the app
   picks the 64-bit guest there (`docs/architecture/04-native-execution.md`).
-- **The RG DS Plus runs the game, but not yet well enough.** One file, `Okarina.sh`, installs
+- **Linux on RG DS Plus.** One file, `Okarina.sh`, installs
   it from BananaOS's menu. Until 2026-12-13 the app ran out of memory within minutes in heavy
   scenes; separable shader programs fixed that (`docs/architecture/06-graphics.md`). Still open:
   the picture rate is 26 to 28 a second in a boss fight and on Hyrule Field where it should be
@@ -45,7 +45,7 @@ and hands on only notes in its own words (`docs/architecture/10-method.md`).
 Requires `cmake`, `ninja`, a C++20 compiler, and your own legally obtained
 decrypted dump (`.cci`). The guest and the app also need the Android NDK and SDK
 (`docs/toolchain.md`); without them the gate names those parts as skipped. The Linux build
-for the RG DS Plus needs `podman`.
+for BananaOS needs `podman`.
 
 ```bash
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
@@ -100,9 +100,11 @@ that changes Markdown files only, except `docs/hle-services.md`, which a check r
 A test proves the code does what it did yesterday. It does not prove the game plays well. For
 that we measure on the device, and a finding there decides what we work on next.
 
-## The RG DS Plus
+## Linux (BananaOS)
 
-The Plus is reached over SSH (`ssh banana`; the host name is `PLUS=` in the scripts).
+Build [one installer](toolchain.md#linux-bananaos) for both models.
+The test device is an RG DS Plus. Reach it over SSH with `ssh banana`.
+The scripts take the host name from `PLUS`.
 
 ```bash
 sh tools/linux/build.sh --image    # once: the arm64 Debian 12 container

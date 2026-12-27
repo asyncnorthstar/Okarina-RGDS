@@ -1,8 +1,10 @@
 # Okarina RGDS
 
-A native port of *Ocarina of Time 3D* (3DS, `CTR-P-AQEE` Rev 1) to two handhelds: the Anbernic
-RG DS (Android) and the RG DS Plus (BananaOS, Linux). The device's CPU runs the game's own
-32-bit ARM code. We write the 3DS kernel and services, and a PICA200 to GLES renderer.
+A native port of *Ocarina of Time 3D* (3DS, `CTR-P-AQEE` Rev 1) for Android and Linux.
+Choose the package by operating system. Android uses Okarina.apk on RG DS and RG DDS.
+Linux (BananaOS) uses Okarina.sh on RG DS and RG DS Plus. The RG DS and RG DS Plus run
+the game's 32-bit ARM code directly. The RG DDS uses our 64-bit translator.
+We write the 3DS kernel and services, and a PICA200 to GLES renderer.
 
 The goal is a game a player can install, start and play without trouble: a steady 30 pictures
 a second, no crashes, no picture errors, no stutter. The RG DS Plus comes first.
@@ -34,7 +36,7 @@ Talk to the maintainer in German. Code, comments, commit messages and docs are E
 | `runtime/shared/boundary.h` | the shared file between the guest and the app |
 | `app/jni` | the 64-bit app's core, shared by Android and Linux |
 | `app/linux` | `okarina-linux`: KMS/GBM, ALSA, evdev |
-| `tools/linux` | cross-build, package, and `play.sh` for the Plus |
+| `tools/linux` | cross-build, package, and `play.sh` for BananaOS |
 | `romtool`, `builder`, `builder-apk` | ROM import, the APK builder |
 | `docs/architecture/` | how it works and how we know; read the chapter before changing its area |
 
@@ -50,7 +52,7 @@ sh tests/run.sh app tools        # single areas: romtool pica docs app builder b
 `docs/toolchain.md` lists what the host needs. The Android SDK and NDK are in
 `~/Tools/android-sdk`, not on `PATH`. `tests/builder` fails without PySide6; that is known.
 
-## The RG DS Plus
+## Linux test device (RG DS Plus)
 
 Reached with `ssh banana`. RK3568, 981 MB RAM, no swap, Mesa Panfrost GLES 3.1, two 1024×768
 panels. Memory is the tight resource.
@@ -72,7 +74,7 @@ python3 tools/boss.py                                  # a window: pick a boss, 
   (saves, caches) is not for experiments. Keep a save before replacing it: `play.sh save`.
 - A played run needs the maintainer at the device. Say so before you start one.
 
-The RG DS is reached with `~/Tools/android-sdk/platform-tools/adb`.
+The RG DS running Android is reached with `~/Tools/android-sdk/platform-tools/adb`.
 
 ## How we work
 

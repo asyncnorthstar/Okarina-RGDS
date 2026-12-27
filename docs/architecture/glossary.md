@@ -14,7 +14,7 @@ words that we do not use for that concept. Some of these words keep another mean
 | **game image** | The decoded program file of the game (`code.elf`), made by `romtool` from the user's own dump. | executable, ELF (alone) |
 | **RomFS** | The read-only file system in the game's ROM container. It holds the models, textures, sound and text. | assets, data partition |
 | **guest process** | The 32-bit Linux process on the RG DS that executes the game code. Its program is `runtime/guest`. | game process, 32-bit side, emulator core |
-| **app process** | The 64-bit Android app process. It draws the pictures, plays the sound and reads the input. | host process, frontend, 64-bit side |
+| **app process** | The 64-bit app process on Android or Linux. It draws the pictures, plays the sound and reads the input. | host process, frontend, 64-bit side |
 | **boundary** | The shared file that connects the guest process and the app process (`runtime/shared/boundary.h`). | IPC, bridge, shared memory (alone) |
 | **host** | The Linux PC that we use for development and tests. The guest process runs there under `qemu-arm`. | desktop, PC side |
 | **maintainer** | The person who leads the project. The maintainer decides source questions and accepts pictures and gates on the device. | owner, lead |

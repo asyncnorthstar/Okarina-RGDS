@@ -255,6 +255,7 @@ dest.write_bytes(re.sub(rb'\nSUM=[a-f0-9]+', b'\nSUM='+hashlib.sha256(payload).h
 PY
 head -c -100 "$T/B.sh" >"$T/Bcut.sh"
 start "$T/Bcut.sh"; rc=$?
+grep -Fq "OKARINA   /   BananaOS" "$W/said" && ok "installer identifies BananaOS" || no "installer platform"
 [ "$rc" = 1 ] && [ ! -e "$O/VERSION" ] && grep -q "Copy Okarina.sh" "$W/said" &&
   ok "a truncated first download can report the error before installation" || no "cut short: $(cat "$W/out")"
 printf '#!/bin/sh\necho "disk 1000 999 1 99%% /"\n' >"$W/bin/df"; chmod +x "$W/bin/df"
@@ -455,7 +456,7 @@ zcard; printf '[3ds]\npick = %s/pick.sh %%ROM%%\next = sh cci 3ds\n' "$B" >"$Z/s
 sh "$B/install.sh" "$Z/systems.conf" >"$T/zo" && cp "$Z/systems.conf" "$T/zi" && sh "$B/install.sh" --uninstall "$Z/systems.conf" >/dev/null
 printf '[3ds]\npick = %s/pick.sh %%ROM%%\next = sh cci 3ds cia cxi\n' "$B" | cmp -s - "$T/zi" && printf '[3ds]\n' | cmp -s - "$Z/systems.conf" \
   && ok "a card installed before the state file (Okarina's pick, sh cci 3ds, no state): install adds cia cxi and records them, uninstall then takes all of Okarina's out" || no "pre-state card: $(tr '\n' '|' <"$Z/systems.conf") $(cat "$T/zo")"
-# The Plus payload includes only the named libraries, launcher, shaders
+# The Linux payload includes only the named libraries, launcher, shaders
 # and binaries. Run it with a synthetic import and shell player stand-ins.
 . tools/linux/vulkan/libraries.sh
 mkdir "$P/vulkan"
@@ -464,26 +465,26 @@ cp "$P/guest" "$P/vulkan/libguest.so"
 for f in okarina-linux $vulkan_libs; do cp "$P/okarina-linux" "$P/vulkan/$f"; done
 for f in 0.vert.spv 0.frag.spv; do printf '\003\002\043\007' >"$P/vulkan/$f"; done
 for f in pan.json NOTICES.txt game.cci recipes.inc; do echo fixture >"$P/vulkan/$f"; done
-sh tools/linux/package.sh --bin "$P" --guest "$P/guest" "$T/plus" >/dev/null &&
-  start "$T/plus/Okarina.sh" --install-only && [ -f "$O/vulkan/libvulkan_panfrost.so" ] &&
+sh tools/linux/package.sh --bin "$P" --guest "$P/guest" "$T/linux" >/dev/null &&
+  start "$T/linux/Okarina.sh" --install-only && [ -f "$O/vulkan/libvulkan_panfrost.so" ] &&
   python3 -I tests/app/check-licenses.py "$O" && cmp -s "$P/vulkan/NOTICES.txt" "$O/vulkan/NOTICES.txt" &&
   [ ! -e "$O/vulkan/game.cci" ] && [ ! -e "$O/vulkan/recipes.inc" ] &&
-  keep | cmp -s - "$T/keep0" && ok "Plus update adds the private driver and excludes game files" || no "Plus install"
+  keep | cmp -s - "$T/keep0" && ok "Linux update adds the private driver and excludes game files" || no "Linux install"
 cp "$IMP" "$O/okarina-import"
 printf '#!/bin/sh\necho gles\n' >"$O/okarina-linux"
 printf '#!/bin/sh\necho "$VK_DRIVER_FILES $XDG_CACHE_HOME $DUAL_SCREEN"\n' >"$O/vulkan/okarina-linux"
 chmod +x "$O/okarina-linux" "$O/vulkan/okarina-linux"
 echo "--files $dir --input play.input" >"$O/next-run.txt"
 [ "$(sh "$O/run.sh" "$ROM")" = "$O/vulkan/pan.json $dir 1" ] &&
-  ok "USA replay uses Vulkan with a private driver and the replay cache" || no "Plus launch"
+  ok "USA replay uses Vulkan with a private driver and the replay cache" || no "Linux launch"
 echo gles >"$O/renderer.txt"
 [ "$(sh "$O/run.sh" "$ROM")" = gles ] && ok "GLES override" || no "GLES override"
 # Starts in different seconds rotate out the original log. Check that the
 # uninstall preserves the saves, caches and logs present after both launches.
-keep >"$T/before-plus-uninstall"
+keep >"$T/before-linux-uninstall"
 sh "$O/install.sh" "$WC" >/dev/null
-STUB_KEY='y a' start "$T/plus/Okarina.sh"
-[ ! -e "$O/vulkan" ] && [ ! -e "$WC.okarina-state" ] && ! grep -q pick "$WC" && keep | cmp -s - "$T/before-plus-uninstall" &&
-  ok "uninstall removes Vulkan and keeps saves" || no "Plus uninstall"
+STUB_KEY='y a' start "$T/linux/Okarina.sh"
+[ ! -e "$O/vulkan" ] && [ ! -e "$WC.okarina-state" ] && ! grep -q pick "$WC" && keep | cmp -s - "$T/before-linux-uninstall" &&
+  ok "uninstall removes Vulkan and keeps saves" || no "Linux uninstall"
 verdict=1
 exit $fail

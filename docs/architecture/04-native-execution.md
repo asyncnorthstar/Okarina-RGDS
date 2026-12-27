@@ -520,10 +520,10 @@ numbers from `0x101` on, like the poll yield's. The work is in `runtime/hle/inte
   one picture. A model that was put somewhere else is drawn where it is now.
 - **Load.** An app that falls behind slows the guest's VBlanks, which the VBlank check misses.
   Three occupied frame slots (`capture_backlog`) or a render thread using at least 90 % of a
-  CPU over four steps (`app_busy_us`) start a recovery period. On the Plus the guest also
+  CPU over four steps (`app_busy_us`) start a recovery period. On Linux the guest also
   checks the audio reserve. With the usual target of 16 blocks, ten or fewer unread blocks
   start recovery even with frame slots free. Eight consecutive clear steps restore the full rate.
-  During recovery the Plus can draw an extra picture on alternate game steps if 11–16 blocks
+  During recovery the Linux player can draw an extra picture on alternate game steps if 11–16 blocks
   remain and the CPU check is clear. A busy CPU or low reserve always rules that picture out.
   Without active playback at the tested target, recovery uses one picture per step throughout.
   For comparison, bit 14 of `--lever` disables the alternate pictures during recovery. Bit 13

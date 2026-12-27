@@ -1,8 +1,8 @@
 # How the port works
 
 This folder is the technical reference of Okarina RGDS. It tells you how the Nintendo 3DS works,
-how the Anbernic RG DS works, and how the port runs the game code of *Ocarina of Time 3D* on the
-RG DS. It also tells you how we found these facts.
+how the Anbernic handhelds differ, and how the port runs *Ocarina of Time 3D* on Android
+and Linux (BananaOS). It also tells you how we found these facts.
 
 Read the chapters in order if you are new to the project. Use them as a reference after that.
 Each chapter ends with a list of its sources in this repository. The terms have one meaning only;
@@ -23,7 +23,7 @@ Each chapter ends with a list of its sources in this repository. The terms have 
 | [09 Performance](09-performance.md) | What "30 fps" means here, where the time goes, and which changes helped and which did not. |
 | [10 Method](10-method.md) | The clean room, the oracle, the STOP line, reference frames, tests and measurement rules. |
 | [11 Limits and risks](11-limits-and-risks.md) | What the port does differently from a 3DS, and what can break it. |
-| [12 Vulkan on the RG DS Plus, RG DS and RG DDS](12-vulkan.md) | Two panels, live audio, pipeline preparation and the Linux and Android display paths. |
+| [12 Vulkan on Linux and Android](12-vulkan.md) | Two panels, live audio, pipeline preparation and the Linux and Android display paths. |
 
 For a standalone case study, see [How a Vulkan renderer got close to 60 FPS](../vulkan-frame-pacing.md).
 It follows a missed refresh from the display back to the simulation and shows

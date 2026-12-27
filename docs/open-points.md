@@ -3,8 +3,13 @@
 As of 2026-12-24 on `main` (`2965b44`). Earlier point numbers in code and docs
 refer to the [measurement history](open-points-history.md).
 
-## RG DS Plus
+## Linux (BananaOS)
 
+Unless stated otherwise, measurements in this section are from RG DS Plus.
+
+- **Check the release on RG DS.** Install the same `Okarina.sh` used on RG DS Plus.
+  Verify both 640×480 panels, touch, buttons, sound and save loading.
+  The Linux player currently has no gyro input, even on the RG DS.
 - **Check the remaining launcher controls.** The maintainer tested the
   clean Install & Play flow on the Plus on 2026-12-25. Check automatic
   start, SELECT, language switching and uninstall separately. Confirm
@@ -113,7 +118,7 @@ refer to the [measurement history](open-points-history.md).
 Both versions currently use [GLES](../README.md#install). Interpolation is
 available on `main` for these versions starting with `2965b44`, after v0.0.3.
 
-- Test interpolation during gameplay on the Plus and on both Android devices.
+- Test interpolation during gameplay on both Linux and both Android configurations.
   The [Plus measurements](open-points-history.md#19-interpolation-and-vulkan)
   used GLES without input. Investigate why the Japanese version skipped so many
   extra pictures. Compare the same route at 30 and 60 FPS.

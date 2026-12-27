@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build the Plus player against the same arm64 headers as the GLES player.
+# Build the Linux Vulkan player against the same arm64 headers as the GLES player.
 # The host NDK provides Clang and LLD. Only the guest uses the Android ABI.
 set -eu
 out=$1/vulkan

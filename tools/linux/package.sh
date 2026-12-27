@@ -67,7 +67,7 @@ st=$(cd "$out/.stage" && pwd)
 cp "$bin/okarina-linux" "$bin/okarina-import" "$st/"
 cp "$guest" "$st/libguest.so"
 for f in $scripts; do cp "$here/tools/linux/banana/$f" "$st/"; done
-(cd "$here" && sh tools/package-licenses.sh plus "$st")
+(cd "$here" && sh tools/package-licenses.sh linux "$st")
 need "$st/LICENSE" text
 need "$st/THIRD-PARTY.txt" text
 files="okarina-linux okarina-import libguest.so $scripts LICENSE THIRD-PARTY.txt"

@@ -1,7 +1,7 @@
 # The RG DS
 
-This chapter describes the device: the Anbernic RG DS, a clamshell Android handheld with two
-screens. It gives the measured facts that the port depends on, and it explains which of them make
+This chapter describes the device: the Anbernic RG DS, a dual-screen handheld that can run
+Android or BananaOS. This chapter covers Android. It gives the measured facts that the port depends on, and it explains which of them make
 native execution possible. Some facts are properties of this firmware, not of the hardware. The
 chapter says which, because a firmware update could change them.
 

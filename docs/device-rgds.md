@@ -1,7 +1,7 @@
 # Device: Anbernic RG DS (measured)
 
-Not the RG DS Plus, not the RG DSXX. This is the first dual-screen Anbernic
-clamshell, and the numbers below were read off the actual unit over `adb`.
+These measurements come from an RG DS running Android, read over `adb`.
+The same handheld can also run BananaOS. Firmware details below apply to Android.
 
 ## Identity
 

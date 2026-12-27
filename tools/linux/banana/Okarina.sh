@@ -46,7 +46,7 @@ labels() {
 }
 labels
 ask() {
-  key=$("$ui" "$1" "OKARINA   /   RG DS Plus
+  key=$("$ui" "$1" "OKARINA   /   BananaOS
 
 $2" "$3" "${4:-wait}") || { log "display unavailable"; exit 1; }
 }

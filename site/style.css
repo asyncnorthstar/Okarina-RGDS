@@ -138,7 +138,8 @@ cite { font-style: normal; color: var(--text); }
 .block-head p { color: var(--muted); font-size: 16px; }
 .block > :not(.block-head) { grid-column: 2; max-width: 46rem; }
 .block-sub, .block-sub + .steps { margin-top: 56px; }
-.block-sub h3 { font-weight: 600; font-size: 1.35rem; line-height: 1.2; letter-spacing: -.015em; }
+#install-android, #install-linux { scroll-margin-top: 88px; }
+.block-head h3 { font-weight: 600; font-size: 1.35rem; line-height: 1.2; letter-spacing: -.015em; }
 
 .needs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px 48px; }
 .needs dt { font-weight: 600; font-size: 17px; margin-bottom: 6px; }

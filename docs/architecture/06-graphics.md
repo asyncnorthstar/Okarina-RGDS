@@ -210,7 +210,7 @@ The renderer is `runtime/pica`. The same library runs in the app process on the 
 host tool `pica-replay`. It uses GLES 3.2 and GLSL ES 3.10. We chose GLES over Vulkan because the
 RG DS's Mali Vulkan driver is version 1.1 and less tested, and Android's own UI already uses GLES.
 
-The [experimental Vulkan backend on the Linux Plus](12-vulkan.md#follow-one-submission)
+The [experimental Linux Vulkan backend](12-vulkan.md#follow-one-submission)
 consumes the same ordered records. It shares the PICA decoder and shader translation with
 this path and hands the rendered images to GLES for the final panel blit.
 
@@ -585,7 +585,7 @@ pairs before play instead, which took 9.4 minutes. Since the vertex program's te
 link and the list holds every fragment program that the runs drew, a pair takes 1.8 s beside the
 game and the fight runs without a stutter. "The pairs, linked in play" has the measurement.
 
-The RG DS Plus draws with the separable programs again (`app/linux/cli.h`, `kShipLever`). Under
+The Linux GLES player draws with the separable programs again (`app/linux/cli.h`, `kShipLever`). Under
 Panfrost each linked pair held about 3.5 MB of the app's memory, and nothing ever freed a pair.
 The Plus has 981 MB and no swap. A played boss fight grew the app to 544 MB, and the driver's
 next buffer allocation failed. The same recording, played again with separable programs and no

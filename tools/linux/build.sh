@@ -1,9 +1,9 @@
 #!/bin/sh
-# okarina-linux for the RG DS under BananaOS: cross-built for aarch64
+# okarina-linux for BananaOS: cross-built for aarch64
 # glibc in an arm64 Debian 12 container (glibc 2.36, not newer than BananaOS 0.5.0's 2.41; spike
 # S28's way), libstdc++ and libgcc linked in, so the program needs only the device's libEGL,
 # libGLESv2, libdrm and libgbm (Mesa) and libasound (alsa-lib). The GLES guest comes from
-# build/guest/guest. The Plus player and its guest are built by vulkan/release.sh.
+# build/guest/guest. The Vulkan player and its guest are built by vulkan/release.sh.
 #
 # Usage (from the repository root):
 #   sh tools/linux/build.sh [out-dir]        build both players and okarina-import (default build/linux-arm64)
@@ -35,7 +35,7 @@ mkdir -p "$here/$out"
 # audio.cpp (audio_alsa.cpp in its place), input.cpp (evdev.cpp in its place, the portable
 # input_core.cpp kept), motion.cpp, import.cpp and shaders.cpp (its JNI; the links themselves,
 # shader_link.cpp, are built, with prelink.cpp and prelink_run.cpp in place of the JNI).
-# OOT3D_PLAYER_MODE: okarina-linux is the Plus's release build, so it is the player's mode as
+# OOT3D_PLAYER_MODE: okarina-linux is the Linux release build, so it is the player's mode as
 # app/build.sh --template is: a renderer's draw STOP leaves that draw out,
 # tells it once per kind (log line, a log in <files>/logs, a line over the game) and the game
 # plays on. A guest STOP still ends the run. The host tools keep the hard STOP.

@@ -44,7 +44,7 @@ map it with `MAP_SHARED`. The layout is one header, `runtime/shared/boundary.h`,
 compilers build: the guest (NDK, armv7a, 32-bit), the app's native library (NDK, aarch64) and
 the host tools (x86-64).
 
-On the RG DS Plus the file has no name on a disk: the app makes it as shared memory
+On Linux the file has no name on a disk: the app makes it as shared memory
 (`create_in_memory`, `memfd_create`) and gives the guest the name `/proc/<app>/fd/<n>`. The layout,
 the lock and the wake-ups are the same. The reason is in
 [Nothing waits for the card](#nothing-waits-for-the-card).
@@ -143,7 +143,7 @@ using a local buffer and copying at publication as usual. On Android,
 if a record outgrows a free slot, move its prefix into the local
 buffer and finish the record there. A simultaneous recording still
 receives every byte and publication still refuses the oversized frame.
-The Plus player already uses direct writes and stops on slot overflow.
+The Linux player already uses direct writes and stops on slot overflow.
 At the 32-bit counter wrap, both UINT32_MAX and zero use slot zero.
 Both direct recording and publication wait for ownership of that slot.
 Until the consumer finishes UINT32_MAX, only the local buffer is safe.
@@ -263,7 +263,7 @@ makes the new file beside the old one, locks it, sizes it, and renames it over t
 
 ### Nothing waits for the card
 
-On the RG DS Plus the files directory lies on the SD card, with exFAT. A write there can wait for
+On Linux the files directory lies on the SD card, with exFAT. A write there can wait for
 the card, also when the program only writes to memory that is mapped from a file. The kernel
 writes the changed pages back every 2 seconds and then write-protects them, so the next write to
 each of them enters the file system again. `core::Start::slow_files` (1 on `okarina-linux`, 0 on
@@ -301,7 +301,7 @@ The APK carries a second guest, `libguest64.so`, for a CPU without 32-bit state
 without arguments, which prints its usage and exits. Only when the kernel answers `ENOEXEC` does it
 start `libguest64.so` (`app/jni/guest_pick.h`). The try takes 2 ms on the RG DS and under 1 ms on the
 RG DDS. Android's ABI list cannot decide this: `ro.product.cpu.abilist32` is empty on both devices
-(read on 2026-12-17). The package of the RG DS Plus has no second guest, and nothing is tried there.
+(read on 2026-12-17). The Linux package ships only the 32-bit guest and skips the probe.
 
 The 32-bit guest program is linked statically against the NDK's 32-bit C library for API level 34. A
 build for API level 26 aborted at start with "TLS segment is underaligned".
@@ -411,7 +411,8 @@ off the image is no touch, because a 3DS has no touch outside its screen.
 ### Aiming by motion
 
 The game aims in first person with the 3DS gyroscope, which `hid:USER` reports in a ring of its
-shared memory. A thread of the app process reads the device's gyroscope and accelerometer
+shared memory. Linux supplies zero rotation on both models (`app/linux/standins.cpp`).
+On Android a thread of the app process reads the device's gyroscope and accelerometer
 through an `ASensorEventQueue` with its own looper. It integrates the turn and writes three
 accumulated angles (yaw, pitch, roll) and a low-passed gravity vector into the input sample:
 
@@ -494,7 +495,7 @@ so the A that chose "Resume" does not also act in the game.
 | Resume | closes the menu; B and the menu key do the same |
 | Save state, Load state | one of four slots, `states/slot1` to `slot4`; left and right choose the slot |
 | Pictures a second | 30 or 60, at once while the game runs: 60 draws a picture between two steps of the game's logic ([Native execution](04-native-execution.md#picture-in-between-lever)). The default is 60 on the RG DDS and 30 on the RG DS and the RG DS Plus (the maintainer, 2026-12-17); a choice is kept as `fps=30` or `fps=60`. All three supported regions offer both settings |
-| Top screen size | Plus supports 800x480, 1024x576 or 1024x768. Standalone Android offers resolution and screen shape. Changes take effect at the next start. |
+| Top screen size | Linux supports 800x480, 1024x576 or 1024x768. Standalone Android offers resolution and screen shape. Changes take effect at the next start. |
 | Frame counter | R3's counter, at once |
 | Controls | its own page: L2 and R2 (off, item slot I or II, Ocarina, View), the d-pad's left and right (off, Iron Boots, Hover Boots), the stick's dead zone (0 to 30 % of its range). Each applies at once |
 | Game language | Auto or one of the languages the version has (USA English, French, Spanish; Europe English, French, German, Italian, Spanish; Japan only Japanese); takes effect at the next start |
@@ -537,8 +538,8 @@ start; an explicit `--native` or `--render` wins over the file's size.
 The game asks cfg:u for its language once, at its start, so the menu's choice waits for the
 next start. The menu learns the version from the guest's `guest: title <US|EUR|JPN>` line and
 says "not known yet" before it. A chosen language goes to the guest as `--language`; Auto passes
-what the platform gives: on Android the APK's `lang` setting or the device's language, on the
-Plus nothing, which is English (BananaOS sets no `LANG`, checked 2026-12-14). The menu's own
+what the platform gives: on Android the APK's `lang` setting or the device's language, on
+Linux no override, which selects English (BananaOS sets no `LANG`, checked 2026-12-14). The menu's own
 words stay English: its font has ASCII only.
 
 On the RG DS (Android) the same key is scancode 68, `KEYCODE_F10` through the joypad's key
@@ -550,7 +551,7 @@ and joystick events to the activity. Before, that window refused the focus and t
 were dead after every second press of the key.
 
 The Android builder and developer shell use a separate settings screen for size.
-The standalone APK uses the same menu row as the Plus, with Android presets instead.
+The standalone APK uses the same menu row as the Linux player, with Android presets instead.
 The menu had a "Brightness" entry on the Plus until 2026-12-19. The maintainer had it taken out on
 every device that day. An app could not have offered it for both panels everywhere: on the RG DS
 no window and no setting an app may write moves the top panel's backlight (a test app, 2026-12-19:

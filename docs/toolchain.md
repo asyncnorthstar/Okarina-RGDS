@@ -19,13 +19,13 @@ sudo dnf install cmake ninja-build gcc-c++ make binutils podman qemu-user qemu-u
 | Android build-tools | 35.0.0 | `aapt2`, `d8`, `zipalign`, `apksigner` |
 | Android platform | `android-34` | `android.jar` |
 | Android NDK | 27.2.12479018 (r27c) | the guest (32-bit) and the app's library |
-| Android platform-tools | `adb` 1.0.41 | the RG DS |
+| Android platform-tools | `adb` 1.0.41 | Android on RG DS and RG DDS |
 
 Optional, each a named skip or one failing check without it: `strace` (three save-kill checks of
 `tests/guest`), the address sanitizer's runtime `libasan`/`libubsan` (one run of `tests/pica`),
 `PySide6` for python3 (the builder's window, `tests/builder`).
 
-## Linux on the RG DS Plus
+## Linux (BananaOS)
 
 Install `glslangValidator`, `curl`, GNU tar, xz and binutils on the host.
 Build the arm64 image once with `sh tools/linux/build.sh --image`.
@@ -36,7 +36,8 @@ sh tools/build-guest.sh
 sh tools/linux/package.sh
 ```
 
-This builds both players and writes `build/linux-release/Okarina.sh`.
+This builds both players and writes one installer for RG DS and RG DS Plus,
+`build/linux-release/Okarina.sh`.
 Use `sh tools/linux/package.sh --bin build/linux-arm64` after a separate
 `sh tools/linux/build.sh`. The GLES-only option is
 `PLUS_VULKAN=0 sh tools/linux/package.sh`.
@@ -48,7 +49,7 @@ in [arm64.sha256](../tools/linux/vulkan/arm64.sha256) there first. The
 build checks each digest before extraction. PanVK 26.1.6 and its private
 loader are scoped to the Vulkan player. The package includes the Debian
 copyright notices and the two transfer shaders. It builds without a
-ROM catalogue. The Plus [generates its catalogue](architecture/12-vulkan.md#preparation-in-the-linux-package)
+ROM catalogue. The Linux player [generates its catalogue](architecture/12-vulkan.md#preparation-in-the-linux-package)
 from the imported USA game before play and learns additional variants on the device. See the
 [Vulkan measurements](../tools/linux/vulkan/README.md#savestates-on-the-plus-2026-12-23).
 

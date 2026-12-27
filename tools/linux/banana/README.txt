@@ -1,5 +1,8 @@
-Okarina for BananaOS (Anbernic RG DS Plus)
-==========================================
+Okarina for Linux (BananaOS)
+============================
+
+Use Okarina.sh on RG DS or RG DS Plus running BananaOS.
+If your RG DS runs Android, install Okarina.apk instead.
 
 1. Download Okarina.sh. It contains no game data.
 2. On a computer, copy Okarina.sh and your own decrypted game file (.cci
@@ -17,7 +20,7 @@ SELECT to pause automatic start.
 
 Save in the game and hold Home for 1.5 seconds to return to the menu.
 
-On the RG DS Plus the standard package uses Vulkan for the USA game at
+The standard Linux package uses Vulkan for the USA game at
 the default size. Other regions and custom sizes use GLES. To select
 GLES, put the word gles in /data/okarina/renderer.txt. Remove that file
 to return to automatic selection. The private Vulkan driver and its

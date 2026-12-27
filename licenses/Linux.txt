@@ -1,4 +1,4 @@
-RG DS Plus host programs (okarina-linux and okarina-import)
+Linux (BananaOS) host programs (okarina-linux and okarina-import)
 
 Both programs link GCC's libstdc++ and libgcc statically.
 Copyright Free Software Foundation, Inc. and contributors.

@@ -1,4 +1,4 @@
-# Vulkan on the RG DS Plus, RG DS and RG DDS
+# Vulkan on Linux and Android
 
 A renderer can finish a replay in 20 ms per frame and still lose sound for seconds
 when somebody starts a new game. We saw both on the same Mali-G52. The replay
@@ -8,7 +8,7 @@ guest and audio device were running.
 This chapter describes the experimental RG DS Plus renderer at `9d26d56`.
 It covers the measurements of 2026-12-21 and 2026-12-22. The regular Linux package
 added the Vulkan player for the USA build on 2026-12-23. See
-[preparation on the Plus](#preparation-in-the-linux-package) for the release path.
+[preparation on Linux](#preparation-in-the-linux-package) for the release path.
 The [Android player](#preparation-on-android) shares the command renderer and catalogue.
 The [experiment log][log] has the individual controls, build
 options and raw counts. The design below separates lessons another port can
@@ -150,7 +150,7 @@ A readback before sampling can accidentally synchronize a broken handoff.
 A different game might sample a render target, copy it into ordinary GPU
 memory or use it after loading a state. Track the authoritative copy and
 define how each reader observes pending writes before enabling direct
-rendering. The [Plus savestate format](../savestate.md#vulkan-panels-on-the-rg-ds-plus)
+rendering. The [Linux savestate format](../savestate.md#vulkan-panels-on-linux)
 keeps the full images, crop flags and outstanding colour ranges. Each new
 pass clears depth.
 
@@ -249,7 +249,7 @@ when GLES and Vulkan share a device.
 
 ### Short Plus replays on 2026-12-27
 
-The shared Android and Plus player specializes the live vertex outputs
+The shared Android and Linux player specializes the live vertex outputs
 for each fragment shader. Only a matching input declaration with no other
 occurrence of its name permits removal. The vertex variable stays private
 so position calculations can still use it. Store the specialized source

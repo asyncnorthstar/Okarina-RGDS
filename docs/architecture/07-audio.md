@@ -345,9 +345,9 @@ of silence with eight blocks. With 16 blocks the guest reported 126 steps
 limited by audio alone over the full run. One short callback (790 missing
 output frames) remained in the first ten seconds of warm-up.
 
-### On the RG DS Plus
+### Linux (BananaOS)
 
-On the RG DS Plus the sink is a thread of its own that writes to an ALSA playback PCM
+On Linux the sink is a thread of its own that writes to an ALSA playback PCM
 (`app/linux/audio_alsa.cpp`), one 10 ms period at a time. Its blocking write is the clock that
 paces the game. Two settings decide how much sound waits between the guest process and the speaker:
 

@@ -25,14 +25,14 @@ resource tables and has its own performance characteristics.
 
 ## Free play on the Plus
 
-The [regular Linux build](../../../docs/toolchain.md#linux-on-the-rg-ds-plus)
+The [regular Linux build](../../../docs/toolchain.md#linux-bananaos)
 now ships Vulkan for the USA build. It [prepares the material catalogue](#release-preparation-on-the-plus)
 on the handheld. Use the usual CCI entry. The separate
 `Okarina-Vulkan` launcher below keeps its own save directory and
 starts from boot with live controls, both panels at 2x, the normal
 menu and ALSA. It requests adaptive 60 FPS. Hold HOME for 1.5 s to
 return to BananaOS. Both launchers support menu slots and quick states.
-See [Vulkan panels](../../../docs/savestate.md#vulkan-panels-on-the-rg-ds-plus).
+See [Vulkan panels](../../../docs/savestate.md#vulkan-panels-on-linux).
 
 This experiment needs the installed USA Rev 1 game, one CCI on the
 shelf and a working private PanVK directory for this BananaOS build.

@@ -32,7 +32,17 @@ else
   echo "FAIL: tools/preflight.sh lost one of the gates"; fail=1
 fi
 
-# First-time players install one APK and open settings in the game.
+# The RG DS can boot either operating system.
+if grep -Fq '| [Android](#android) | [Okarina.apk]' README.md &&
+   grep -Fq '| [Linux (BananaOS)](#linux-bananaos) | [Okarina.sh]' README.md &&
+   grep -q '^### Android$' README.md && grep -q '^### Linux (BananaOS)$' README.md; then
+  echo "ok:   README separates Android and Linux downloads and installation"
+else
+  echo "FAIL: README platform downloads or installation headings"
+  fail=1
+fi
+
+# First-time Android players install one APK and open settings in the game.
 if sed -n '/^## Install$/,/^## Controls$/p' README.md | grep -qF 'Okarina.apk' &&
    sed -n '/^## Settings$/,/^## /p' README.md | grep -qF '**Top screen size**' &&
    ! sed -n '/^## Install$/,/^## Problems$/p' README.md | grep -qiF builder; then

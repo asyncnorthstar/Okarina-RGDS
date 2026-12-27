@@ -12,7 +12,8 @@ game code is 32-bit ARM machine code. The CPU of the RG DS can execute 32-bit AR
 kernel can start 32-bit programs, although its Android user space is 64-bit only. So the game code
 runs on the CPU of the device without translation.
 
-Two more devices run the port. The RG DS Plus has the same CPU and runs the same guest under Linux.
+The Android APK runs on RG DS and RG DDS. The Linux installer runs on RG DS and RG DS Plus
+under BananaOS. Both versions use the same 32-bit guest on RG DS. The RG DS Plus has the same CPU.
 The CPU of the RG DDS has no 32-bit state, so there a second guest process translates the game code
 ([Native execution](04-native-execution.md), "The 64-bit guest"); all other layers are the same.
 
