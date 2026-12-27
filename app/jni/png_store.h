@@ -8,6 +8,7 @@
 #ifndef APP_JNI_PNG_STORE_H
 #define APP_JNI_PNG_STORE_H
 
+#include <array>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,11 +17,27 @@
 namespace png_store {
 
 inline uint32_t crc32(uint32_t crc, const uint8_t* p, size_t n) {
+  // Table j applies one byte followed by j zero bytes.
+  static constexpr auto table = [] {
+    std::array<std::array<uint32_t, 256>, 4> t{};
+    for (uint32_t i = 0; i < 256; ++i) {
+      uint32_t c = i;
+      for (auto& row : t) {
+        for (int k = 0; k < 8; ++k) c = (c >> 1) ^ ((c & 1) ? 0xEDB88320u : 0u);
+        row[i] = c;
+      }
+    }
+    return t;
+  }();
   crc = ~crc;
-  for (size_t i = 0; i < n; ++i) {
-    crc ^= p[i];
-    for (int k = 0; k < 8; ++k) crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1)));
+  while (n >= 4) {
+    crc ^= uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
+    crc = table[3][crc & 255] ^ table[2][crc >> 8 & 255] ^
+          table[1][crc >> 16 & 255] ^ table[0][crc >> 24];
+    p += 4;
+    n -= 4;
   }
+  for (size_t i = 0; i < n; ++i) crc = (crc >> 8) ^ table[0][(crc ^ p[i]) & 255];
   return ~crc;
 }
 inline uint32_t adler32(uint32_t adler, const uint8_t* p, size_t n) {

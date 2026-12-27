@@ -505,7 +505,13 @@ int main(int argc, char** argv) {
     }
   }
   {  // the PNG: the checksums' published values, then a file read back block by block
-    EXPECT(png_store::crc32(0, reinterpret_cast<const uint8_t*>("123456789"), 9) == 0xCBF43926u);
+    const auto* digits = reinterpret_cast<const uint8_t*>("123456789");
+    EXPECT(png_store::crc32(0, nullptr, 0) == 0);
+    for (size_t split = 0; split <= 9; ++split) {
+      uint32_t first = png_store::crc32(0, digits, split);
+      EXPECT(png_store::crc32(first, nullptr, 0) == first);
+      EXPECT(png_store::crc32(first, digits + split, 9 - split) == 0xCBF43926u);
+    }
     EXPECT(png_store::adler32(1, reinterpret_cast<const uint8_t*>("Wikipedia"), 9) == 0x11E60398u);
     const uint32_t w = 300, h = 100;  // 90100 bytes of scanlines: two stored blocks
     std::vector<uint8_t> rgb(w * h * 3);
