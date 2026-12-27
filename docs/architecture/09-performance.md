@@ -1358,6 +1358,30 @@ writer before publishing that record on exit. The app waited 1.98
 and 2.97 s respectively with the sound device still running.
 In B3 the writer finished before that point. All four saves completed.
 
+Repeating through 10740 without Vulkan tracing gave the writer more
+time before exit. The copies still began at 9779. Each run inserted
+silence. The app charged 2.30 s to presentation in B3 and the guest
+timed out twice waiting for space. The faster copy alone does not
+explain the pause after it.
+
+| Run | Renderer ms | Guest ms | First present ms | Silent frames at 48 kHz |
+| --- | ---: | ---: | ---: | ---: |
+| `f22A1` | 303 | 345 | 17 | 11,875 |
+| `f22B2` | 175 | 217 | 11 | 6,115 |
+| `f22B3` | 160 | 202 | 2,302 | 112,526 |
+| `f22A4` | 280 | 322 | 137 | 14,382 |
+
+With the page comparison in all four `tr25` runs, the renderer spent
+11–12 ms on VRAM, 96–100 ms on linear memory and 48–49 ms on the
+panels. None reproduced the long presentation, including the two
+without any advance preparation of the save notification.
+
+The four `q22` states loaded in the packaged player on the Plus
+(`ip24A1b`, `ip24B2`, `ip24B3`, `ip24A4`). With fixed pose selection,
+all 80 panel hashes, the guest graphics stream and 133 audio blocks
+matched across the four restores at 9779–9818. A1b had one app
+timeout at startup.
+
 ### The first picture after loading a savestate
 
 The app keeps its EGL surfaces when a load starts another guest. It also kept the last frame

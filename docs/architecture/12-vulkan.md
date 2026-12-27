@@ -671,6 +671,27 @@ The first B runs built 17, one and four pipelines during play. The
 second B runs built none. These short intervals include transitions
 and exclude preparation. Full-route acceptance is still open.
 
+The later Linux package `449a4622e8e3` includes the shared guest
+changes, the smoke shader and the new startup order. On the Plus
+on 2026-12-27 the following adaptive restores finished without
+queue timeouts, dropped audio, inserted silence or ALSA xruns.
+Each row covers one pass, including the first flips after loading.
+
+| Log | Scene and inclusive records | Upper FPS | Longest upper gap (ms) |
+| --- | --- | ---: | ---: |
+| `wx26S` | Boss Rush 57592–57916 | 58.69 | 33.34 |
+| `wx26T` | Boss Rush 63960–64320 | 57.98 | 33.34 |
+| `wx26J` | `024458` from quick save `q22B3`, 9779–10228 | 59.73 | 33.34 |
+| `wx26P` | `020004` 13251–13504 | 59.28 | 33.34 |
+| `wx26K` | Kokiri 4300–4790 | 58.02 | 83.33 |
+
+In the separate fixed-pose readback `ip26V` at 64096–64159, all
+128 panel hashes, the guest graphics stream and 215 audio blocks
+matched `ip19V`. The app waited 1,315 ms for the first frame and
+timed out once. ALSA inserted 69,549 silent frames over the run.
+This confirms picture contents only. Check startup delays separately
+from the timing cost of reading back both panels.
+
 ### Contiguous triangle lists on the Plus
 
 After that package, compare the sampler build to the additional
@@ -1141,6 +1162,15 @@ Both first runs briefly reached a 1,608 MHz CPU cap. Neither of the
 reverse runs showed a cap. No queue timeouts or sound loss. The
 ordering reduced the number of long calls in both pairs. The spread
 on the first restarts leaves the warm effect unresolved.
+
+A separate warm comparison on the Plus (`wb26`, 2026-12-27) used
+the packaged players before and after the order change. Populate
+both caches with one Kokiri start each, then restart without tracing
+through record 125. All six restored 1,096 stages and five learned
+pipelines. Preparation took 2.038, 2.064, 2.043, 2.053, 2.027 and
+2.039 s in A B B A B A order. The means of 2.043 and 2.045 s are
+within the spread of repeated starts. Neither order lost sound or
+had a queue timeout.
 
 **Rejected shortcut.** Combining fog on and off in one shader reduced
 1,073 distinct modules to 539. Scheduling different binaries first then cut

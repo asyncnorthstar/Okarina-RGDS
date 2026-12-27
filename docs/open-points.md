@@ -34,7 +34,14 @@ refer to the [measurement history](open-points-history.md).
   A [slow first upload](architecture/12-vulkan.md#the-first-upload-and-the-sound-reserve)
   after a restore at 4300 outlasted the old ALSA startup limit.
   The longer limit covered an injected repeat. Check for further
-  delayed calls and short reserves on real starts.
+  delayed calls and short reserves on real starts. At a separate
+  [fixed-pose readback](architecture/12-vulkan.md#package-confirmation-on-the-plus)
+  the app waited 1,315 ms for the first frame. Check that delay in
+  adaptive play without the readback.
+- **Check pauses while saving on the Plus.** Faster [page checks](architecture/09-performance.md#a-savestate-on-the-rg-ds-plus)
+  reduced the copy at 9779 from 319–345 to 197–217 ms. All eight
+  quick saves still lost sound. Trace first presentation after the
+  copy separately from the wait for the background writer on exit.
 - **Reduce Vulkan startup time.** Measure cold and warm starts separately and
   check for shader compilation on first visits. Cold preparation took 183.52 s
   in the [played run](open-points-history.md#19-interpolation-and-vulkan).
@@ -46,8 +53,8 @@ refer to the [measurement history](open-points-history.md).
   cut mean warm preparation on the Plus from 2.122 to 2.046 s in
   eight Kokiri starts without tracing. Scheduling the first job
   for each material before its other jobs cut cold preparation by
-  4.41 and 2.75 s in two more pairs on the Plus. Check warm restarts
-  with this order and measure both Android devices separately.
+  4.41 and 2.75 s in two more pairs on the Plus. Warm restarts
+  averaged 2.043 and 2.045 s. Measure both Android devices separately.
   Refresh the [automated P5 report](open-points-history.md#2-first-start), which
   still quotes an older build. The maintainer already accepted P5 manually.
 - **Check controls in play.** Equip and remove both pairs of boots with the
