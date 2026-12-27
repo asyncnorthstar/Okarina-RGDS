@@ -11,17 +11,18 @@
 //     stays where it is now
 // tests/guest/run.sh runs it with the lever for all three titles and without it for USA; it reports
 // "interp: one picture a step" or "interp: two pictures a step", then PASS.
-#include "guest_test.h"
+#include "vblank_test.h"
 
 typedef uint32_t u32;
 
 // The game's addresses (runtime/guest/title.cpp) as sections; build.sh places them.
-volatile u32 vblanks __attribute__((section(".vblanks"), used));
+volatile u32 vb_page[0x1000 / 4] __attribute__((section(".vblanks"), used));
+#define vblanks vb_page[0xC3C / 4]
 u32 draw_step(void* renderer, void* state);
 __asm__(
-    ".section .pollsite, \"awx\"\n"   // poll_patch's word, or the title is refused
+    ".section .pollsite, \"ax\"\n"   // poll_patch's word, or the title is refused
     "  .word 0x8AFFFEBB\n"
-    ".section .drawcall, \"awx\"\n"   // the main loop's call: the site at +8
+    ".section .drawcall, \"ax\"\n"   // the main loop's call: the site at +8
     "  .globl draw_step\n"
     "draw_step:\n"
     "  push {r4, lr}\n"
@@ -29,7 +30,7 @@ __asm__(
     "  bl draw\n"
     "  mov r0, lr\n"                  // no meaning: lr is dead
     "  pop {r4, pc}\n"
-    ".section .draw, \"awx\"\n"
+    ".section .draw, \"ax\"\n"
     "draw:\n"
     "  push {r0, r1, r4, r5, r6, r7, r8, r9, r10, r11, r12, lr}\n"
     "  sub sp, sp, #0x9c0\n"
@@ -192,6 +193,10 @@ void test_main(void) {
   matrix(bone + 12, H, H, 1, 5, 0, 0);
   matrix(&model1[3].f, 1, 0, 0, 1, 2, 3);          // hidden: no length
   CHECK(step(0) == 0);
+
+  // A real VBlank lets state.sh save the first pose before the moving step.
+  vb_setup(1);
+  CHECK(vb_wait(vb_relay) == 0);
 
   // 2: everything moves. The camera turns 53 degrees, the first bone 90, the second goes from 45
   // to 126.87, the flat model grows from nothing.

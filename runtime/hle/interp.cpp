@@ -410,6 +410,58 @@ void restore_models() {
 
 void put_camera(const float* from) { memcpy(guest(g_now->camera + kCamEye), from, sizeof g_now->cam); }
 
+// POSE contains guest keys and the used prefixes of the arrays. The lookup table is local.
+struct PoseHeader {
+  uint32_t camera, models, matrices;
+};
+static_assert(sizeof(PoseHeader) == 12 && sizeof(Model) == 20 && kCamFloats == 93);
+
+uint32_t pose_bytes(uint32_t models, uint32_t matrices) {
+  return sizeof(PoseHeader) + sizeof(History::cam) + models * sizeof(Model) + matrices * sizeof(History::m[0]);
+}
+
+// A bad projection or bone would contaminate the next pose even if the current
+// guest values were all finite. Check only at save and load, outside the draw.
+bool finite_pose(const History& h) {
+  for (float x : h.cam)
+    if (!isfinite(x)) return false;
+  for (uint32_t i = 0; i < h.matrices; ++i)
+    for (float x : h.m[i])
+      if (!isfinite(x)) return false;
+  return true;
+}
+
+bool read_pose(FILE* f, uint32_t bytes, History& h) {
+  PoseHeader p;
+  if (bytes < sizeof p || fread(&p, sizeof p, 1, f) != 1 ||
+      p.models > kModels || p.matrices > kMatrices || bytes != pose_bytes(p.models, p.matrices) ||
+      p.camera < kGuestBase || p.camera > kGuestEnd - kCamEye - sizeof h.cam)
+    return false;
+  h.camera = p.camera;
+  h.models = p.models;
+  h.matrices = p.matrices;
+  if (fread(h.cam, sizeof h.cam, 1, f) != 1 || fread(h.model, sizeof(Model), h.models, f) != h.models ||
+      fread(h.m, sizeof h.m[0], h.matrices, f) != h.matrices)
+    return false;
+
+  // An old model may have been freed. Its addresses only identify a match with a fresh,
+  // writable pose in remember(). No saved key is a destination for a write.
+  memset(h.slot, 0, sizeof h.slot);
+  uint32_t next = 0;
+  for (uint32_t i = 0; i < h.models; ++i) {
+    const Model& m = h.model[i];
+    uint32_t at;
+    if (m.first != next || !m.bones || m.bones > kBonesMost || m.bones > h.matrices - next ||
+        m.model < kGuestBase || m.model > kGuestEnd - 60 || (m.matrices & 3) ||
+        m.matrices < kGuestBase || m.matrices > kGuestEnd - m.bones * sizeof h.m[0] ||
+        find(h, m.matrices, &at) != nullptr)
+      return false;
+    h.slot[at] = uint16_t(i + 1);
+    next += m.bones;
+  }
+  return next == h.matrices && finite_pose(h);
+}
+
 }  // namespace
 
 void interp_set(uint32_t vblank_count) { g_vblank_count = vblank_count; }
@@ -528,8 +580,35 @@ void interp_end(GuestCpu* cpu) {
   g_step = Step::again;
 }
 
+bool interp_drawing() { return g_step != Step::idle; }
+
 const char* interp_state_refusal() {
-  return g_step == Step::idle ? nullptr : "the picture in between is being drawn (--lever 1024)";
+  if (interp_drawing()) return "the picture in between is being drawn (--lever 1024)";
+  if (g_now->valid && !finite_pose(*g_now)) return "non-finite interpolation history";
+  return nullptr;
+}
+
+uint32_t interp_state_size() {
+  return g_now->valid ? pose_bytes(g_now->models, g_now->matrices) : 0;
+}
+
+void interp_state_save(void* out, void (*put)(void*, const void*, size_t)) {
+  const History& h = *g_now;
+  const PoseHeader p = {h.camera, h.models, h.matrices};
+  put(out, &p, sizeof p);
+  put(out, h.cam, sizeof h.cam);
+  put(out, h.model, h.models * sizeof(Model));
+  put(out, h.m, h.matrices * sizeof h.m[0]);
+}
+
+const char* interp_state_read(FILE* f, uint32_t bytes, bool preflight) {
+  // Only a new guest loads in place. Its first interp_begin swaps this pose into g_before.
+  History* h = preflight ? static_cast<History*>(malloc(sizeof(History))) : g_now;
+  if (!h) return "out of memory";
+  const bool ok = read_pose(f, bytes, *h);
+  if (preflight) free(h);
+  else h->valid = ok && g_vblank_count != 0;
+  return ok ? nullptr : "malformed interpolation history";
 }
 
 void interp_report() {

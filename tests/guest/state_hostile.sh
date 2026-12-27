@@ -1,5 +1,5 @@
 #!/bin/sh
-# Savestates (docs/savestate.md), round 182's falsification: a damaged or hostile state whose
+# Savestates (docs/savestate.md). A damaged or hostile state whose
 # records are well formed but whose values point outside guest memory must end by name before
 # the guest runs ("guest: FAIL state-load: ...", exit 2), never run with them:
 #   pc      THREAD #0's GuestCpu pc 0x50000000 (guest_resume pops it into pc: host code)
@@ -63,6 +63,55 @@ judge() {
     fail=1
   fi
 }
+# POSE (23): two models in t_state_memory's heap, two bones then 256.
+# Load this history once before corrupting fields in it.
+python3 - "$T" <<'PY' || exit 1
+from pathlib import Path
+import struct, sys
+root = Path(sys.argv[1])
+d = (root / 'src/guest.bin').read_bytes()
+assert struct.unpack_from('<I', d, 8)[0] == 4
+body = struct.pack('<3I', 0x08000000, 2, 258) + bytes(93*4)
+body += struct.pack('<5I', 0x08000800, 0x08000200, 0x08000300, 2, 0)
+body += struct.pack('<5I', 0x08001000, 0x08000400, 0x08000500, 256, 2) + bytes(258*12*4)
+pose = struct.pack('<II', 23, len(body)) + body
+for name, count, version in [('pose', 1, 5), ('pose_missing', 0, 5), ('pose_twice', 2, 5),
+                             ('pose_v3', 1, 3), ('pose_v4', 1, 4)]:
+    out = bytearray(d[:24])
+    out[8] = version
+    at = 24
+    while at < len(d):
+        t, n = struct.unpack_from('<II', d, at)
+        if t == 0: out += pose * count
+        payload = d[at+8:at+8+n]
+        if t == 12 and version == 3: payload = payload[:88]
+        out += struct.pack('<II', t, len(payload)) + payload
+        at += 8+n
+    (root / name).mkdir()
+    (root / name / 'guest.bin').write_bytes(out)
+PY
+if sh tools/run-guest.sh "$img" 30 "$G" --gx-hash 1 --state-load "$T/pose" >"$T/pose.log" 2>&1 &&
+   grep -aq '^guest: STATE loaded' "$T/pose.log" && grep -aq '^debug: PASS state_memory' "$T/pose.log"; then checks=$((checks + 1))
+else echo "FAIL: a valid interpolation history did not load"; fail=1; fi
+for key in missing twice v3 v4; do
+  judge "pose_$key" "POSE $key" "unexpected interpolation history"
+done
+SRC=$T/pose/guest.bin
+bad_pose() { hostile "pose_$1" 23 0 "$2" "$3" "$4" "malformed interpolation history"; }
+bad_pose camera 0 0x50000000 "a camera outside guest memory"
+bad_pose projection 48 0x7fc00000 "NaN in the camera projection"
+bad_pose matrix 424 0xff800000 "infinity in a bone matrix"
+bad_pose models 4 2049 "too many models"
+bad_pose matrices 8 8193 "too many matrices"
+# Model records start at 384 and 404: matrices, model, data, bones, first.
+bad_pose align 384 0x08000802 "unaligned matrices"
+bad_pose model 388 0x50000000 "a model outside guest memory"
+bad_pose duplicate 404 0x08000800 "two models at the same matrices"
+bad_pose bones 396,416,420 1,257,1 "257 bones in the second model"
+bad_pose total 416 255 "an unused matrix"
+bad_pose first 420 3 "a gap before the second model"
+SRC=$T/src/guest.bin
+
 # THREAD record: GuestCpu at payload offset 336; sp at +0x34, pc at +0x3C (runtime/guest/guest.h).
 hostile pc 8 0 $((336 + 0x3C)) 0x50000000 "a thread's pc outside guest memory" "its pc 0x50000000"
 hostile sp 8 0 $((336 + 0x34)) 0x50000000 "a thread's sp outside guest memory" "its sp 0x50000000"
@@ -264,6 +313,8 @@ hostile dsp_volume 14 0 36 0x7FC00000 "a master volume that is not a number" "th
 hostile dsp_samples 15 0 228,212 1,0 "an input playing a buffer of 0 samples" "the dsp::DSP input 0 is malformed"
 hostile dsp_decoded 15 0 228,212,248,252 1,10,10,0 "an input decoded past its buffer's end" "the dsp::DSP input 0 is malformed"
 hostile dsp_flag 15 3 244 2 "a buffer-id flag 2" "the dsp::DSP input 3 is malformed"
+hostile dsp_sample_high 15 0 256 32768 "a decoded sample above PCM16" "the dsp::DSP input 0 is malformed"
+hostile dsp_filter_low 15 2 288 0xFFFF7FFF "a biquad history below PCM16" "the dsp::DSP input 2 is malformed"
 mkdir -p "$T/dsp_count"
 python3 -c "
 import struct,sys

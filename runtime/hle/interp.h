@@ -3,6 +3,8 @@
 // this one. interp.cpp says how; runtime/guest/main.cpp interp_patch places the calls.
 #ifndef RUNTIME_HLE_INTERP_H
 #define RUNTIME_HLE_INTERP_H
+#include <stdio.h>
+
 #include "../guest/guest.h"
 
 // Called by main() when the lever is on; vblank_count is the title's word (runtime/guest/title.h).
@@ -18,9 +20,14 @@ void interp_scene(GuestCpu* cpu);     // after them, before the first model is d
 void interp_bottom(GuestCpu* cpu);    // before the bottom screen. r2 = 1: leave it out
 void interp_end(GuestCpu* cpu);       // after the picture in between
 
-// Why no savestate may be made now, or nullptr: guest memory holds blended values, or the draw
-// that follows relies on what the picture in between has done.
+// While a draw uses blended values or relies on them, postpone the request.
+bool interp_drawing();
+// Check the pose only when saving. Return the refusal reason or nullptr.
 const char* interp_state_refusal();
+// The last real pose, if any. Preflight must leave a running draw alone.
+uint32_t interp_state_size();
+void interp_state_save(void* out, void (*put)(void*, const void*, size_t));
+const char* interp_state_read(FILE* f, uint32_t bytes, bool preflight);
 // With the lever: one line on what was blended, at the end of a --frames run.
 void interp_report();
 

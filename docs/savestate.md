@@ -1,4 +1,4 @@
-# Savestates — format version 4, the guest's part and the renderer's
+# Savestates — guest formats 3 to 5 and the renderer's part
 
 The guest process
 writes its state at a frame boundary into a directory, and a new process starts from it. The
@@ -27,7 +27,7 @@ renderer's part" and "Over the boundary" below.
   It refuses a missing or non-regular file or one shorter than its copy in the state. The copy
   gives the extent that was accessible when saved, even between SetSize and the next write.
   Larger files keep their extra bytes. Reopening never creates a file and checks the size again
-  on the descriptor. This uses the existing savedata directory in both formats 3 and 4.
+  on the descriptor. All three formats use the existing savedata directory.
   `--state-saves copy` is the default. `--record-input` is refused with `--state-load` (a
   recording replays from the start); a save while it records goes on recording. A state that does not fit ends the process
   with `guest: FAIL state-load: <reason>` (exit 2) before any guest instruction runs.
@@ -80,7 +80,7 @@ little-endian:
 | Offset | Type | Value |
 | --- | --- | --- |
 | `0x0` | 8 bytes | `"OOT3DSST"` |
-| `0x8` | u32 | format version: `4` (`1`: without the services; `2`: without frame records and the net's sites, both refused by name; `3`: HID's record without the gyroscope's fields, 88 bytes, still loaded, as the gyroscope enabled (the game enables it at init) with no ring entry written and nothing carried) |
+| `0x8` | u32 | Format 5 includes POSE. Format 4 has the full HID record and no POSE. Format 3 has 88 bytes of HID and no POSE. For 3 the loader starts the gyroscope enabled as at game init, with no ring entry written and nothing carried. It refuses 1 (no services) and 2 (no frame records or net sites) by name. |
 | `0xC` | u32 | the frame |
 | `0x10` | u64 | FNV-1a 64 of the image as loaded and patched: entry, then each segment's address, size and bytes |
 
@@ -111,6 +111,17 @@ Then records: u32 type, u32 payload size, the payload. The structs are in `runti
 | 20 | SHADOW | u32 address, then whole pages: the capture's shadow where it differs from the heap | runs of such pages, only with CAPTURE |
 | 21 | NET | `StateNet` (260): the number of sites the seccomp net reported, the sites | once |
 | 22 | Y2RCONV | `StateY2rConv` (104): y2r:u's transfer-end flag and event (an object index or none), then the conversion's settings (`StateY2rSettings`: input and output format, rotation, block alignment, line width, lines, standard coefficient, alpha, then the Y, U, V and output transfers as address, size, unit, gap; 0xFFFFFFFF where no command has set it) | once; optional in older states (then: no event, flag off, nothing set) |
+| 23 | POSE | Three u32 values (camera address, model count, matrix count), 93 camera floats, the models, then twelve floats per matrix | once in 5, absent in 3 and 4 |
+
+The guest writes format 5 only when it has a valid last pose. Earlier guests cannot read
+these states. Otherwise the writer keeps format 4. A model holds five u32 values in order.
+They give the matrix address, model address, data key, bone count and first matrix index.
+The loader checks the exact length, guest address bounds, four-byte matrix alignment and
+unique matrix addresses. Up to 2048 models with 1–256 bones each must cover the stored
+matrices in order, without gaps or overlaps, up to 8192 matrices. Saving and loading
+both require finite camera and matrix values. The loader rebuilds the
+lookup table. A previous model can already have been freed, so the saved addresses serve
+only as keys. The next draw checks the current addresses for writability before blending.
 
 A load reads and checks everything before it touches guest memory: the magic, the version, the
 image's hash, every record's type and size, the file's end, every index and kind, that every
@@ -129,7 +140,8 @@ identically); every handle below the next handle value. Each service checks its 
 what its own code could have written: object kinds and reset types, flags 0 or 1, values the
 code sets (APT's commands and notifications, HID's twelve buttons, circle pad range and touch on
 the screen, DSP volumes 0-64 and the pipe's length, a playing buffer with its decoder inside
-it, archive handles below the next, save file names OpenFile admits). The save files are
+it, signed 16-bit samples in all nine decoder and filter history fields, archive handles
+below the next, save file names OpenFile admits). The save files are
 checked (only files OpenFile could have made, every open one among them) and the target
 `savedata/` must be empty before anything is copied. Any mismatch is named
 (`tests/guest/state_hostile.sh` has one hostile state per field).
@@ -147,7 +159,8 @@ APT, HID (with the input script's cursors), the DSP (with its 24 inputs), fs:USE
 save file's name: a load reopens it in its own `--save-dir`) and y2r:u (with its transfer-end
 event); the save files; the GX
 fingerprint; with `--capture` or `--boundary` the frame being recorded and the capture's shadow
-(CAPTURE, SHADOW); the sites the seccomp net reported (NET).
+(CAPTURE, SHADOW), the sites the seccomp net reported (NET) and the last real pose when
+available (POSE). The new process measures its own queue depth, sound reserve and CPU load.
 
 Not stored: `.text`, `.rodata`, the stub area (the new process makes them again; the hash says
 they are the same), host pointers, host stacks, descriptors (a save file is reopened by name, the

@@ -97,6 +97,34 @@ while [ "$i" -lt "$N" ]; do
   done
 done
 
+# interp.c waits for one VBlank between its first pose and the moving step.
+# A fresh guest must draw the same half turn and blend both models on that step.
+run "$T/interp.save" "$FX/interp.elf" 30 "$G" --title usa --lever 1024 --state-save-at 1 "$T/interp.state"
+saved=$rc
+run "$T/interp.load" "$FX/interp.elf" 30 "$G" --title usa --lever 1024 --state-load "$T/interp.state"
+after "$T/interp.save" '^guest: STATE saved at frame 1 ' >"$T/interp.want"
+after "$T/interp.load" '^guest: STATE loaded ' >"$T/interp.got"
+if [ "$saved" -eq 0 ] && [ "$rc" -eq 0 ] && grep -qx 'format 5' "$T/interp.state/meta.txt" &&
+   grep -aq '^debug: interp: two pictures a step$' "$T/interp.got" &&
+   grep -aq '^debug: PASS interp$' "$T/interp.got" && cmp -s "$T/interp.want" "$T/interp.got"; then
+  splits=$((splits + 1))
+else
+  echo "FAIL: interpolation after loading the first pose (save $saved, load $rc)"
+  diff "$T/interp.want" "$T/interp.got" | head -n 10
+  grep -ah '^guest: STOP\|^guest: FAIL\|^debug:' "$T/interp.save" "$T/interp.load"
+  fail=1
+fi
+
+# The same pose must also load with the hooks omitted.
+run "$T/interp.off" "$FX/interp.elf" 30 "$G" --title usa --lever 0 --state-load "$T/interp.state"
+if [ "$rc" -eq 0 ] && grep -aq '^guest: STATE loaded ' "$T/interp.off" &&
+   grep -aq '^debug: interp: one picture a step$' "$T/interp.off" && grep -aq '^debug: PASS interp$' "$T/interp.off"; then
+  splits=$((splits + 1))
+else
+  echo "FAIL: interpolation still active after loading with the hooks omitted (exit $rc)"
+  fail=1
+fi
+
 # A state that does not fit is refused by name (exit 2) before the guest runs: no line of the
 # program, nothing loaded.
 refused() {  # refused <name> <image> <state-dir> <expected text>
@@ -128,7 +156,7 @@ print(last)" "$st/guest.bin")
   # The format version is the word at byte 8 (a state of round 182 is version 1); the first
   # record (a range, 16 bytes) is at 24.
   python3 -c "import sys; d=bytearray(open(sys.argv[1],'rb').read()); d[8]=1; open(sys.argv[2],'wb').write(d)" "$st/guest.bin" "$T/version/guest.bin"
-  refused version "$FX/t_state_kinds.elf" "$T/version" "format version 1, this guest reads 4"
+  refused version "$FX/t_state_kinds.elf" "$T/version" "format version 1, this guest reads 3 to 5"
   # Round 210: a state of format 3 (the owner's states on the device) still loads: the same state
   # made format 3 (version 3, HID's record (type 12) cut to its first 88 bytes, without the
   # gyroscope's fields) runs on exactly as the format 4 one; format 3 with HID's record of format

@@ -40,6 +40,7 @@ constexpr char kMagic[8] = {'O', 'O', 'T', '3', 'D', 'S', 'S', 'T'};
 // 1: no service state but GSP's and APT's lock; 2: the services;
 // 3: CAPTURE and SHADOW, the frame records' part; 4: the gyroscope in StateHid.
 constexpr uint32_t kVersion = 4;
+constexpr uint32_t kVersionPose = 5;   // only when there is a previous pose for the next draw
 // Format 3 still loads (the owner's states on the device): it differs from 4 only in HID's
 // record, which ends before the gyroscope's fields; they load as the gyroscope enabled, no ring
 // entry written yet, no turn held and nothing carried. The game sends EnableGyroscopeLow once at
@@ -78,6 +79,7 @@ enum Record : uint32_t {
   kRecShadow = 20,   // u32 address, then whole pages of the capture's shadow that differ from the heap
   kRecNet = 21,      // StateNet, once
   kRecY2rConv = 22,   // StateY2rConv, once; none in a file of an older guest (no event then)
+  kRecPose = 23,      // camera, models and bone matrices, once in format 5
   kRecCount
 };
 // The payload size of each type; kRecPages: 4 + a positive multiple of the page size.
@@ -103,7 +105,8 @@ constexpr uint32_t kRecSize[kRecCount] = {0,
                                           sizeof(StateCapture),
                                           0,
                                           sizeof(StateNet),
-                                          sizeof(StateY2rConv)};
+                                          sizeof(StateY2rConv),
+                                          0};
 static_assert(sizeof(StateRange) % 4 == 0 && sizeof(StateObject) % 4 == 0 &&
               sizeof(StateGsp) % 4 == 0 && sizeof(StateGx) % 4 == 0 && sizeof(StateHid) % 4 == 0 &&
               sizeof(StateDsp) % 4 == 0 && sizeof(StateDspInput) % 4 == 0 &&
@@ -444,7 +447,9 @@ bool keep_guest(Save& save) {
   Kept& o = save.guest;
   uint64_t* stored = &save.stored;
   o.put(kMagic, 8);
-  const uint32_t head[2] = {kVersion, save.frame};
+  const uint32_t pose = interp_state_size();
+  const uint32_t version = pose ? kVersionPose : kVersion;
+  const uint32_t head[2] = {version, save.frame};
   o.put(head, 8);
   o.put(&g_image_hash, 8);
   uint64_t writable = 0;
@@ -507,10 +512,15 @@ bool keep_guest(Save& save) {
       at = end;
     }
   }
+  if (pose) {
+    const uint32_t rec[] = {kRecPose, pose};
+    o.put(rec, sizeof rec);
+    interp_state_save(&o, [](void* out, const void* p, size_t n) { static_cast<Kept*>(out)->put(p, n); });
+  }
   o.rec(kRecEnd, nullptr, 0);
   snprintf(save.meta, sizeof save.meta,
            "format %u\nframe %u\nticks %llu\nimage-fnv1a64 0x%016llx\nwritable-bytes %llu\nstored-bytes %llu\n",
-           unsigned(kVersion), unsigned(save.frame), (unsigned long long)g_sched.ticks,
+           unsigned(version), unsigned(save.frame), (unsigned long long)g_sched.ticks,
            (unsigned long long)g_image_hash, (unsigned long long)writable, (unsigned long long)*stored);
   return o.ok();
 }
@@ -931,8 +941,8 @@ const char* read_records(FILE* f, long size, bool preflight) {
   if (fread(magic, 1, 8, f) != 8 || fread(head, 4, 2, f) != 2 || fread(&hash, 8, 1, f) != 1)
     return "the file ends early (in its header)";
   if (memcmp(magic, kMagic, 8) != 0) return "not a state file (magic)";
-  if (head[0] != kVersion && head[0] != kVersionOld)
-    return fail("format version %u, this guest reads %u", head[0], kVersion);
+  if (head[0] != kVersion && head[0] != kVersionOld && head[0] != kVersionPose)
+    return fail("format version %u, this guest reads 3 to %u", head[0], kVersionPose);
   if (hash != g_image_hash) return "saved from another image";
   g_hid = StateHid{};   // a format 3 record fills only its first kHidSizeOld bytes
   if (head[0] == kVersionOld) g_hid.gyro_on = 1;   // enabled at the game's init (above)
@@ -947,6 +957,11 @@ const char* read_records(FILE* f, long size, bool preflight) {
     const uint32_t type = rec[0], n = rec[1];
     if (type >= kRecCount) return fail("a record of unknown type %u at byte %u", type, uint32_t(at));
     if (uint64_t(n) > uint64_t(size - at - 8)) return fail("the file ends early (record type %u at byte %u)", type, uint32_t(at));
+    if (type == kRecPose) {
+      if (head[0] != kVersionPose || ++seen[type] != 1) return "unexpected interpolation history";
+      if (const char* why = interp_state_read(f, n, preflight)) return why;
+      continue;
+    }
     const bool pages = type == kRecPages || type == kRecShadow;
     const uint32_t want = type == kRecHid && head[0] == kVersionOld ? kHidSizeOld : kRecSize[type];
     if (pages ? (n < 4 + kPage || (n - 4) % kPage != 0) : n != want)
@@ -1030,6 +1045,7 @@ const char* read_records(FILE* f, long size, bool preflight) {
     if (into != nullptr && fread(into, 1, n, f) != n) return "the file ends early";
   }
   if (ftell(f) != size) return "bytes after the end record";
+  if (head[0] == kVersionPose && seen[kRecPose] != 1) return "unexpected interpolation history";
   const uint32_t once[] = {kRecMemory, kRecHandles, kRecSched, kRecGsp, kRecApt, kRecGx, kRecHid, kRecDsp,
                            kRecFs, kRecY2r, kRecNet};
   for (uint32_t t : once)
@@ -1446,7 +1462,7 @@ const char* load_refusal(const char* dir) {
 
 void state_at_frame(uint32_t frame, bool timeout) {
   // The picture in between stands in guest memory for one pair: what is asked waits for the next.
-  if (interp_state_refusal() != nullptr) {
+  if (interp_drawing()) {
     if (g_save_frame != 0 && frame == g_save_frame) ++g_save_frame;
     return;
   }
