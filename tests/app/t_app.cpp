@@ -254,6 +254,7 @@
 //                 told once per kind (logcat, a log, a note), END ok; in t_app the run's end
 //   end-log-refused, end-log-file  item 126: <files>/logs a symlink or a file: no log, a line
 //                 says so, the end as before
+//   state-unasked  refuse a shared renderer copy without an open save
 //   state-path  a guest without the shared memory: the renderer's part into the state's directory
 //   state-behind  a save written for 2 s behind the game: frames go on, a load meanwhile waits
 //   state-behind-menu  the waiting slot keeps its picture through further chords and menu saves
@@ -5035,6 +5036,17 @@ int main(int argc, char** argv) {
     snprintf(line, sizeof line, "fake guest: save-dir %s/save\n", g_files);
     check(strstr(g, line) != nullptr, "the guest did not load with the run's own --save-dir");
     check(fake::sessions_live() == 0 || running(), "a session is left");
+  } else if (strcmp(g_case, "state-unasked") == 0) {
+    Args a;
+    a.image = "states-unasked";
+    a.frames = 10;
+    start(a);
+    const char* end = fake::log_wait("END ", 8000);
+    check(end != nullptr && strncmp(end, "END ok:", 7) == 0, "play did not continue");
+    const char* reply = fake::log_wait("state: the renderer's part for frame ", 0);
+    check(reply && strstr(reply, "not written: no open save request"),
+          "the unsolicited renderer copy was not refused");
+    check(fake::log_lines("toast: Saving: ") == 0, "a save was announced");
   } else if (strcmp(g_case, "state-path") == 0) {
     // A guest without the shared memory: the renderer's part goes into the state's directory.
     Args a;

@@ -25,6 +25,7 @@
 //           a load request of a directory with fake.txt and renderer.bin is answered kStateLoading
 //           and the guest ends (exit 7), else refused by a "guest: STATE load refused" line.
 //           With --state-load <dir> it starts at fake.txt's frame (attach's first frame).
+//   states-unasked  ask for a renderer copy without a save request, then continue playing
 //   states-path  as states, but --state-part-fd is not taken: the renderer's part goes into the
 //           state's directory, as where the app has no shared memory
 //   states-behind  as states, but a save is on the disk and answered only 2 s after its copy, frames
@@ -312,6 +313,9 @@ int main(int argc, char** argv) {
   if (quiet) frames = 2;
   if (stubborn) signal(SIGTERM, SIG_IGN);
   for (uint32_t k = first; k < frames; ++k) {
+    if (k == first && strcmp(mode, "states-unasked") == 0 &&
+        boundary::ask_renderer(m, k, "") != boundary::Ask::kNotWritten)
+      return 2;
     if (states) {
       usleep(20000);
       behind_step(m, false);

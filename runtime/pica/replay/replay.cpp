@@ -834,9 +834,10 @@ constexpr uint32_t kStateEnd = 0, kStateGpu = 1, kStateScreens = 2, kStateVram =
 constexpr uint32_t kStatePage = 0x1000;
 
 bool page_zero(const uint8_t* p) {
-  for (uint32_t i = 0; i < kStatePage; ++i)
-    if (p[i] != 0) return false;
-  return true;
+  // Empty pages dominate the renderer's linear heap. Compare whole
+  // pages while the guest is stopped for the shared copy.
+  static const uint8_t zero[kStatePage] = {};
+  return memcmp(p, zero, sizeof zero) == 0;
 }
 
 // The runs of pages of `mem` (`size` bytes) that are not all zero, each a record of `type`:

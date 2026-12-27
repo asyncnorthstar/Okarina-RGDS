@@ -549,7 +549,7 @@ the state that the next picture depends on.
 
 ### What the guest's part stores
 
-`docs/savestate.md` has the full format (version 4). In short, `guest.bin` stores:
+`docs/savestate.md` describes guest formats 3 to 5. The contents of `guest.bin` include
 
 - every range of the guest's address space, with its writability, and the bytes of every
   writable range and of the read-only ranges that the HLE writes (VRAM, the configuration and
@@ -558,8 +558,8 @@ the state that the next picture depends on.
 - each thread's record and its saved registers, the virtual clock and the scheduler counters;
 - the globals of each service: GSP, APT, HID, the DSP with its 24 voices, `fs:USER` with its
   open save files, `y2r:u`;
-- the shadow of the write tracking, so the frame records after a load are equal to those of a
-  run that was never stopped.
+- the shadow of the write tracking, so the guest can resume frame records at the saved pair,
+- the last camera, models and bone matrices for interpolation when available (format 5).
 
 It does not store `.text`, `.rodata` or the stub area. The new process makes them again, and an
 FNV-1a 64 hash of the patched game image proves they are the same.
@@ -599,7 +599,10 @@ A save:
    (`renderer_ask`) and copies its own part into memory.
 3. The app process has finished every frame before the state's. It writes `renderer.bin`'s bytes
    and the slot's picture into shared memory that both processes have (`--state-part-fd`), and
-   answers. The game goes on.
+   answers. The game goes on. A shared copy needs an open save
+   request from the app. Without one there is no slot to name, so
+   the app refuses the copy. A standalone guest save supplies its
+   own directory.
 4. A thread of the guest process writes everything into `<dir>.tmp`, syncs it, renames
    `<dir>.tmp` to `<dir>`, syncs the parent directory and answers `kStateSaved`. The panel says
    "Saved" only then.

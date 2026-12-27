@@ -3778,6 +3778,10 @@ void play(Run& r, EGLDisplay display, EGLContext context, Screen* screen, GLuint
       const char* part_why = "";
       if (frame != k)
         snprintf(r.ask_why, sizeof r.ask_why, "the renderer is at frame %u, not the state's %u", k, frame);
+      // Only the app's save request supplies a slot for a shared copy.
+      // A standalone guest save names its own directory instead.
+      else if (part && !save_open(r))
+        snprintf(r.ask_why, sizeof r.ask_why, "no open save request");
       else if (part && !state_part::write(r.part_fd, session, &part_why, [&r](FILE* f) {
                  return r.picture.empty() || state_picture::put(f, r.picture);
                }))
