@@ -80,7 +80,10 @@ found:
 
 - The 32-bit address fields have their two 16-bit halves swapped. The dirty-flag word does not.
 - Buffer addresses are physical FCRAM addresses. The game's virtual address is the physical
-  address minus `0x20000000` plus `0x14000000`.
+  address minus `0x20000000` plus `0x14000000`. Check the physical start
+  and the full 64-bit end against FCRAM before translating. Otherwise
+  an out-of-range address could translate to unrelated mapped memory
+  (`s_dsp_mix_fcram` tests the thread-local area).
 - In the title sequence every voice was mono DSP ADPCM. Up to 20 voices played at once.
 - The rate is a multiplier of the native rate, between 0.37 and 1.23 in that run.
 - While nothing wrote the voice status, the game sent the same voice starts again every second
@@ -145,6 +148,30 @@ never ended and kept its place in its sound player. That is how Link lost his vo
 The game asks for interpolation mode 0 with polyphase select 1 or 2. The page names those values
 but not their filters. We use linear interpolation for both. This is an approximation, and only
 the ear can judge it.
+
+For one frame let `d = floor(rate × 160 × 65536)`. Sample `k` uses the
+starting position plus `floor(d × k / 160)`. The mixer carries the
+remainder from one sample to the next so the last advance at `k = 160`
+is exactly `d`. The accepted rate of at most 64 keeps `d + 159` within
+32 bits. The independent PCM test uses a rate of `0.75 + 2^-17` whose
+advance has a remainder of 80, detectable in the sample comparison even
+when the integer position in the status is the same.
+
+On each enabled aux bus, validate all four gains for each voice. If
+they are all zero, skip only that voice's contribution to the bus.
+Decoding, filtering, advancing the position and returning the game's
+effect still take place. See [the Plus measurements](09-performance.md#cpu-time-in-the-audio-mixer).
+
+When a voice stays in the same source buffer for the entire audio
+frame, decode the samples through output position 159 together.
+Decode ADPCM in groups ending at the next 14-sample boundary, sharing
+the scale and predictor pair. Only advance the position at 160. Reading
+the next header then would be premature. The game may still replace
+it before the next audio frame. The first interpolated pair can
+include a previous sample from another buffer, independent of the
+predictor history. Preserve it in the first two entries of the window.
+Longer spans and buffer changes still decode on demand. No additional
+decoder state survives the call or becomes part of a savestate.
 
 The filters follow the page's formulas. The simple filter is `y[n] = b0 × x[n] + (-a1) × y[n-1]`.
 The biquad is the direct form 1 of a normalized two-pole filter. The DSP stores `-a1` and `-a2`,
@@ -332,6 +359,12 @@ paces the game. Two settings decide how much sound waits between the guest proce
 The game makes sound until both are full, so the sound lags the picture by up to about 120 ms.
 Before the flip thread, the defaults were 24 entries and 80 ms, about 200 ms of lag. With less,
 the guest process's stalls ran the ring empty.
+
+The Vulkan launcher uses 22 entries. Before the first ALSA write it
+waits for the reserve, for up to 750 ms from the first block. The
+[slow first upload test](12-vulkan.md#the-first-upload-and-the-sound-reserve)
+needed 523–531 ms with an injected stall. The limit has no effect on
+the target or on the sink once playback starts.
 
 Replays on the device on 2026-12-14 (`tools/linux/play.sh replay`, silence counted after the
 first 10 seconds):

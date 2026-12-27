@@ -316,8 +316,9 @@ int main(int argc, char** argv) {
     };
     for (int i = 0; i < 21; ++i) put();
     check(audio::open() && audio::start(&r.m), "start below target");
-    sleep_ms(20);
-    check(fake_writes() == 0, "no early PCM write");
+    // A slow first upload on the Plus outlasted the old 200 ms startup limit.
+    sleep_ms(300);
+    check(fake_writes() == 0, "no early PCM write during a slow first draw");
     put();
     for (int i = 0; i < 100 && !fake_writes(); ++i) sleep_ms(1);
     check(fake_writes() && logged("PRIME 22 22 "), "start when the reserve is ready");

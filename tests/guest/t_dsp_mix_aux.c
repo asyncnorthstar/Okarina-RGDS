@@ -1,6 +1,6 @@
 #include "dsp_mix_test.h"
 
-// Round 121: the aux buses (runtime/hle/ipc_dsp.cpp, dsp_aux_frame; ledger A362). Input 0 plays
+// The aux buses (runtime/hle/ipc_dsp.cpp, dsp_aux_frame, ledger A362). Input 0 plays
 // the looping PCM16 sine at rate 1.0 with mix 0 gains left 0.5, right 0.25, mix 1 (bus 0) gains
 // 1.0, 0.5, 0, 0.25 and mix 2 (bus 1) 0.25, 0, 0, 0. Structure 5 enables both buses, as the
 // game's 0x002E1E3C does (+40, +42 = 1, dirty bits 8, 9), sets their volumes 0.5 and 1.0
@@ -29,6 +29,11 @@ void test_main(void) {
   static const uint32_t g0[12] = {DV_F32_HALF, DM_F32_QUARTER, 0, 0, DV_F32_1, DV_F32_HALF, 0,
                                   DM_F32_QUARTER, DM_F32_QUARTER, 0, 0, 0};
   dm_gains(DV_CONFIG(dv_area(), 0), g0);
+  // Input 1 advances through the same loop with silent sends, including negative zero.
+  // It must neither overwrite input 0's sends nor stop reporting its own position.
+  dm_start(1, 0x20000000u, 64, DM_PCM16, 2, 0, 0, 0, DV_F32_1);
+  static const uint32_t silent[12] = {[5] = 0x80000000u, [11] = 0x80000000u};
+  dm_gains(DV_CONFIG(dv_area(), 1), silent);
   volatile uint8_t* c5 = DV_CONFIG5(dv_area());
   dv_w16(c5 + 40, 1);
   dv_w16(c5 + 42, 1);
@@ -38,6 +43,7 @@ void test_main(void) {
   dv_w16(c5 + 86, 0);
   dv_dirty(c5, (3u << 8) | (3u << 24) | (1u << 12));
   dv_frame();   // frame 1
+  CHECK(dv_status_is(1, 1, 0, 1, 32, 1));
   // The bus of frame 1 is in the area frame 2 reads: channel by channel, by the mix-1 and mix-2
   // gains (0.5 and 0.25 of a sample truncate toward zero, as C's division by 2 and 4).
   uint32_t a = dv_area();
@@ -59,6 +65,7 @@ void test_main(void) {
     dv_w32(AUX_W(a, 1, 3, k), (uint32_t)-k);
   }
   dv_frame();   // frame 2: returns those; its bus goes to the other area
+  CHECK(dv_status_is(1, 1, 0, 1, 0, 1));
   a = dv_area();
   CHECK(aux_r(a, 0, 0, 7) == sine_at(160 + 7) && aux_r(a, 1, 0, 7) == sine_at(160 + 7) / 4);
   dv_frame();   // frame 3: returns frame 2's bus as the DSP wrote it

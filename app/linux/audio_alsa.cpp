@@ -211,6 +211,10 @@ void sleep_period(unsigned long frames, uint64_t* next) {
 // wait for the guest once ALSA playback has started. A paused or short
 // guest must still be able to stop. Bound the wait from the first block.
 static void prime(boundary::Control& c) {
+  // The slow first upload replay in 12-vulkan.md needed up to 531 ms.
+  // ASSUMPTION: 750 ms covers that stall. Revisit if PRIME logs a short
+  // reserve again or a stalled producer delays the first picture.
+  constexpr uint64_t kPrimeLimitNs = 750000000;
   const uint32_t target = boundary::load(c.audio_high_water);
   uint64_t first = 0;
   uint32_t available = 0;
@@ -219,7 +223,7 @@ static void prime(boundary::Control& c) {
     const uint64_t now = now_ns();
     if (available && !first) first = now;
     if (available >= target || boundary::load(c.run_state) == boundary::kStopped ||
-        (first && now - first >= 200000000)) break;
+        (first && now - first >= kPrimeLimitNs)) break;
     std::unique_lock<std::mutex> l(g_mu);
     if (g_cv.wait_for(l, std::chrono::milliseconds(1), [] { return g_quit || g_pause_req; }))
       break;
