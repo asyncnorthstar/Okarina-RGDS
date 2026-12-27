@@ -1379,8 +1379,11 @@ without any advance preparation of the save notification.
 The four `q22` states loaded in the packaged player on the Plus
 (`ip24A1b`, `ip24B2`, `ip24B3`, `ip24A4`). With fixed pose selection,
 all 80 panel hashes, the guest graphics stream and 133 audio blocks
-matched across the four restores at 9779–9818. A1b had one app
-timeout at startup.
+matched across the four restores at 9779–9818. Each readback also
+inserted 37,911 silent output frames. A1b had one app timeout at
+startup. The [adaptive replay](12-vulkan.md#package-confirmation-on-the-plus)
+of the B3 state with the later package ran through 10228 without
+silence or timeouts.
 
 ### The first picture after loading a savestate
 

@@ -497,6 +497,23 @@ interval grew from 33.35 to 50.00 ms. In both B runs the flip at
 57722 came a refresh late, 57724 met its target and 57726 met a
 target one refresh later than its guest cadence.
 
+On the Plus on 2026-12-27 a private build traced each queued
+target. In `l25SA4` both screens applied the correction for 57722
+when scheduling 57726, after already scheduling 57724. In
+`l25SB2` we suppressed that correction when two guest records
+separated consecutive targets and the last target was already at
+least two records past the late one. The longest upper interval
+fell from 50.00 to 33.37 ms, but 57728 was late. Both runs had
+309 of 313 upper intervals on time against guest VBlanks. The
+number of flips after their queued target rose from one to three.
+
+The condition did not recur on the upper screen in the other two
+`l25S` runs or in four passes each at 63960–64320 (`l25T`),
+13251–13504 (`l27P`), 9901–10079 (`l27M`) and 64096–64210
+(`l27V`). On the lower screen in `l27V` the longest interval
+remained about 50 ms with either policy. Keep the existing timing
+until there is a repeatable gain over the recovery as well.
+
 #### Redundant combiner stages
 
 The GLES generator clamps the result of every combiner stage and
