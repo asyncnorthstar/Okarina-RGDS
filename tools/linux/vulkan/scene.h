@@ -27,8 +27,17 @@ enum {
   MaxDraws = 640,
   MaxTextures = 256,
 #endif
+  // A new record can bind a different material for every draw.
+#ifdef PLUS_VULKAN
+  RetainedMaterials = MaxDraws / 2,
+#else
+  RetainedMaterials = 0,
+#endif
+  MaxMaterials = RetainedMaterials + MaxDraws,
   MaxPrograms = 256,
   Stride = 128,
+  PlayGroupVertices = 12,
+  PlayInstances = 15, // Live vertex records per dynamic binding (12-vulkan.md).
 #ifdef PLUS_VULKAN
   Block = 272 * 16, // DrawData through pica_lut_d0 in play-shader.cpp
 #else
@@ -47,6 +56,9 @@ enum {
 #endif
 typedef struct {
   int w, h, min, mag, s, t, lo, hi, offset;
+#ifdef PLUS_VULKAN
+  int texel_bytes; // One for a black alpha mask, two for RGBA4, four for RGBA8.
+#endif
 } Texture;
 typedef struct {
   int program, mode, cull, depth, write, blend, sr, dr, sa, da, eq, ae, mask;
@@ -54,12 +66,16 @@ typedef struct {
 typedef struct {
   State state;
   int tex[3], vertex, index, count, uniform;
+#ifdef LIVE_CATALOG
+  float sampler_bias[3];
+#endif
 } Draw;
 typedef struct {
   int frame, draws, textures, bytes;
 #ifdef PLUS_VULKAN
   float blend[MaxDraws][4];
   int32_t viewport[MaxDraws][4];
+  uint8_t same_fragment[MaxDraws];
 #endif
   Draw d[MaxDraws];
   Texture t[MaxTextures];
