@@ -279,6 +279,38 @@ PY
     echo live | cmp -s - "$T/pair-$fault.sd/savedata/keep.bin" && ok || bad "request: $fault did not preserve the run and live save"
 done
 
+# t_state_services grows /st.bin to 64 bytes in savedata.work before the first
+# frame. Save with the file open, then let that run commit at frame 8. Stop the
+# load runs earlier so their own writes cannot mask a change to the live files.
+IMG=$FX/t_state_services.elf
+live source -- --state-save-at 3 "$T/open"
+grep -qx 'pica-live: renderer state for frame 3 written' "$T/source.txt" &&
+  grep -qx 'debug: PASS state_services' "$T/source.txt" &&
+  [ -f "$T/open/savedata/st.bin" ] && ok || bad "request: no state with an open save file"
+for kind in missing short committed; do
+  sd=$T/$kind.sd/savedata
+  mkdir -p "$sd"
+  echo live >"$sd/keep.bin"
+  case $kind in
+    missing) reason='missing or inaccessible' ;;
+    short) printf abc >"$sd/st.bin"; reason='too short (3 bytes, need 64)' ;;
+    committed) cp "$T/source.sd/savedata/st.bin" "$sd/st.bin" ;;
+  esac
+  cp -R "$sd" "$T/$kind.before"
+  live "$kind" --request 1 load "$T/open" -- --frames 7
+  log=$T/$kind.txt
+  if [ "$kind" = committed ]; then
+    grep -qx 'pica-live: state request answered 3' "$log" &&
+      grep -Fxq "pica-live: restarted from $T/open at frame 3" "$log" &&
+      grep -q '^guest: STATE loaded from ' "$log" && ok || bad "request: committed file did not restart"
+  else
+    grep -Fq " --state-saves live: /st.bin: $reason" "$log" &&
+      grep -qx 'pica-live: state request answered 2' "$log" && ok || bad "request: $kind live file accepted"
+  fi
+  grep -qx 'pica-live: command exit 4' "$log" &&
+    diff -r "$T/$kind.before" "$sd" && ok || bad "request: $kind stopped early or changed live files"
+done
+
 # --- a damaged renderer.bin ------------------------------------------------------------------
 # renderer <name> <reason> <python on d, a bytearray of renderer.bin>: refused naming <reason>.
 R=$T/r3.bin
