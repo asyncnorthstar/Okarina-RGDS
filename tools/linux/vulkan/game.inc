@@ -362,22 +362,30 @@ void wait_game() {
   wait_display();
 }
 
-static std::vector<uint8_t> read_colour(const Debt &d) {
+static void finish_panel(int screen, int slot) {
   // Complete even an early submission before copying the panel.
   drain_game();
-  if (destination[d.screen] == d.slot) {
+  if (destination[screen] == slot) {
     const uint8_t *initial[2] = {};
     submit_screens(destination, shown, initial);
     finish_top();
     destination[0] = destination[1] = submitted = -1;
   }
-  std::vector<uint8_t> pixels(PanelState::bytes(d.screen));
-  TEST(panel_pixels(d.screen, d.slot, pixels));
+}
+
+static std::vector<uint8_t> tiled_colour(const Debt &d, const std::vector<uint8_t> &pixels) {
   std::vector<uint8_t> tiled(d.image.end() - d.image.base);
   tile_colour(tiled.data(), reinterpret_cast<const uint32_t *>(pixels.data()),
               d.image.width, d.image.height, PanelWidth(d.screen), PanelHeight(d.screen), PanelUnscaled);
-  ++panel_reads;
   return tiled;
+}
+
+static std::vector<uint8_t> read_colour(const Debt &d) {
+  finish_panel(d.screen, d.slot);
+  std::vector<uint8_t> pixels(PanelState::bytes(d.screen));
+  TEST(panel_pixels(d.screen, d.slot, pixels));
+  ++panel_reads;
+  return tiled_colour(d, pixels);
 }
 
 static void resolve_colour(uint8_t *vram, size_t i, const std::vector<uint8_t> &tiled) {
@@ -387,6 +395,93 @@ static void resolve_colour(uint8_t *vram, size_t i, const std::vector<uint8_t> &
   invalidate(d.begin, d.end - d.begin);
   debts[i] = debts.back();
   debts.pop_back();
+}
+
+static void upload_bgr(int screen, int slot, const uint8_t *dst) {
+  const uint8_t *initial[2] = {};
+  initial[screen] = dst;
+  int slots[2] = {slot, slot};
+  submit_screens(destination, slots, initial);
+  finish_top();
+  destination[0] = destination[1] = submitted = -1;
+}
+
+// A direct guest write changes the BGR destination, not the tiled colour
+// source of a DisplayTransfer. Update every resident alias in record order,
+// including panels that FBINFO is not currently showing.
+void framebuffer_written(uint8_t *vram, const uint8_t *dst, uint32_t bytes,
+                         const pica::TextureCopy *copy) {
+  if (!dual || !bytes) return;
+  const uintptr_t begin = uintptr_t(dst), end = begin + bytes;
+  const uint32_t gap = copy && (copy->flags & 4) ? (copy->out_dim >> 16) * 16 : 0;
+  const uint32_t line = gap ? (copy->out_dim & 0xffff) * 16 : 0;
+  for (int i = 0; i < 2; ++i) {
+    const int rows = i ? 320 : 400;
+    for (int j = 0; j < ScreenSlots && output[i][j]; ++j) {
+      const auto *bgr = output[i][j];
+      const uintptr_t base = uintptr_t(bgr), limit = base + rows * 240 * 3;
+      if (end <= base || begin >= limit) continue;
+
+      const bool cached = i && lower_cache.enabled;
+      if (cached) TEST(j < 2);
+      const int slot = cached ? lower_cache.physical[j] : j;
+      finish_panel(i, slot);
+      std::vector<uint8_t> pixels, tiled;
+      auto read_once = [&] {
+        if (!pixels.empty()) return;
+        pixels.resize(PanelState::bytes(i));
+        TEST(panel_pixels(i, slot, pixels));
+        ++panel_reads;
+      };
+      // A retained colour image must not start returning the new BGR
+      // bytes on later GX reads. Preserve its original samples first.
+      for (size_t n = 0; n < debts.size();) {
+        auto &d = debts[n];
+        if (d.screen != i || d.slot != slot) {
+          ++n;
+        } else if (d.image.unknown) {
+          d.slot = -1;
+          ++n;
+        } else {
+          read_once();
+          if (tiled.size() != d.image.end() - d.image.base) tiled = tiled_colour(d, pixels);
+          resolve_colour(vram, n, tiled);
+        }
+      }
+      if (cached) lower_cache.physical[j] = j;
+#ifndef __ANDROID__
+      if (i && track_lower) lower_picture.invalidate(j);
+#endif
+      if (!gap && begin <= base && end >= limit) {
+        cropped[i][j] = 0;
+        upload_bgr(i, j, bgr);
+        continue;
+      }
+
+      // Guest memory may still contain the pre-draw picture. Patch only
+      // the written channels in attachment order, retaining every other
+      // sample, including gaps in a strided TextureCopy.
+      read_once();
+      const int w = PanelWidth(i), h = PanelHeight(i);
+      const bool half = cropped[i][j] == 1 || (PanelUnscaled && !cropped[i][j]);
+      const int visible = half ? (w + 1) / 2 : w;
+      for (int y = 0; y < h; ++y) {
+        const int row = (2 * (h - 1 - y) + 1) * rows / (2 * h);
+        const uintptr_t row_begin = base + row * 240 * 3;
+        if (row_begin >= end || row_begin + 240 * 3 <= begin) continue;
+        for (int x = 0; x < visible; ++x) {
+          const int col = (2 * x + 1) * 240 / (2 * visible);
+          const int offset = 3 * (row * 240 + col);
+          for (int c = 0; c < 3; ++c) {
+            const uintptr_t p = base + offset + c;
+            if (p >= begin && p < end && (!gap || (p - begin) % (line + gap) < line))
+              pixels[4 * (y * w + x) + 2 - c] = bgr[offset + c];
+          }
+        }
+      }
+      restore_panel(i, j, pixels.data());
+    }
+  }
 }
 
 static void transfer_empty(const pica::Transfer &t, uint32_t src, uint8_t *vram,
@@ -437,12 +532,7 @@ static void transfer_empty(const pica::Transfer &t, uint32_t src, uint8_t *vram,
   if (screen && track_lower)
     lower_picture.transfer(slot, 0);
 #endif
-  const uint8_t *initial[2] = {};
-  initial[screen] = dst;
-  int slots[2] = {slot, slot};
-  submit_screens(destination, slots, initial);
-  finish_top();
-  destination[0] = destination[1] = submitted = -1;
+  upload_bgr(screen, slot, dst);
   for (auto &d : debts)
     if (d.screen == screen && d.slot == slot)
       d.slot = -1;

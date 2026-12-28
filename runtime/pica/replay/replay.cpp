@@ -365,6 +365,9 @@ bool act(ReplayState& s, const uint8_t* r, uint32_t k, uint32_t index, bool* sto
         pica::texture_copy(c, from, to);
         s.pipeline->written(physical(w[2]), out_bytes);
       }
+#ifdef BOSS_REPLAY
+      boss::framebuffer_written(s.vram, to, out_bytes, &c);
+#endif
       screen_written(s, w[2], out_bytes);
       // GSP loads the framebuffer info "once the GPU finishes processing GX commands 3 or 4".
       s.expected[s.expect_end++] = {kFbInfo, 0, 0};
@@ -419,6 +422,9 @@ bool act(ReplayState& s, const uint8_t* r, uint32_t k, uint32_t index, bool* sto
 #endif
   memcpy(to, r + 16, size);
   s.pipeline->written(physical(addr), size);
+#ifdef BOSS_REPLAY
+  boss::framebuffer_written(s.vram, to, size, nullptr);
+#endif
   for (int i = 0; i < 2; ++i)  // bytes written into a screen's framebuffer
     if (s.screen[i] != nullptr && addr < s.screen_addr[i] + kRowPixels * 3 * kRows[i] &&
         s.screen_addr[i] < addr + size)

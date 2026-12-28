@@ -5,6 +5,7 @@
 #include "play-glsl.h"
 #include "session_test.h"
 #include <fstream>
+#include "vulkan-framebuffer.h"
 
 // Use the host command-line compiler in place of the player's glslang library.
 double play_clock() { return 0; }
@@ -94,7 +95,10 @@ static void play(void *) {
         TEST(!memcmp(pixels + (y * PanelWidth(1) + x) * 4, &colour, 4));
       }
   }
+  check_draw_patch(s);
   session_close(s);
+  boss::reset_game();
+  framebuffer_writes();
 }
 
 int main() {
