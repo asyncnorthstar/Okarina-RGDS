@@ -151,28 +151,54 @@ void fill(size_t want, bool fading) {
   }
 }
 
-// Writes g_out's `frames` to the device; the device's underruns are recovered and counted. One it
-// cannot recover from sets g_dead (logged once).
-void write_all(unsigned long frames) {
+// ASSUMPTION: ten default periods cover transient errors while leaving room
+// for pause acknowledgement within kFadeWaitMs. Revisit on false stall reports.
+constexpr auto kStall = std::chrono::milliseconds(100);
+using Clock = std::chrono::steady_clock;
+
+bool normal_exit() {
+#ifdef BOSS_GAME
+  auto* m = g_map.load(std::memory_order_acquire);
+  return m && boundary::load(m->control->run_state) == boundary::kStopped &&
+         m->control->exit_code == 4;
+#else
+  return false;
+#endif
+}
+
+// Only accepted samples count as progress, even if recovery succeeds.
+void write_all(unsigned long frames, bool finishing = false) {
   unsigned long at = 0;
-  while (at < frames && !g_dead) {
+  Clock::time_point deadline{};
+  while (at < frames) {
     const long r = g_ops.write(g_ops.ctx, g_out + at * 2, frames - at);
     if (r > 0) {
       at += static_cast<unsigned long>(r);
+      deadline = {};
       continue;
     }
-    if (r == 0 || r == -EAGAIN || r == -EINTR) {  // nothing taken: wait a little and try again
-      const struct timespec t = {0, 1000000};
-      nanosleep(&t, nullptr);
-      continue;
+    if (deadline == Clock::time_point{}) deadline = Clock::now() + kStall;
+    if (r != 0 && r != -EAGAIN && r != -EINTR) {
+      if (r == -EPIPE) c_xruns.fetch_add(1, std::memory_order_relaxed);
+      const int rc = g_ops.recover(g_ops.ctx, int(r));
+      if (rc < 0) {
+        LOG("AUDIO FAIL the device's write: %s, and it could not be recovered: %s; no sound from "
+            "here on (the ring is still read at the device's rate, every period counted silent)",
+            g_ops.text(int(r)), g_ops.text(rc));
+        g_dead = true;
+        return;
+      }
     }
-    if (r == -EPIPE) c_xruns.fetch_add(1, std::memory_order_relaxed);
-    const int rc = g_ops.recover(g_ops.ctx, int(r));
-    if (rc < 0) {
-      LOG("AUDIO FAIL the device's write: %s, and it could not be recovered: %s; no sound from "
-          "here on (the ring is still read at the device's rate, every period counted silent)",
-          g_ops.text(int(r)), g_ops.text(rc));
+    std::unique_lock<std::mutex> l(g_mu);
+    if (g_cv.wait_for(l, std::chrono::milliseconds(1), [finishing] { return g_quit && !finishing; })) {
+      if (!normal_exit()) return;
+      finishing = true;  // finish the current period under the same deadline
+    }
+    if (Clock::now() >= deadline) {
+      LOG("AUDIO FAIL no PCM progress for %ld ms (write returned %ld), switching to silence",
+          long(kStall.count()), r);
       g_dead = true;
+      return;
     }
   }
 }
@@ -253,9 +279,7 @@ void* thread_main(void*) {
   // Only on a normal guest exit. The producer has stopped, so the ring
   // cannot refill. Finish any partially resampled block before closing.
   auto* m = g_map.load(std::memory_order_acquire);
-  if (!g_dead && !g_faded && !g_ring.bad.load() && m &&
-      boundary::load(m->control->run_state) == boundary::kStopped &&
-      m->control->exit_code == 4) {
+  if (!g_dead && !g_faded && !g_ring.bad.load() && normal_exit()) {
     auto remaining = [&] {
       return g_ring.pending() ||
              boundary::load(m->control->audio_written) != boundary::load(m->control->audio_read);
@@ -263,7 +287,7 @@ void* thread_main(void*) {
     const unsigned before = g_ring.blocks.load();
     while (remaining() && !g_dead && !g_ring.bad.load()) {
       fill(g_chunk, false);
-      write_all(g_chunk);
+      write_all(g_chunk, true);
     }
     LOG("AUDIO tail: %u blocks, pending %u", g_ring.blocks.load() - before, unsigned(remaining()));
   }
@@ -359,6 +383,7 @@ void pause() {
   std::unique_lock<std::mutex> l(g_mu);
   if (!g_running || g_pause_req) return;
   g_pause_req = true;
+  g_cv.notify_all();
   const uint64_t t0 = now_ns();
   const bool done = g_cv.wait_for(l, std::chrono::milliseconds(kFadeWaitMs), [] { return g_paused_ack; });
   LOG("AUDIO the sound faded out in %.0f ms%s", double(now_ns() - t0) / 1e6,
@@ -372,9 +397,27 @@ void resume() {
   g_cv.notify_all();
 }
 
-// ASSUMPTION: a blocking write on the device returns within a period while the stream runs, so the
-// join below waits at most that long; flips if a device stops consuming without an error (then
-// stop() would wait with it).
+#ifdef BOSS_GAME
+// Allow the negotiated buffer to play, plus the same stall margin as writes.
+void drain() {
+  const auto deadline = Clock::now() + kStall +
+      std::chrono::milliseconds(1000ull * g_got.buffer / g_got.rate);
+  for (;;) {
+    const int rc = g_ops.drain(g_ops.ctx);
+    if (!rc) return;
+    if ((rc != -EAGAIN && rc != -EINTR) || Clock::now() >= deadline) {
+      LOG("AUDIO FAIL drain: %s", g_ops.text(rc));
+      g_ops.drop(g_ops.ctx);
+      return;
+    }
+    const struct timespec t = {0, 1000000};
+    nanosleep(&t, nullptr);
+  }
+}
+#endif
+
+// ASSUMPTION: individual blocking writes and recovery calls return. The
+// retry deadline cannot interrupt a driver stuck inside either call.
 void stop() {
   bool join;
   {
@@ -385,7 +428,13 @@ void stop() {
   }
   if (join) pthread_join(g_thread, nullptr);
   std::lock_guard<std::mutex> l(g_mu);
-  if (g_open) g_ops.close(g_ops.ctx);
+  if (g_open) {
+    if (g_dead) g_ops.drop(g_ops.ctx);
+#ifdef BOSS_GAME
+    else if (join && g_ops.drain) drain();
+#endif
+    g_ops.close(g_ops.ctx);
+  }
   g_open = g_running = false;
   g_map.store(nullptr, std::memory_order_release);
 }

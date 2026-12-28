@@ -1,4 +1,4 @@
-// okarina-linux's sound output device (ROADMAP item 147 slice 4, D63): what the audio sink
+// okarina-linux's sound output device (D63): what the audio sink
 // (audio_alsa.cpp) needs of an ALSA playback PCM, as a table of functions - on the device
 // alsa_ops.cpp over alsa-lib, in the host tests a fake (tests/app/t_linux_audio.cpp) - so that the
 // sink's reading, pacing, fades, underruns, pause and every refusal run on the host.
@@ -41,6 +41,8 @@ struct Ops {
   int (*prepare)(void* ctx);
   void (*close)(void* ctx);
   const char* (*text)(int err);  // snd_strerror
+  // At close, start or poll a nonblocking drain. -EAGAIN while playing.
+  int (*drain)(void* ctx) = nullptr;
 };
 
 // The device's ALSA (alsa_ops.cpp; not in the host tests).
