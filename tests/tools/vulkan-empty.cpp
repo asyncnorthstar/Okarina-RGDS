@@ -101,6 +101,34 @@ static void play(void *) {
   session_close(s);
 }
 
+// A later invalid range must reject the entire draw before the first
+// texture takes a cache slot or queues an upload.
+static void second_texture_stop(Session *s) {
+  using namespace st;
+  const int textures = boss::buffers->frame->textures;
+  List l;
+  l.w = draw_setup();
+  l.put(0x051, 0x0F0E0D0C); // o1 supplies both pairs of texture coordinates.
+  l.put(0x064, 1);
+  l.put(0x080, 0x1003);
+  l.put(0x0C0, 0x00040003); // RGB from unit 0, alpha from unit 1.
+  for (unsigned unit = 0; unit < 2; ++unit)
+    l.put(pica::texunit_reg(unit, 1), 8u << 16 | 8);
+  l.put(0x085, pica::kVramPhysical >> 3);
+  l.put(0x095, (pica::kVramPhysical + pica::kVramBytes - 8) >> 3);
+  l.draw();
+  l.put(0x111, 1);
+  l.put(0x010, 0x12345678);
+  Frame f;
+  f.list(kLinear, l.w);
+  display_quad(f);
+  auto record = f.record(2);
+  TEST(!boss::game_frame(s, record.data(), record.size(), 2));
+  TEST(session_left_out_draws(s) == 2 && session_left_out_kinds(s) == 2);
+  TEST(!strcmp(session_left_out_line(s, 1), "pica: STOP TEXUNIT1_ADDR (0x095) frame 2"));
+  TEST(boss::buffers->frame->textures == textures);
+}
+
 static void draw_stop(void *arg) {
   using namespace st;
   const auto *mode = static_cast<const char *>(arg);
@@ -155,6 +183,7 @@ static void draw_stop(void *arg) {
                                     ? 0xff0000ff : 0;
         TEST(!memcmp(pixels + (y * PanelWidth(1) + x) * 4, &colour, 4));
       }
+    second_texture_stop(s);
   }
   session_close(s);
 }

@@ -738,15 +738,21 @@ DrawResult draw(const pica::Gpu &gpu, const pica::Draw &d,
   if (repeat && (!direct_vertex_uniforms || classify))
     memcpy(v.c, floats, sizeof v.c);
   const uint32_t units = c.sources >> pica::kSrcTexture0 & 7;
+  // Check every source range before texture() can cache or upload any unit.
+  const uint8_t *pixels[3] = {};
+  for (int j = 0; j < 3; ++j) {
+    if (!(units >> j & 1)) continue;
+    const auto &t = tex_units[j];
+    pixels[j] = at(t.addr, t.bytes);
+    if (!pixels[j]) return {pica::texunit_reg(j, 4)};
+  }
   int tex[3] = {-1, -1, -1};
   float bias[3] = {};
   for (int j = 0; j < 3; j++)
-    if (units >> j & 1) {
-      auto &t = tex_units[j];
-      const auto *pixels = at(t.addr, t.bytes);
-      if (!pixels) return {pica::texunit_reg(j, 4)};
+    if (pixels[j]) {
+      const auto &t = tex_units[j];
       const char *failure = nullptr;
-      tex[j] = texture(t, pixels, source_hint ? source_hint + j : nullptr, failure);
+      tex[j] = texture(t, pixels[j], source_hint ? source_hint + j : nullptr, failure);
       if (failure) return {.failure = failure};
       if (tex[j] < 0) return {pica::texunit_reg(j, 4)};
       bias[j] = t.bias;
