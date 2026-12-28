@@ -30,6 +30,12 @@ else
   area_done builder-apk
 fi
 J="java -cp $W/classes"
+if $J dev.okarina.builder.BuildEventsTest >"$W/events.txt" 2>&1 &&
+   [ "$(tail -n 1 "$W/events.txt")" = "PASS build events" ]; then
+  echo "ok:   BuildEventsTest: detached and queued results, progress and stale callbacks"
+else
+  echo "FAIL: BuildEventsTest:"; tail -n 10 "$W/events.txt"; fail=1
+fi
 if $J dev.okarina.builder.ReinstallTest >"$W/reinstall.txt" 2>&1 &&
    [ "$(tail -n 1 "$W/reinstall.txt")" = "PASS reinstall" ]; then
   echo "ok:   ReinstallTest: restart, both uninstall routes, cancellation and unavailable sessions"

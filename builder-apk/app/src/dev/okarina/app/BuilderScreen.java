@@ -36,6 +36,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import dev.okarina.builder.BuildEvents;
 import dev.okarina.builder.BuildRequest;
 import dev.okarina.builder.BuilderText;
 import dev.okarina.builder.Flow;
@@ -51,7 +52,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-public final class BuilderScreen extends Activity implements Engine.Sink {
+public final class BuilderScreen extends Activity implements BuildEvents.Screen {
     private static final String TAG = "OoT3DBuilder";
     // The process's one flow: it outlives a re-created activity, as the Engine's build does.
     private static final Flow FLOW = new Flow();
@@ -107,7 +108,6 @@ public final class BuilderScreen extends Activity implements Engine.Sink {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         setContentView(build());
-        Engine.attach(this);
         // A status intent that (re)started this activity.
         if (state == null) Engine.status(this, getIntent());
         setIntent(new Intent());
@@ -128,32 +128,22 @@ public final class BuilderScreen extends Activity implements Engine.Sink {
     @Override
     protected void onResume() {
         super.onResume();
-        Engine.attach(this);
-        // A state sent while no screen was attached (the activity was re-created mid-build).
-        final Engine.Ev last = Engine.lastEv();
-        if (Engine.busy() && !FLOW.busy() && last != null) FLOW.report(last.name(), Engine.lastRest());
+        Engine.attachScreen(this);
         act(FLOW.refresh(env()));
         render();
     }
 
     @Override
     protected void onPause() {
+        Engine.detachScreen(this);
         ui.removeCallbacks(poll);
         super.onPause();
     }
 
     @Override
-    protected void onDestroy() {
-        Engine.detach(this);
-        super.onDestroy();
-    }
-
-    @Override
-    public void state(Engine.Ev ev, String rest) {
-        ui.post(() -> {
-            act(FLOW.report(ev.name(), rest));
-            render();
-        });
+    public void report(BuildEvents.Event event) {
+        act(FLOW.report(event.name, event.detail));
+        render();
     }
 
     // Carries out what Flow asked for.
@@ -187,7 +177,7 @@ public final class BuilderScreen extends Activity implements Engine.Sink {
         try {
             if (f.isFile()) x.put("settings", BuildRequest.specFrom(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8)));
             final BuildRequest r = BuildRequest.parse(x::get);
-            if (!Engine.start(this, r)) FLOW.report("FAILED", Engine.lastRest());
+            Engine.start(this, r);
         } catch (IOException e) {
             Log.e(TAG, "builder: the request was refused: " + e.getMessage());
             FLOW.report("FAILED", e.getMessage());

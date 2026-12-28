@@ -64,6 +64,15 @@ check(h is not None and 0 <= fr < st < wk and "apply()" not in body[st:wk],
 faces = [f.name for f, t in text.items() if f.name != "Engine.java" and re.search(r"\bwork\(|\brun\(\w+, \w+, (?:true|false)\)", code(t))]
 check(not faces, "(c) no face starts the work past Engine.start" + (": " + ", ".join(faces) if faces else ""))
 
+# Invalid driver requests and stale callbacks must not publish into the current job.
+driver = code(next((t for f, t in text.items() if f.name == "Drive.java"), ""))
+check("BuildRequest.parse(" in driver and "Engine.state(" not in driver and "show(error)" in driver,
+      "a malformed driver request stays on the driver screen")
+gate = d.find("BuildEvents.acceptsInstall(")
+check("status(a, ACTION_INSTALLED, id, r.id)" in d and "putLong(INSTALL_REQUEST, r.id).commit()" in d
+      and 0 <= gate < d.find("installStatus(a, i)") and "remove(INSTALL_REQUEST)" in body,
+      "normal installs bind callbacks to the submitting request and invalidate them on the next job")
+
 # (d) The game-settings button: shown only when Flow says so, and it starts the game's own
 # SettingsScreen by explicit component, the package from Engine.game (GameTarget's pin).
 screen = code(next((t for f, t in text.items() if f.name == "BuilderScreen.java"), ""))

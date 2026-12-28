@@ -5,7 +5,7 @@
 // file), and answers the installer's status intents, which come back to the activity that started
 // the build (singleTop) and are passed to status().
 // Every state goes to logcat as "builder: <STATE> ..." (tag OoT3DBuilder), to the builder's
-// preferences (the last one) and to the attached Sink:
+// preferences (the last one) and to the driver. BuildEvents feeds the screen:
 //   KEY made|reused sha256=<certificate fingerprint>
 //   DECISION install|update|reinstall-needed game=<package>
 //   NEEDS-STORAGE              the dump cannot be read without all files access: its switch is opened
@@ -38,9 +38,12 @@ import android.content.pm.PackageManager;
 import android.content.pm.Signature;
 import android.net.Uri;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.util.Log;
 
+import dev.okarina.builder.BuildEvents;
 import dev.okarina.builder.BuildRequest;
 import dev.okarina.builder.BuilderText;
 import dev.okarina.builder.Dump;
@@ -80,7 +83,7 @@ public final class Engine {
         CHECKING, CHECKED, REFUSED, BUILDING, SESSION, WAITING_FOR_USER, INSTALLED, CANCELLED, FAILED, IGNORED
     }
 
-    /** Who shows the states (called on any thread). */
+    /** The adb driver observes the log without consuming screen transitions. */
     public interface Sink {
         void state(Ev ev, String rest);
     }
@@ -90,13 +93,21 @@ public final class Engine {
     // One build at a time. Android owns the staged APK across process restarts.
     static final Object LOCK = new Object();
     static boolean busy;
+    private static long activeRequest;
+    private static final String INSTALL_REQUEST = "dev.okarina.builder.INSTALL_REQUEST";
     private static final String REINSTALL = "reinstall";
     private static final String SESSION_ID = "dev.okarina.builder.REINSTALL_SESSION";
     private static Reinstall polling;
     private static Sink sink;
-    // The last state, for a screen attached after it was sent.
-    private static Ev lastEv;
-    private static String lastRest = "";
+    private static final BuildEvents EVENTS = new BuildEvents(new Handler(Looper.getMainLooper())::post);
+
+    public static void attachScreen(BuildEvents.Screen screen) {
+        EVENTS.attach(screen);
+    }
+
+    public static void detachScreen(BuildEvents.Screen screen) {
+        EVENTS.detach(screen);
+    }
 
     // The build's progress for the screens: its phase (Flow's words: checking, building, writing)
     // and how far, in per mille of the whole (check 0-500, the RomFS's CRC 500-600, the write
@@ -113,25 +124,6 @@ public final class Engine {
     public static void detach(Sink s) {
         synchronized (LOCK) {
             if (sink == s) sink = null;
-        }
-    }
-
-    /** The last state sent (null before the first in this process) and its text. */
-    public static Ev lastEv() {
-        synchronized (LOCK) {
-            return lastEv;
-        }
-    }
-
-    public static String lastRest() {
-        synchronized (LOCK) {
-            return lastRest;
-        }
-    }
-
-    public static boolean busy() {
-        synchronized (LOCK) {
-            return busy;
         }
     }
 
@@ -154,14 +146,15 @@ public final class Engine {
         }
     }
 
-    static void state(Context c, Ev ev, String rest) {
+    private static void state(Context c, Ev ev, String rest) {
         final String line = ev.name().replace('_', '-') + (rest.isEmpty() ? "" : " " + rest);
         Log.i(TAG, "builder: " + line);
-        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(LAST_STATE, line).apply();
+        final SharedPreferences prefs = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        prefs.edit().putString(LAST_STATE, line).apply();
         final Sink s;
         synchronized (LOCK) {
-            lastEv = ev;
-            lastRest = rest;
+            // A rejected request must not overwrite the running job's result.
+            if (ev != Ev.IGNORED) EVENTS.publish(activeRequest, ev.name(), rest);
             s = sink;
         }
         if (s != null) s.state(ev, rest);
@@ -176,18 +169,20 @@ public final class Engine {
         final SharedPreferences p = a.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         synchronized (LOCK) {
             final long last = p.getLong(LAST_REQUEST, 0);
-            if (!BuildRequest.fresh(r.id, last)) {
-                state(a, Ev.IGNORED, "request " + r.id + ": not above the last one run (" + last + ")");
+            final boolean stale = !BuildRequest.fresh(r.id, last);
+            if (stale || busy || p.contains(REINSTALL)) {
+                final String reason = "request " + r.id + (stale
+                        ? ": not above the last one run (" + last + ")" : ": a build is running");
+                state(a, Ev.IGNORED, reason);
+                if (a instanceof BuildEvents.Screen) EVENTS.rejected(reason);
                 return false;
             }
-            if (busy || p.contains(REINSTALL)) {
-                state(a, Ev.IGNORED, "request " + r.id + ": a build is running");
-                return false;
-            }
-            if (!p.edit().putLong(LAST_REQUEST, r.id).commit()) {
+            if (!p.edit().remove(INSTALL_REQUEST).putLong(LAST_REQUEST, r.id).commit()) {
                 state(a, Ev.FAILED, "request " + r.id + ": its number could not be stored");
                 return false;
             }
+            activeRequest = r.id;
+            EVENTS.begin(r.id);
             busy = true;
         }
         work(a, () -> run(a, r));
@@ -223,7 +218,7 @@ public final class Engine {
             } catch (RuntimeException e) {
                 Log.w(TAG, "could not abandon reinstall session", e);
             } finally {
-                installer.prefs.edit().remove(REINSTALL).apply();
+                installer.prefs.edit().remove(REINSTALL).remove(INSTALL_REQUEST).apply();
                 polling = null;
                 busy = false;
             }
@@ -378,7 +373,11 @@ public final class Engine {
 
             @Override
             public void commit() throws IOException {
-                submit(a, pi, id, false);
+                // Bind a normal install to the originating job across process loss.
+                if (!a.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                        .putLong(INSTALL_REQUEST, r.id).commit())
+                    throw new IOException("could not save install request");
+                submit(pi, id, status(a, ACTION_INSTALLED, id, r.id));
             }
 
             @Override
@@ -388,15 +387,16 @@ public final class Engine {
         };
     }
 
-    private static void submit(Activity a, PackageInstaller pi, int id, boolean reinstall) throws IOException {
+    private static void submit(PackageInstaller pi, int id, IntentSender receiver) throws IOException {
         try (PackageInstaller.Session session = pi.openSession(id)) {
-            session.commit(status(a, ACTION_INSTALLED, id, reinstall));
+            session.commit(receiver);
         }
     }
 
-    private static IntentSender status(Activity a, String action, int id, boolean reinstall) {
+    private static IntentSender status(Activity a, String action, int id, long request) {
         final Intent intent = new Intent(a, a.getClass()).setAction(action);
-        if (reinstall) intent.putExtra(SESSION_ID, id);
+        if (request > 0) intent.putExtra(INSTALL_REQUEST, request);
+        else intent.putExtra(SESSION_ID, id);
         return PendingIntent.getActivity(a, id, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE).getIntentSender();
     }
@@ -410,12 +410,16 @@ public final class Engine {
         if (pending != null) {
             if (!pending.accepts(i.getIntExtra(SESSION_ID, -1),
                     install ? Reinstall.Phase.INSTALL : Reinstall.Phase.UNINSTALL)) return true;
-            synchronized (LOCK) {
-                busy = true;
-                polling = null;
-            }
-        } else if (!install || i.hasExtra(SESSION_ID) || installer.prefs.contains(REINSTALL)) {
+        } else if (!install || i.hasExtra(SESSION_ID) || installer.prefs.contains(REINSTALL)
+                || !BuildEvents.acceptsInstall(i.getLongExtra(INSTALL_REQUEST, 0),
+                        installer.prefs.getLong(INSTALL_REQUEST, 0))) {
             return true;
+        }
+        synchronized (LOCK) {
+            activeRequest = pending == null ? i.getLongExtra(INSTALL_REQUEST, 0)
+                    : installer.prefs.getLong(LAST_REQUEST, 0);
+            busy = true;
+            polling = null;
         }
         try {
             if (install) installStatus(a, i);
@@ -497,7 +501,9 @@ public final class Engine {
             return Reinstall.Session.MISSING;
         }
 
-        @Override public void commit(int id) throws IOException { submit(activity, pi, id, true); }
+        @Override public void commit(int id) throws IOException {
+            submit(pi, id, status(activity, ACTION_INSTALLED, id, 0));
+        }
         @Override public void abandon(int id) { pi.abandonSession(id); }
     }
 
@@ -506,7 +512,7 @@ public final class Engine {
         final Reinstall pending = Reinstall.begin(installer, session.id(), game);
         state(a, Ev.UNINSTALLING, game + " (the saves in " + BuilderText.FOLDER + "/saves stay)");
         try {
-            installer.pi.uninstall(game, status(a, ACTION_UNINSTALLED, pending.id, true));
+            installer.pi.uninstall(game, status(a, ACTION_UNINSTALLED, pending.id, 0));
         } catch (SecurityException e) {
             // A reinstalled builder may no longer be the installer of record.
             deleteDialog(a, installer, pending);
@@ -552,6 +558,7 @@ public final class Engine {
             // Live PackageInstaller requests have callbacks. The system delete dialog
             // has none. A new process must also handle a callback it missed.
             if (busy && polling == null && pending.phase != Reinstall.Phase.DELETE_DIALOG) return;
+            activeRequest = installer.prefs.getLong(LAST_REQUEST, 0);
             busy = true;
             polling = pending;
         }

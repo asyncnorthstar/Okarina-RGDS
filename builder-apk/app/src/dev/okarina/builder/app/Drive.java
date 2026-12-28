@@ -11,6 +11,7 @@ package dev.okarina.builder.app;
 import android.app.Activity;
 import android.content.Intent;
 import android.os.Bundle;
+import android.util.Log;
 import android.widget.TextView;
 
 import dev.okarina.builder.BuildRequest;
@@ -64,7 +65,10 @@ public class Drive extends Activity implements Engine.Sink {
         try {
             r = BuildRequest.parse(i::getStringExtra);
         } catch (IOException e) {
-            Engine.state(this, Engine.Ev.FAILED, "request: " + e.getMessage());
+            // This command never became a job. Leave the running build's result alone.
+            final String error = "FAILED request: " + e.getMessage();
+            Log.e(Engine.TAG, "builder: " + error);
+            show(error);
             return;
         }
         if (r == null) return;  // nothing asked (the launcher's intent, a re-created activity's empty one)
