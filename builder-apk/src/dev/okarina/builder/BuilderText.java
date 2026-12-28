@@ -1,4 +1,4 @@
-// The builder screens' words (ROADMAP item 155 step 4), English and German as the app's screens,
+// The builder screens' words, English and German as the app's screens,
 // without android.* so tests/builder-apk/FlowTest.java checks them on the host. A dump's refusal
 // uses the app's import words for the same romcore kind (GameImport.refusal, gui.py's), the
 // settings screen is the app's own (SettingsScreen, SettingsText); these are the rest.
@@ -14,8 +14,12 @@ public final class BuilderText {
     public static final String[] KEYS = {"title", "storage", "storage_button", "none", "search", "choose", "ready",
             "build", "rebuild", "settings", "game_settings", "game_settings_missing", "settings_line", "no_space", "install_permission", "install_button",
             "checking", "building", "writing", "waiting", "uninstalling", "refused_again", "reinstall_title",
-            "reinstall_button", "cancel", "cancelled", "failed", "try_again", "done_install", "done_keep", "play",
+            "reinstall_button", "cancel", "cancelled", "cancelled_absent", "retry_install", "failed", "try_again", "done_install", "done_keep", "play",
             "back", "folder"};
+
+    public static String cancelled(boolean installed, boolean de) {
+        return get(installed ? "cancelled" : "cancelled_absent", de);
+    }
 
     public static String get(String key, boolean de) {
         switch (key) {
@@ -85,8 +89,14 @@ public final class BuilderText {
             case "reinstall_button": return de ? "Neu installieren" : "Reinstall";
             case "cancel": return de ? "Abbrechen" : "Cancel";
             case "cancelled":
-                return de ? "Abgebrochen. Am installierten Spiel hat sich nichts geändert."
-                          : "Cancelled. Nothing changed on the installed game.";
+                return de ? "Abgebrochen. Das Spiel ist weiterhin installiert."
+                          : "Cancelled. The game is still installed.";
+            case "cancelled_absent":
+                return de ? "Abgebrochen. Das Spiel ist nicht installiert. Deine Spielstände bleiben erhalten. Tippe auf Erneut versuchen."
+                          : "Cancelled. The game is not installed. Your saves are safe. Tap Try again.";
+            case "retry_install":
+                return de ? "Das Spiel ist nicht installiert. Tippe auf Erneut versuchen, um es neu zu bauen und zu installieren."
+                          : "The game is not installed. Tap Try again to rebuild and install it.";
             case "failed": return de ? "Der Bau ist fehlgeschlagen." : "The build failed.";
             case "try_again": return de ? "Erneut versuchen" : "Try again";
             case "done_install":

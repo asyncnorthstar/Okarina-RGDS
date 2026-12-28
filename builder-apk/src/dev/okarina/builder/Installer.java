@@ -12,6 +12,7 @@ import java.util.Objects;
 
 public abstract class Installer {
     public interface Session {
+        int id();
         void commit() throws IOException;
         void abandon();
     }
@@ -22,6 +23,10 @@ public abstract class Installer {
 
         private Pending(Session session) {
             this.session = session;
+        }
+
+        public synchronized int id() {
+            return session.id();
         }
 
         public synchronized void cancel() {

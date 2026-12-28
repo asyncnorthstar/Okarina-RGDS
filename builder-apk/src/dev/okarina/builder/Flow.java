@@ -1,4 +1,4 @@
-// Which screen the builder shows and what it does next (ROADMAP item 155 step 4, D58), without
+// Which screen the builder shows and what it does next, without
 // android.*, so tests/builder-apk/FlowTest.java runs it on the host. The activity
 // (builder-apk/app/src/dev/okarina/app/BuilderScreen.java) feeds it what is true on the device
 // (Env, on every return to the screen), the player's presses and the engine's reports (Engine.Ev
@@ -32,7 +32,7 @@ public final class Flow {
         UNINSTALLING,        // Android's uninstall dialog for the reinstall
         REFUSED,             // the dump failed its check (kind)
         REINSTALL,           // the installed game has another signer
-        CANCELLED,           // a dialog was cancelled: nothing changed
+        CANCELLED,           // check whether the game is still installed
         FAILED,              // the build or install failed (detail)
         DONE                 // installed
     }

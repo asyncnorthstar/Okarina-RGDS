@@ -30,6 +30,12 @@ else
   area_done builder-apk
 fi
 J="java -cp $W/classes"
+if $J dev.okarina.builder.ReinstallTest >"$W/reinstall.txt" 2>&1 &&
+   [ "$(tail -n 1 "$W/reinstall.txt")" = "PASS reinstall" ]; then
+  echo "ok:   ReinstallTest: restart, both uninstall routes, cancellation and unavailable sessions"
+else
+  echo "FAIL: ReinstallTest:"; tail -n 10 "$W/reinstall.txt"; fail=1
+fi
 
 python3 tests/builder-apk/pyref.py key "$W/key-a"
 python3 tests/builder-apk/pyref.py key "$W/key-b"

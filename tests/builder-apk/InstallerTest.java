@@ -33,6 +33,8 @@ final class InstallerTest extends Installer {
         if (change != null) Files.write(change, new byte[0]);
         if (fail.equals("stage")) throw new IOException("write failed");
         return new Session() {
+            @Override public int id() { return 7; }
+
             @Override public void commit() throws IOException {
                 events += "commit ";
                 if (fail.equals("commit")) throw new IOException("commit failed");

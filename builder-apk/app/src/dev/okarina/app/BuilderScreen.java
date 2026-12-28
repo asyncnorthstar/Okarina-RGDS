@@ -1,4 +1,4 @@
-// The builder's screens (ROADMAP item 155 step 4, D58): the launcher entry of the builder APK.
+// The builder's screens: the launcher entry of the builder APK.
 // Pick the dump in Okarina-RGDS/, the settings (the app's own SettingsScreen on the builder's
 // files/settings.properties), build with progress, install; later "Rebuild with these settings"
 // installs as an update. Which screen shows and what follows is Flow's (the core, tested on the
@@ -120,10 +120,15 @@ public final class BuilderScreen extends Activity implements Engine.Sink {
     }
 
     @Override
+    public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused) Engine.focused(this);
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         Engine.attach(this);
-        Engine.resumed(this);
         // A state sent while no screen was attached (the activity was re-created mid-build).
         final Engine.Ev last = Engine.lastEv();
         if (Engine.busy() && !FLOW.busy() && last != null) FLOW.report(last.name(), Engine.lastRest());
@@ -403,14 +408,15 @@ public final class BuilderScreen extends Activity implements Engine.Sink {
                 button("cancel", false, v -> step(FLOW.back()));
                 break;
             case CANCELLED:
-                body.setText(BuilderText.get("cancelled", de));
+                body.setText(BuilderText.cancelled(Engine.gameInstalled(this), de));
                 button("try_again", true, v -> step(FLOW.build()));
                 button("back", false, v -> step(FLOW.back()));
                 break;
             case FAILED:
-                alertOne.setText(BuilderText.get("failed", de));
+                final boolean retry = "retry_install".equals(FLOW.detail());
+                alertOne.setText(BuilderText.get(retry ? "retry_install" : "failed", de));
                 alertTwo.setText(FLOW.detail());
-                alertTwo.setVisibility(FLOW.detail().isEmpty() ? View.GONE : View.VISIBLE);
+                alertTwo.setVisibility(retry || FLOW.detail().isEmpty() ? View.GONE : View.VISIBLE);
                 alertBox.setVisibility(View.VISIBLE);
                 button("try_again", true, v -> step(FLOW.build()));
                 button("back", false, v -> step(FLOW.back()));
