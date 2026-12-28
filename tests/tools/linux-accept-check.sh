@@ -139,7 +139,15 @@ echo yes >"$(ls -d "$S"/out/accept/*-first)/text-seen.txt"
 p=$S/out/20261215-120000-accept-played; mkdir -p "$p"
 cp "$S/dev/log" "$p/okarina.log"; cp "$S/dev/mem" "$p/mem.txt"; echo "[ 12.000] Out of memory: Killed process 9" >"$p/device.txt"
 expect 0 "P6 played run: not measured" "a played run without the maintainer's word" -- report
-expect 0 "P6 played run: pass - 1 minutes, lowest available 488 MB, END ok; the maintainer: ok" "his word kept" -- report --played ok
+echo "mem 1420 avail 500000" >>"$p/mem.txt"
+expect 0 "P6 played run: not measured" "seven minutes even with approval" -- report --played ok
+echo "mem 2139 avail 500000" >>"$p/mem.txt"
+expect 0 "P6 played run: not measured" "one second short of the tolerance" -- report
+echo "mem 2140 avail 500000" >>"$p/mem.txt"
+expect 0 "P6 played run: pass" "one minute under twenty" -- report
+echo "mem 2200 avail 500000" >>"$p/mem.txt"
+echo "END ok: second session" >>"$p/okarina.log"
+expect 0 "P6 played run: pass - 20 minutes, lowest available 488 MB, END ok; the maintainer: ok" "two clean sessions" -- report
 for k in "P1 rate" "P2 heat" "P3 memory" "P4 stability" "P5 first start" "P7 battery"; do
   expect 0 "$k: pass - " "everything measured and good: $k" -- report
 done
@@ -148,6 +156,51 @@ expect 0 "4.00 W on average, 4.2 hours from 4247 mAh; the charge fell from 90 to
 first=$S/out/replays/$(tail -n 1 "$S"/out/accept/*-first/runs.txt | cut -d ' ' -f 4)
 keep() { cp "$1" "$S/kept"; }
 back() { cp "$S/kept" "$1"; }
+rate=$d/runs.txt
+charger=$(ls -d "$S"/out/accept/*-heat-charger)/runs.txt
+battery=$(ls -d "$S"/out/accept/*-heat-battery | tail -n 1)/runs.txt
+keep "$rate"
+sed '1d' "$S/kept" >"$rate"
+expect 0 "P1 rate: not measured" "missing warm-up" -- report
+sed 's/hyrule/kokiri/; s/boss/kokiri/' "$S/kept" >"$rate"
+expect 0 "P1 rate: not measured" "only Kokiri" -- report
+sed '2{h;d;};3G' "$S/kept" >"$rate"
+expect 0 "P1 rate: not measured" "rate rounds out of order" -- report
+awk 'NR==2 {name=$4} NR==3 {$4=name} {print}' "$S/kept" >"$rate"
+expect 0 "P1 rate: not measured" "one replay counted twice" -- report
+back "$rate"
+echo "rate kokiri" >>"$rate"
+expect 0 "P1 rate: not measured" "truncated extra row" -- report
+back "$rate"
+warm=$S/out/replays/$(awk 'NR==1 {print $4}' "$rate")
+keep "$warm/okarina.log"
+echo "END FAIL: warm-up" >>"$warm/okarina.log"
+expect 0 "P1 rate: fail" "failed warm-up with a good performance verdict" -- report
+back "$warm/okarina.log"
+keep "$battery"
+tail -n 2 "$S/kept" >"$battery"
+expect 0 "P2 heat: not measured" "only the scored pair" -- report
+sed '1{h;d;};2G' "$S/kept" >"$battery"
+expect 0 "P2 heat: not measured" "heat scenes out of order" -- report
+sed '6s/boss/hyrule/' "$S/kept" >"$battery"
+expect 0 "P2 heat: not measured" "repeated second Hyrule" -- report
+cp "$charger" "$battery"
+expect 0 "P2 heat: not measured" "same replays for both power modes" -- report
+back "$battery"
+early=$S/out/replays/$(awk 'NR==1 {print $4}' "$battery")
+keep "$early/okarina.log"
+sed -i '/^END /d' "$early/okarina.log"
+expect 0 "P2 heat: not measured" "first round without a termination record" -- report
+back "$early/okarina.log"
+keep "$p/okarina.log"
+echo "END FAIL: third session" >>"$p/okarina.log"
+expect 0 "P6 played run: fail" "failure after clean sessions" -- report
+echo "END ok" >>"$p/okarina.log"
+expect 0 "P4 stability: fail - played free 1: END FAIL" "failure between clean sessions" -- report
+back "$p/okarina.log"
+echo "guest: STOP failed service" >>"$p/okarina.log"
+expect 0 "P6 played run: fail" "guest STOP despite END ok" -- report
+back "$p/okarina.log"
 keep "$first/okarina.log"
 echo "pica: STOP DRAWELEMENTS frame 9 (player mode: the draw is left out, the game plays on)" >>"$first/okarina.log"
 expect 0 "P4 stability: fail - first kokiri 1: 1 lines such as: pica: STOP" "one draw left out" -- report
