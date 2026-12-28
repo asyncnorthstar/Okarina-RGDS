@@ -27,7 +27,7 @@ case "$cmd$body" in
   *"tar -cf - -C /data/okarina/replay/accept-"*) mkdir -p "$D/shots"; echo P6 >"$D/shots/8-71.ppm"; tar -cf - -C "$D/shots" . ;;
   *'R=$1; i=0; g='*) echo "game 100.0"; echo "shot 8 at 108.0: crtc 71"; echo "frame 148.5" ;;
   *'"game running: '*) echo "installed: $(cat "$D/version")"; r=$(cat "$D/running"); if [ "$r" -gt 0 ]; then echo $((r - 1)) >"$D/running"; echo "game running: 77"; else echo "game running: no"; fi ;;
-  *"next-run.txt\" && sync"*) echo "$cmd" >>"$D/replays" ;;
+  *'queue "--files $R --save replay-save '*) echo "$cmd" >>"$D/replays" ;;
   *'while kill -0 "$G"'*) cat "$D/mem" ;;
   *"okarina-*.log"*) cat "$D/log" ;;
   *'cat "$1/guest.log"'*) cat "$D/guest" ;;

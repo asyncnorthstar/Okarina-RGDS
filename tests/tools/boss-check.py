@@ -63,6 +63,7 @@ put(BIN + "/pgrep", """#!/bin/sh
 case "$*" in *okarina-linux*) ;; *) exit 1 ;; esac
 if [ -e "$FAKE/busy" ]; then echo 999999999; exit 0; fi
 [ -e "$FAKE/run/banana/launch" ] || exit 1
+mv "$FAKE/data/okarina/next-run.txt" "$FAKE/last-options"
 mv "$FAKE/run/banana/launch" "$FAKE/last-launch"; echo 999999999
 """, 0o755)
 put(BIN + "/sync", "#!/bin/sh\nexit 0\n", 0o755)
@@ -83,7 +84,7 @@ case "$(cat "$2")" in dump) echo "build1 USA" ;; EUR) echo "build2 Europe" ;; *)
 """, 0o755)
 put(OKA + "/okarina-linux", "#!/bin/sh\necho '  --state NAME  x'\n", 0o755)
 put(OKA + "/libguest.so", "guest")
-put(OKA + "/run.sh", "# next-run.txt\n")
+shutil.copyfile(ROOT + "/tools/linux/banana/run.sh", OKA + "/run.sh")
 put(OKA + "/logs/okarina-1.log", "okarina: exit 0\n")
 put(DEV + "/data/banana/logs/banana-ui.log", "menu\n")
 put(DEV + "/data/roms/3ds/Game (USA).cci", "dump")
@@ -114,8 +115,8 @@ check("the state is slot 1", tree(R + "/states") == {"slot1/guest.bin": b"guest 
                                                      "slot1/renderer.bin": b"renderer state"}, out)
 check("the save's files alone", tree(R + "/state-save") == {"savedata/save00.bin": b"all hearts",
                                                             "savedata/system.dat": b"system"})
-line = open(OKA + "/next-run.txt").read() if os.path.exists(OKA + "/next-run.txt") else "none"
-check("the start's options", line == "--files %s --save state-save --state slot1 --frames 9\n" % R, line)
+line = open(DEV + "/last-options").read() if os.path.exists(DEV + "/last-options") else "none"
+check("the start's options", line == "--files %s --save state-save --state slot1 --frames 9\nplay-build=%s\n" % (R, PLAYER), line)
 runs = os.listdir(OUT + "/boss") if os.path.isdir(OUT + "/boss") else []
 check("the run's folder", len(runs) == 1 and runs[0].endswith("-gohma") and
       {"okarina.log", "guest.log", "mem.txt", "state.txt"} <= set(os.listdir(OUT + "/boss/" + runs[0])), str(runs))
@@ -172,6 +173,18 @@ put(R + "/mesa-cache/warm", "warm")
 result = replay("Game (USA).cci")
 check("same build keeps warm caches", result.returncode == 0 and
       os.path.isfile(R + "/mesa-cache/warm"), result.stderr)
+# Fail after queuing the options and writing launch-once.
+put(DEV + "/data/roms/3ds/Okarina.sh", "# launch-once")
+os.mkdir(DEV + "/run/banana/launch.tmp")
+result = replay("Game (USA).cci")
+check("failed launch releases both requests", result.returncode != 0 and
+      not os.path.exists(OKA + "/next-run.txt") and not os.path.exists(OKA + "/launch-once"),
+      result.stderr)
+os.rmdir(DEV + "/run/banana/launch.tmp")
+put(OKA + "/next-run.txt", "--frames 7\n")
+result = replay("Game (USA).cci")
+check("manual options survive a rejected replay", result.returncode != 0 and
+      open(OKA + "/next-run.txt").read() == "--frames 7\n", result.stderr)
 os.remove(OKA + "/next-run.txt")
 put(DEV + "/switch", "")
 result = replay("Game (USA).cci")

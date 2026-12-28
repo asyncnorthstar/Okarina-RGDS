@@ -50,14 +50,19 @@ romfs=$(printf '%s\n' "$out" | sed -n 's/^romfs=//p')
 # One start with other options: the first line of <this folder>/next-run.txt, okarina-linux
 # options without spaces in their values, added after this start's (a later option wins) and the
 # file removed before the game starts. tools/linux/play.sh replay writes it for a measured run.
-extra=
+# play.sh pins the import on line two. Manual one-line options stay valid.
+extra=; pin=
 if [ -f "$here/next-run.txt" ]; then
-  extra=$(head -n 1 "$here/next-run.txt")
-  rm -f "$here/next-run.txt"
+  {
+    IFS= read -r extra
+    IFS= read -r pin
+  } <"$here/next-run.txt"
+  rm -f "$here/next-run.txt" || exit 1
   echo "okarina: this start's own options: $extra" >&2
 fi
 # Replay options can select another files directory. Use it for the
 # catalogue and both caches too. Leave display defaults to the player.
+dump=$1
 files=$dir
 set -f
 # shellcheck disable=SC2086
@@ -66,6 +71,21 @@ while [ "$#" -ge 2 ]; do
   if [ "$1" = --files ]; then files=$2; fi
   shift 2
 done
+# A menu start can arrive after the host disconnected or selected a different
+# dump. Check the actual import, including for older unpinned replay requests.
+case "$pin" in
+  play-build=*)
+    [ "$pin" = "play-build=$dir" ] && [ -f "$files/.play-build" ] ||
+      refuse "The pending replay does not match this game. Start again." "$dump" ;;
+esac
+case "$files" in
+  "$here"/replay/*)
+    if [ -f "$files/.play-build" ] && [ "$(cat "$files/.play-build")" != "$dir" ]; then
+      refuse "The replay cache belongs to another game build. Start again." "$dump"
+    fi
+    cmp -s "$files/code.elf" "$dir/code.elf" ||
+      refuse "The replay code does not match this game. Start again." "$dump" ;;
+esac
 echo "okarina: Vulkan (PanVK)" >&2
 # shellcheck disable=SC2086
 sh "$here/vulkan/launch.sh" "$here" "$here/vulkan" "$files" --romfs "$romfs" $extra

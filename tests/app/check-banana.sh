@@ -530,6 +530,34 @@ for game in "$ROM" "$T/Europe.3ds" "$T/Japan.3ds"; do
     ! grep -Eq '^--(native|render)$' "$O/args" &&
     ok "Vulkan respects saved size and ignores renderer.txt for $(basename "$game")" || no "launch $game"
 done
+# The regional fixtures above share a code hash. Use a second synthetic
+# build to exercise a stale request after the host disconnects.
+genfix "$T/alternate.cci" python3 tests/fixtures/make_fixture.py --code-compressed "$T/alternate.cci" >/dev/null
+fixture_builds "$ROM" "$T/alternate.cci"
+us=$("$IMP" prepare "$ROM" "$O" 2>/dev/null | sed -n 's/^dir=//p')
+replay=$O/replay/test
+mkdir -p "$replay"
+cp "$us/code.elf" "$replay/code.elf"
+echo "$us" >"$replay/.play-build"
+queue_replay() {
+  printf '%s\n' "--files $replay --save replay-save --frames 8" "play-build=$us" >"$O/next-run.txt"
+  rm -f "$O/args"
+}
+queue_replay
+sh "$O/run.sh" "$T/alternate.cci"; rc=$?
+[ "$rc" = 1 ] && [ ! -e "$O/args" ] && [ ! -e "$O/next-run.txt" ] &&
+  grep -q "pending replay does not match" "$O"/logs/okarina-*.log &&
+  ok "a stale replay cannot override another build" || no "stale replay"
+queue_replay
+[ "$(sh "$O/run.sh" "$ROM")" = "$O/vulkan/pan.json $replay 1" ] &&
+  [ ! -e "$O/next-run.txt" ] && grep -qx replay-save "$O/args" &&
+  ok "the matching import consumes the replay" || no "matching replay"
+queue_replay
+echo changed >"$replay/code.elf"
+sh "$O/run.sh" "$ROM"; rc=$?
+[ "$rc" = 1 ] && [ ! -e "$O/args" ] && [ ! -e "$O/next-run.txt" ] &&
+  ok "a changed replay ELF is refused at launch" || no "changed replay ELF"
+fixture_builds "$ROM"
 # Starts in different seconds rotate out the original log. Check that the
 # uninstall preserves the saves, caches and logs present after both launches.
 keep >"$T/before-linux-uninstall"
