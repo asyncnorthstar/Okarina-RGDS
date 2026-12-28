@@ -241,7 +241,7 @@ static int wrap(int w) {
 // Reuse a texture only if its sampling state and every decoded mip match.
 // Free play can also upload a previously unseen image.
 static int texture(const pica::TexUnit &t, const uint8_t *src,
-                   size_t *hint) {
+                   size_t *hint, const char *&failure) {
   auto same = [&](const Source &s) {
     auto &a = s.t;
     return a.addr == t.addr && a.format == t.format && a.width == t.width &&
@@ -290,7 +290,10 @@ static int texture(const pica::TexUnit &t, const uint8_t *src,
   std::unique_ptr<uint8_t[]> scratch;
   if (size > PixelLimit - pixel_bytes) {
     scratch.reset(new (std::nothrow) uint8_t[size]);
-    TEST(scratch);
+    if (!scratch) {
+      failure = "texture scratch allocation failed";
+      return -1;
+    }
   }
   std::span<uint8_t> pixels(scratch ? scratch.get() : play_pixels.get() + pixel_bytes, size);
   uint32_t off = 0;
@@ -298,17 +301,19 @@ static int texture(const pica::TexUnit &t, const uint8_t *src,
   for (uint32_t j = 0; j < t.levels; ++j) {
     auto w = t.width >> j, h = t.height >> j;
     const auto bytes = pica::texture_bytes(t.format, w, h);
+    auto result = pica::TexResult::kOk;
     if (texel == 1)
-      TEST(pica::texture_alpha(t.format, w, h, src + off, t.bytes - off,
-                               pixels.data() + at, true) == pica::TexResult::kOk);
+      result = pica::texture_alpha(t.format, w, h, src + off, t.bytes - off,
+                                   pixels.data() + at, true);
     else if (texel == 2)
-      TEST(pica::texture_rgba4(w, h, src + off, t.bytes - off,
-                               pixels.data() + at, true) == pica::TexResult::kOk);
+      result = pica::texture_rgba4(w, h, src + off, t.bytes - off,
+                                   pixels.data() + at, true);
     else if (t.format == pica::kTexRGBA8 && bytes && off + bytes <= t.bytes)
       decode_colour(pixels.data() + at, src + off, w, h);
     else
-      TEST(pica::texture_decode(t.format, w, h, src + off, t.bytes - off,
-                                pixels.data() + at, true) == pica::TexResult::kOk);
+      result = pica::texture_decode(t.format, w, h, src + off, t.bytes - off,
+                                    pixels.data() + at, true);
+    if (result != pica::TexResult::kOk) return -1;
     off += bytes;
     at += w * h * texel;
   }
@@ -334,6 +339,10 @@ static int texture(const pica::TexUnit &t, const uint8_t *src,
     else
       found->id = id;
     return id;
+  }
+  if (buffers->frame->textures >= MaxTextures || size > PixelLimit - pixel_bytes) {
+    failure = "texture cache exhausted";
+    return -1;
   }
   const int id = add_image(key, pixels);
   if (found == sources.end()) add_source(t, id);
@@ -361,7 +370,7 @@ struct VertexSource {
 static std::vector<VertexSource> vertex_sources;
 
 static uint32_t vertex_key(const pica::Gpu &gpu, const pica::VshConfig &v,
-                           uint32_t *inputs) {
+                           uint32_t *inputs, uint32_t &vertex) {
   VertexKey key{};
   key.program = gpu.vsh_program_hash();
   key.entry = v.entry;
@@ -375,16 +384,19 @@ static uint32_t vertex_key(const pica::Gpu &gpu, const pica::VshConfig &v,
         !memcmp(source.key.mapping, key.mapping, sizeof key.mapping) &&
         !memcmp(source.key.position, key.position, sizeof key.position)) {
       *inputs = source.inputs;
-      return i;
+      vertex = i;
+      return pica::kNumRegs;
     }
   }
   char *vert;
   PLAY_START(beginCost);
-  TEST(pica::vsh_glsl(gpu, v, &vert, inputs) == pica::kNumRegs);
+  const auto stop = pica::vsh_glsl(gpu, v, &vert, inputs);
+  if (stop != pica::kNumRegs) return stop;
   PLAY_END(SourceCost, beginCost);
   vertex_sources.push_back({key, vert, *inputs});
   free(vert);
-  return vertex_sources.size() - 1;
+  vertex = vertex_sources.size() - 1;
+  return pica::kNumRegs;
 }
 
 struct FragmentKey {
@@ -400,8 +412,8 @@ struct NativePair {
 };
 
 static std::vector<NativePair> native_pairs;
-static int native_pair(uint32_t vertex, const pica::VshConfig &v,
-                       const pica::Combiner &c, uint32_t units, uint8_t alpha) {
+static uint32_t native_pair(uint32_t vertex, const pica::VshConfig &v,
+                            const pica::Combiner &c, uint32_t units, uint8_t alpha, int &id) {
   auto &entries = native_pairs;
   static size_t last;
   FragmentKey key;
@@ -422,26 +434,28 @@ static int native_pair(uint32_t vertex, const pica::VshConfig &v,
     memcpy(key.normquat, v.normquat, sizeof key.normquat);
     memcpy(key.view, v.view, sizeof key.view);
   }
-  if (!entries.empty() && !memcmp(&entries[last].key, &key, sizeof key))
-    return entries[last].id;
+  if (!entries.empty() && !memcmp(&entries[last].key, &key, sizeof key)) {
+    id = entries[last].id;
+    return pica::kNumRegs;
+  }
   for (size_t i = 0; i < entries.size(); ++i)
     if (!memcmp(&entries[i].key, &key, sizeof key)) {
       last = i;
-      return entries[i].id;
+      id = entries[i].id;
+      return pica::kNumRegs;
     }
   ++pairs;
   PLAY_START(sourceStart);
   char text[4096], *frag;
-  if (units)
-    TEST(pica::texunit_glsl(c, v, units, text, sizeof text));
-  TEST(pica::combiner_glsl(c, v, units ? text : nullptr, &frag, alpha,
-                           pica::kCountNone) == pica::kNumRegs);
+  if (units && !pica::texunit_glsl(c, v, units, text, sizeof text)) return 0x050;
+  const auto stop = pica::combiner_glsl(c, v, units ? text : nullptr, &frag, alpha);
+  if (stop != pica::kNumRegs) return stop;
   PLAY_END(SourceCost, sourceStart);
-  int id = match_sources(vertex_sources[vertex].source.c_str(), frag);
+  id = match_sources(vertex_sources[vertex].source.c_str(), frag);
   free(frag);
   last = entries.size();
   entries.push_back({key, id});
-  return id;
+  return pica::kNumRegs;
 }
 
 static bool layout(const Mesh &m, const pica::Draw &d) {
@@ -462,7 +476,7 @@ static bool layout(const Mesh &m, const pica::Draw &d) {
 }
 
 static uint32_t expand(const pica::Draw &d, const hud::Vertices &m,
-                       const kept::Arrays *held) {
+                       const kept::Arrays *held, bool bottom) {
   bool packed = buffers->packed_stride && packable(d);
   uint32_t stride = packed ? buffers->packed_stride : uint32_t(Stride);
   // The old frame has completed. Refresh a dirty mesh at its former
@@ -484,7 +498,7 @@ static uint32_t expand(const pica::Draw &d, const hud::Vertices &m,
     };
     // Try the same offset seen by the previous command buffer for this
     // uniform bank. Rebuild dirty inputs even if that offset is free.
-    if (stable && !drawing) {
+    if (stable && !bottom) {
       auto &f = *buffers->frame;
       auto prior = previous_mesh[f.frame & 1][f.draws];
       if (available(prior))
@@ -494,8 +508,8 @@ static uint32_t expand(const pica::Draw &d, const hud::Vertices &m,
       ++slot;
   }
   if (slot == used) {
-    TEST(used < std::size(table) &&
-         end + d.count * stride <= uint32_t(buffers->capacity));
+    if (used == std::size(table) || end + d.count * stride > uint32_t(buffers->capacity))
+      return UINT32_MAX;
     table[slot].offset = MaxDraws * Block + end;
     table[slot].offset += MaxDraws * Block;
     end += d.count * stride;
@@ -537,7 +551,6 @@ static uint32_t expand(const pica::Draw &d, const hud::Vertices &m,
     auto ix = indexed ? j : index_at(m.indices, j) - m.lo;
     for (uint32_t k = 0; k < d.attributes; k++) {
       auto &a = d.attr[k];
-      TEST(a.reg < 8);
       float val[4] = {0, 0, 0, 1};
       if (a.fixed)
         memcpy(val, a.value, 16);
@@ -603,75 +616,93 @@ static DrawState &select_state(const pica::Gpu &gpu, bool &repeat) {
 }
 static unsigned state_hits, state_total;
 
-void draw(const pica::Gpu &gpu, const pica::Draw &d,
-          const pica::Framebuffer &fb, const uint8_t *vram,
-          const uint8_t *linear,
-          hud::Classifier &hud, const uint32_t *depth,
-          const uint32_t *factors, const uint32_t *eq) {
+// A miss reuses a cache entry. Invalidate its old key before any decoder
+// can return early with only part of the new state written.
+static uint32_t decode_state(const pica::Gpu &gpu, DrawState &state, uint32_t &vertex) {
+  state.valid = false;
+  auto &v = state.v;
+  auto &c = state.c;
+  auto &f = state.f;
+  auto stop = pica::fragment_config(gpu, &f);
+  if (stop != pica::kNumRegs || !f.alpha_func) return stop;
+  stop = pica::vsh_config(gpu, &v);
+  if (stop != pica::kNumRegs) return stop;
+  stop = pica::combiner_config(gpu, &c);
+  if (stop != pica::kNumRegs) return stop;
+  stop = pica::fragment_ops(gpu);
+  if (stop != pica::kNumRegs) return stop;
+  stop = pica::fog_config(gpu, &state.fog);
+  if (stop != pica::kNumRegs) return stop;
+  c.fog = state.fog.on;
+  if (c.lit && c.lit_light[1][3] && !pica::combiner_lit_mapped(c, v)) return 0x050;
+  if (c.unknown_rgb) return c.unknown_reg;
+  stop = pica::lighting_off_shown(c, f);
+  if (stop != pica::kNumRegs) return stop;
+  stop = vertex_key(gpu, v, &state.inputs, vertex);
+  if (stop != pica::kNumRegs) return stop;
+  const uint32_t units = c.sources >> pica::kSrcTexture0 & 7;
+  for (int j = 0; j < 3; ++j) {
+    if (!(units >> j & 1)) continue;
+    stop = pica::texunit_config(gpu, j, &state.tex[j]);
+    if (stop != pica::kNumRegs) return stop;
+    uint8_t uv[2];
+    if (!pica::texunit_coords(v, j, uv)) return 0x050;
+  }
+  return pica::kNumRegs;
+}
+
+DrawResult draw(const pica::Gpu &gpu, const pica::Draw &d,
+                const pica::Framebuffer &fb, const uint8_t *vram,
+                const uint8_t *linear,
+                hud::Classifier &hud, const uint32_t *depth,
+                const uint32_t *factors, const uint32_t *eq) {
   auto &frame = *buffers->frame;
   auto drawTime = stamp();
-  TEST(frame.draws < MaxDraws && d.count && d.count <= 65536);
+  if (!d.count || d.count > 65536) return {0x228};
   const bool bottom = fb.height == 320;
-  TEST((bottom ? dual : fb.height == 400) && (fb.width == 240 || fb.width == 480));
+  if (!(bottom ? dual : fb.height == 400) || (fb.width != 240 && fb.width != 480))
+    return {0x11E};
   bool repeat;
   auto &state = select_state(gpu, repeat);
   state_hits += repeat;
   ++state_total;
+  uint32_t vertex = 0;
   // Never discards every fragment. Leave the source in VRAM or in
   // its retained panel until a drawable command actually replaces it.
   if (!repeat) {
-    TEST(pica::fragment_config(gpu, &state.f) == pica::kNumRegs);
-    if (!state.f.alpha_func) {
-      state.valid = false;
-      return;
-    }
+    const auto stop = decode_state(gpu, state, vertex);
+    if (stop != pica::kNumRegs || !state.f.alpha_func) return {stop};
   }
-  // The title can populate both buffers of one screen in a single
-  // record. Complete the old pass before recycling its command buffer.
-  if (!pending && destination[bottom] >= 0) {
-    const uint8_t *initial[2] = {};
-    submit_screens(destination, shown, initial);
-    finish_top();
-    destination[0] = destination[1] = -1;
-    submitted = -1;
+  uint32_t fed = 0;
+  for (uint32_t k = 0; k < d.attributes; k++) {
+    if (d.attr[k].reg >= 8) return {k < 8 ? 0x2BBu : 0x2BCu};
+    fed |= 1u << d.attr[k].reg;
   }
-  TEST(drawing == -1 || drawing == int(bottom));
-  drawing = bottom;
-  draw_mask |= bottom ? 2 : 1;
-  TEST(!pending || pending == fb.colour_addr);
-  const int cull = d.cull == 1 ? 2 : int(bool(d.cull));
-  auto &vp = frame.viewport[frame.draws];
+  if (state.inputs & ~fed) return {0x2BB};
+  if (pending && pending != fb.colour_addr) return {0x11D};
+  if (pending && (active.width != fb.width || active.height != fb.height)) return {0x11E};
+  if (frame.draws >= MaxDraws) return {.failure = "draw buffer exhausted"};
+  int vp[4];
   panel_viewport(vp, bottom, fb.width, d.viewport_x, d.viewport_y,
                  d.viewport_w, d.viewport_h);
-  TEST(vp[2] > 0 && vp[3] > 0);
-  if (!pending) {
-    if (early && first_draw && destination[!bottom] >= 0) {
-      double begin = now();
-      int other = !bottom;
-      Measure measure(Queue);
-      submit_first(other, destination[other]);
-      (other ? lower : times).render += now() - begin;
-      submitted = other;
-    }
-    pending = fb.colour_addr;
-    active = {pending, fb.width, fb.height, false};
-    copied_draws = -1;
-    replace_range(debts, pending, active.end() - pending);
-  }
-  auto at = [&](uint32_t addr, uint32_t bytes) {
+  if (vp[2] <= 0) return {0x041};
+  if (vp[3] <= 0) return {0x043};
+  drawTime.split(ConfigVS);
+  auto at = [&](uint64_t addr, uint32_t bytes) -> const uint8_t * {
     if (addr >= pica::kVramPhysical &&
         uint64_t(addr - pica::kVramPhysical) + bytes <= pica::kVramBytes)
       return vram + (addr - pica::kVramPhysical);
-    TEST(addr >= targets::kFcramPhysical &&
-         uint64_t(addr - targets::kFcramPhysical) + bytes <=
-             targets::kFcramBytes);
-    return linear + (addr - targets::kFcramPhysical);
+    if (addr >= targets::kFcramPhysical &&
+        addr - targets::kFcramPhysical + bytes <= targets::kFcramBytes)
+      return linear + (addr - targets::kFcramPhysical);
+    return nullptr;
   };
   const auto *held = meshes.find(d);
   bool hit = held && meshes.good(*held) &&
              held->vertex_at[0] == table[held->index_at].generation &&
              layout(table[held->index_at], d);
   hud::Vertices m = {at(d.index_addr, d.count * 2), d.count, 65535, 0, {}, {}};
+  if (!m.indices) return {0x227};
   if (hit) {
     m.lo = held->lo;
     m.hi = held->hi;
@@ -685,28 +716,14 @@ void draw(const pica::Gpu &gpu, const pica::Draw &d,
     if (d.buffer[b].used) {
       auto &a = d.buffer[b];
       m.bytes[b] = (m.hi - m.lo + 1) * a.stride;
-      TEST(uint64_t(a.addr) + m.lo * a.stride <= UINT32_MAX);
-      m.array[b] = at(a.addr + m.lo * a.stride, m.bytes[b]);
+      m.array[b] = at(uint64_t(a.addr) + m.lo * a.stride, m.bytes[b]);
+      if (!m.array[b]) return {0x203 + 3 * b};
     }
-  uint32_t mesh;
-  if (hit)
-    mesh = held->index_at;
-  else {
-    mesh = expand(d, m, held);
-    uint32_t generation[12] = {table[mesh].generation};
-    meshes.put(d, m.lo, m.hi, mesh, generation);
-  }
-  if (stable && !bottom)
-    previous_mesh[frame.frame & 1][frame.draws] = mesh;
-  table[mesh].last = frame.frame;
-  vertices += d.count;
   drawTime.split(Geometry);
   auto &v = state.v;
   auto &c = state.c;
   auto &fog = state.fog;
   auto &f = state.f;
-  auto &inputs = state.inputs;
-  int id = repeat ? state.id : 0;
   auto &tex_units = state.tex;
   size_t *source_hint = nullptr;
   int *material_hint = nullptr;
@@ -714,50 +731,34 @@ void draw(const pica::Gpu &gpu, const pica::Draw &d,
     source_hint = state.source;
     material_hint = &state.material;
   }
-  uint32_t fed = 0, vertex = 0;
   const auto *floats = gpu.vsh_floats();
   const bool classify = (pipeline::levers & pipeline::kLeverHud) &&
                         hud::top_2d(fb.width, fb.height, floats[3]);
-  if (repeat) {
-    // Leave v.c stale unless a CPU reader needs the full configuration.
-    if (!direct_vertex_uniforms || classify)
-      memcpy(v.c, floats, sizeof v.c);
-  } else {
-    TEST(pica::vsh_config(gpu, &v) == pica::kNumRegs);
-    TEST(pica::combiner_config(gpu, &c) == pica::kNumRegs);
-    TEST(pica::fragment_ops(gpu) == pica::kNumRegs);
-    TEST(pica::fog_config(gpu, &fog) == pica::kNumRegs);
-    c.fog = fog.on;
-    TEST(!c.lit || !c.lit_light[1][3] || pica::combiner_lit_mapped(c, v));
-    TEST(!c.unknown_rgb &&
-         pica::lighting_off_shown(c, f) == pica::kNumRegs);
-    vertex = vertex_key(gpu, v, &inputs);
-  }
-  for (uint32_t k = 0; k < d.attributes; k++)
-    fed |= 1u << d.attr[k].reg;
-  TEST(!(inputs & ~fed));
-  drawTime.split(ConfigVS);
+  // Leave v.c stale unless a CPU reader needs the full configuration.
+  if (repeat && (!direct_vertex_uniforms || classify))
+    memcpy(v.c, floats, sizeof v.c);
   const uint32_t units = c.sources >> pica::kSrcTexture0 & 7;
   int tex[3] = {-1, -1, -1};
   float bias[3] = {};
   for (int j = 0; j < 3; j++)
     if (units >> j & 1) {
       auto &t = tex_units[j];
-      uint8_t uv[2];
-      if (!repeat)
-        TEST(pica::texunit_config(gpu, j, &t) == pica::kNumRegs &&
-             pica::texunit_coords(v, j, uv));
-      tex[j] = texture(t, at(t.addr, t.bytes),
-                       source_hint ? source_hint + j : nullptr);
+      const auto *pixels = at(t.addr, t.bytes);
+      if (!pixels) return {pica::texunit_reg(j, 4)};
+      const char *failure = nullptr;
+      tex[j] = texture(t, pixels, source_hint ? source_hint + j : nullptr, failure);
+      if (failure) return {.failure = failure};
+      if (tex[j] < 0) return {pica::texunit_reg(j, 4)};
       bias[j] = t.bias;
     }
   drawTime.split(Textures);
   if (!repeat) {
-    id = native_pair(vertex, v, c, units, f.alpha_func);
-    state.id = id;
+    const auto stop = native_pair(vertex, v, c, units, f.alpha_func, state.id);
+    if (stop != pica::kNumRegs) return {stop};
     if (reuse_state)
       state.remember(gpu);
   }
+  int id = state.id;
 #ifdef LIVE_CATALOG
   // A texture write can change the choice even on a DrawState hit.
   // Keep the original program and constants in the cached state.
@@ -766,9 +767,46 @@ void draw(const pica::Gpu &gpu, const pica::Draw &d,
   if (white) id = white;
 #endif
   drawTime.split(Catalogue);
-  if (active.width != fb.width || active.height != fb.height) {
-    VK_LOG("pica: STOP Vulkan colour dimensions changed within pass\n");
-    exit(1);
+  uint32_t mesh;
+  if (hit)
+    mesh = held->index_at;
+  else {
+    mesh = expand(d, m, held, bottom);
+    if (mesh == UINT32_MAX) return {.failure = "vertex buffer exhausted"};
+    uint32_t generation[12] = {table[mesh].generation};
+    meshes.put(d, m.lo, m.hi, mesh, generation);
+  }
+  if (stable && !bottom)
+    previous_mesh[frame.frame & 1][frame.draws] = mesh;
+  table[mesh].last = frame.frame;
+  vertices += d.count;
+  drawTime.split(Geometry);
+  // All guest checks have passed. Only now change the pending pass.
+  // The title can populate both buffers of one screen in a single
+  // record. Complete the old pass before recycling its command buffer.
+  if (!pending && destination[bottom] >= 0) {
+    const uint8_t *initial[2] = {};
+    submit_screens(destination, shown, initial);
+    finish_top();
+    destination[0] = destination[1] = -1;
+    submitted = -1;
+  }
+  drawing = bottom;
+  draw_mask |= bottom ? 2 : 1;
+  const int cull = d.cull == 1 ? 2 : int(bool(d.cull));
+  if (!pending) {
+    if (early && first_draw && destination[!bottom] >= 0) {
+      double begin = now();
+      int other = !bottom;
+      Measure measure(Queue);
+      submit_first(other, destination[other]);
+      (other ? lower : times).render += now() - begin;
+      submitted = other;
+    }
+    pending = fb.colour_addr;
+    active = {pending, fb.width, fb.height, false};
+    copied_draws = -1;
+    replace_range(debts, pending, active.end() - pending);
   }
   active.unknown |= d.colour_write[3] && c.unknown_alpha;
   int mask = 0;
@@ -821,6 +859,7 @@ void draw(const pica::Gpu &gpu, const pica::Draw &d,
   if (material_hint)
     *material_hint = slot;
   int i = frame.draws++;
+  memcpy(frame.viewport[i], vp, sizeof vp);
   // Only a hit in the very same DrawState as the previous draw preserves
   // all fragment constants, texture biases and active fog data. A lit
   // material always misses. Recheck the live texture bindings at record time.
@@ -911,6 +950,7 @@ void draw(const pica::Gpu &gpu, const pica::Draw &d,
   }
 #endif
   drawTime.split(Pack);
+  return {};
 }
 
 // The lower panel has two guest addresses. Keep their saved BGR uploads

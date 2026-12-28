@@ -395,12 +395,10 @@ bool act(ReplayState& s, const uint8_t* r, uint32_t k, uint32_t index, bool* sto
         s.gpu.submit_list(reinterpret_cast<const uint32_t*>(payload), size / 4);
     if (st.stop == pica::Stop::kNone) return true;
     *stop = true;
-#ifndef BOSS_REPLAY
     if (const char* why = s.pipeline->failure()) {
       *stop = false;
       return bad("Vulkan: frame %u: %s", k, why);
     }
-#endif
     stop_line(s, st, k, g_line, sizeof g_line);
     return false;
   }

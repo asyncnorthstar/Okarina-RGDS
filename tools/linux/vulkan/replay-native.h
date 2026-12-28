@@ -9,9 +9,14 @@ const char *copy_colour(uint8_t *vram, uint32_t src, uint32_t bytes,
                         uint32_t dst, uint32_t out_bytes, bool gaps);
 void display_transfer(const pica::Transfer &t, uint32_t src,
                       uint8_t *vram, uint8_t *dst);
-void draw(const pica::Gpu &gpu, const pica::Draw &d,
-          const pica::Framebuffer &fb, const uint8_t *vram,
-          const uint8_t *linear,
-          hud::Classifier &hud, const uint32_t *depth,
-          const uint32_t *factors, const uint32_t *eq);
+// Only guest state can be omitted. A backend failure ends the session.
+struct DrawResult {
+  uint32_t stop = pica::kNumRegs;
+  const char *failure = nullptr;
+};
+DrawResult draw(const pica::Gpu &gpu, const pica::Draw &d,
+                const pica::Framebuffer &fb, const uint8_t *vram,
+                const uint8_t *linear,
+                hud::Classifier &hud, const uint32_t *depth,
+                const uint32_t *factors, const uint32_t *eq);
 } // namespace boss

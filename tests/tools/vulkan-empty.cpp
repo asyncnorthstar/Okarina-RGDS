@@ -2,6 +2,7 @@
 #include "game.h"
 #include "native.h"
 #include "panel-state.h"
+#include "replay-native.h"
 #include "play-glsl.h"
 #include "session_test.h"
 #include <fstream>
@@ -36,21 +37,24 @@ const uint32_t *play_spirv(int id, int index, int instanced, size_t *bytes) {
   return words[index].data();
 }
 
+static void quad(st::Frame &f) {
+  using namespace st;
+  const uint16_t indices[] = {0, 1, 2, 0, 2, 3};
+  const float vertices[][8] = {{-1,-1,-0.5,1,1,0,0,1}, {1,-1,-0.5,1,1,0,0,1},
+                               {1,1,-0.5,1,1,0,0,1}, {-1,1,-0.5,1,1,0,0,1}};
+  f.memory_bytes(kVram + 0x10100, indices, sizeof indices);
+  f.memory_bytes(kVram + 0x10200, vertices, sizeof vertices);
+}
+
 static void play(void *) {
   using namespace st;
   Session *s = session_open();
   TEST(s);
   session_leave_out_draws(s);
   session_force_draw_stop(s, 1);
-  const uint16_t indices[] = {0, 1, 2, 0, 2, 3};
-  const float vertices[][8] = {{-1,-1,-0.5,1,1,0,0,1}, {1,-1,-0.5,1,1,0,0,1},
-                               {1,1,-0.5,1,1,0,0,1}, {-1,1,-0.5,1,1,0,0,1}};
   for (unsigned k = 0; k < 5; ++k) {
     Frame f;
-    if (!k) {
-      f.memory_bytes(kVram + 0x10100, indices, sizeof indices);
-      f.memory_bytes(kVram + 0x10200, vertices, sizeof vertices);
-    }
+    if (!k) quad(f);
     if (k < 2) {
       std::vector<uint32_t> source(kDrawW * kDrawH, k ? 0 : 0x123456ff);
       f.memory_bytes(kVram + kColourPhys - pica::kVramPhysical, source.data(), source.size() * 4);
@@ -97,7 +101,66 @@ static void play(void *) {
   session_close(s);
 }
 
-int main() {
-  boss::with_game(play, nullptr);
-  puts("ok:   Vulkan empty passes and the next draw");
+static void draw_stop(void *arg) {
+  using namespace st;
+  const auto *mode = static_cast<const char *>(arg);
+  const bool backend = !strcmp(mode, "backend");
+  const bool diagnostic = !strcmp(mode, "diagnostic");
+  TEST(backend || diagnostic || !strcmp(mode, "player"));
+  Session *s = session_open();
+  TEST(s);
+  if (!diagnostic) session_leave_out_draws(s);
+  if (backend) boss::buffers->capacity = 0; // No space for the first mesh.
+
+  Frame first;
+  quad(first);
+  first.fbinfo(false);
+  auto record = first.record(0);
+  TEST(!boss::game_frame(s, record.data(), record.size(), 0));
+
+  // The supported draws cover the outer quarters. The middle draw
+  // would fill the entire panel if the player ignored its scissor.
+  Frame f;
+  List l;
+  l.w = draw_setup();
+  l.uniform(20, -1.5f, 0);
+  l.draw();
+  l.uniform(20, 0, 0);
+  l.put(0x065, 1);
+  l.draw();
+  l.put(0x065, 0);
+  l.uniform(20, 1.5f, 0);
+  l.draw();
+  l.put(0x111, 1);
+  l.put(0x010, 0x12345678);
+  f.list(kLinear, l.w);
+  display_quad(f);
+  record = f.record(1);
+  const int rc = boss::game_frame(s, record.data(), record.size(), 1);
+  constexpr auto stop = "pica: STOP SCISSORTEST_MODE (0x065) frame 1";
+  if (backend) {
+    TEST(rc == 2 && !strcmp(session_line(s), "Vulkan: frame 1: vertex buffer exhausted"));
+    TEST(!session_left_out_draws(s));
+  } else if (diagnostic) {
+    TEST(rc == 3 && !strcmp(session_line(s), stop));
+    TEST(!session_left_out_draws(s));
+  } else {
+    TEST(!rc && session_left_out_draws(s) == 1 && session_left_out_kinds(s) == 1);
+    TEST(!strcmp(session_left_out_line(s, 0), stop));
+    boss::wait_game();
+    const auto *pixels = read_screen(1, 0);
+    for (int y = 0; y < PanelHeight(1); ++y)
+      for (int x = 0; x < PanelWidth(1); ++x) {
+        const uint32_t colour = x < PanelWidth(1) / 4 || x >= 3 * PanelWidth(1) / 4
+                                    ? 0xff0000ff : 0;
+        TEST(!memcmp(pixels + (y * PanelWidth(1) + x) * 4, &colour, 4));
+      }
+  }
+  session_close(s);
+}
+
+int main(int argc, char **argv) {
+  TEST(argc == 2);
+  boss::with_game(!strcmp(argv[1], "empty") ? play : draw_stop, argv[1]);
+  printf("ok:   Vulkan draw handling %s\n", argv[1]);
 }
