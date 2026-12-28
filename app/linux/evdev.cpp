@@ -125,6 +125,7 @@ void Mapper::event(const struct input_event& e) {
   if (e.type == EV_SYN) {
     if (e.code == SYN_DROPPED) {
       dropping = true;
+      if (role == kTouch) release();
       if (role == kHome && home != nullptr) home->store(0);  // a release may be lost
       LOG("evdev: %s: events dropped (SYN_DROPPED): the packet is ignored, the device's state "
           "read again",
@@ -161,7 +162,7 @@ void Mapper::event(const struct input_event& e) {
       }
       break;
     case kTouch:
-      if (e.type == EV_KEY && e.code == BTN_TOUCH) touching = e.value != 0;
+      if (e.type == EV_KEY && e.code == BTN_TOUCH && e.value != 2) touching = e.value == 1;
       else if (e.type == EV_ABS && e.code == ABS_X) tx = e.value;
       else if (e.type == EV_ABS && e.code == ABS_Y) ty = e.value;
       break;
@@ -262,7 +263,9 @@ void Mapper::release() {
     sx = int((int64_t(stick_x.minimum) + stick_x.maximum) / 2);
     sy = int((int64_t(stick_y.minimum) + stick_y.maximum) / 2);
   } else if (role == kTouch) {
-    touching = false;
+    if (sent_touch) input::cancel_touch();
+    touching = sent_touch = false;
+    return;
   }
   sync();
 }
@@ -280,7 +283,7 @@ void read_state(int fd, Mapper& m) {
   uint8_t keys[KEY_CNT / 8 + 1] = {}, sw[SW_CNT / 8 + 1] = {};
   auto bit = [](const uint8_t* b, int c) { return (b[c / 8] >> (c % 8) & 1) != 0; };
   bool ok = true;
-  if (m.role == kJoypad || m.role == kTouch) ok = ioctl(fd, EVIOCGKEY(sizeof keys), keys) >= 0;
+  if (m.role == kJoypad) ok = ioctl(fd, EVIOCGKEY(sizeof keys), keys) >= 0;
   if (ok && m.role == kJoypad) {
     m.keys = 0;
     for (int c = 0; c < KEY_CNT; ++c)
@@ -296,11 +299,15 @@ void read_state(int fd, Mapper& m) {
       struct input_absinfo a{};
       if (ioctl(fd, EVIOCGABS(axes[i]), &a) >= 0) *to[i] = a.value;
     }
-  } else if (ok && m.role == kTouch) {
-    m.touching = bit(keys, BTN_TOUCH);
-    struct input_absinfo a{};
-    if (ioctl(fd, EVIOCGABS(ABS_X), &a) >= 0) m.tx = a.value;
-    if (ioctl(fd, EVIOCGABS(ABS_Y), &a) >= 0) m.ty = a.value;
+  } else if (m.role == kTouch) {
+    // Refresh the axes, but only a new BTN_TOUCH press can start a gesture after a gap.
+    struct input_absinfo x{}, y{};
+    ok = ioctl(fd, EVIOCGABS(ABS_X), &x) >= 0 && ioctl(fd, EVIOCGABS(ABS_Y), &y) >= 0;
+    if (ok) {
+      m.tx = x.value;
+      m.ty = y.value;
+      return;
+    }
   } else if (m.role == kLid) {
     if (ioctl(fd, EVIOCGSW(sizeof sw), sw) >= 0 && m.lid != nullptr) {
       struct input_event e{};
