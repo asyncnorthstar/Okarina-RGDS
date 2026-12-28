@@ -350,7 +350,7 @@ public final class BuilderScreen extends Activity implements BuildEvents.Screen 
             case PICK:
                 body.setText(BuilderText.get("choose", de));
                 dumpList.setVisibility(View.VISIBLE);
-                for (String name : env().dumps) button(name, false, dumpList, v -> step(FLOW.pick(name)));
+                for (String name : FLOW.candidates()) button(name, false, dumpList, v -> step(FLOW.pick(name)));
                 break;
             case READY:
                 body.setText(BuilderText.get("ready", de)
@@ -388,7 +388,7 @@ public final class BuilderScreen extends Activity implements BuildEvents.Screen 
                 alertTwo.setVisibility(lines[1].isEmpty() ? View.GONE : View.VISIBLE);
                 alertBox.setVisibility(View.VISIBLE);
                 body.setText(BuilderText.get("refused_again", de));
-                button("search", true, v -> step(FLOW.back()));
+                button("search", true, v -> step(FLOW.rescan(env())));
                 break;
             }
             case REINSTALL:

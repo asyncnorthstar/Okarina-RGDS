@@ -16,6 +16,7 @@
 package dev.okarina.builder;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 public final class Flow {
@@ -157,6 +158,23 @@ public final class Flow {
         return Action.NONE;
     }
 
+    /** Search again after a refusal uses a fresh listing and forgets the rejected choice. */
+    public Action rescan(Env fresh) {
+        if (screen != Screen.REFUSED) return Action.NONE;
+        env = fresh;
+        dump = null;
+        if (!env.storage) {
+            screen = Screen.STORAGE;
+            return Action.NONE;
+        }
+        return choose();
+    }
+
+    /** The picker must show the same files that pick() accepts. */
+    public List<String> candidates() {
+        return Collections.unmodifiableList(env.dumps);
+    }
+
     /** The player picked one of several dumps. */
     public Action pick(String name) {
         if (screen != Screen.PICK || !env.dumps.contains(name)) return Action.NONE;
@@ -182,7 +200,7 @@ public final class Flow {
         return preflight(true);
     }
 
-    /** Back to the dump and settings (Search again, Change settings, Cancel on a result). */
+    /** Back to the dump and settings, keeping the selection if it still exists. */
     public Action back() {
         if (busy() || screen == Screen.STORAGE) return Action.NONE;
         return choose();
