@@ -1,18 +1,20 @@
 # The shared prelude of every tests/<area>/run.sh (sourced, never run on its own): the paths,
-# the fixture writer, the trap for a stop without a verdict, and expect. It was the head of the
-# single tests/run.sh before round 106.
+# the fixture writer, the trap for a stop without a verdict, and expect.
 set -eu
 cd "$(dirname "$0")/../.."
 
 BUILD=${BUILD:-build}
 ROMTOOL="$BUILD/romtool"
-FIX=build/fixtures
-mkdir -p "$FIX"
 
 [ -x "$ROMTOOL" ] || { echo "FAIL: build romtool first (cmake --build $BUILD)"; exit 1; }
 
+# Each area owns its files, even when run directly or by a nested preflight.
+mkdir -p build/fixtures
+FIX=$(mktemp -d build/fixtures/run.XXXXXX)
+export FIX
+
 # A fixture generator that fails (disk full, unwritable build/, a python error) must say which
-# file it was writing: under `set -e` the script used to stop with nothing on stdout (review 133).
+# file it was writing: under `set -e` the script used to stop with nothing on stdout.
 # genfix <output path> <generator command...>: the path is the generator's own first argument.
 genfix() {
   out=$1
@@ -29,7 +31,7 @@ fixture_builds() {
 # Whatever else ends the script early under `set -e`, it still names itself: a gate that stops
 # without a verdict is a failure that says so.
 verdict=0
-trap 'rc=$?; if [ "$rc" -ne 0 ] && [ "$verdict" -eq 0 ]; then echo "FAIL: $0 stopped with exit $rc before its verdict (a command failed under set -e; see the lines above)"; fi' EXIT
+trap 'rc=$?; rm -rf "$FIX"; if [ "$rc" -ne 0 ] && [ "$verdict" -eq 0 ]; then echo "FAIL: $0 stopped with exit $rc before its verdict (a command failed under set -e; see the lines above)"; fi' EXIT
 
 fail=0
 expect() { # expect <exit-code> <label> <cmd...>

@@ -3,6 +3,10 @@
 # Run by tests/run.sh, or alone: sh tests/tools/run.sh
 . "$(dirname "$0")/../lib.sh"
 
+# Keep the synthetic checks independent of a simultaneous real ROM stage.
+unset ROM
+export ROM_STAGE_DIR="$FIX/rom-stage"
+
 # The independent check scripts (each with its own directory under $FIX and its own output file)
 # start here, at once, and are judged further down in the old order: bgwait <name> returns the
 # check's exit code, its output is in $FIX/<name>.txt. A background job starts with SIGINT and
@@ -224,11 +228,14 @@ esac
 expect 0 "preflight checks exit codes, verdicts, skips and area selection" python3 tests/tools/preflight-check.py
 [ "$LAST_OUT" = "PREFLIGHT CHECK: PASS" ] || { echo "FAIL: missing preflight check verdict"; fail=1; }
 
+expect 0 "concurrent drivers isolate their fixtures and ROM logs" python3 tests/tools/isolation-check.py
+[ "$LAST_OUT" = "ISOLATION CHECK: PASS" ] || { echo "FAIL: missing isolation check verdict"; fail=1; }
+
 # (5) The ROM stage's run checks, without a ROM: a check passes only when it
 # exits 0 and its last line is its `# expect:` line; a wrong line, a failed exit and a check
 # with no expectation each fail the stage.
 RC=$FIX/romchecks; rm -rf "$RC"; mkdir -p "$RC/ok" "$RC/bad" "$RC/empty"
-expect 1 "the ROM stage refuses an empty check directory" env ROM_CHECKS="$RC/empty" sh tests/rom/run.sh --checks-only
+expect 1 "the ROM stage refuses an empty check directory" env ROM="$RC/missing" ROM_CHECKS="$RC/empty" sh tests/rom/run.sh --checks-only
 case "$LAST_OUT" in
   *"FAIL: no ROM checks found in $RC/empty"*"ROM STAGE: FAIL") ;;
   *) echo "FAIL: the empty ROM check directory was not named: $LAST_OUT"; fail=1 ;;
@@ -239,14 +246,14 @@ printf '# expect: count 3\necho "count 3"; exit 1\n' >"$RC/bad/exit.sh"
 printf 'echo "count 3"\n' >"$RC/bad/noexpect.sh"
 mkdir -p "$RC/skipdir"
 printf '# expect: count 3\necho "skip no reference"\n' >"$RC/skipdir/skip.sh"
-expect 0 "the ROM stage runs a check that prints its expected line" env ROM_CHECKS="$RC/ok" sh tests/rom/run.sh --checks-only
+expect 0 "the ROM stage runs a check that prints its expected line" env ROM="$RC/missing" ROM_CHECKS="$RC/ok" sh tests/rom/run.sh --checks-only
 case "$LAST_OUT" in
   *"ok:   ROM check pass: count 3"*"ROM checks: 1 in"*"ROM STAGE: PASS"*) echo "ok:   the ROM stage names the check and its line" ;;
   *) echo "FAIL: the ROM stage's check output: $LAST_OUT"; fail=1 ;;
 esac
-expect 0 "the ROM stage names a check that skips itself" env ROM_CHECKS="$RC/skipdir" sh tests/rom/run.sh --checks-only
+expect 0 "the ROM stage names a check that skips itself" env ROM="$RC/missing" ROM_CHECKS="$RC/skipdir" sh tests/rom/run.sh --checks-only
 case "$LAST_OUT" in *"skip  ROM check skip: no reference"*"ROM STAGE: PASS"*) echo "ok:   a skipping check is a named skip, not a pass" ;; *) echo "FAIL: the skipping check: $LAST_OUT"; fail=1 ;; esac
-expect 1 "the ROM stage fails a wrong line, a failed exit, a missing expectation" env ROM_CHECKS="$RC/bad" sh tests/rom/run.sh --checks-only
+expect 1 "the ROM stage fails a wrong line, a failed exit, a missing expectation" env ROM="$RC/missing" ROM_CHECKS="$RC/bad" sh tests/rom/run.sh --checks-only
 if [ "$(printf '%s\n' "$LAST_OUT" | grep -c '^FAIL: ROM check ')" -eq 3 ]; then
   echo "ok:   each of the three bad checks is its own FAIL line"
 else

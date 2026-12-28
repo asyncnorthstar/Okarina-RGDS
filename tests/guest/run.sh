@@ -25,36 +25,10 @@ if [ -x "$GUEST_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ] &&
     # only while this area still runs (kill -0 $$), so an area stopped early leaves at most one.
     state_pid=""
     if [ -e "$FIX/guest/t_state_kinds.elf" ] && [ -e "$FIX/guest/t_state_memory.elf" ]; then
-      st() {  # <output file> <STATE_DIR> <script> <args...>
-        o=$1; d=$2; shift 2
-        kill -0 $$ 2>/dev/null || return 0
-        STATE_DIR="$d" sh "$@" >"$o" 2>&1 </dev/null || true
-      }
-      # Two chains of about 32 s each (measured alone): state_services and save_kill_syscalls,
-      # ~20 s each, head them.
-      (
-        st "$FIX/state-services.txt" "$FIX/state-services" tests/guest/state_services.sh "$FIX/guest/guest" "$FIX/guest"
-        st "$FIX/state.txt" "$FIX/state-test" tests/guest/state.sh "$FIX/guest/guest" 1 "$FIX/guest"
-        st "$FIX/state-hostile.txt" "$FIX/state-hostile" tests/guest/state_hostile.sh "$FIX/guest/guest" "$FIX/guest"
-        st "$FIX/state-live.txt" "$FIX/state-live" tests/guest/state_live.sh "$FIX/guest/guest" "$FIX/guest"
-        st "$FIX/state-fuse.txt" "$FIX/state-fuse" tests/guest/state_fuse.sh "$FIX/guest/guest" "$FIX/guest"
-        st "$FIX/save-kill-first.txt" "$FIX/save-kill-first" tests/guest/save_kill_first.sh "$FIX/guest/guest" "$FIX/guest"
-        st "$FIX/save-quit.txt" "$FIX/save-quit" tests/guest/save_quit.sh "$FIX/save-quit" "$FIX/guest" "$BUILD/app/t_app"
-        st "$FIX/save-order.txt" "$FIX/save-order" tests/guest/save_order.sh "$FIX/guest/guest" "$FIX/guest"
-        st "$FIX/save-stop-drain.txt" "$FIX/save-stop-drain" tests/guest/save_stop_drain.sh "$FIX/guest/guest" "$FIX/guest"
-      ) &
-      state_pid=$!
-      (
-        st "$FIX/save-kill-syscalls.txt" "$FIX/save-kill-syscalls" tests/guest/save_kill_syscalls.sh "$FIX/guest/guest" "$FIX/guest"
-        if [ -x "$BUILD/pica-live" ] && [ -x "$BUILD/pica-replay" ] && [ -e "$FIX/guest/f_boundary_draw.elf" ]; then
-          st "$FIX/state-frames.txt" "$FIX/state-frames" tests/guest/state_frames.sh "$FIX/guest/guest" "$FIX/guest" "$BUILD"
-          st "$FIX/state-behind.txt" "$FIX/state-behind" tests/guest/state_behind.sh "$FIX/guest/guest" "$FIX/guest" "$BUILD"
-        fi
-        st "$FIX/save-kill.txt" "$FIX/save-kill" tests/guest/save_kill.sh "$FIX/guest/guest" "$FIX/guest"
-        st "$FIX/save-lock.txt" "$FIX/save-lock" tests/guest/save_lock.sh "$FIX/guest/guest" "$FIX/guest"
-        st "$FIX/save-helper.txt" "$FIX/save-helper" tests/guest/save_helper.sh "$FIX/guest/guest" "$FIX/guest"
-      ) &
-      state_pid="$state_pid $!"
+      for chain in services syscalls; do
+        BUILD="$BUILD" timeout --kill-after=5 30m sh tests/guest/state-chain.sh "$$" "$chain" &
+        state_pid="$state_pid $chain:$!"
+      done
     fi
     set +e
     sh tools/run-guest.sh "$FIX/guest/smoke.elf" 30 "$FIX/guest/guest" >"$FIX/guest-smoke.txt" 2>&1; g1=$?
@@ -1995,10 +1969,12 @@ fi
 # refused by name; a save while --record-input records is refused and changes nothing else.
 if [ -x "$FIX/guest/guest" ] && [ -e "$FIX/guest/t_state_kinds.elf" ] && [ -e "$FIX/guest/t_state_memory.elf" ]; then
   # The scripts ran as the background chains started after the build (top of this file).
-  set +e
-  # shellcheck disable=SC2086
-  [ -z "${state_pid:-}" ] || wait $state_pid
-  set -e
+  for chain in ${state_pid:-}; do
+    wait "${chain#*:}" || {
+      echo "FAIL: savestate chain ${chain%%:*} exited $? (124 means timeout)"
+      fail=1
+    }
+  done
   if grep -q '^STATE: PASS' "$FIX/state.txt"; then
     echo "ok:   savestates: $(sed -n 's/^STATE: PASS //p' "$FIX/state.txt") (tests/guest/state.sh)"
   else
@@ -2019,7 +1995,7 @@ if [ -x "$FIX/guest/guest" ] && [ -e "$FIX/guest/t_state_kinds.elf" ] && [ -e "$
   else
     echo "FAIL: savestates of the services (tests/guest/state_services.sh):"; cat "$FIX/state-services.txt"; fail=1
   fi
-  # tests/guest/state_frames.sh (round 185): f_boundary_draw saved and loaded with --capture and
+  # tests/guest/state_frames.sh: f_boundary_draw saved and loaded with --capture and
   # with --boundary under pica-live, and through the app's requests, shows the pictures of the
   # run that was never stopped; a damaged renderer.bin is refused by name.
   if [ -x "$BUILD/pica-live" ] && [ -x "$BUILD/pica-replay" ] && [ -e "$FIX/guest/f_boundary_draw.elf" ]; then
