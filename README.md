@@ -144,7 +144,11 @@ These screens were captured on an RG DS Plus running BananaOS with a US copy of 
 | --- | --- |
 | ![Your last game is starting automatically](site/images/linux-again.png) | ![A Play, X Language, B Back, Y Uninstall, SELECT Options](site/images/linux-options.png) |
 
-To update, replace `Okarina.sh`, open **Okarina**, check the version change and press **A**. To uninstall, press **Y** in the launcher before automatic start and confirm with **A**. Then delete `Okarina.sh` from the card. Both operations keep your saves in `/data/okarina`.
+The published v0.0.6 launcher needs a manual update. Replace `Okarina.sh`, open **Okarina**, check the version change and press **A**.
+
+With the online updater installed, the launcher checks GitHub during automatic start, including pre-releases. A slow connection or missing Wi-Fi does not delay play. Press **SELECT** then **START** to check manually. At the prompt, **A** installs and restarts, **B** postpones and **X** skips this version. Manual checks still show skipped versions. Keep the device on until it restarts. The previous launcher stays beside the new one as `Okarina.sh.bak`.
+
+To uninstall, press **Y** in the launcher before automatic start and confirm with **A**. Then delete `Okarina.sh` from the card. Both operations keep your saves in `/data/okarina`.
 
 </details>
 

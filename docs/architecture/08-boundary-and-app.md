@@ -733,6 +733,25 @@ the per-file hashes and the hash tree. An encrypted dump is refused by name.
 A decrypted container still holds a compressed `.code`. `romtool` decodes it into `code.elf`
 without any key (see [The 3DS](02-3ds-hardware.md)).
 
+### BananaOS launcher updates
+
+The shelf script embeds `tools/linux/banana/update.py`. During the two-second
+automatic start it runs the system Python 3 and curl in the background. Only
+a complete result at timeout can interrupt play. SELECT then START runs a
+foreground check. Developer launches and initial setup do not contact GitHub.
+
+The helper compares numeric `vMAJOR.MINOR.PATCH` tags from the first 30 GitHub
+releases, including published pre-releases with a Linux package. It trusts
+the repository and GitHub over verified HTTPS. The asset size and SHA-256 come
+from that API. There is no separate publisher signature. Build the package
+from the clean release tag so its header matches the advertised version.
+
+After confirmation the helper downloads beside the shelf entry, checks the
+size, digest and header, backs up the old script and replaces it by rename.
+The new script runs its normal `--install-only` path before restart. If that
+fails, the old script is restored and run in the same mode to repair any
+partial installation. The existing VERSION-last publication rule still applies.
+
 ### Standalone Android launcher
 
 After storage access is granted, `Main` settles the old folder name before

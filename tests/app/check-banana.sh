@@ -248,6 +248,9 @@ sed -i '1d' "$W/keys"
 echo "${key:-b}"
 UI
 chmod +x "$W/ui"
+# Never contact GitHub during a synthetic start.
+printf '#!/bin/sh\nexit 7\n' >"$W/bin/curl"
+chmod +x "$W/bin/curl"
 start() {
   cp "$1" "$W/Okarina.sh"
   : >"$W/said"
@@ -320,6 +323,8 @@ STUB_KEY=none start "$T/host.sh" && grep -q 'Zelda.3DS:' "$W/played" && grep -q 
 rm -f "$W/played"
 STUB_KEY='select none' start "$T/host.sh" && [ ! -e "$W/played" ] && grep -q 'SELECT' "$W/said" &&
   ok "SELECT stops automatic launch" || no "pause automatic launch"
+STUB_KEY='select start a b' start "$T/host.sh" && grep -q 'Suche fehlgeschlagen' "$W/said" &&
+  ok "manual check reports offline" || no "offline manual check"
 printf '%s\n' "$W/another.cci" >"$O/launch-once"
 start "$T/host.sh" && grep -q 'another.cci:' "$W/played" && [ ! -s "$W/said" ] && [ ! -e "$O/launch-once" ] &&
   ok "play.sh launches its selected file once without prompting" || no "developer launch"
@@ -532,5 +537,50 @@ sh "$O/install.sh" "$WC" >/dev/null
 STUB_KEY='y a' start "$T/linux/Okarina.sh"
 [ ! -e "$O/vulkan" ] && [ ! -e "$WC.okarina-state" ] && ! grep -q pick "$WC" && keep | cmp -s - "$T/before-linux-uninstall" &&
   ok "uninstall removes Vulkan and keeps saves" || no "Linux uninstall"
+# Exercise the exact embedded helper with local API responses and a synthetic shelf.
+# This works in source snapshots without git tags as well.
+mkdir -p "$T/online"
+mv "$W"/*.cci "$W"/*.3DS "$T/online/"
+cat >"$T/online/git" <<'GIT'
+#!/bin/sh
+echo v0.0.9
+GIT
+chmod +x "$T/online/git"
+PATH="$T/online:$PATH" sh tools/linux/package.sh --bin "$P" --guest "$P/guest" "$T/local" >/dev/null || no "update fixture"
+sed -i 's/v0.0.9/v0.0.10/' "$T/online/git"
+PATH="$T/online:$PATH" sh tools/linux/package.sh --bin "$P" --guest "$P/guest" "$T/newer" >/dev/null || no "update fixture"
+cp "$T/newer/Okarina.sh" "$W/asset"
+cat >"$W/bin/curl" <<'CURL'
+#!/bin/sh
+for url; do :; done
+case "$url" in
+  https://api.github.com/repos/asyncnorthstar/Okarina-RGDS/releases*)
+    printf '[{"draft":true,"tag_name":"v9.0.0"},{"draft":false,"prerelease":true,"tag_name":"v0.0.10","body":"## Notes - Release note","assets":[{"name":"Okarina.sh","state":"uploaded","size":%s,"digest":"sha256:%s"}]}]' \
+      "$(wc -c <"$W/asset")" "$(sha256sum <"$W/asset" | cut -d' ' -f1)" ;;
+  https://github.com/asyncnorthstar/Okarina-RGDS/releases/download/v0.0.10/Okarina.sh)
+    cat "$W/download" ;;
+  *) exit 1 ;;
+esac
+CURL
+start "$T/local/Okarina.sh" --install-only || no "install update fixture"
+STUB_KEY='start x b' start "$T/local/Okarina.sh" && grep -q 'Release note' "$W/said" &&
+  grep -qx 'v0.0.10' "$O/launcher-skip" && ok "skip a newer numeric pre-release" || no "skip: $(cat "$W/said")"
+cp "$W/asset" "$W/download"
+printf Z | dd of="$W/download" conv=notrunc 2>/dev/null
+STUB_KEY='start a a b' start "$T/local/Okarina.sh" && grep -q 'Download failed' "$W/said" &&
+  cmp -s "$W/Okarina.sh" "$T/local/Okarina.sh" && [ ! -e "$W/Okarina.sh.bak" ] &&
+  ok "wrong digest leaves shelf intact" || no "digest: $(cat "$W/said")"
+head -c -100 "$T/newer/Okarina.sh" >"$W/asset"
+cp "$W/asset" "$W/download"
+STUB_KEY='start a a' start "$T/local/Okarina.sh"; rc=$?
+[ "$rc" = 1 ] && grep -q 'Update failed' "$W/said" &&
+  cmp -s "$W/Okarina.sh" "$T/local/Okarina.sh" && grep -q '^v0.0.9 ' "$O/VERSION" &&
+  ok "installation failure restores the old launcher" || no "restore: $(cat "$W/out" "$W/said")"
+cp "$T/newer/Okarina.sh" "$W/asset"
+cp "$W/asset" "$W/download"
+STUB_KEY='start a b' start "$T/local/Okarina.sh" && cmp -s "$W/Okarina.sh" "$W/asset" &&
+  cmp -s "$W/Okarina.sh.bak" "$T/local/Okarina.sh" && grep -q '^v0.0.10 ' "$O/VERSION" &&
+  keep | cmp -s - "$T/before-linux-uninstall" &&
+  ok "manual update overrides skip, backs up and restarts" || no "update: $(cat "$W/out" "$W/said")"
 verdict=1
 exit $fail

@@ -100,7 +100,7 @@ B  $back"
     sh "$root/install.sh" --uninstall "$CONF" >>"$O/logs/install.log" 2>&1 ||
       fail "$remove: $CONF"
   fi
-  for f in $FILES VERSION launcher-language launcher-game; do
+  for f in $FILES VERSION launcher-language launcher-game launcher-skip; do
     rm -f "$O/$f" || fail "$remove: $f"
   done
   rmdir "$O/vulkan" 2>/dev/null || true
@@ -156,6 +156,68 @@ if [[ -f $O/launch-once ]]; then
   rm -rf "$tmp"
   exec sh "$O/run.sh" "$requested"
 fi
+# The helper and its metadata live only in this launcher's private directory.
+updater() {
+  python3 -I - "$@" <<'PYTHON'
+@UPDATE@
+PYTHON
+}
+current=${VERSION%%-*}
+current=${current%% *}
+check_title() {
+  words 'Check for updates' 'Updates suchen' 'Mises a jour' 'Buscar actualizaciones' 'Cerca aggiornamenti'
+}
+update_menu() {
+  local result=$tmp/$1 tag size digest notes status free
+  if [[ $1 == manual ]]; then
+    rm -f "$result"
+    updater check "$result" "$current" 2>>"$O/logs/install.log" | stage "GitHub   /   $(check_title)"
+    if [[ ! -f $result ]]; then
+      ask a,b "$(words 'Cannot check for updates.' 'Suche fehlgeschlagen.' 'Verification impossible.' 'No se pudo verificar.' 'Verifica non riuscita.')" "A  $back"
+      return
+    fi
+  fi
+  [[ -f $result ]] || return
+  { read -r tag size digest; IFS= read -r notes; } <"$result"
+  if [[ $tag == current ]]; then
+    if [[ $1 == manual ]]; then
+      ask a,b "$current   /   $(words 'Up to date' 'Aktuell' 'A jour' 'Al dia' 'Aggiornato')" "A  $back"
+    fi
+    return
+  fi
+  if [[ $1 == automatic && $(cat "$O/launcher-skip" 2>/dev/null) == "$tag" ]]; then return; fi
+  ask a,b,x "$(words 'Update available' 'Update verfuegbar' 'Mise a jour disponible' 'Actualizacion disponible' 'Aggiornamento disponibile')
+$current -> $tag   ($(((size+1048575)/1048576)) MiB)
+
+$notes" "A  $(words 'Update now' 'Jetzt aktualisieren' 'Mettre a jour' 'Actualizar' 'Aggiorna')
+B  $(words Later Spaeter 'Plus tard' Despues Dopo)
+X  $(words 'Skip version' 'Version auslassen' 'Ignorer la version' 'Saltar version' 'Salta versione')"
+  case $key in
+    x) echo "$tag" >"$O/launcher-skip" || fail "$space"; return ;;
+    b) return ;;
+    a) ;;
+    *) exit 0 ;;
+  esac
+  free=$(df -Pk "$shelf" | awk 'END {print $4}')
+  if [[ ! $free =~ ^[0-9]+$ ]] || (( free*1024 < size + $(wc -c <"$self") + 256*1048576 )); then
+    ask a,b "$space" "A  $back"
+    return
+  fi
+  updater download "$result" "$self" 2>>"$O/logs/install.log" | stage "GitHub   /   Okarina.sh   $tag"
+  status=${PIPESTATUS[0]}
+  if (( status )); then
+    ask a,b "$(words 'Download failed.' 'Download fehlgeschlagen.' 'Echec du telechargement.' 'Error de descarga.' 'Download fallito.')" "A  $back"
+    return
+  fi
+  bash "$self" --install-only | stage "$(words Installing Installiere Installation Instalando Installazione)   $tag"
+  status=${PIPESTATUS[0]}
+  if (( status )); then
+    mv -f "$self.bak" "$self" && bash "$self" --install-only || fail "$damaged"
+    fail "$(words 'Update failed.' 'Update fehlgeschlagen.' 'Echec de la mise a jour.' 'Error al actualizar.' 'Aggiornamento fallito.')"
+  fi
+  rm -rf "$tmp"
+  exec bash "$self"
+}
 # Identify by header before offering Play. The full import still has to
 # succeed before publishing the installation. Keep paths as array elements.
 games=()
@@ -197,6 +259,9 @@ fi
 count=${#games[@]}
 auto=wait
 if (( !fresh && count )) && [[ ${games[selected]##*/} == "$previous" ]]; then auto=auto; fi
+if [[ $auto == auto ]]; then
+  updater check "$tmp/automatic" "$current" >/dev/null 2>"$tmp/check.log" &
+fi
 while true; do
   keys=b,x
   bottom="X  $(words Language Sprache Langue Idioma Lingua)
@@ -250,15 +315,24 @@ USA / EUR / JPN
 ${invalid:0:72}
 $(issue "$reason")"
   fi
+  if (( !fresh )) && [[ $auto == wait ]]; then
+    keys+=,start
+    bottom="$bottom
+START  $(check_title)"
+  fi
   ask "$keys" "$title" "$bottom" "$auto"
   case $key in
     select) ;;
+    start) update_menu manual ;;
     x) lang=$(((lang+1)%5)); labels; echo "$lang" >"$O/launcher-language" || fail "$space" ;;
     l) selected=$(((selected+count-1)%count)) ;;
     r) selected=$(((selected+1)%count)) ;;
     y) uninstall ;;
     a) (( count )) && break; exit 0 ;;
-    none) [[ $auto == auto ]] && break; exit 0 ;;
+    none)
+      [[ $auto == auto ]] || exit 0
+      update_menu automatic
+      break ;;
     *) exit 0 ;;
   esac
   auto=wait

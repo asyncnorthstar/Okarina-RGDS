@@ -25,6 +25,12 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   Verify both 640×480 panels, touch, buttons, sound and save loading.
   The maintainer confirmed bow aiming on the RG DS with BananaOS on 2026-12-28
   after applying the [same rotation to both sensors](architecture/08-boundary-and-app.md#aiming-by-motion).
+- **Check the update dialog on both panels.** On 2026-12-28 the Plus
+  downloaded the published v0.0.6 from GitHub and restarted it from an
+  isolated launcher build labelled v0.0.5. Scripted controls covered
+  automatic detection, skip, manual retry, offline start and an interrupted
+  download. Verify the physical buttons, text layout and return to gameplay
+  with the next release. The test used a simulated game launch.
 - **Check the remaining launcher controls.** The maintainer tested the
   clean Install & Play flow on the Plus on 2026-12-25. On 2026-12-27 an
   isolated US installation on the Plus reached the first frame both after

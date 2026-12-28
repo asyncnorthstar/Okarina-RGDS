@@ -36,8 +36,16 @@ Keep using the game's own save function as well.
 If no game appears, check the folder, file format and region. Encrypted
 files, .cia and .cxi are unsupported. Leave the game file on the card.
 
-To update, replace Okarina.sh in roms/3ds and open Okarina. Confirm the
-version change with A. Your saves stay.
+During automatic start Okarina checks GitHub for newer Linux releases,
+including pre-releases. If the check is slow or offline, play continues.
+Press SELECT then START to check manually, even for a skipped release.
+At the update prompt, A downloads and installs, B postpones and X skips
+that version. Keep the handheld on until Okarina restarts. The previous
+file stays beside the new one as Okarina.sh.bak. To restore it, replace
+Okarina.sh with that backup and open Okarina again.
+
+You can still replace Okarina.sh in roms/3ds by hand and confirm with A.
+Both methods keep your saves.
 
 To uninstall, open Okarina and press Y before automatic play. Press A
 to confirm or B to cancel. Delete Okarina.sh to remove the shelf entry.
