@@ -1,12 +1,14 @@
 // Test only the Vulkan side of the handoff. Recycle the same slot ring
 // without requiring DRM or an Android surface. Consume each binary signal.
+static VkExtent2D target_extent;
+
 static bool open_targets(int index, DisplayPanel *p) {
   // Exercise Android surfaces without TRANSFER_SRC as well as readable
   // targets. Both must produce the same grab and shot composition.
   p->private_capture = index == 1;
   VkImageUsageFlags usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
   if (!p->private_capture) usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-  p->extent = (VkExtent2D){1024, 768};
+  p->extent = target_extent;
   for (int i = 0; i < DisplaySlots; ++i) {
     DisplayTarget *t = &p->targets[i];
     t->image = make_image(live->device, resources.mem, p->extent.width, p->extent.height,

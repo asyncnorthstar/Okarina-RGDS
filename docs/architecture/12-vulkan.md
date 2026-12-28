@@ -140,6 +140,51 @@ on pause with the present lock. With `VK_GOOGLE_display_timing`, presentation
 IDs link frames to display timestamps. Without it the counter reports
 submissions. The new Android path awaits hardware validation.
 
+### Menu canvas allocations
+
+The [menu painter](08-boundary-and-app.md#the-menu) uses half the lower
+panel's width and height. The upload buffer and RGBA8 image match that
+canvas. Nearest sampling expands each texel onto four panel pixels.
+The upper image stays at panel size for a slot preview, even if a small
+notification arrives first. Closing the menu keeps the resources for
+reuse. Resizing a canvas drains the graphics queue before replacing the
+image and updating its descriptor. Other display slots can still sample
+the image after the upload fence signals.
+
+On 2026-12-28 the RG DS Plus used the following byte counts for the lower
+panel. The allocation columns are the sizes passed to `vkAllocateMemory`.
+
+| Lower resource | Request at 1024×768 | Allocated at 1024×768 | Request at 512×384 | Allocated at 512×384 |
+| --- | ---: | ---: | ---: | ---: |
+| Upload buffer | 3,145,728 | 3,145,728 | 786,432 | 786,432 |
+| RGBA8 image | 3,145,728 | 3,194,880 | 786,432 | 798,720 |
+
+The two allocations shrank by 4,755,456 bytes in total. The instrumented
+player replayed `preflash` at 2× from 9641 through 9720 with fixed poses,
+live compilation and audio off. PanVK rendered both native DMA-BUFs.
+The test simulated DRM flips and sent touches through `core::menu_touch`.
+After warming both builds, the first opening at 9670 gave these
+`MemAvailable` samples in KiB in run order.
+
+| Lower image | Before | Open | Closed |
+| --- | ---: | ---: | ---: |
+| 1024×768 | 533,532 | 522,220 | 522,092 |
+| 512×384 | 535,044 | 527,364 | 527,236 |
+| 512×384 | 532,800 | 526,544 | 526,392 |
+| 1024×768 | 536,704 | 530,088 | 530,016 |
+| 512×384 after notification | 528,612 | 527,076 | 526,948 |
+| 1024×768 after notification | 527,136 | 520,992 | 520,864 |
+
+The notification at 9666 had already allocated the upper resources.
+In this pair opening the menu cost 1,536 versus 6,144 KiB of available
+memory. System-wide samples varied more without the notification.
+All eight runs allocated one image and one upload buffer per panel over
+nine openings. At 9702 each pair matched every RGB pixel on both panels
+with Resume selected and again with a 480×360 test picture in slot 1.
+The touches at y=63/64 and 127/128 hit the expected rows. The
+[host check](../../tests/tools/vulkan-display.c) also exercises 640×480,
+resize with queued readers and resume.
+
 ### Share the allocation and define both directions of ownership
 
 In the earlier hybrid [DMA-BUF trials][dma] the exportable RGBA8 image used the linear

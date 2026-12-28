@@ -25,6 +25,7 @@ typedef struct {
   bool private_capture;
   int acquired;
   Image canvas;
+  VkExtent2D canvas_extent;
   VkBuffer upload;
   VkDeviceMemory memory;
   void *pixels;
@@ -145,18 +146,18 @@ static void create_display(void) {
   for (int i = 0; i < 2; ++i) vkDestroyShaderModule(d, stages[i].module, NULL);
 }
 
-static VkDescriptorSet display_source(Image image, int linear) {
-  VkDescriptorSet set;
-  VkDescriptorSetAllocateInfo alloc = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-      .descriptorPool = display.pool, .descriptorSetCount = 1, .pSetLayouts = &display.bindings};
-  CHECK(vkAllocateDescriptorSets(live->device, &alloc, &set));
+static void display_source(VkDescriptorSet *set, Image image, int linear) {
+  if (!*set) {
+    VkDescriptorSetAllocateInfo alloc = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+        .descriptorPool = display.pool, .descriptorSetCount = 1, .pSetLayouts = &display.bindings};
+    CHECK(vkAllocateDescriptorSets(live->device, &alloc, set));
+  }
   VkDescriptorImageInfo info = {display.sampler[linear], image.view,
                                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
   VkWriteDescriptorSet write = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-      .dstSet = set, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+      .dstSet = *set, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
       .pImageInfo = &info};
   vkUpdateDescriptorSets(live->device, 1, &write, 0, NULL);
-  return set;
 }
 
 static bool open_panel(int index) {
@@ -181,12 +182,19 @@ static bool open_panel(int index) {
   }
   for (int j = 0; j < ScreenSlots; ++j)
     for (int f = 0; f < 2; ++f)
-      p->source[j][f] = display_source(screens.output[index][j], f);
+      display_source(&p->source[j][f], screens.output[index][j], f);
   return true;
 }
 
 void wait_display(void) {
   if (live) wait_graphics();
+}
+
+static void release_canvas(DisplayPanel *p) {
+  release_image(live->device, p->canvas);
+  vkDestroyBuffer(live->device, p->upload, NULL);
+  vkFreeMemory(live->device, p->memory, NULL);
+  p->uploading = VK_NULL_HANDLE;
 }
 
 void close_display(void) {
@@ -207,9 +215,7 @@ void close_display(void) {
         vkDestroyFence(d, p->targets[i].done, NULL);
       }
       close_targets(index, p);
-      release_image(d, p->canvas);
-      vkDestroyBuffer(d, p->upload, NULL);
-      vkFreeMemory(d, p->memory, NULL);
+      release_canvas(p);
     }
     vkDestroySampler(d, display.sampler[index], NULL);
   }
@@ -254,19 +260,29 @@ static VkBuffer display_buffer(uint32_t bytes, VkBufferUsageFlags usage,
 }
 
 // A repainted canvas is the only host upload in the display pass. Keep a
-// separate allocation across PICA texture-cache resets. The picture's
-// extent may change between a toast and the full-size menu.
-static void upload_canvas(DisplayPanel *p, DisplayTarget *t, const PanelComposition *c) {
-  if (!c->overlay || (p->upload && p->sequence == c->overlay_sequence)) return;
+// separate allocation across PICA texture-cache resets. Reserve the full
+// upper panel for slot previews even when a smaller toast comes first.
+static void upload_canvas(int index, DisplayTarget *t, const PanelComposition *c) {
+  if (!c->overlay) return;
+  DisplayPanel *p = &display.panel[index];
   TEST(c->overlay_w > 0 && c->overlay_h > 0 && (unsigned)c->overlay_w <= p->extent.width &&
        (unsigned)c->overlay_h <= p->extent.height);
-  if (!p->upload) {
-    p->upload = display_buffer(p->extent.width * p->extent.height * 4,
+  VkExtent2D size = index ? (VkExtent2D){c->overlay_w, c->overlay_h} : p->extent;
+  if (size.width != p->canvas_extent.width || size.height != p->canvas_extent.height) {
+    if (p->upload) {
+      // Other slots may still sample this descriptor after the upload fence.
+      wait_display();
+      release_canvas(p);
+    }
+    p->canvas_extent = size;
+    p->upload = display_buffer(size.width * size.height * 4,
                                VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &p->memory, &p->pixels);
-    p->canvas = make_image(live->device, resources.mem, p->extent.width, p->extent.height,
+    p->canvas = make_image(live->device, resources.mem, size.width, size.height,
                            VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                            VK_IMAGE_USAGE_TRANSFER_SRC_BIT, 1, VK_FORMAT_R8G8B8A8_UNORM, 0);
-    p->overlay = display_source(p->canvas, 0);
+    display_source(&p->overlay, p->canvas, 0);
+  } else if (p->sequence == c->overlay_sequence) {
+    return;
   }
   if (p->uploading) wait_target(p->uploading);
   p->uploading = t->done;
@@ -381,7 +397,7 @@ bool compose_screen(int index, int slot, int visible_width, const PanelCompositi
   VkCommandBufferBeginInfo begin = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
                                      .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
   CHECK(vkBeginCommandBuffer(t->cmd, &begin));
-  upload_canvas(p, t, c);
+  upload_canvas(index, t, c);
   acquire_image(t);
   VkDescriptorSet source = p->source[slot][c->filter == 2];
   int height = PanelHeight(index);

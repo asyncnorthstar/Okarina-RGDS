@@ -1,13 +1,39 @@
 // Exercise the real panel upload, readback and composition code, replacing
 // only the platform-specific presentation target. No game assets or GPU.
 #include <math.h>
+#include <vulkan/vulkan.h>
+
+// Inspect the requests before the driver adds alignment or tiling padding.
+static VkExtent3D image_size;
+static VkFormat image_format;
+static VkDeviceSize upload_bytes;
+static unsigned images, uploads;
+static VkResult record_image(VkDevice d, const VkImageCreateInfo *info,
+                             const VkAllocationCallbacks *alloc, VkImage *out) {
+  if (info->usage & VK_IMAGE_USAGE_SAMPLED_BIT) {
+    image_size = info->extent;
+    image_format = info->format;
+    ++images;
+  }
+  return vkCreateImage(d, info, alloc, out);
+}
+static VkResult record_buffer(VkDevice d, const VkBufferCreateInfo *info,
+                              const VkAllocationCallbacks *alloc, VkBuffer *out) {
+  if (info->usage & VK_BUFFER_USAGE_TRANSFER_SRC_BIT) {
+    upload_bytes = info->size;
+    ++uploads;
+  }
+  return vkCreateBuffer(d, info, alloc, out);
+}
+#define vkCreateImage record_image
+#define vkCreateBuffer record_buffer
 #define OKARINA_DISPLAY_BACKEND "vulkan-offscreen.h"
 #include "boss-vk.c"
 
 double play_clock(void) { return 0; }
 void play_cost(enum PlayCost cost, double start) { (void)cost; (void)start; }
 
-static uint32_t src[1200 * 720], menu[512 * 384];
+static uint32_t src[1200 * 720], menu[1024 * 768];
 static uint8_t grab[768][1024][4], shot[768][1024][4];
 
 static bool software_device(void) {
@@ -76,7 +102,69 @@ static void verify_picture(int stride, int width, int height, const PanelComposi
     }
 }
 
+static void show(int index, const PanelComposition *c) {
+  TEST(compose_screen(index, 0, PanelWidth(index), c));
+  TEST(flip_screen(index));
+}
+
+static void check_canvas(int index, int w, int h) {
+  target_extent = (VkExtent2D){w, h};
+  display.format = VK_FORMAT_B8G8R8A8_UNORM;
+  DisplayPanel *p = &display.panel[index];
+  PanelComposition c = {.w = w, .h = h, .overlay_w = w / 2, .overlay_h = h / 2};
+  images = uploads = 0;
+  show(index, &c);
+  TEST(!images && !uploads);
+  // Start with a notification on top and the menu below. A later slot
+  // preview needs the full upper image even after a small first upload.
+  c.overlay = menu;
+  show(index, &c);
+  const unsigned scale = index ? 2 : 1;
+  TEST(image_format == VK_FORMAT_R8G8B8A8_UNORM && image_size.depth == 1);
+  TEST(image_size.width == w / scale && image_size.height == h / scale);
+  TEST(upload_bytes == image_size.width * image_size.height * 4);
+  VkDescriptorSet set = p->overlay;
+  c.overlay_w = w / scale;
+  c.overlay_h = h / scale;
+  for (int i = 0; i < w * h; ++i) menu[i] = 0xff000000u | i;
+  for (int i = 0; i < 3; ++i) {
+    c.overlay = NULL;
+    show(index, &c);
+    c.overlay = menu;
+    ++c.overlay_sequence;
+    show(index, &c);
+  }
+  TEST(images == 1 && uploads == 1);
+  if (index) {
+    // Keep readers queued after the upload, then resize and restore
+    // without changing the paint sequence. Reuse the same descriptor.
+    for (int i = 1; i < DisplaySlots; ++i) show(index, &c);
+    c.overlay_w /= 2;
+    show(index, &c);
+    TEST(image_size.width == w / 4u && image_size.height == h / 2u);
+    TEST(upload_bytes == image_size.width * image_size.height * 4);
+    c.overlay_w *= 2;
+    show(index, &c);
+    TEST(images == 3 && uploads == 3 && p->overlay == set);
+  }
+  // On resume the same paint sequence must populate a fresh display.
+  c.shot = (uint8_t *)shot;
+  for (unsigned resume = 0; resume <= 1; ++resume) {
+    display.format = VK_FORMAT_B8G8R8A8_UNORM;
+    images = uploads = 0;
+    show(index, &c);
+    TEST(images == resume && uploads == resume);
+    for (int y = 0; y < h; ++y)
+      for (int x = 0; x < w; ++x)
+        TEST(!memcmp(c.shot + ((h - 1 - y) * w + x) * 4,
+                     &menu[(y / scale) * c.overlay_w + x / scale], 4));
+    close_display();
+  }
+}
+
 static void check_panel(int index) {
+  target_extent = (VkExtent2D){1024, 768};
+  memset(menu, 0, sizeof menu);
   int stride = PanelWidth(index), height = PanelHeight(index);
   for (int y = 0; y < height; ++y)
     for (int x = 0; x < stride; ++x)
@@ -184,6 +272,10 @@ int main(void) {
       display.format = i ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_B8G8R8A8_UNORM;
       check_panel(i);
       close_display();
+      if (!j) {
+        check_canvas(i, 1024, 768);
+        check_canvas(i, 640, 480);
+      }
       for (int k = 0; k < ScreenSlots; ++k) release_image(ctx.device, screens.output[i][k]);
     }
   }
