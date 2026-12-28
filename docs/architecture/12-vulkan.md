@@ -771,6 +771,43 @@ cost 10.49 / 10.54 ms of render CPU each without the copy and
 The 213 matches at 13251–13504 cost 8.36 / 8.43 and 8.57 / 8.58 ms
 respectively (`unP`). Keep writing the uniforms directly.
 
+### Live vertex uniforms on draw cache hits
+
+The optimized ARM64 player at `ecd3258` called `memcpy` twice on a hit,
+first for 1,536 bytes from the GPU to `DrawState::v.c`, then for the
+same bytes to the mapped uniform bank. The player now fills the bank
+directly from `gpu.vsh_floats()` within the draw. On a hit it tests the
+live projection row and refreshes `v.c` only for the HUD interpreter.
+The fixed benchmark also refreshes it for `VS_BENCH` specialization
+guards, and the host catalogue needs it on every hit. Misses still
+decode the full configuration. Set `VK_COPY_VERTEX_UNIFORMS=1` before
+starting the Linux player to restore the intermediate copy for A/B.
+
+On the Plus on 2026-12-28, one timing binary selected the original
+draw function (A) or the direct copy (B) at entry. The player selects
+the source inside the same function. We ran A B B A twice per scene at 2×
+with the same warm cache and no readback (`i27/flash*`, `i27/peak*`).
+After the first ten records, we averaged render thread CPU for records
+that drew the upper panel and matched both panels' draw counts and
+command reuse across all eight runs. Copy counts cover each whole B run.
+
+| Guest interval | Matches | CPU ms/record A → B | Copies skipped | Frame time p95 ms A → B |
+| --- | ---: | ---: | ---: | ---: |
+| `024458` 9901–10082 | 172 | 8.947 → 8.699 | 68,799 | 17.19–17.56 → 17.17–17.36 |
+| `020004` 13251–13504 | 228 | 7.016 → 6.879 | 59,403–60,052 | 18.11–19.95 → 18.04–19.87 |
+
+Keep the direct copy. Both repetitions saved CPU in each scene. Requiring
+equal vertex expansion, state hit counts, draws and HUD hits as well
+left 172 and 223 matches with the same savings to within 0.001 ms.
+Frame times overlapped. Each lightning run had one upper-panel gap over
+25 ms (up to 50.0 ms in both variants). The second interval had
+4–7 in A and 3–7 in B (up to 33.4 ms in both). All 16 runs had zero
+inserted silence, xruns, dropped audio blocks and queue timeouts.
+
+Separate fixed-pose runs matched all 182 and 254 images per panel
+and both guest streams. On the host, all uniform blocks, HUD decisions
+and grouping matched over 145,416 draws, including 132,972 cache hits.
+
 ### Reusing draw configuration across viewport changes
 
 The draw cache stores decoded shader, fragment, fog and texture

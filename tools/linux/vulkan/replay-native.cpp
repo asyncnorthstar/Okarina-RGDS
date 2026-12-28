@@ -509,6 +509,8 @@ static int match_sources(const char *vert, const char *frag) {
 // The live non-instanced vertex shader already owns the exact translation.
 // A different fragment stage does not require translating it a second time.
 static bool reuse_vertex;
+// Only the live player opts in. The host catalogue reads v.c on every draw.
+static bool direct_vertex_uniforms;
 #ifndef OKARINA_VK_DISPLAY
 static int shader(uint32_t pipeline, uint32_t vsid, const pica::Gpu &gpu,
                   const pica::VshConfig &v, const pica::Combiner &c,
@@ -962,8 +964,14 @@ void draw(const pica::Gpu &gpu, const pica::Draw &d,
   uint32_t vsid = 0;
 #endif
   uint32_t fed = 0, vertex = 0;
+  const auto *floats = gpu.vsh_floats();
+  const bool classify = (pipeline::levers & pipeline::kLeverHud) &&
+                        hud::top_2d(fb.width, fb.height, floats[3]);
   if (repeat) {
-    memcpy(v.c, gpu.vsh_floats(), sizeof v.c);
+    // Leave v.c stale unless a CPU reader needs the full configuration.
+    // Both the HUD interpreter and specialization guards read the constants.
+    if (!direct_vertex_uniforms || classify || variant)
+      memcpy(v.c, floats, sizeof v.c);
   } else {
     TEST(pica::vsh_config(gpu, &v) == pica::kNumRegs);
     TEST(pica::combiner_config(gpu, &c) == pica::kNumRegs);
@@ -1160,7 +1168,7 @@ void draw(const pica::Gpu &gpu, const pica::Draw &d,
 #endif
   frame.d[i].uniform = uniform * Block;
   auto *u = buffers->mapped + frame.d[i].uniform;
-  memcpy(u, v.c, sizeof v.c);
+  memcpy(u, direct_vertex_uniforms ? floats : v.c, sizeof v.c);
   memcpy(u + 96 * 16, c.constant, sizeof c.constant);
 #ifdef LIVE_CATALOG
   if (white) {
@@ -1180,7 +1188,7 @@ void draw(const pica::Gpu &gpu, const pica::Draw &d,
     memcpy(u + (167 + j) * 16, bias + j, 4);
   float z[] = {d.depth_scale, d.depth_offset}, squash[2] = {},
         ref = f.alpha_ref;
-  if ((pipeline::levers & pipeline::kLeverHud) && hud::top_2d(fb.width, fb.height, v))
+  if (classify)
     hud::squash_of(hud.classify(gpu, v, d, m), squash);
   memcpy(u + 170 * 16, z, 8);
   memcpy(u + 171 * 16, squash, 8);
@@ -1542,6 +1550,7 @@ static void configure(ReplayBuffers *b) {
   reuse_vertex = b && getenv("REUSE_VERTEX_GLSL");
 #ifdef PLUS_VULKAN
   reuse_vertex = true;
+  direct_vertex_uniforms = !play_option("VK_COPY_VERTEX_UNIFORMS");
 #else
   TEST(!reuse_vertex || !catalogue.empty());
 #endif

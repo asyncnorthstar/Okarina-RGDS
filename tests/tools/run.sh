@@ -939,6 +939,19 @@ else
   fail=1
 fi
 
+if "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -O2 -ffunction-sections -fdata-sections \
+    -DBOSS_GAME -DBOSS_REPLAY -DPLUS_VULKAN -DOKARINA_VK_DISPLAY -Itools/linux/vulkan \
+    -Iapp/jni -Iapp/linux -Iruntime/pica -Iruntime/pica/replay -Itests/pica \
+    tests/tools/vulkan-live-uniforms.cpp "$BUILD/libpica_gl.a" "$BUILD/libpica.a" \
+    -Wl,--gc-sections -o "$FIX/vulkan-live-uniforms" &&
+    (unset VK_COPY_VERTEX_UNIFORMS && "$FIX/vulkan-live-uniforms") &&
+    VK_COPY_VERTEX_UNIFORMS=1 "$FIX/vulkan-live-uniforms"; then
+  echo "ok:   Vulkan draw cache hits preserve live uniforms, HUD placement, guards and grouping"
+else
+  echo "FAIL: Vulkan live vertex uniforms"
+  fail=1
+fi
+
 if "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -DBOSS_GAME -Itools/linux/vulkan \
     -Iruntime/shared tests/tools/vulkan-steps.cpp -o "$FIX/vulkan-steps" && "$FIX/vulkan-steps"; then
   echo "ok:   Vulkan audio reserve and recent step times"
