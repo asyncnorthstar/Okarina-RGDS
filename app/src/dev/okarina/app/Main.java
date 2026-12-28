@@ -945,6 +945,7 @@ public final class Main extends Activity {
 
     void cancelImport() {
         if (importId != 0) importStop(importId);
+        if (importWorker != null) importWorker.interrupt();
     }
 
     void launchChoice(File rom) {
@@ -956,18 +957,13 @@ public final class Main extends Activity {
         }
     }
 
-    private GameStore.Original importSource;
+    private Thread importWorker;
 
     boolean removeOriginal(GameStore.Original original) {
-        try {
-            // Check the installed files again after the confirmation screen.
-            // A card may have been removed while the player was deciding.
-            return hasStorage() && storageRoot().equals(volumes().resolve(launcher.volumeId()))
-                    && importedRomfs() != null && original.deleteIfUnchanged();
-        } catch (IOException | SecurityException x) {
-            Log.w(TAG, "Cannot remove original ROM", x);
-            return false;
-        }
+        // A card may disappear during confirmation or the full ROM read.
+        return original.deleteIfUnchanged(() -> hasStorage()
+                && storageRoot().equals(volumes().resolve(launcher.volumeId()))
+                && importedRomfs() != null);
     }
 
     private void startImport(File rom) {
@@ -1005,23 +1001,30 @@ public final class Main extends Activity {
             importCount.setText(GameImport.text("headers", de));
             importButton(GameImport.text("cancel", de), false, v -> importStop(importId)).requestFocus();
         }
-        importSource = launcher == null ? null : GameStore.Original.capture(rom);
+        final boolean standalone = launcher != null;
         final long id = IMPORT_IDS.incrementAndGet();
         importId = id;
-        poll.postDelayed(importPoll, 200);
         final String out = dir.getPath(), data = importData.getPath();
-        new Thread(() -> {
+        importWorker = new Thread(() -> {
+            GameStore.Original source = standalone ? GameStore.Original.capture(rom) : null;
+            runOnUiThread(() -> {
+                if (!isDestroyed() && importId == id) poll.postDelayed(importPoll, 200);
+            });
             final String result = importGame(rom.getPath(), out, data, id);
             runOnUiThread(() -> {
-                if (!isDestroyed() && importId == id) importFinished(rom, result);
+                if (!isDestroyed() && importId == id) importFinished(rom, result, source);
             });
-        }, "import").start();
+        }, "import");
+        importWorker.start();
     }
 
     private void importFinished(File rom, String result) {
+        importFinished(rom, result, null);
+    }
+
+    private void importFinished(File rom, String result, GameStore.Original source) {
         importId = 0;
-        GameStore.Original source = importSource;
-        importSource = null;
+        importWorker = null;
         poll.removeCallbacks(importPoll);
         final String[] r = GameImport.parse(result);
         if (r[0].equals("ok")) {
@@ -1576,7 +1579,7 @@ public final class Main extends Activity {
         poll.removeCallbacks(check);
         poll.removeCallbacks(hideNote);
         poll.removeCallbacks(importPoll);
-        if (importId != 0) importStop(importId);  // the import leaves nothing (import_romfs)
+        cancelImport();
         if (started) {
             String warning = stop(run);
             if (warning != null)

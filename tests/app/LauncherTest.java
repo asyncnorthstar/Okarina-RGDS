@@ -39,11 +39,12 @@ final class Main extends android.content.Context {
     android.content.Context getApplicationContext() { return this; }
     void startActivityForResult(android.content.Intent intent, int request) { throw new AssertionError(); }
     void startActivity(android.content.Intent intent) { throw new AssertionError(); }
+    final Thread uiThread = Thread.currentThread();
     int launches, cancellations;
     void launchChoice(File file) { launches++; }
     boolean removeOriginal(GameStore.Original source) {
-        try { return source.deleteIfUnchanged(); }
-        catch (IOException e) { throw new AssertionError(e); }
+        assert Thread.currentThread() != uiThread : "ROM verification blocked the UI";
+        return source.deleteIfUnchanged();
     }
     File getFilesDir() { throw new AssertionError(); }
     void scanAgain() { throw new AssertionError(); }
@@ -137,13 +138,32 @@ public final class LauncherTest {
 
         key(ACTION_DOWN, Input.Y);
         key(ACTION_UP, Input.Y);
+        key(ACTION_DOWN, Input.A);
+        key(ACTION_UP, Input.A);
+        assert app.launches == 0 : "launched before verification completed";
+        app.nextCallback();
         assert !file.exists() && app.launches == 1 : "fresh Y";
         Files.write(file.toPath(), new byte[]{2});
         launcher.afterInstall(GameStore.Original.capture(file), false);
         warning();
         touch(MotionEvent.ACTION_DOWN);
         touch(MotionEvent.ACTION_UP);
+        app.nextCallback();
         assert !file.exists() && app.launches == 2 : "fresh tap";
+
+        Files.write(file.toPath(), new byte[]{3});
+        launcher.afterInstall(GameStore.Original.capture(file), false);
+        warning();
+        var stamp = Files.getLastModifiedTime(file.toPath());
+        Files.write(file.toPath(), new byte[]{4});
+        Files.setLastModifiedTime(file.toPath(), stamp);
+        key(ACTION_DOWN, Input.Y);
+        key(ACTION_UP, Input.Y);
+        app.nextCallback();
+        assert file.exists() && app.launches == 2 : "changed original";
+        key(ACTION_DOWN, Input.A);
+        key(ACTION_UP, Input.A);
+        assert app.launches == 3 : "continue after failed verification";
 
         launcher.progress(1);
         key(ACTION_DOWN, Input.B);

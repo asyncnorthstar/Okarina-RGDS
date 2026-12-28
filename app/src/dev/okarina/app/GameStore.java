@@ -2,10 +2,15 @@ package dev.okarina.app;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 
 // The guest requires files/game. Only swap a fully stamped import into
 // that location. Shared saves and states never enter this directory.
@@ -15,19 +20,26 @@ final class GameStore {
     static final class Original {
         final File file;
         private final BasicFileAttributes before;
+        private final byte[] fingerprint;
 
-        private Original(File file, BasicFileAttributes before) {
+        private Original(File file, BasicFileAttributes before) throws IOException {
             this.file = file;
             this.before = before;
+            fingerprint = digest();
         }
 
+        // Run on the import worker. Native validation only reads selected
+        // regions, but removal would discard every byte of the file.
         static Original capture(File file) {
             try {
                 BasicFileAttributes attrs = Files.readAttributes(file.toPath(),
                         BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-                if (attrs.isRegularFile() && attrs.fileKey() != null)
-                    return new Original(file, attrs);
-            } catch (IOException | SecurityException ignored) {
+                if (attrs.isRegularFile() && attrs.fileKey() != null) {
+                    FileTime start = changeTime(file);
+                    Original source = new Original(file, attrs);
+                    if (source.matches(start)) return source;
+                }
+            } catch (IOException | SecurityException | UnsupportedOperationException ignored) {
                 // Import can still proceed without offering deletion.
             }
             return null;
@@ -35,13 +47,65 @@ final class GameStore {
 
         long size() { return before.size(); }
 
-        boolean deleteIfUnchanged() throws IOException {
-            Original now = capture(file);
-            if (now == null || !before.fileKey().equals(now.before.fileKey())
-                    || size() != now.size()
-                    || !before.lastModifiedTime().equals(now.before.lastModifiedTime())) return false;
-            Files.delete(file.toPath());
-            return true;
+        // An edit to an already hashed block can restore mtime. Where the
+        // provider exposes Unix ctime, check it across each full read too.
+        private static FileTime changeTime(File file) throws IOException {
+            try {
+                return (FileTime) Files.getAttribute(file.toPath(), "unix:ctime", LinkOption.NOFOLLOW_LINKS);
+            } catch (UnsupportedOperationException | IllegalArgumentException unsupported) {
+                return null;
+            }
+        }
+
+        private boolean matches(FileTime start) throws IOException {
+            if (start != null && !start.equals(changeTime(file))) return false;
+            BasicFileAttributes now = Files.readAttributes(file.toPath(),
+                    BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            return now.isRegularFile() && before.fileKey().equals(now.fileKey())
+                    && size() == now.size() && before.lastModifiedTime().equals(now.lastModifiedTime());
+        }
+
+        private byte[] digest() throws IOException {
+            MessageDigest hash;
+            try {
+                hash = MessageDigest.getInstance("SHA-256");
+            } catch (NoSuchAlgorithmException e) {
+                throw new IOException(e);
+            }
+            byte[] buffer = new byte[128 * 1024];
+            try (InputStream input = Files.newInputStream(file.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                long remaining = size();
+                while (remaining > 0) {
+                    if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+                    int n = input.read(buffer, 0, (int) Math.min(remaining, buffer.length));
+                    if (n <= 0) throw new IOException("Short ROM read");
+                    hash.update(buffer, 0, n);
+                    remaining -= n;
+                }
+                if (input.read() != -1) throw new IOException("ROM grew during verification");
+            }
+            return hash.digest();
+        }
+
+        interface Installation {
+            boolean current() throws IOException;
+        }
+
+        boolean deleteIfUnchanged() {
+            return deleteIfUnchanged(() -> true);
+        }
+
+        boolean deleteIfUnchanged(Installation installation) {
+            try {
+                if (!matches(null)) return false;
+                FileTime start = changeTime(file);
+                if (!MessageDigest.isEqual(fingerprint, digest()) || !installation.current()
+                        || !matches(start) || Thread.currentThread().isInterrupted()) return false;
+                Files.delete(file.toPath());
+                return true;
+            } catch (IOException | SecurityException | UnsupportedOperationException ignored) {
+                return false;
+            }
         }
     }
 

@@ -3,6 +3,8 @@ package dev.okarina.app;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.nio.file.attribute.PosixFilePermissions;
 
 public final class GameStoreTest {
     public static void main(String[] args) throws IOException {
@@ -67,11 +69,33 @@ public final class GameStoreTest {
         GameStore.Original source = GameStore.Original.capture(rom.toFile());
         if (source == null || source.size() != 8 || !Files.readString(rom).equals("original"))
             throw new AssertionError("capturing the original must preserve it");
-        Path replacement = Files.writeString(root.resolve("new.3ds"), "replaced");
+        Path replacement = Files.writeString(root.resolve("new.3ds"), "original");
         Files.setLastModifiedTime(replacement, Files.getLastModifiedTime(rom));
         Files.move(replacement, rom, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        if (source.deleteIfUnchanged() || !Files.readString(rom).equals("replaced"))
+        if (source.deleteIfUnchanged() || !Files.readString(rom).equals("original"))
             throw new AssertionError("removed another file with the same size and timestamp");
+        source = GameStore.Original.capture(rom.toFile());
+        FileTime stamp = Files.getLastModifiedTime(rom);
+        Files.writeString(rom, "modified");
+        Files.setLastModifiedTime(rom, stamp);
+        if (source.deleteIfUnchanged() || !Files.readString(rom).equals("modified"))
+            throw new AssertionError("removed an in-place edit with unchanged size and timestamp");
+        source = GameStore.Original.capture(rom.toFile());
+        // The installation check runs after the last block was hashed.
+        // Force a distinct ctime even on a filesystem with coarse timestamps.
+        Object change = Files.getAttribute(rom, "unix:ctime");
+        if (source.deleteIfUnchanged(() -> {
+            long deadline = System.nanoTime() + 2_000_000_000L;
+            Files.writeString(rom, "newbytes");
+            Files.setLastModifiedTime(rom, stamp);
+            while (change.equals(Files.getAttribute(rom, "unix:ctime"))) {
+                if (System.nanoTime() > deadline) throw new AssertionError("ctime did not advance");
+                java.util.concurrent.locks.LockSupport.parkNanos(10_000_000L);
+                Files.setLastModifiedTime(rom, stamp);
+            }
+            return true;
+        }) || !Files.readString(rom).equals("newbytes"))
+            throw new AssertionError("removed a ROM edited after its last block was read");
         source = GameStore.Original.capture(rom.toFile());
         Files.writeString(rom, "edited");
         if (source.deleteIfUnchanged() || !Files.exists(rom))
@@ -80,6 +104,23 @@ public final class GameStoreTest {
         if (GameStore.Original.capture(link.toFile()) != null)
             throw new AssertionError("offered to delete a symbolic link");
         source = GameStore.Original.capture(rom.toFile());
+        Thread.currentThread().interrupt();
+        try {
+            if (source.deleteIfUnchanged() || !Files.exists(rom))
+                throw new AssertionError("removed a ROM after interruption");
+        } finally {
+            Thread.interrupted();
+        }
+        var permissions = Files.getPosixFilePermissions(rom);
+        try {
+            Files.setPosixFilePermissions(rom, PosixFilePermissions.fromString("---------"));
+            // Root can still read a mode-000 file.
+            if (!Files.isReadable(rom) && (source.deleteIfUnchanged() || !Files.exists(rom)
+                    || GameStore.Original.capture(rom.toFile()) != null))
+                throw new AssertionError("accepted an unreadable ROM");
+        } finally {
+            Files.setPosixFilePermissions(rom, permissions);
+        }
         if (!source.deleteIfUnchanged() || Files.exists(rom) || source.deleteIfUnchanged()
                 || !Files.readString(data).equals("two"))
             throw new AssertionError("expected only the selected source to be removed once");

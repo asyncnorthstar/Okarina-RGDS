@@ -40,6 +40,7 @@ final class Launcher {
     private boolean pauseAfterPicker;
     private Runnable accept;
     private GameStore.Original original;
+    private Thread verification;
     private boolean confirmingDelete, showingProgress;
     // reset() ends the lifetime of every action, even when the next
     // screen uses the same button or row.
@@ -131,6 +132,7 @@ final class Launcher {
     }
 
     void pause() {
+        if (verification != null) verification.interrupt();
         cancelGestures();
         pauseCountdown();
     }
@@ -647,8 +649,7 @@ final class Launcher {
             if (bit == Input.A || bit == Input.B) accept.run();
             else if (bit == Input.X) afterInstall(original, !confirmingDelete);
             else if (bit == Input.Y && confirmingDelete) {
-                if (app.removeOriginal(original)) accept.run();
-                else removalFailed();
+                verifyOriginal(original);
             }
             return;
         }
@@ -715,6 +716,23 @@ final class Launcher {
         }
         show(title + "\n\n" + locationName(volumeId()) + " / " + SharedFolder.NAME
                 + "\n" + source.file.getName() + "\n" + source.size() / 1000000 + " MB");
+    }
+
+    private void verifyOriginal(GameStore.Original source) {
+        reset();
+        actions = words("Please wait", "Bitte warten", "Veuillez patienter", "Espera un momento", "Attendi");
+        show(words("Checking original ROM", "Pruefe Original-ROM", "Verification de la ROM originale",
+                "Verificando ROM original", "Verifica ROM originale"));
+        verification = new Thread(() -> {
+            boolean removed = app.removeOriginal(source);
+            app.runOnUiThread(() -> {
+                verification = null;
+                if (app.isDestroyed() || app.isFinishing()) return;
+                if (removed) app.launchChoice(null);
+                else removalFailed();
+            });
+        }, "verify-original");
+        verification.start();
     }
 
     private void removalFailed() {
