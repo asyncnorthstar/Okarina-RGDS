@@ -17,9 +17,11 @@ bool Pipeline::draw(const pica::Gpu& gpu, const pica::Draw& d, uint32_t* stop) {
   pica::Framebuffer fb;
   *stop = pica::framebuffer(gpu, &fb);
   if (*stop != pica::kNumRegs) return false;
-  boss::draw(gpu, d, fb, vram_, linear_, hud_, scene_format::kDepthFuncs,
-             scene_format::kBlendFactors, scene_format::kBlendEquations);
-  return true;
+  auto result = boss::draw(gpu, d, fb, vram_, linear_, hud_, scene_format::kDepthFuncs,
+                           scene_format::kBlendFactors, scene_format::kBlendEquations);
+  failure_ = result.failure;
+  *stop = result.stop;
+  return !failure_ && *stop == pica::kNumRegs;
 }
 #endif
 }  // namespace pipeline

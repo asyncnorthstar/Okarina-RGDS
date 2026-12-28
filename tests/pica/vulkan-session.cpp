@@ -12,11 +12,12 @@ bool dual = true;
 const uint8_t* panel[2];
 int draws, copies, writes, uploads;
 
-void draw(const pica::Gpu&, const pica::Draw&, const pica::Framebuffer& fb,
-          const uint8_t*, const uint8_t*, hud::Classifier&, const uint32_t*,
-          const uint32_t*, const uint32_t*) {
+DrawResult draw(const pica::Gpu&, const pica::Draw&, const pica::Framebuffer& fb,
+                const uint8_t*, const uint8_t*, hud::Classifier&, const uint32_t*,
+                const uint32_t*, const uint32_t*) {
   CHECK(fb.colour_addr == st::kColourPhys);
   ++draws;
+  return {};
 }
 
 void written(uint32_t, uint32_t) { ++writes; }

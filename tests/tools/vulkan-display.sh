@@ -41,9 +41,12 @@ for driver in "/usr/share/vulkan/icd.d/lvp_icd.$(uname -m).json" /usr/share/vulk
       runtime/pica/replay/replay.cpp runtime/pica/pica.cpp "$out/boss.o" \
       "${BUILD:-build}/libpica_vk.a" "${BUILD:-build}/libpica.a" \
       -Wl,--gc-sections -l:libvulkan.so.1 -o "$out/empty"
-    (cd "$out" && VK_DRIVER_FILES="$driver" VK_ICD_FILENAMES="$driver" KEEP_COMMANDS=1 \
-      SECOND_COMMAND=1 SUBMIT_FIRST=1 OVERLAP=1 DEFER_IDLE=1 ./empty >empty.log)
-    grep -Fx "ok:   Vulkan empty passes and the next draw" "$out/empty.log"
+    for mode in empty player diagnostic backend; do
+      (cd "$out" && VK_DRIVER_FILES="$driver" VK_ICD_FILENAMES="$driver" KEEP_COMMANDS=1 \
+        SECOND_COMMAND=1 SUBMIT_FIRST=1 OVERLAP=1 DEFER_IDLE=1 REUSE_STATE=1 \
+        ./empty "$mode" >"$mode.log")
+      grep -Fx "ok:   Vulkan draw handling $mode" "$out/$mode.log"
+    done
     exit 0
   fi
 done

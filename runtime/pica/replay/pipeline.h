@@ -36,10 +36,12 @@ class Pipeline final : public pica::Renderer {
   using LeftOut = bool (*)(void*, const pica::Gpu&, uint32_t);
   void leave_out(LeftOut fn, void* ctx) { left_out_ = fn, left_out_ctx_ = ctx; }
   bool left_out(const pica::Gpu& gpu, uint32_t stop) override {
-    return left_out_ && left_out_(left_out_ctx_, gpu, stop);
+    return !failure_ && left_out_ && left_out_(left_out_ctx_, gpu, stop);
   }
+  const char* failure() const { return failure_; }
 
  private:
+  const char* failure_ = nullptr;
   const uint8_t* vram_;
   const uint8_t* linear_;
   hud::Classifier hud_;
