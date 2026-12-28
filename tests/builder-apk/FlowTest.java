@@ -35,7 +35,50 @@ final class FlowTest {
         return f;
     }
 
+    private static Flow refused(List<String> files) {
+        Flow f = new Flow();
+        f.refresh(env(true, files, true, ROOM, false));
+        if (files.size() > 1) f.pick("bad.3ds");
+        check("bad.3ds".equals(f.dump()) && f.build() == Flow.Action.START_BUILD, "check the selected dump");
+        f.report("REFUSED", "encrypted bad header");
+        return f;
+    }
+
+    private static void rescan() {
+        List<String> both = List.of("bad.3ds", "good.3ds");
+        Flow f = refused(both);
+        check(f.rescan(env(true, both, true, ROOM, false)) == Flow.Action.NONE
+                && f.screen() == Flow.Screen.PICK && f.dump() == null, "Search again releases the rejected selection");
+        f.pick("good.3ds");
+        f.refresh(env(true, both, true, ROOM, false));
+        check(f.screen() == Flow.Screen.READY && "good.3ds".equals(f.dump()), "settings return keeps the new selection");
+
+        f = refused(both);
+        f.back();
+        check(f.screen() == Flow.Screen.READY && "bad.3ds".equals(f.dump()), "Back keeps the selected file");
+
+        f = refused(List.of("bad.3ds"));
+        f.rescan(env(true, both, true, ROOM, false));
+        check(f.screen() == Flow.Screen.PICK && f.candidates().equals(both), "a new copy appears in the picker");
+        f.pick("good.3ds");
+        check("good.3ds".equals(f.dump()), "the new copy can be selected");
+
+        f = refused(both);
+        f.rescan(env(true, List.of("renamed.cci"), true, ROOM, false));
+        check(f.screen() == Flow.Screen.READY && "renamed.cci".equals(f.dump()), "a single renamed file is ready");
+        f = refused(both);
+        f.rescan(env(true, List.of(), true, ROOM, false));
+        check(f.screen() == Flow.Screen.NO_DUMP && f.dump() == null, "no files left after refusal");
+        f = refused(both);
+        f.rescan(env(false, both, true, ROOM, false));
+        check(f.screen() == Flow.Screen.STORAGE && f.dump() == null, "rescan checks storage access");
+        f = refused(both);
+        f.rescan(new Flow.Env(true, both, true, ROOM, false, "folder conflict"));
+        check(f.screen() == Flow.Screen.FOLDER && f.dump() == null, "rescan respects folder refusal");
+    }
+
     public static void main(String[] args) throws Exception {
+        rescan();
         // Where the screens start.
         Flow f = new Flow();
         check(f.refresh(env(false, ONE, true, ROOM, false)) == Flow.Action.NONE && f.screen() == Flow.Screen.STORAGE,
@@ -116,7 +159,7 @@ final class FlowTest {
         check(f.screen() == Flow.Screen.REFUSED, "the refusal stays on a return");
         check(f.build() == Flow.Action.NONE, "no build from the refusal");
         f.back();
-        check(f.screen() == Flow.Screen.READY, "Search again: back to the folder's dumps");
+        check(f.screen() == Flow.Screen.READY, "Back from a refusal returns to the selected dump");
 
         f = ready(true, ROOM);
         f.build();

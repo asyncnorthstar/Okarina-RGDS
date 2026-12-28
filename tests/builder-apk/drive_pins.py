@@ -82,6 +82,11 @@ check(re.search(r"new ComponentName\(Engine\.game\(this\),\s*GameTarget\.SETTING
       and "ActivityNotFoundException" in screen,
       "(d) the game's settings start by explicit component in the game's package; a missing one is caught")
 
+# FlowTest covers the transition. Check that the Android button actually requests a fresh scan.
+refused = re.search(r"case REFUSED:(.*?)break;", screen, re.S)
+check(refused is not None and re.search(r'button\("search",[^;]*FLOW\.rescan\(env\(\)\)', refused.group(1)),
+      "Search again after refusal passes the current folder listing to Flow.rescan")
+
 if fail:
     sys.exit(1)
 print("PASS drive")
