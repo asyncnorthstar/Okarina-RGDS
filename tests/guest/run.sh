@@ -1370,8 +1370,7 @@ EOF
     # OpenFiles of frame 6 as anchors, the third at 30 left out with no line after it, "+" lines,
     # the end comment) and the replay sees both anchors at frame 6; (plain) no touch at all: the
     # first line's " TOUCH up" (without it the touch section is not written and the hashes differ);
-    # with two marks (mark=, the app's L3): "guest: input mark <k> at frame <n>" in the log and
-    # "# mark <k> at frame <n>" in the record, at the same frames, none in the replay;
+    # (plain) a legacy mark comment still replays without changing the input.
     # (home) b_apt_boundary with the app's HOME: the record has the HOME line, the replay gives the
     # same notifications and APT lines; (gyro, round 210) the app's accumulated angles (gyro=, at=):
     # the first sample only gives the angles to take differences to, then a yaw of -256 to 256
@@ -1387,7 +1386,7 @@ EOF
     for c in touch plain home gyro grav; do
       case $c in
         touch) prog=b_hid_record; n=40; smp="0x001 0 0 at=2:0x003:0x00640032:1:0,0 at=7:0x003:0x00780032:1:0,0 at=12:0x002:0:0:-100,120 at=17:0x002:0:0:50,-60 at=22:0:0:0:0,0" ;;
-        plain) prog=b_hid_record; n=40; smp="0x001 0 0 at=5:0x002:0:0:-100,120 at=11:0x002:0:0:156,-156 at=16:0:0:0:0,0 mark=8 mark=14" ;;
+        plain) prog=b_hid_record; n=40; smp="0x001 0 0 at=5:0x002:0:0:-100,120 at=11:0x002:0:0:156,-156 at=16:0:0:0:0,0" ;;
         home) prog=b_apt_boundary; n=30; smp="0 0 0 event=home" ;;
         gyro) prog=b_hid_record; n=40; smp="0x001 0 0 gyro=-256,5,0 at=5:0x001:0:0:0,0:256,5,0 at=11:0x001:0:0:0,0:256,-65531,90 at=16:0:0:0:0,0:256,-65531,90" ;;
         grav) prog=b_hid_record; n=40; smp="0x001 0 0 grav=0,0,512 at=5:0x001:0:0:0,0:0,0,0:0,356,368 at=11:0x001:0:0:0,0:0,0,0:0,0,0 at=16:0:0:0:0,0:0,0,0:-5,-512,7" ;;
@@ -1396,7 +1395,12 @@ EOF
       set +e
       # shellcheck disable=SC2086
       timeout -s KILL 120 "$BUILD/boundary/t_input" live "$RC/$c.bin" $smp -- sh tools/run-guest.sh "$FIX/guest/$prog.elf" 30 "$FIX/guest/guest" --save-dir "$(save_dir "$prog" "$src")" --frames "$n" --boundary "$RC/$c.bin" --record-input "$RC/$c.input" >"$RC/$c-app.txt" 2>&1; arc=$?
-      sh tools/run-guest.sh "$FIX/guest/$prog.elf" 30 "$FIX/guest/guest" --save-dir "$(save_dir "$prog" "$src")" --frames "$n" --input-script "$RC/$c.input" >"$RC/$c-rep.txt" 2>&1; rrc=$?
+      replay_input="$RC/$c.input"
+      if [ "$c" = plain ]; then
+        replay_input="$RC/plain-legacy.input"
+        sed '2a# mark 1 at frame 8' "$RC/$c.input" >"$replay_input"
+      fi
+      sh tools/run-guest.sh "$FIX/guest/$prog.elf" 30 "$FIX/guest/guest" --save-dir "$(save_dir "$prog" "$src")" --frames "$n" --input-script "$replay_input" >"$RC/$c-rep.txt" 2>&1; rrc=$?
       set -e
       dbg_a=$(grep -a '^debug: ' "$RC/$c-app.txt" | tr '\n' '|'); dbg_r=$(grep -a '^debug: ' "$RC/$c-rep.txt" | tr '\n' '|')
       apt_a=$(grep -a '^guest: APT \|^guest: input frame [0-9]* gyro \|^guest: input frame [0-9]* gravity ' "$RC/$c-app.txt" | tr '\n' '|')
@@ -1409,11 +1413,7 @@ EOF
                grep -q ' B CPAD -100 120$' "$RC/$c.input" && grep -q ' B CPAD 50 -60$' "$RC/$c.input" &&
                [ "$(grep -a '^guest: input anchor' "$RC/$c-rep.txt" | tr '\n' '|')" = "guest: input anchor 1 open /rec.bin at frame 6|guest: input anchor 2 open /rec.bin at frame 6|" ] || form=0 ;;
         plain) [ "$(sed -n 2p "$RC/$c.input")" = "1 A TOUCH up" ] && ! grep -q ' TOUCH [0-9]' "$RC/$c.input" || form=0
-               # round 150: the two marks (L3), in the log and in the record at the same frames
-               marks_log=$(sed -n 's/^guest: input mark \([0-9]*\) at frame \([0-9]*\)$/\1 \2/p' "$RC/$c-app.txt" | tr '\n' '|')
-               marks_rec=$(sed -n 's/^# mark \([0-9]*\) at frame \([0-9]*\)$/\1 \2/p' "$RC/$c.input" | tr '\n' '|')
-               case $marks_log in "1 "*"|2 "*"|") ;; *) form=0 ;; esac
-               [ "$marks_log" = "$marks_rec" ] && ! grep -aq '^guest: input mark' "$RC/$c-rep.txt" || form=0 ;;
+               ! grep -q '^# mark ' "$RC/$c.input" && ! grep -aq '^guest: input mark' "$RC/$c-rep.txt" || form=0 ;;
         home) grep -q '^[0-9]* HOME$' "$RC/$c.input" && [ "$dbg_a" = "debug: apt_boundary 1 11|debug: PASS apt_boundary|" ] || form=0 ;;
         gyro) turns=$(sed -n 's/^guest: input frame [0-9]* gyro //p' "$RC/$c-app.txt" | tr '\n' '|')
               [ "$turns" = "512 0 0|0 0 0|0 -65536 90|0 0 0|" ] &&
@@ -1456,7 +1456,7 @@ EOF
         { echo "FAIL: --gx-hash $v was not refused (exit $grc)"; rec_ok=0; fail=1; }
     done
     if [ "$rec_ok" -eq 1 ]; then
-      echo "ok:   --record-input writes what HID took from the app (buttons, circle pad, touch, HOME, save opens as anchors, marks as comments, the gyroscope's turns, the gravity) and replays to the same HID bytes, APT notifications and turns; refused with --input-script; --gx-hash prints the command lists' fingerprint, the same in two runs"
+      echo "ok:   --record-input writes what HID took from the app (buttons, circle pad, touch, HOME, save opens as anchors, the gyroscope's turns, the gravity) and replays to the same HID bytes, APT notifications and turns; refused with --input-script; --gx-hash prints the command lists' fingerprint, the same in two runs"
     fi
     # Round 210: the gyroscope's log line comes where the turn starts or stops, not at a change
     # while it turns: f_hid_five_events.input turns from pair 2, turns otherwise at 4, stops at 5.
@@ -1478,7 +1478,7 @@ EOF
     # longer than the record, is made anew. (sleep) b_apt_boundary_sleep with SLEEP and a HOME
     # held through the sleep, (again) b_apt_boundary with a second HOME held until the first
     # wake-up: the record has the SLEEP and the HOMEs, the replay the same notifications and APT
-    # lines. (marks) the plain case above: exactly one log and one record line per mark.
+    # lines.
     # (link) a --record-input path that is a symbolic link is refused, its target untouched.
     # (gx) f_boundary_draw with --capture and --gx-hash 3: the fingerprint equals FNV-1a 64 over
     # every 32-bit word of every LIST record of the capture (docs/pica-capture.md) before the
@@ -1520,9 +1520,6 @@ EOF
         diff "$RF/$c-app.txt" "$RF/$c-rep.txt" | grep -a '^[<>] \(debug\|guest: APT\)' | head -n 4; r150f_ok=0; fail=1
       fi
     done
-    if [ "$(grep -ac '^guest: input mark ' "$RC/plain-app.txt")" -ne 2 ] || [ "$(grep -c '^# mark ' "$RC/plain.input")" -ne 2 ]; then
-      echo "FAIL: falsification 150, marks: $(grep -ac '^guest: input mark ' "$RC/plain-app.txt") log lines, $(grep -c '^# mark ' "$RC/plain.input") record lines (want 2 and 2)"; r150f_ok=0; fail=1
-    fi
     printf 'keep\n' >"$RF/target.txt"; ln -s target.txt "$RF/link.input"
     set +e
     sh tools/run-guest.sh "$FIX/guest/smoke.elf" 30 "$FIX/guest/guest" --record-input "$RF/link.input" >"$RF/link.txt" 2>&1; lrc=$?
@@ -1567,7 +1564,7 @@ EOF
       echo "FAIL: falsification 150, --gx-hash '$gx_log', the capture's lists '$gx_cap'"; r150f_ok=0; fail=1
     fi
     if [ "$r150f_ok" -eq 1 ]; then
-      echo "ok:   falsification 150: a line after several pending anchors counts from the last; a Y-only stick; a stale record file made anew; SLEEP and held HOMEs replay; one line per mark; no record through a link; the GX fingerprint is every list's words"
+      echo "ok:   falsification 150: a line after several pending anchors counts from the last; a Y-only stick; a stale record file made anew; SLEEP and held HOMEs replay; no record through a link; the GX fingerprint is every list's words"
     fi
     # --- falsification of round 138: an app event during a sleep, and the script's D12 ---------
     # tests/guest/b_apt_boundary_sleep.c stays 8 pairs in each stretch of a sleep; the app writes

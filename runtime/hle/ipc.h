@@ -256,9 +256,6 @@ bool capture_boundary_input(uint32_t* pad, uint32_t* latched, uint32_t* touch_xy
 // --boundary, or when `can_take` is false - the event is then held (named once in the log) and
 // returned at a later call. A word that is not an event the app writes stops by name.
 uint32_t capture_boundary_event(uint32_t frame, bool can_take);
-// --boundary's app_mark, the count of the player's marks the app wrote last
-// (boundary.h, "Marks"); 0 without the boundary. capture.cpp.
-uint32_t capture_boundary_mark();
 // --boundary's backlog: the frames published that the app has not finished reading (0 to
 // boundary::kFrameSlots; at kFrameSlots the next publish waits); 0 without the boundary.
 // capture.cpp.

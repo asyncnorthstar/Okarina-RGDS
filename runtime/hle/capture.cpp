@@ -1165,11 +1165,6 @@ bool capture_boundary_input(uint32_t* pad, uint32_t* latched, uint32_t* touch_xy
   return true;
 }
 
-// --boundary's marks: the count the app wrote last; 0 without the boundary.
-uint32_t capture_boundary_mark() {
-  return g_boundary.control == nullptr ? 0 : boundary::load_mark(*g_boundary.control);
-}
-
 // --boundary's system event: the word the app wrote last, against the last one taken.
 uint32_t capture_boundary_event(uint32_t frame, bool can_take) {
   if (g_boundary.control == nullptr) return 0;

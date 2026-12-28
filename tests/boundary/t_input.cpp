@@ -19,8 +19,7 @@
 //              the scale, the sign of Y, the clamp by length (item 146).
 //     event    (round 138) the app_event word: at 0x180 on a cache line of its own, 0 in a new
 //              file; each send_event gives a new word with the kind and the count, the same kind
-//              twice two different words; the count wraps within 24 bits and the word is never 0;
-//              (round 150) the app_mark word at 0x1c0, 0 in a new file, +1 per send_mark.
+//              twice two different words; the count wraps within 24 bits and the word is never 0.
 //     gyro     (round 210) the three angle words at 0x118-0x123 go with the sample (written
 //              through the latch, read by take_input); gyro_delta takes the turn modulo 2^32,
 //              across the wrap in both directions, and a sum of the deltas of a long walk over
@@ -30,7 +29,7 @@
 //              read keeps the gravity of the sample before.
 //   t_input live <file> <pad> <touch_xy> <touch_down> [cpad=<x>,<y>] [then=<pad>]
 //                [event=home|sleep ...] [later=<k>:home|sleep]
-//                [at=<k>:<pad>:<xy>:<down>:<x>,<y>[:<yaw>,<pitch>,<roll>] ...] [mark=<k> ...]
+//                [at=<k>:<pad>:<xy>:<down>:<x>,<y>[:<yaw>,<pitch>,<roll>] ...]
 //                [gyro=<yaw>,<pitch>,<roll>] [grav=<x>,<y>,<z>]
 //                -- <command...>
 //     the app's side for a guest program: creates the boundary file, writes one input sample
@@ -38,8 +37,8 @@
 //     both before the guest starts, through the latch as the app writes them; round 138: each
 //     event= written into app_event before the guest starts, in order, and later= once frame <k>
 //     has been read; round 150: each at= a sample written through the latch once frame <k> has
-//     been read, at most 16, in rising <k>; each mark= a mark, send_mark, once frame <k> has been
-//     read, at most 8, in rising <k>; round 210: gyro= the first sample's accumulated angles, and
+//     been read, at most 16, in rising <k>.
+//     gyro= the first sample's accumulated angles, and
 //     an at= sample's after its circle pad, 0 when not given; each a signed or unsigned 32-bit
 //     value, written modulo 2^32; round 214: grav= the first sample's gravity, and an at= sample's
 //     after its angles as a fourth group :<x>,<y>,<z>, 0 when not given), runs the command
@@ -184,18 +183,7 @@ void event_tests(Control& c) {
   send_event(c, kEventHome);
   CHECK(load_event(c) == kEventHome && load_event(c) != 0);
   store(c.app_event, 0);
-  // Round 150: app_mark on a cache line of its own between app_event and the audio ring, 0 in a
-  // new file, one more with each mark.
-  CHECK(offsetof(Control, app_mark) == 0x1c0 && offsetof(Control, app_mark) % 64 == 0);
-  CHECK(load_mark(c) == 0);
-  send_mark(c);
-  CHECK(load_mark(c) == 1);
-  send_mark(c);
-  CHECK(load_mark(c) == 2 && load_event(c) == 0);
-  store(c.app_mark, 0xFFFFFFFFu);
-  send_mark(c);
-  CHECK(load_mark(c) == 0);                           // wraps: still a new count
-  store(c.app_mark, 0);
+  CHECK(offsetof(Control, audio_written) == 0x200);  // Preserve the gap after app_event.
 }
 
 // gyro (round 210): the angles go with the sample, and the guest's difference is modulo 2^32.
@@ -416,8 +404,6 @@ int live(int argc, char** argv) {
     Input in;
   } at[16];
   uint32_t nat = 0;
-  long marks[8];
-  uint32_t nmarks = 0;
   long long g0[3] = {0, 0, 0};
   int v0[3] = {0, 0, 0};
   auto kind = [](const char* s) -> uint32_t {
@@ -433,10 +419,6 @@ int live(int argc, char** argv) {
     }
     if (strncmp(argv[dash], "event=", 6) == 0 && nevents < 4 && kind(argv[dash] + 6) != 0) {
       events[nevents++] = kind(argv[dash] + 6);
-      continue;
-    }
-    if (nmarks < 8 && sscanf(argv[dash], "mark=%ld", &marks[nmarks]) == 1) {
-      ++nmarks;
       continue;
     }
     long ak = 0;
@@ -495,7 +477,7 @@ int live(int argc, char** argv) {
     execvp(argv[dash + 1], argv + dash + 1);
     _exit(127);
   }
-  uint32_t k = 0, next_at = 0, next_mark = 0;
+  uint32_t k = 0, next_at = 0;
   for (;;) {
     const uint8_t* record;
     uint32_t size;
@@ -505,8 +487,6 @@ int live(int argc, char** argv) {
       done(m, k++);
       for (; next_at < nat && at[next_at].k == long(k); ++next_at)
         write_sample(*m.control, latch, at[next_at].in);
-      for (; next_mark < nmarks && marks[next_mark] == long(k); ++next_mark)
-        send_mark(*m.control);
       if (later_kind != 0 && long(k) == later_at) {
         send_event(*m.control, later_kind);
         printf("t_input: event %u written after frame %u\n", later_kind, k);

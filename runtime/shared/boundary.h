@@ -47,7 +47,7 @@
 // app writes, app_event (0x180, a cache line of its own): the system's HOME and SLEEP for the
 // game, the app's own leaving the screen. See "System events" below.
 // Layout version 6 (approved under D21): app_mark (0x1c0, a cache line of its own), the
-// player's marks ("it stutters here"). See "Marks" below.
+// player's marks. This space is now reserved to keep later offsets unchanged.
 // Layout version 7 (approved under D21): each slot header carries the guest's
 // publish time (publish_ns, 0x08), so the app can tell a frame published after the display
 // needed it from one the app was late with.
@@ -193,9 +193,7 @@ struct Control {              // offset 0, one page
   uint32_t app_event;         // 0x180 app: the newest system event in bits 0-7 (kEventHome,
                               //       kEventSleep), the count of events written in bits 8-31;
                               //       0 before the first ("System events" below)
-  uint8_t pad4a[0x1c0 - 0x184];
-  uint32_t app_mark;          // 0x1c0 app: the marks the player has made, in total ("Marks" below); 0 before the first
-  uint8_t pad4b[0x200 - 0x1c4];
+  uint8_t pad4a[0x200 - 0x184];  // Includes the retired mark word at 0x1c0.
   // 0x200-0x307: the audio ring ("Audio" below); each counter on a cache line of its
   // own, the app's constants together.
   uint32_t audio_written;     // 0x200 guest: audio frames written in total (frame n is in entry
@@ -272,7 +270,6 @@ static_assert(offsetof(Control, input_gyro_yaw) == 0x118 &&
 static_assert(offsetof(Control, input_grav_x) == 0x124 && offsetof(Control, input_grav_y) == 0x128 &&
               offsetof(Control, input_grav_z) == 0x12c);
 static_assert(offsetof(Control, input_ack) == 0x140 && offsetof(Control, app_event) == 0x180);
-static_assert(offsetof(Control, app_mark) == 0x1c0);
 static_assert(offsetof(Control, audio_written) == 0x200 && offsetof(Control, audio_read) == 0x240);
 static_assert(offsetof(Control, audio_signal) == 0x280);
 static_assert(offsetof(Control, audio_ring_frames) == 0x2c0 &&
@@ -539,18 +536,6 @@ inline void send_event(Control& c, uint32_t kind) {
 
 // The guest: the word as the app wrote it last.
 inline uint32_t load_event(const Control& c) { return load(c.app_event); }
-
-// --- marks -------------------------------------------------------
-// The player presses the mark key (the app's L3) where the game stutters; the guest writes the
-// mark into its log and its input record at the frame it reads it, so the place can be found in
-// the replay. One writer, the app's UI thread (send_mark), one reader, the guest, once per frame
-// where it reads the input sample (load_mark), never waiting for it: the word counts the marks,
-// and a count that differs from the one the guest took last is a new mark (several between two
-// frames are one, named by the newest count). It wraps at 2^32 and wakes nobody.
-inline void send_mark(Control& c) { store(c.app_mark, __atomic_load_n(&c.app_mark, __ATOMIC_RELAXED) + 1); }
-
-// The guest: the count as the app wrote it last.
-inline uint32_t load_mark(const Control& c) { return load(c.app_mark); }
 
 // --- savestates (D43; docs/savestate.md) -----------------------
 // A state has two parts: the guest's (guest.bin and the save files) and the renderer's

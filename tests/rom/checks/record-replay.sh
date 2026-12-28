@@ -1,7 +1,7 @@
-# A recording of the app's input replays the real program to the same frame with the same log
-# (round 150, ROADMAP item 104): tests/boundary/t_input live plays the app's side - it writes
+# A recording of the app's input replays the real program to the same frame with the same log.
+# Tests use tests/boundary/t_input live to play the app's side - it writes
 # samples while the game runs, once it has read the frames named below: START pressed and let go
-# at the title, A with the circle pad up, a touch, a mark (L3) - and the guest records them
+# at the title, A with the circle pad up, and a touch - and the guest records them
 # (--record-input) for 1300 frames; the save directory is copied before the run, as the app does
 # (app/jni/record.h). The recording directory gets the lines of the run's log that
 # tools/recording.sh compares, filtered by that tool, and the tool replays it:
@@ -21,7 +21,7 @@
 #           one frame either way always changes the fingerprint.
 # The frames at which the guest takes the samples depend on how far ahead of the app it is, so
 # the record is not compared with a fixed text; the input it holds is counted.
-# expect: record: 1300 frames recorded (7 input lines, 1 mark, 2 frame marks); whole SAME, killed SAME, homeend SAME (late answer 1, without the margin DIFF), moved DIFF
+# expect: record: 1300 frames recorded (7 input lines, 2 frame marks); whole SAME, killed SAME, homeend SAME (late answer 1, without the margin DIFF), moved DIFF
 T=$(dirname "$GUEST")/../boundary/t_input
 [ -x "$T" ] || { echo "skip no $T"; exit 0; }
 BUILD=$(dirname "$(dirname "$GUEST")")
@@ -30,7 +30,7 @@ mkdir -p "$R/save" "$OUT/run-save"
 cp -R "$OUT/run-save/." "$R/save/"   # the save before the run (a fresh one: empty)
 rc=0
 timeout -s KILL 600 "$T" live "$OUT/b.bin" 0 0 0 at=150:0x008:0:0:0,0 at=156:0:0:0:0,0 \
-  at=300:0x001:0:0:0,100 at=330:0:0:0:0,0 at=400:0:0x00780050:1:0,0 at=410:0:0:0:0,0 mark=500 -- \
+  at=300:0x001:0:0:0,100 at=330:0:0:0:0,0 at=400:0:0x00780050:1:0,0 at=410:0:0:0:0,0 -- \
   sh tools/run-guest.sh "$ELF" 600 "$GUEST" --romfs "$ROM" --save-dir "$OUT/run-save" --frames 1300 \
   --boundary "$OUT/b.bin" --record-input "$R/play.input" >"$OUT/app.txt" 2>&1 || rc=$?
 rm -f "$OUT/b.bin"
@@ -40,7 +40,6 @@ if [ "$rc" -ne 0 ] || ! grep -aqx 't_input: command exit 4' "$OUT/app.txt" || gr
 fi
 sh tools/recording.sh lines <"$OUT/app.txt" | grep -av '^t_input: ' >"$R/guest.lines"
 inputs=$(grep -vc '^[#@]' "$R/play.input" || true)
-marks=$(grep -c '^# mark ' "$R/play.input" || true)
 reached=$(grep -c '^# frame ' "$R/play.input" || true)
 [ "$(tail -n 1 "$R/play.input")" = "# end at frame 1300" ] || { echo "the record does not end at frame 1300"; exit 1; }
 verdict() { BUILD=$BUILD sh tools/recording.sh replay "$1" | tail -n 1 | cut -d' ' -f1-2; }
@@ -69,5 +68,5 @@ late=$(grep -c '^guest: APT JumpToHomeMenu' "$H/guest.lines" || true)
   echo "# end at frame 1296"; } >"$H/play.input"
 homeend=$(verdict "$H")
 nomargin=$(MARGIN=0 BUILD=$BUILD sh tools/recording.sh replay "$H" | tail -n 1 | cut -d' ' -f1-2)
-echo "record: 1300 frames recorded ($inputs input lines, $marks mark, $reached frame marks);" \
+echo "record: 1300 frames recorded ($inputs input lines, $reached frame marks);" \
   "whole ${whole#REPLAY: }, killed ${killed#REPLAY: }, homeend ${homeend#REPLAY: } (late answer $late, without the margin ${nomargin#REPLAY: }), moved ${moved#REPLAY: }"
