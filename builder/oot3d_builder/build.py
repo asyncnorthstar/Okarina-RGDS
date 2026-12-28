@@ -38,6 +38,13 @@ class Result:
     size: int
 
 
+def _check_key_output(out: Path, key_file: Path) -> None:
+    # The first build has no key yet. Once it exists, also check for hard links.
+    if out.resolve() == key_file.resolve() or (
+            out.exists() and key_file.exists() and out.samefile(key_file)):
+        raise apk.ApkError("the output would overwrite the signing key")
+
+
 def build(rom_path: Path, out: Path, template: Path, romtool: Path, settings: Settings,
           key_dir: Path | None = None, log: Callable[[str], None] = print,
           progress: Callable[[float], None] | None = None) -> Result:
@@ -47,8 +54,8 @@ def build(rom_path: Path, out: Path, template: Path, romtool: Path, settings: Se
     if out.is_dir():
         raise apk.ApkError(f"the output {out} is a directory: give the APK's file name")
     # The output never replaces an input: the dump, the template or the signing key.
-    key_path = (key_dir or keys.config_dir()) / keys.KEY_FILE
-    for what, p in (("the ROM", rom_path), ("the template", Path(template)), ("the signing key", key_path)):
+    _check_key_output(out, (key_dir or keys.config_dir()) / keys.KEY_FILE)
+    for what, p in (("the ROM", rom_path), ("the template", Path(template))):
         if out.exists() and p.exists() and os.path.samefile(p, out):
             raise apk.ApkError(f"the output would overwrite {what}")
     apk.check_template(template).close()
@@ -103,6 +110,7 @@ def build(rom_path: Path, out: Path, template: Path, romtool: Path, settings: Se
                 os.fsync(f.fileno())
         os.chmod(tmp, 0o644)
         step(1.0)  # the last point a cancel stops the build: after it the APK is in place
+        _check_key_output(out, key_file)
         os.replace(tmp, out)
     except BaseException:
         if fd != -1:
