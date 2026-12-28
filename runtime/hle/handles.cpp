@@ -3,6 +3,7 @@
 // name a newer object.
 #include "handles.h"
 
+#include "ipc.h"
 #include "svc_handlers.h"
 
 namespace {
@@ -37,6 +38,7 @@ namespace {
 void object_delete(KObject* o) {
   (o->live_prev != nullptr ? o->live_prev->live_next : g_live_first) = o->live_next;
   (o->live_next != nullptr ? o->live_next->live_prev : g_live_last) = o->live_prev;
+  if (o->kind == ObjKind::session && o->a == kServiceFsFile) fs_file_close(o);
   delete o;
 }
 }  // namespace
