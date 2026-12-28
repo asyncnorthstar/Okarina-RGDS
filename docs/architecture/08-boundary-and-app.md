@@ -542,9 +542,14 @@ keep their own state, `states/quick`.
 The menu's picture is drawn on the CPU with the port's own 5x7 font into a canvas of half the
 panel's size (the top's has the whole panel's, for the slot's picture), uploaded as a texture and
 blended over the screen by Vulkan. The app uploads a new menu texture when the menu
-changes. The host test uses the same CPU drawing code. The screenshot's PNG stores its pixels
-uncompressed (4.7 MB for both panels), because the port has no compressor and a stored PNG
-opens in any viewer.
+changes. The host test uses the same CPU drawing code.
+
+For a screenshot the app reads both panels without the menu. The PNG writer walks each
+RGBA capture from its last row to its first, starting with the upper panel. It centres the
+narrower panel with black margins. Only one RGB row and its filter byte are needed at a time
+(3,073 bytes at the Plus's width of 1,024 pixels). Stored deflate blocks can span rows or
+split a pixel. The writer updates the checksums as it goes and renames the temporary file
+only after a successful close. The slot preview still uses its own PPM writer.
 
 The settings live in `settings.txt` in the run's folder. Without an `fps` line the device's default
 holds, so a choice made on one device is not carried as a default to another. `okarina-linux` reads it at the

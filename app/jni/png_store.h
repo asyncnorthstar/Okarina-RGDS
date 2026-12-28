@@ -9,10 +9,15 @@
 #define APP_JNI_PNG_STORE_H
 
 #include <array>
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace png_store {
 
@@ -60,49 +65,104 @@ inline bool chunk(FILE* f, const char type[4], const uint8_t* data, uint32_t n) 
          fwrite(tail, 1, 4, f) == 4;
 }
 
-// Writes `rgb` (width x height pixels, 3 bytes each, the top row first) to `path`.
-inline bool write(const char* path, const uint8_t* rgb, uint32_t width, uint32_t height) {
-  if (width == 0 || height == 0) return false;
-  const size_t line = 1 + size_t(width) * 3, raw = line * height;  // a filter byte, then the row
-  const size_t blocks = (raw + 65534) / 65535;
-  const size_t zsize = 2 + raw + blocks * 5 + 4;
+// Surface readback is tightly packed RGBA, bottom row first.
+struct Panel {
+  const uint8_t* rgba;
+  int w, h;
+};
+
+inline bool put(FILE* f, Panel top, Panel bottom, uint32_t width, uint32_t height,
+                uint32_t zsize, uint8_t* row) {
+  static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+  uint8_t ihdr[13] = {};
+  be32(ihdr, width), be32(ihdr + 4, height);
+  ihdr[8] = 8, ihdr[9] = 2;  // 8 bits, RGB
+  uint8_t head[8] = {0, 0, 0, 0, 'I', 'D', 'A', 'T'};
+  be32(head, zsize);
+  if (fwrite(sig, 1, 8, f) != 8 || !chunk(f, "IHDR", ihdr, 13) || fwrite(head, 1, 8, f) != 8)
+    return false;
+
+  uint32_t crc = crc32(0, head + 4, 4), adler = 1;
+  auto emit = [&](const uint8_t* p, size_t n) {
+    crc = crc32(crc, p, n);
+    return fwrite(p, 1, n, f) == n;
+  };
+  const uint8_t zlib[] = {0x78, 0x01};
+  if (!emit(zlib, sizeof zlib)) return false;
+
+  const uint32_t line = 1 + width * 3;
+  uint32_t remaining = line * height, in_block = 0;
+  for (const Panel& panel : {top, bottom}) {
+    const uint32_t left = (width - panel.w) / 2;
+    memset(row, 0, line);  // filter type 0 and black margins
+    for (int y = panel.h - 1; y >= 0; --y) {
+      const uint8_t* src = panel.rgba + size_t(y) * panel.w * 4;
+      uint8_t* dst = row + 1 + left * 3;
+      for (int x = 0; x < panel.w; ++x, src += 4, dst += 3) memcpy(dst, src, 3);
+
+      adler = adler32(adler, row, line);
+      // A stored block can end anywhere, even in the middle of a pixel.
+      for (uint32_t at = 0; at < line;) {
+        if (in_block == 0) {
+          in_block = remaining > 65535 ? 65535 : remaining;
+          const uint8_t block[] = {uint8_t(in_block == remaining), uint8_t(in_block),
+                                   uint8_t(in_block >> 8), uint8_t(~in_block), uint8_t(~in_block >> 8)};
+          if (!emit(block, sizeof block)) return false;
+        }
+        const uint32_t n = line - at < in_block ? line - at : in_block;
+        if (!emit(row + at, n)) return false;
+        at += n;
+        in_block -= n;
+        remaining -= n;
+      }
+    }
+  }
+  uint8_t tail[4];
+  be32(tail, adler);
+  if (!emit(tail, 4)) return false;
+  be32(tail, crc);
+  return fwrite(tail, 1, 4, f) == 4 && chunk(f, "IEND", nullptr, 0);
+}
+
+// Write one IDAT with one scanline of scratch space. Publish only a closed file.
+inline bool write(const char* path, Panel top, Panel bottom) {
+  for (const Panel& p : {top, bottom})
+    if (!p.rgba || p.w <= 0 || p.h <= 0 || uint64_t(p.w) * p.h > SIZE_MAX / 4) return false;
+  const uint32_t width = top.w > bottom.w ? top.w : bottom.w;
+  const uint32_t height = uint32_t(top.h) + uint32_t(bottom.h);
+  const uint64_t line = 1 + uint64_t(width) * 3;
+  if (line > 0x7FFFFFFFu / height) return false;
+  const uint64_t raw = line * height;
+  const uint64_t zsize = 2 + raw + 5 * ((raw + 65534) / 65535) + 4;
   if (zsize > 0x7FFFFFFFu) return false;
-  uint8_t* z = static_cast<uint8_t*>(malloc(zsize));
-  uint8_t* scan = static_cast<uint8_t*>(malloc(raw));
-  if (z == nullptr || scan == nullptr) {
-    free(z), free(scan);
+
+  // Match fopen's creation mode under the caller's umask. A second capture
+  // in the same second must not widen the first file's permissions.
+  struct stat st;
+  mode_t mode = 0666;
+  if (lstat(path, &st) == 0) {
+    if (!S_ISREG(st.st_mode)) return false;
+    mode &= st.st_mode;
+  } else if (errno != ENOENT) {
     return false;
   }
-  for (uint32_t y = 0; y < height; ++y) {
-    scan[y * line] = 0;  // filter type 0: none
-    memcpy(scan + y * line + 1, rgb + size_t(y) * width * 3, size_t(width) * 3);
+  char part[PATH_MAX];
+  if (size_t(snprintf(part, sizeof part, "%s.%ld.part", path, long(getpid()))) >= sizeof part)
+    return false;
+  const int fd = open(part, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, mode);
+  if (fd < 0) return false;
+  FILE* f = fdopen(fd, "wb");
+  if (!f) {
+    close(fd);
+    unlink(part);
+    return false;
   }
-  size_t at = 0;
-  z[at++] = 0x78, z[at++] = 0x01;  // deflate, a 32 K window; the check bits make it a multiple of 31
-  for (size_t done = 0; done < raw;) {
-    const size_t n = raw - done > 65535 ? 65535 : raw - done;
-    z[at++] = done + n == raw ? 1 : 0;  // BFINAL, BTYPE 00
-    z[at++] = uint8_t(n), z[at++] = uint8_t(n >> 8);
-    z[at++] = uint8_t(~n), z[at++] = uint8_t(~n >> 8);
-    memcpy(z + at, scan + done, n);
-    at += n, done += n;
-  }
-  be32(z + at, adler32(1, scan, raw));
-  at += 4;
-  free(scan);
-  FILE* f = fopen(path, "wb");
-  bool ok = f != nullptr;
-  if (ok) {
-    static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
-    uint8_t ihdr[13];
-    be32(ihdr, width), be32(ihdr + 4, height);
-    ihdr[8] = 8, ihdr[9] = 2, ihdr[10] = 0, ihdr[11] = 0, ihdr[12] = 0;  // 8 bits, RGB
-    ok = fwrite(sig, 1, 8, f) == 8 && chunk(f, "IHDR", ihdr, 13) &&
-         chunk(f, "IDAT", z, uint32_t(at)) && chunk(f, "IEND", nullptr, 0);
-    ok = (fclose(f) == 0) && ok;
-  }
-  free(z);
-  return ok;
+  uint8_t* row = static_cast<uint8_t*>(malloc(size_t(line)));
+  const bool ok = row && put(f, top, bottom, width, height, uint32_t(zsize), row) && !ferror(f);
+  free(row);
+  if (fclose(f) == 0 && ok && rename(part, path) == 0) return true;
+  unlink(part);
+  return false;
 }
 
 }  // namespace png_store
