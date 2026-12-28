@@ -191,46 +191,56 @@ save)
   what=${1:-}
   [ -n "$what" ] || err "save <dir> | --empty | --restore <time>" 2
   t=$(stamp)
-  if [ "$what" = --restore ]; then
-    [ -n "${2:-}" ] || err "save --restore <time> (status lists the kept saves)" 2
-  elif [ "$what" != --empty ]; then
-    [ -d "$what" ] || err "no folder $what" 2
-    ls "$what"/save0?.bin >/dev/null 2>&1 || err "$what holds no save0N.bin" 2
-  fi
-  # 1. keep what is there, on the device and on the host
-  dev '
+  helper=tools/linux/play-save.py
+  dest=$OUT/saves/$t
+  mkdir -p "$OUT/saves"
+  [ ! -e "$dest" ] || err "backup already exists at $dest"
+  tmp=$(mktemp -d "$OUT/saves/.play-XXXXXXXX")
+  trap 'rm -rf "$tmp"' EXIT
+  mkdir "$tmp/backup"
+  case "$what" in
+    --empty) mode=empty; set -- ;;
+    --restore)
+      case ${2:-} in
+        [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]) mode=$2 ;;
+        *) err "save --restore YYYYMMDD-HHMMSS (status lists the kept saves)" 2 ;;
+      esac
+      set -- ;;
+    *)
+      mode=replace
+      hashes=$(python3 -I "$helper" pack "$what" "$tmp/in.tar") || exit 2
+      set -- "${hashes% *}" "${hashes#* }" ;;
+  esac
+
+  work=$O/${tmp##*/}
+  ssh -o BatchMode=yes "$PLUS" "mkdir $work"
+  # Leave a stranded original alone if rollback itself failed.
+  trap 'rm -rf "$tmp"; ssh -o BatchMode=yes "$PLUS" "test -e $work/old || rm -rf $work" || echo "play: check $work" >&2' EXIT
+  # Send the helper on stdin with the device script. Keep binary transfers
+  # separate so neither end of a pipeline can hide an error at the other end.
+  save_dev() {
+    dev '
 g=$(game); [ -z "$g" ] || { echo "play: a game is running (pid $g); end it first" >&2; exit 1; }
 B=$(build); [ -n "$B" ] || { echo "play: no game folder under $O yet (start the game once)" >&2; exit 1; }
-mkdir -p "$O/save-backups/$1" "$B/save/savedata" && cp -r "$B/save/." "$O/save-backups/$1/" && sync
-echo "play: kept $O/save-backups/$1: $(ls "$O/save-backups/$1/savedata" | tr "\n" " ")"
-' "$t"
-  mkdir -p "$OUT/saves/$t"
-  ssh -o BatchMode=yes "$PLUS" "tar -cf - -C $O/save-backups/$t ." | tar -xf - -C "$OUT/saves/$t"
-  echo "play: kept $OUT/saves/$t"
-  # 2. the new set
-  case "$what" in
-  --empty)
-    dev 'B=$(build); rm -f "$B"/save/savedata/save0?.bin "$B/save/savedata/system.dat"; sync; echo "play: the game has no save now"' ;;
-  --restore)
-    dev '
-B=$(build); S="$O/save-backups/$1/savedata"
-[ -d "$S" ] || { echo "play: no kept save $1" >&2; exit 1; }
-rm -f "$B"/save/savedata/save0?.bin "$B/save/savedata/system.dat"
-cp "$S"/* "$B/save/savedata/" 2>/dev/null; sync
-echo "play: save $1 is back: $(ls "$B/save/savedata" | tr "\n" " ")"
-' "$2" ;;
-  *)
-    files=$(cd "$what" && ls save0?.bin system.dat 2>/dev/null | tr '\n' ' ')
-    # dev reads its script from stdin, so the files go in a second step
-    ssh -o BatchMode=yes "$PLUS" "mkdir -p $O/.play-in && rm -f $O/.play-in/*"
-    # shellcheck disable=SC2086
-    tar -cf - -C "$what" $files | ssh -o BatchMode=yes "$PLUS" "tar -xf - -C $O/.play-in"
-    dev '
-B=$(build); rm -f "$B"/save/savedata/save0?.bin "$B/save/savedata/system.dat"
-cp "$O"/.play-in/* "$B/save/savedata/" && rm -rf "$O/.play-in" && sync
-echo "play: the save is now: $(ls -l "$B/save/savedata" | sed 1d | awk "{print \$NF \" \" \$5}" | tr "\n" ";")"
-' ;;
-  esac
+mkdir -p "$O/save-backups" || exit 1
+work=$1; action=$2; shift 2
+python3 -I - "$action" "$B/save" "$work" "$@" <<"PYTHON"
+'"$(cat "$helper")"'
+PYTHON
+' "$work" "$@"
+  }
+  hashes=$(save_dev backup)
+  archive=${hashes% *}
+  expected=${hashes#* }
+  ssh -o BatchMode=yes "$PLUS" "cat $work/backup.tar" >"$tmp/backup.tar"
+  python3 -I "$helper" verify "$tmp/backup.tar" "$tmp/backup" "$archive" "$expected"
+  mv -T "$tmp/backup" "$dest"
+  echo "play: kept $dest"
+  if [ "$mode" = replace ]; then
+    ssh -o BatchMode=yes "$PLUS" "cat >$work/in.tar" <"$tmp/in.tar"
+  fi
+  save_dev install "$O/save-backups/$t" "$expected" "$mode" "$@"
+  echo "play: kept $O/save-backups/$t and installed save ($mode)"
   ;;
 start)
   name=${1:-}
