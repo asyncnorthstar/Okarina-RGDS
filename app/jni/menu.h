@@ -23,22 +23,29 @@
 
 namespace menu {
 
-enum Key : int { kKeyUp, kKeyDown, kKeyLeft, kKeyRight, kKeyAccept, kKeyBack, kKeyToggle, kKeys };
+enum Key : int {
+  kKeyUp, kKeyDown, kKeyLeft, kKeyRight, kKeyAccept, kKeyBack, kKeyToggle,
+  kKeyPrevTen, kKeyNextTen, kKeySlots, kKeyQuickSave, kKeyQuickLoad, kKeys
+};
 // What the finger on the bottom screen did (touch()), numbered after the keys: one queue has both.
 enum Finger : int { kFingerDown = kKeys, kFingerMove, kFingerUp, kFingerCancel };
 // What the run does after a key: nothing, draw the menu again, close it, save or load the
 // state of State::slot (the menu closes: the guest must run to answer), write a screenshot,
 // end the run, or take State::set as it now is.
-enum Action : int { kNone, kRedraw, kClose, kSave, kLoad, kShot, kQuit, kSetting };
+enum Action : int { kNone, kRedraw, kClose, kCheckSlot, kSave, kLoad, kShot, kQuit, kSetting };
 enum Item : int {
   kResume, kSaveState, kLoadState, kFps60, kRender, kCounter, kControls, kLanguage,
   kScreenshot, kInfo, kQuitGame, kItems
 };
 
-// The controls' page (State::page 2), its own list.
-enum Control : int { kL2, kR2, kPadLeft, kPadRight, kDeadZone, kControlsBack, kControlItems };
+enum Page : int { kList, kInfoPage, kControlsPage, kSlotGrid, kConfirmState };
+enum Control : int {
+  kL2, kR2, kL3, kPadLeft, kPadRight, kPadUp, kPadDown, kDeadZone, kControlsBack, kControlItems
+};
 
-constexpr int kSlots = 4;  // savestates <states>/slot1 .. slot4; the chords keep <states>/quick
+constexpr int kSlots = 99;  // slot1..slot99. Zero is the separate quick state.
+constexpr int kGridSide = 10;
+static_assert(kGridSide * kGridSide == kSlots + 1);
 
 // The sizes the top screen can be rendered at, by okarina-linux's options (cli.h): the default
 // (800x480 and 640x480, scaled onto the panels), the size the maintainer played on 2026-12-14
@@ -124,7 +131,8 @@ struct Settings {
   int language = 0;    // the game's language at the next start (language_name): 0 Auto, 1..5
   int fps60 = -1;      // the pictures in between (app.cpp interp_default): 1 on, 0 off, -1 not
                        // chosen, the device's default; switched at once, while the game runs
-  int trigger[2] = {kTriggerSlot1, kTriggerSlot2};  // what L2 and R2 do (input.h Trigger)
+  int trigger[3] = {kTriggerSlot1, kTriggerSlot2, kTriggerQuickSave};  // L2, R2, L3
+  int vertical[2] = {kTriggerView, kTriggerOcarina};  // D-pad up and down
   int boots[2] = {boundary::kBootsIron, boundary::kBootsHover};  // the d-pad's left and right
                        // (boundary.h app_boots): the boots it puts on and takes off, 0 none
 };
@@ -149,6 +157,9 @@ inline void parse(const char* text, Settings* s) {
       else if (strcmp(name, "language") == 0 && v >= 0 && v <= kLanguageMax) s->language = v;
       else if (strcmp(name, "l_two") == 0 && v >= 0 && v < kTriggers) s->trigger[0] = v;
       else if (strcmp(name, "r_two") == 0 && v >= 0 && v < kTriggers) s->trigger[1] = v;
+      else if (strcmp(name, "l_three") == 0 && v >= 0 && v < kTriggers) s->trigger[2] = v;
+      else if (strcmp(name, "pad_up") == 0 && v >= 0 && v < kTouchChoices) s->vertical[0] = v;
+      else if (strcmp(name, "pad_down") == 0 && v >= 0 && v < kTouchChoices) s->vertical[1] = v;
       else if (strcmp(name, "pad_left") == 0 && v >= 0 && v < kBootsChoices) s->boots[0] = v;
       else if (strcmp(name, "pad_right") == 0 && v >= 0 && v < kBootsChoices) s->boots[1] = v;
       else if (strcmp(name, "fps") == 0 && (v == 30 || v == 60)) s->fps60 = v == 60 ? 1 : 0;
@@ -158,9 +169,10 @@ inline void parse(const char* text, Settings* s) {
   }
 }
 inline void format(const Settings& s, char* out, size_t size) {
-  const int n = snprintf(out, size, "render=%d\ncounter=%d\ndead_zone=%d\nlanguage=%d\nl_two=%d\nr_two=%d\n"
-                         "pad_left=%d\npad_right=%d\n", s.render, s.counter, s.dead_zone, s.language,
-                         s.trigger[0], s.trigger[1], s.boots[0], s.boots[1]);
+  const int n = snprintf(out, size, "render=%d\ncounter=%d\ndead_zone=%d\nlanguage=%d\nl_two=%d\nr_two=%d\nl_three=%d\n"
+                         "pad_left=%d\npad_right=%d\npad_up=%d\npad_down=%d\n",
+                         s.render, s.counter, s.dead_zone, s.language, s.trigger[0], s.trigger[1], s.trigger[2],
+                         s.boots[0], s.boots[1], s.vertical[0], s.vertical[1]);
   if (n <= 0 || size_t(n) >= size) return;
   if (s.view >= 0) snprintf(out + n, size - size_t(n), "view=%d\n", s.view);
   if (s.fps60 >= 0) {
@@ -193,10 +205,13 @@ inline bool save(const char* path, const Settings& s) {
 
 struct State {
   bool open = false;
-  int page = 0;  // 0 the list, 1 the info page, 2 the controls
+  Page page = kList;
   int sel = kResume;
   int control = kL2;  // the controls' page's choice
-  int slot = 1;  // 1..kSlots
+  int slot = 1;
+  int previous_slot = 1;  // B in the grid, or returning to play after a trigger shortcut
+  bool shortcut = false;
+  bool proceed = false;  // confirmation starts on Cancel
   Settings set;
   bool standalone = false, dds = false;
   bool sizes = true;     // the platform takes Settings::render at its start (Android: the APK's own)
@@ -211,6 +226,27 @@ struct State {
 };
 
 inline void say(State& s, const char* text) { snprintf(s.message, sizeof s.message, "%s", text); }
+
+inline bool state_row(const State& s) { return s.sel == kSaveState || s.sel == kLoadState; }
+
+inline void slot_name(int slot, char* out, size_t size) {
+  if (slot == 0) snprintf(out, size, "Quick");
+  else snprintf(out, size, "Slot %d", slot);
+}
+
+// kCheckSlot asks the run to check the actual directory, including a recoverable backup.
+inline Action check_slot(State& s, bool occupied) {
+  if (!occupied) {
+    if (s.sel == kSaveState) return kSave;
+    char name[16];
+    slot_name(s.slot, name, sizeof name);
+    snprintf(s.message, sizeof s.message, "%s is empty.", name);
+    return s.shortcut ? kClose : kRedraw;
+  }
+  s.page = kConfirmState;
+  s.proceed = false;
+  return kRedraw;
+}
 
 // Whether the pictures in between are on as the menu now has them.
 inline bool fps60_on(const State& s) { return s.set.fps60 >= 0 ? s.set.fps60 == 1 : s.fps60_default == 1; }
@@ -245,11 +281,11 @@ inline Action key_controls(State& s, Key k) {
       s.control = (s.control + 1) % kControlItems;
       return kRedraw;
     case kKeyBack:
-      s.page = 0;
+      s.page = kList;
       return kRedraw;
     case kKeyAccept:
       if (s.control == kControlsBack) {
-        s.page = 0;
+        s.page = kList;
         return kRedraw;
       }
       if (s.control == kDeadZone) return kNone;
@@ -260,7 +296,8 @@ inline Action key_controls(State& s, Key k) {
   }
   switch (s.control) {
     case kL2:
-    case kR2: {
+    case kR2:
+    case kL3: {
       int& t = s.set.trigger[s.control - kL2];
       t = (t + kTriggers + d) % kTriggers;
       return kSetting;
@@ -269,6 +306,12 @@ inline Action key_controls(State& s, Key k) {
     case kPadRight: {
       int& b = s.set.boots[s.control - kPadLeft];
       b = (b + kBootsChoices + d) % kBootsChoices;
+      return kSetting;
+    }
+    case kPadUp:
+    case kPadDown: {
+      int& t = s.set.vertical[s.control - kPadUp];
+      t = (t + kTouchChoices + d) % kTouchChoices;
       return kSetting;
     }
     case kDeadZone:
@@ -284,24 +327,72 @@ inline void cancel_touch(State& s) {
   s.finger_row = -1;
 }
 
+inline Action move_slot(State& s, int by) {
+  s.slot = (s.slot + by + kSlots + 1) % (kSlots + 1);
+  return kRedraw;
+}
+
+inline Action key_grid(State& s, Key k) {
+  switch (k) {
+    case kKeyUp: case kKeyPrevTen: return move_slot(s, -kGridSide);
+    case kKeyDown: case kKeyNextTen: return move_slot(s, kGridSide);
+    case kKeyLeft: return move_slot(s, -1);
+    case kKeyRight: return move_slot(s, 1);
+    case kKeyBack: s.slot = s.previous_slot; break;
+    case kKeyAccept: case kKeySlots: break;
+    default: return kNone;
+  }
+  s.page = kList;  // Choosing a cell never starts a save or load.
+  return kRedraw;
+}
+
+inline Action key_confirm(State& s, Key k) {
+  if (k == kKeyLeft || k == kKeyRight) {
+    s.proceed = k == kKeyRight;
+    return kRedraw;
+  }
+  if (k != kKeyBack && k != kKeyAccept) return kNone;
+  s.page = kList;
+  if (k == kKeyAccept && s.proceed) return s.sel == kSaveState ? kSave : kLoad;
+  return s.shortcut ? kClose : kRedraw;
+}
+
 // One key. The menu is open; kKeyToggle and B close it.
 inline Action key(State& s, Key k) {
   // A button takes over even if later keys return to the same row, page or slot.
   // A tap dispatches its own key only after the finger is up.
   cancel_touch(s);
   if (k == kKeyToggle) return kClose;
-  if (s.page == 1) {
+  if (s.page == kConfirmState) return key_confirm(s, k);
+  if (s.page == kSlotGrid) return key_grid(s, k);
+  if (s.page == kInfoPage) {
     if (k == kKeyAccept || k == kKeyBack) {
-      s.page = 0;
+      s.page = kList;
       return kRedraw;
     }
     return kNone;
   }
-  if (s.page == 2) return key_controls(s, k);
+  if (s.page == kControlsPage) return key_controls(s, k);
   const bool was_confirm = s.confirm;
   s.confirm = false;
   if (k != kKeyAccept || s.sel != kQuitGame) s.message[0] = '\0';
   switch (k) {
+    case kKeyQuickSave:
+    case kKeyQuickLoad:
+      s.shortcut = true;
+      s.previous_slot = s.slot;
+      s.slot = 0;
+      s.sel = k == kKeyQuickSave ? kSaveState : kLoadState;
+      return kCheckSlot;
+    case kKeySlots:
+      if (!state_row(s)) return was_confirm ? kRedraw : kNone;
+      s.previous_slot = s.slot;
+      s.page = kSlotGrid;
+      return kRedraw;
+    case kKeyPrevTen:
+    case kKeyNextTen:
+      if (!state_row(s)) return was_confirm ? kRedraw : kNone;
+      return move_slot(s, k == kKeyNextTen ? kGridSide : -kGridSide);
     case kKeyUp:
       s.sel = (s.sel + kItems - 1) % kItems;
       return kRedraw;
@@ -316,8 +407,7 @@ inline Action key(State& s, Key k) {
       switch (s.sel) {
         case kSaveState:
         case kLoadState:
-          s.slot = (s.slot - 1 + kSlots + d) % kSlots + 1;
-          return kRedraw;
+          return move_slot(s, d);
         case kRender:
           if (s.standalone) {
             s.set.view = android_view((s.set.view + kAndroidViewsCount + d) % kAndroidViewsCount, s.dds);
@@ -341,8 +431,8 @@ inline Action key(State& s, Key k) {
     case kKeyAccept:
       switch (s.sel) {
         case kResume: return kClose;
-        case kSaveState: return kSave;
-        case kLoadState: return kLoad;
+        case kSaveState:
+        case kLoadState: return kCheckSlot;
         case kCounter:
           s.set.counter ^= 1;
           return kSetting;
@@ -352,10 +442,10 @@ inline Action key(State& s, Key k) {
         case kLanguage: return step_language(s, 1) ? kSetting : kNone;
         case kScreenshot: return kShot;
         case kControls:
-          s.page = 2;
+          s.page = kControlsPage;
           return kRedraw;
         case kInfo:
-          s.page = 1;
+          s.page = kInfoPage;
           return kRedraw;
         case kQuitGame:
           if (was_confirm) return kQuit;
@@ -374,7 +464,9 @@ constexpr int kInfoLines = 10, kInfoCols = 48;
 struct View {
   char clock[8] = "";            // "12:41"; "" when the time is not known
   int battery = -1;              // percent; -1: none
-  char slot[kSlots][20] = {};    // when each slot was saved ("12-14 12:31"); "" empty
+  char date[20] = "";            // selected slot's local time ("12-14 12:31")
+  int64_t free_mib = -1;          // available on the states volume when the grid opened
+  bool occupied[kSlots + 1] = {};  // all slots on the grid, only the selected one elsewhere
   int render_now = 0;            // the kRenderList entry this run renders at; -1: none of them
   int language_now = 0;          // Settings::language as this run started with it
   int language_auto = 1;         // the language Auto gives this run (language_of the platform's)
@@ -426,7 +518,7 @@ inline int row_of(const Canvas& c) { return 14 * scale_of(c); }
 // height above the hint's line, so that a finger finds them, each at most an eighth of the canvas.
 // The list's 11 rows are 32 pixels of 384 on the RG DS Plus (64 of the panel's 768), 20 of 240 on
 // the RG DS and 31 of 360 on the RG DDS.
-inline int rows(const State& s) { return s.page == 2 ? int(kControlItems) : int(kItems); }
+inline int rows(const State& s) { return s.page == kControlsPage ? int(kControlItems) : int(kItems); }
 inline int list_row(const State& s, const Canvas& c) {
   const int h = (c.h - row_of(c)) / rows(s);
   return h < c.h / 8 ? h : c.h / 8;
@@ -443,8 +535,9 @@ inline void value(const State& s, const View& v, int item, char* out, size_t siz
   switch (item) {
     case kSaveState:
     case kLoadState: {
-      const char* at = v.slot[s.slot - 1];
-      snprintf(out, size, "< Slot %d: %s >", s.slot, at[0] != '\0' ? at : "empty");
+      char name[16];
+      slot_name(s.slot, name, sizeof name);
+      snprintf(out, size, "< %s: %s >", name, v.occupied[s.slot] ? v.date : "empty");
       break;
     }
     case kRender:
@@ -470,17 +563,21 @@ inline void value(const State& s, const View& v, int item, char* out, size_t siz
   }
 }
 inline const char* control_label(int item) {
-  static const char* const names[kControlItems] = {"L2",          "R2",   "D-pad left",
-                                                   "D-pad right", "Stick dead zone", "Back"};
+  static const char* const names[kControlItems] = {
+      "L2", "R2", "L3", "D-pad left", "D-pad right", "D-pad up", "D-pad down", "Stick dead zone", "Back"};
   return item >= 0 && item < kControlItems ? names[item] : "";
 }
 inline void control_value(const State& s, const View& v, int item, char* out, size_t size) {
-  static const char* const triggers[kTriggers] = {"off", "Item slot I", "Item slot II", "Ocarina", "View"};
+  static const char* const triggers[kTriggers] = {
+      "off", "Item slot I", "Item slot II", "Ocarina", "View / Navi", "Quick save", "Quick load", "Frame counter"};
   static const char* const boots[kBootsChoices] = {"off", "Iron Boots", "Hover Boots"};
   out[0] = '\0';
   switch (item) {
     case kL2:
-    case kR2: snprintf(out, size, "< %s >", triggers[s.set.trigger[item - kL2]]); break;
+    case kR2:
+    case kL3: snprintf(out, size, "< %s >", triggers[s.set.trigger[item - kL2]]); break;
+    case kPadUp:
+    case kPadDown: snprintf(out, size, "< %s >", triggers[s.set.vertical[item - kPadUp]]); break;
     case kPadLeft:
     case kPadRight:
       if (v.boots == int(boundary::kBootsUnavailable)) snprintf(out, size, "not available");
@@ -491,15 +588,22 @@ inline void control_value(const State& s, const View& v, int item, char* out, si
   }
 }
 inline const char* hint(const State& s, const View& v) {
-  if (s.page == 1) return "A or B: back";
-  if (s.page == 2) {
+  if (s.page == kConfirmState) return "Left/Right: choose   A: OK   B: cancel";
+  if (s.page == kSlotGrid) return "D-pad: move   A: pick   B: back";
+  if (s.page == kInfoPage) return "A or B: back";
+  if (s.page == kControlsPage) {
+    if (s.control >= kL2 && s.control <= kL3) {
+      const int t = s.set.trigger[s.control - kL2];
+      if (t == kTriggerQuickSave) return "Quick slot. Asks before replacing.";
+      if (t == kTriggerQuickLoad) return "Quick slot. Asks before loading.";
+    }
     if (s.control != kPadLeft && s.control != kPadRight) return "Left/Right: choose   B: back";
     return v.boots == int(boundary::kBootsUnavailable) ? "Not in this game version."
                                                        : "Press: on. Press again: off.";
   }
   switch (s.sel) {
-    case kLoadState: return "A or a second tap: load this slot";
-    case kSaveState: return "A or a second tap: save in this slot";
+    case kLoadState:
+    case kSaveState: return "X: all slots    L/R: +/-10    A: select";
     case kRender:
       if (s.standalone) return "Applies at the next start.";
       if (!s.sizes) return "Set in this build's own settings.";
@@ -534,19 +638,20 @@ inline void paint_slot(const State& s, const View& v, const Canvas& c) {
   if (h > c.h / 2) w = int(long(w) * (c.h / 2) / h), h = c.h / 2;
   const int x = (c.w - w) / 2, y = (c.h - h) / 2;
   fill(c, x - k, y - k, w + 2 * k, h + 2 * k, kValue);
-  const char* at = v.slot[s.slot - 1];
+  const bool occupied = v.occupied[s.slot];
   if (has) {
     state_picture::scale(
         p->w, p->h, w, h,
         [p](int i, int j) { return &p->rgb[(size_t(j) * size_t(p->w) + size_t(i)) * 3]; },
         [&](int i, int j, uint8_t r, uint8_t g, uint8_t b) { c.px[(y + j) * c.w + x + i] = rgba(r, g, b); });
   } else {
-    const char* none = at[0] != '\0' ? "No picture" : "Empty";
+    const char* none = occupied ? "No picture" : "Empty";
     fill(c, x, y, w, h, kPanel);
     print(c, x + (w - width(none, k)) / 2, y + (h - text::kGlyphH * k) / 2, k, none, kHint);
   }
-  char line[40];
-  snprintf(line, sizeof line, at[0] != '\0' ? "Slot %d: %s" : "Slot %d", s.slot, at);
+  char line[40], name[16];
+  slot_name(s.slot, name, sizeof name);
+  snprintf(line, sizeof line, "%s%s%s", name, occupied ? ": " : "", occupied ? v.date : "");
   const int lw = width(line, k), bar = lw + 8 * k > w + 2 * k ? lw + 8 * k : w + 2 * k;
   fill(c, (c.w - bar) / 2, y + h + k, bar, row, kBar);
   print(c, (c.w - lw) / 2, y + h + k + up, k, line, kText);
@@ -567,16 +672,79 @@ inline void paint_top(const State& s, const View& v, const Canvas& c) {
     fill(c, 0, c.h - row, c.w, row, kBar);
     print(c, pad, c.h - row + (row - text::kGlyphH * k) / 2 + k, k, s.message, kText);
   }
-  if (s.page == 0 && (s.sel == kSaveState || s.sel == kLoadState)) paint_slot(s, v, c);
+  if (state_row(s)) paint_slot(s, v, c);
 }
-// The bottom screen: the list, the controls or the info page.
+
+// Draw and hit-test the exact same rectangles, including the gaps between buttons.
+struct Rect {
+  int x, y, w, h;
+  bool contains(int px, int py) const { return px >= x && px < x + w && py >= y && py < y + h; }
+};
+inline void centered(const Canvas& c, Rect r, const char* line, uint32_t colour) {
+  const int k = scale_of(c);
+  print(c, r.x + (r.w - width(line, k)) / 2, r.y + (r.h - text::kGlyphH * k) / 2 + k,
+        k, line, colour);
+}
+inline Rect grid_cell(const Canvas& c, int slot) {
+  const int k = scale_of(c), row = row_of(c);
+  const int col = slot % kGridSide, line = slot / kGridSide;
+  const int w = (c.w - 8 * k) / kGridSide, h = (c.h - 2 * row) / kGridSide;
+  return {(c.w - kGridSide * w) / 2 + col * w + k, (c.h - kGridSide * h) / 2 + line * h + k,
+          w - 2 * k, h - 2 * k};
+}
+inline void paint_grid(const State& s, const View& v, const Canvas& c) {
+  const int k = scale_of(c);
+  int used = 0;
+  for (int i = 1; i <= kSlots; ++i) used += v.occupied[i];
+  char title[64], space[32] = "";
+  if (v.free_mib >= 1024) snprintf(space, sizeof space, "   %.1f GiB free", double(v.free_mib) / 1024);
+  else if (v.free_mib >= 0) snprintf(space, sizeof space, "   %d MiB free", int(v.free_mib));
+  snprintf(title, sizeof title, "Q Quick   * Saved %d/%d%s", used, kSlots, space);
+  centered(c, {0, 0, c.w, row_of(c)}, title, kText);
+  for (int i = 0; i <= kSlots; ++i) {
+    const Rect r = grid_cell(c, i);
+    const bool saved = v.occupied[i], selected = i == s.slot;
+    fill(c, r.x, r.y, r.w, r.h, selected ? kChosen : saved ? rgba(29, 82, 77) : rgba(32, 38, 51));
+    char name[8] = "Q";
+    if (i) snprintf(name, sizeof name, "%d", i);
+    Rect number = r;
+    if (saved) number.w -= 4 * k;
+    centered(c, number, name, selected || saved ? kText : kHint);
+    if (saved) print(c, r.x + r.w - 6 * k, r.y + k, k, "*", kText);
+  }
+}
+inline Rect confirm_button(const Canvas& c, int yes) {
+  const int gap = 3 * scale_of(c);
+  return {c.w / 10 + yes * (c.w * 2 / 5) + gap, c.h * 3 / 5, c.w * 2 / 5 - 2 * gap, c.h / 6};
+}
+inline void paint_confirmation(const State& s, const View& v, const Canvas& c) {
+  const int row = row_of(c);
+  const bool save = s.sel == kSaveState;
+  const char* verb = save ? "Overwrite" : "Load";
+  char name[16], title[40];
+  slot_name(s.slot, name, sizeof name);
+  snprintf(title, sizeof title, "%s %s?", verb, name);
+  centered(c, {0, c.h / 6, c.w, row}, title, kText);
+  centered(c, {0, c.h / 6 + row, c.w, row}, v.date, kValue);
+  centered(c, {0, c.h * 2 / 5, c.w, row},
+           save ? "The previous state will be lost." : "Unsaved progress will be lost.", kDanger);
+  for (int yes = 0; yes <= 1; ++yes) {
+    const Rect r = confirm_button(c, yes);
+    const bool selected = yes == int(s.proceed);
+    fill(c, r.x, r.y, r.w, r.h, selected ? (yes ? rgba(157, 48, 47) : kChosen) : kLine);
+    centered(c, r, yes ? verb : "Cancel", kText);
+  }
+}
+
 inline void paint_bottom(const State& s, const View& v, const Canvas& c) {
   const int k = scale_of(c), row = row_of(c), pad = 6 * k, up = (row - text::kGlyphH * k) / 2 + k;
   fill(c, 0, 0, c.w, c.h, kPanel);
-  if (s.page == 1) {
+  if (s.page == kConfirmState) paint_confirmation(s, v, c);
+  else if (s.page == kSlotGrid) paint_grid(s, v, c);
+  else if (s.page == kInfoPage) {
     for (int i = 0; i < kInfoLines; ++i) print(c, pad, 2 * k + i * row + up, k, v.info[i], kText);
   } else {
-    const bool controls = s.page == 2;
+    const bool controls = s.page == kControlsPage;
     const int sel = controls ? s.control : s.sel, high = list_row(s, c);
     const int mid = (high - text::kGlyphH * k) / 2 + k;
     for (int i = 0; i < rows(s); ++i) {
@@ -599,8 +767,7 @@ inline void paint_bottom(const State& s, const View& v, const Canvas& c) {
 // onto it; lifting it does what the row does: on a value "< ... >" its left half is the left key and
 // its right half the right one, anywhere else on the row A. Saving and loading cannot be taken
 // back, so there the first tap only chooses the row and shows the slot's picture; a tap on the row
-// that is the chosen one already is A. The info page goes back at a tap. A finger whose going down the menu did
-// not see does nothing.
+// that is the chosen one already is A. A confirmation needs a new gesture on its own button.
 inline Action touch(State& s, const View& v, Finger what, int x, int y, const Canvas& c) {
   if (what == kFingerCancel) {
     cancel_touch(s);
@@ -610,8 +777,25 @@ inline Action touch(State& s, const View& v, Finger what, int x, int y, const Ca
   if (!s.finger) return kNone;
   if (what == kFingerUp) s.finger = false;  // it was lifted where it was last
   else s.finger_x = x, s.finger_y = y;
-  if (s.page == 1) return what == kFingerUp ? key(s, kKeyAccept) : kNone;
-  const bool controls = s.page == 2;
+  if (s.page == kInfoPage) return what == kFingerUp ? key(s, kKeyAccept) : kNone;
+  if (s.page == kConfirmState || s.page == kSlotGrid) {
+    const bool grid = s.page == kSlotGrid;
+    int hit = -1;
+    for (int i = 0; i <= (grid ? kSlots : 1); ++i)
+      if ((grid ? grid_cell(c, i) : confirm_button(c, i)).contains(s.finger_x, s.finger_y)) hit = i;
+    if (what == kFingerDown) s.finger_row = hit;
+    if (s.finger_row != hit) s.finger_row = -1;
+    if (what != kFingerUp || s.finger_row < 0) return kNone;
+    if (grid) s.slot = hit;
+    else s.proceed = hit == 1;
+    return key(s, kKeyAccept);
+  }
+  const bool controls = s.page == kControlsPage;
+  if (!controls && state_row(s) && s.finger_x >= 0 && s.finger_x < c.w / 3 &&
+      s.finger_y >= c.h - row_of(c) && s.finger_y < c.h) {
+    if (what == kFingerDown) s.finger_row = kItems;
+    return what == kFingerUp && s.finger_row == kItems ? key(s, kKeySlots) : kNone;
+  }
   const int row = s.finger_y < 0 ? -1 : s.finger_y / list_row(s, c);
   const int item = row < rows(s) ? row : -1;
   int& chosen = controls ? s.control : s.sel;

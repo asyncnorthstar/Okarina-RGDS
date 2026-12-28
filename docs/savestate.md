@@ -318,12 +318,18 @@ for its syncs holds the game for 4.3 to 6.4 s there, against 0.36 to 0.42 s with
   (`runtime/hle/ipc_fs.cpp`): the state holds those files as committed.
 - The memory is given back when the files are written: about 55 MB for the time of the save.
 
-## In the app (`app/jni/app.cpp`, `app/jni/chord.h`)
+## In the app (`app/jni/app.cpp`, `app/jni/menu.h`)
 
-- **Keys** (the stick clicks of the RG DS and the RG DDS): L3+R3 saves the current moment into
-  `<files>/states/quick`; SELECT+L3+R3 (SELECT held first) loads it. A chord fires once, at the
-  press that completes it; a held chord does not repeat. SELECT is kept from the game while a
-  load's chord holds it. L3 alone (the mark) and R3 alone (the counter) act at their release.
+- **Slots**. Quick save and Quick load share `<files>/states/quick`. The in-game menu
+  offers Quick and `slot1` through `slot99`. X opens the grid. Picking a slot shows its
+  picture and timestamp without loading or saving. The app creates slots on demand.
+- **Shortcuts**. L3 defaults to Quick save. Assign Quick load or Quick save to L2, R2
+  or L3 in Controls. Each acts once per press. After a stop the menu button can load
+  Quick when there is no live session to lose.
+- **Confirmation**. During play both the menu and the shortcuts ask before loading or
+  replacing a state. Cancel is selected first. Right then A or a tap on the action
+  button confirms. The app refuses a request if the selected directory changed before
+  dispatch. A load of a slot being written waits for that particular save to succeed.
 - **Lines**: logcat (tag `OOT3D`) `state: saved: <dir> at frame <n>`, `state: save refused:
   <why>`, `state: load refused: <why>` (the guest's own STATE line, or the renderer's reason) and
   `state: loading <dir>: ...`; the same text shows for 3 s over the lower panel. A refusal never
@@ -331,7 +337,7 @@ for its syncs holds the game for 4.3 to 6.4 s there, against 0.36 to 0.42 s with
 - **Save**: the app asks the guest (`app_state`); both copy their parts and the game goes on while the
   guest writes them ("Behind the game"). The panel says `Saving: <name>` after the copy and
   `Saved` only when the state is on the disk. One more save or load can wait
-  (`Saving <name> first.`). The menu and stick clicks share this place. Further requests get a
+  (`Saving <name> first.`). The menu and shortcuts share this place. Further requests get a
   busy message. At the game's end the app logs the cancellation of the waiting request and waits
   up to 30 s for an open save.
   The owner's play is recorded (`--record-input`) and can be saved; `--ei profile` runs
@@ -373,7 +379,7 @@ for its syncs holds the game for 4.3 to 6.4 s there, against 0.36 to 0.42 s with
 Commands (set `ANDROID_SERIAL` to the target device; `$APP` = `dev.okarina.app`):
 
 ```
-# play from the owner's save; L3+R3 in the village saves states/quick
+# play from the owner's save; L3 in the village saves states/quick (confirm a replacement)
 adb shell am start -n $APP/.Main --es image code.elf --es romfs oot3d.cci:0x2fd800:0x1c00c3f0 \
   --es save owner --ei frames 2000000
 adb logcat -s OOT3D | grep 'state: '
@@ -503,7 +509,7 @@ unrelated bytes, resume writes and refuse missing, short or non-regular files be
 `tests/guest/state_behind.sh` (a save written behind the game: the pictures after its load, the run's
 end, the order of the syncs from strace's trace, a SIGKILL at every call that changes the directory)
 run in `tests/guest/run.sh`; `tests/pica/t_state` checks the processor's part; the app's half is
-`tests/app/t_app`'s `state-*` cases and `t_chord` (`tests/app/run.sh`). The
+`tests/app/t_app`'s `state-*` cases and `t_menu` (`tests/app/run.sh`). The
 real program: `sh tools/state-same.sh <route> <N> <M>` saves a run at frame N, loads it and runs
 on to M, and compares the GX fingerprints and the filtered log with the uninterrupted run's
 (`STATE: SAME`); with `capture` or `boundary` as a fourth argument also the pictures from frame
@@ -540,7 +546,7 @@ was refused, and no run ended with a STOP or FAIL line.
 
 | What | Developer app, private storage | Built game, shared storage |
 | --- | --- | --- |
-| L3+R3 saves, SELECT+L3+R3 loads | 13 rounds, 12 of them right after a press of B (the sword); logcat kept 9 of them | 8 rounds: 6 on the title screen, 1 in the file select, 1 in play |
+| Quick save and Quick load with the former shortcuts | 13 rounds, 12 of them right after a press of B (the sword); logcat kept 9 of them | 8 rounds: 6 on the title screen, 1 in the file select, 1 in play |
 | Press to saved | 0.23-0.38 s | 0.38-0.56 s |
 | Press to the first picture of a load | 0.41-0.47 s | 0.33-0.57 s |
 | Slots of the in-game menu | slot 1 saved and loaded | slot 1 saved; slot 2 saved, the app ended, slot 2 loaded after a new start |

@@ -1,6 +1,6 @@
 // okarina-linux's input (app/linux/evdev.cpp over app/jni/input_core.cpp), the edges
-// t_linux_evdev leaves open: SELECT+L3+R3 pressed in one packet loads (the packet's pad is
-// applied before its clicks, so the chord sees SELECT held), a touchscreen whose range is not the
+// t_linux_evdev leaves open: independent stick clicks with SELECT held,
+// a touchscreen whose range is not the
 // panel's maps its last value onto the panel's last pixel (the range's width is max - min + 1), the
 // lid opened tells the game nothing (SLEEP only as it closes), a d-pad held by the hat is released
 // when the joypad goes, and a finger lifted and put down again at the same point is a touch again.
@@ -38,12 +38,10 @@ void app_log(const char* fmt, ...) {
   va_end(a);
   printf("log: %s\n", line);
 }
-// The core's two calls the input half makes (app.cpp): the last savestate request kept.
-std::atomic<uint32_t> g_state{0};
-void state_want(uint32_t kind) { g_state.store(kind); }
+std::atomic<int> g_counter{0}, g_shortcuts{0};
 namespace core {
-void counter() {}
-bool menu_toggle() { return false; }
+void counter() { ++g_counter; }
+bool menu_toggle(int) { ++g_shortcuts; return false; }
 bool menu_showing() { return false; }
 void menu_key(int) {}
 void menu_touch(menu::Finger, float, float) {}
@@ -111,18 +109,27 @@ int main() {
   const int l = fake(r, "lid", none, evdev::kLid);
   check(r.start(), "the reader starts");
 
-  // SELECT, L3 and R3 in one packet: the load's chord (chord.h), never the save's.
+  // The former combinations have no action. SELECT stays with the game.
+  input_triggers(kTriggerOff, kTriggerOff, kTriggerView);
   send(j, EV_KEY, BTN_SELECT, 1);
   send(j, EV_KEY, BTN_THUMBL, 1);
   send(j, EV_KEY, BTN_THUMBR, 1);
   syn(j);
-  check(until([] { return g_state.load() != 0; }) && g_state.load() == boundary::kStateLoad,
-        "SELECT+L3+R3 in one packet is the load, not a save");
+  check(until([] { return g_counter == 1; }) && !g_shortcuts && sample().pad == 4 &&
+            sample().touch_xy == trigger_xy(kTriggerView), "no shortcut with SELECT held");
   send(j, EV_KEY, BTN_SELECT, 0);
   send(j, EV_KEY, BTN_THUMBL, 0);
   send(j, EV_KEY, BTN_THUMBR, 0);
   syn(j);
-  check(until([] { return sample().pad == 0; }), "the chord released");
+  check(until([] { return sample().pad == 0 && !sample().touch_down; }), "all released");
+  send(j, EV_KEY, BTN_THUMBL, 1);
+  send(j, EV_KEY, BTN_THUMBR, 1);
+  syn(j);
+  check(until([] { return g_counter == 2; }) && !g_shortcuts, "no shortcut with both clicks");
+  send(j, EV_KEY, BTN_THUMBL, 0);
+  send(j, EV_KEY, BTN_THUMBR, 0);
+  syn(j);
+  check(until([] { return !sample().touch_down; }), "clicks released");
 
   // The touchscreen's last value is the panel's last pixel, the image's last one (319, 239).
   send(t, EV_KEY, BTN_TOUCH, 1);

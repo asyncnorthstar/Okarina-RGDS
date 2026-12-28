@@ -138,7 +138,8 @@ void counter();
 // The in-game menu (menu.h), for the platform's input thread (input_core.cpp).
 // The menu key: opens the menu, or closes it when it is open. True when the menu is open after
 // the call; false also when there is no picture to stand behind it yet (nothing opens).
-bool menu_toggle();
+// A mapped quick action opens directly on the same slot check as the menu.
+bool menu_toggle(int shortcut = -1);
 // Whether the menu is open: the input then goes to menu_key, not to the game.
 bool menu_showing();
 // A key for the open menu (menu::Key); dropped when the menu is closed.

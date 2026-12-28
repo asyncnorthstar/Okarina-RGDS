@@ -88,7 +88,7 @@ offset 0x0000    control page (4 KiB)
                    0x080  app_signal     (futex word, app writes)
                    0x100  input sample   (app writes, guest reads once per frame)
                    0x180  app_event      (HOME, SLEEP)
-                   0x1c0  app_mark       (the player's marks)
+                   0x1c0  reserved       (former diagnostic counter)
                    0x200  audio ring counters and constants
                    0x340  savestate words (0x340-0x447) and two 512-byte paths (0x500)
                    0x480  app_busy_us    (the render thread's CPU time)
@@ -108,7 +108,7 @@ then             audio ring     (32 entries x 640 bytes)
 | frame queue | guest process | app process | one frame record per guest frame, in the `--capture` format of `docs/pica-capture.md` |
 | input | app process | guest process | the twelve buttons, the circle pad, touch, the latch, gyroscope angles, gravity |
 | audio ring | guest process | app process | mixed stereo PCM16 audio frames, 160 samples each, at 32728 samples in one second |
-| events and marks | app process | guest process | HOME, SLEEP, the player's marks |
+| events | app process | guest process | HOME, SLEEP |
 | savestates | both | both | requests, answers, the renderer's part (see [Savestates](#savestates)) |
 
 ### The frame queue
@@ -471,21 +471,24 @@ Aiming by motion is on by default. Sensitivity and inversion are settings.
 
 ### Keys of the port
 
-The stick clicks are free on the 3DS layout, so the port uses them:
+The default bindings are as follows. The RG DS Plus has no R3.
 
 | Keys | Action |
 | --- | --- |
-| L3 | a mark in the recording ("it stutters here") |
-| R3 | the fps counter on or off |
-| L3 + R3 | save a savestate |
-| SELECT, then L3 + R3 | load the savestate |
+| L2, R2 | Hold a touch on item slot I or II |
+| L3 | Quick save |
+| R3, where fitted | Toggle the frame counter |
+| D-pad up, down | View / Navi, Ocarina |
+| D-pad left, right | Toggle the Iron Boots or Hover Boots |
 
-| L2, R2 | hold a finger on item slot I and II (the menu's "Controls" chooses) |
-| D-pad left, right | Iron Boots, Hover Boots: on, and off at the next press (the same page) |
+The Controls page lets each of L2, R2 and L3 choose off, item I or II, Ocarina, View / Navi,
+Quick save, Quick load or the frame counter. The last three act once per press. The app
+treats the stick clicks independently and passes SELECT to the game. There is no mark key.
 
-L2 and R2 are not 3DS buttons. While one is held the app writes a touch in the middle of the chosen
-button of the bottom screen; a real finger wins. So a slot works as under a finger, held items
-included, and on every version of the game. The touch is there on the game's other screens too.
+D-pad up and down have the same touch choices and off. A mapped touch lands at the centre
+of the chosen button on the bottom screen. The most recent held binding wins until released.
+A real finger takes priority over all bindings. These coordinates apply on other game
+screens too. Opening the port menu clears the touches until a fresh press.
 
 On the RG DS the joypad's key layout has L2 and R2 as keys (312, 313) and as trigger axes; the app
 takes either, and both at once are one press (checked on 2026-12-18 with `sendevent`).
@@ -493,30 +496,27 @@ takes either, and both at once are one press (checked on 2026-12-18 with `sendev
 The boots need the game's own code: see [Native execution](04-native-execution.md#the-boots-on-the-d-pad).
 The d-pad still reaches the game, which uses it in its menus.
 
-A chord fires once, at the press that completes it. A held chord does not repeat. SELECT is
-kept from the game while a load's chord holds it. L3 and R3 alone act on their release.
-
 ### The menu
 
-Both devices have a key with Anbernic's mark beside the home key. It opens a menu over the
+The handhelds have a key with Anbernic's mark beside the home key. It opens a menu over the
 game. On the Plus the key is the joypad's `BTN_MODE` (316), read at the device on 2026-12-14; the home key
 is another device (`adc-keys-back`, 309), so the two cannot be confused.
 
 While the menu is open the game stands still. The render thread reads no frame, so the guest
 process waits on the full frame queue, as it does while the app is away, and the sound is
 paused. The top screen keeps its last picture, dimmed, under a line with the time and the
-battery. The bottom screen shows the list. The d-pad, A, B and the finger go to the menu and the
+battery. The bottom screen shows the list. The d-pad, A, B, X, L, R and the finger go to the menu and the
 game gets no input. A button still held when the menu closes stays up for the game until it is released,
 so the A that chose "Resume" does not also act in the game.
 
 | Entry | What it does |
 | --- | --- |
 | Resume | closes the menu; B and the menu key do the same |
-| Save state, Load state | one of four slots, `states/slot1` to `slot4`; left and right choose the slot |
+| Save state, Load state | `states/quick` and `states/slot1` through `slot99`. Left and right step by one, L and R by ten. X opens the grid |
 | Pictures a second | 30 or 60, at once while the game runs: 60 draws a picture between two steps of the game's logic ([Native execution](04-native-execution.md#picture-in-between-lever)). The default is 60 on the RG DDS and 30 on the RG DS and the RG DS Plus (the maintainer, 2026-12-17); a choice is kept as `fps=30` or `fps=60`. All three supported regions offer both settings |
 | Top screen size | Linux supports 800x480, 1024x576 or 1024x768. Standalone Android offers resolution and screen shape. Changes take effect at the next start. |
-| Frame counter | R3's counter, at once |
-| Controls | its own page: L2 and R2 (off, item slot I or II, Ocarina, View), the d-pad's left and right (off, Iron Boots, Hover Boots), the stick's dead zone (0 to 30 % of its range). Each applies at once |
+| Frame counter | Toggle the counter immediately |
+| Controls | L2, R2, L3, D-pad up and down as above, left and right (off, Iron Boots, Hover Boots) and the stick's dead zone (0 to 30 %). Each applies at once |
 | Game language | Auto or one of the languages the version has (USA English, French, Spanish; Europe English, French, German, Italian, Spanish; Japan only Japanese); takes effect at the next start |
 | Screenshot | both screens without the menu, top above bottom, as a PNG in `screenshots/` |
 | Info | the build, the sizes the screens are rendered at, the run's folder |
@@ -524,23 +524,27 @@ so the A that chose "Resume" does not also act in the game.
 
 The finger chooses the row under it while it is down, so one that landed beside its row can slide
 onto it; lifting it does what the row does. On a value `< ... >` the left half steps back and the
-right half steps on, anywhere else on the row the finger is A. A save and a load cannot be taken
-back: there the first tap only chooses the row, and a tap on the chosen row saves or loads. A finger
+right half steps on, anywhere else on the row the finger is A. The first tap on an unselected
+state row selects it. A tap on the selected row requests the action. A finger
 that was on the screen when the menu opened or closed counts for nobody until it is lifted.
 A menu key cancels a held touch. Moving or lifting that finger cannot act on the new selection,
 even if another key returns to the original row, page or slot. Android's ACTION_CANCEL also
 discards the tap. Only a fresh ACTION_DOWN starts another gesture. During play, cancellation
 releases the finger just as lifting it does.
 
-While "Save state" or "Load state" is chosen, the top screen shows the slot in its middle, two
-fifths of the screen wide: the top screen's picture as it stood at the save, the slot and the time.
-The menu's save keeps that picture, at most 480 pixels wide, as `picture.ppm` in the slot's
-directory ([Savestates](../savestate.md)). An empty slot says "Empty", a slot saved before
-2026-12-19 "No picture".
+X or a tap on "all slots" opens a grid with Quick and 99 numbered slots. It reads directory
+metadata and available disk space on entry and after a save finishes. Only the selected slot
+needs a picture. A or a tap picks a slot without acting on it. B restores the old selection.
+The top screen shows the selected state's time and a picture two fifths of the screen wide.
+The app saves that picture, up to 480 pixels wide, as `picture.ppm` for Quick and numbered
+slots alike ([Savestates](../savestate.md)). Older states may have no picture.
 
-A save or a load closes the menu first: the guest process must run to answer it. A load starts
-a new guest process from the slot, which takes some seconds. The chords of the stick clicks
-keep their own state, `states/quick`.
+The render thread checks the selected slot before acting. An empty slot accepts a save
+immediately. A load or replacement asks for confirmation with Cancel selected. A fresh tap
+on the action button or Right followed by A confirms. Shortcuts use this same path for
+Quick, then restore the manual selection. The app rechecks the directory identity before
+dispatch. A save or load closes the menu so the guest can answer. A load starts a new guest
+process from the slot. After a stop, with no live run left, the menu key can restart from Quick.
 
 The menu's picture is drawn on the CPU with the port's own 5x7 font into a canvas of half the
 panel's size (the top's has the whole panel's, for the slot's picture), uploaded as a texture and
@@ -679,10 +683,11 @@ A save:
 So the game stands for the copies and not for the disk. Until 2026-12-19 it stood until the files
 were synced, 4.4 to 7.3 s on the RG DS Plus ([Performance](09-performance.md), "A savestate on the
 RG DS Plus"). The end of a run waits for the thread.
-One further request can wait during the write. The menu and stick clicks reserve the same place
-atomically. Only the render thread handles pictures. It keeps the waiting menu request's action,
-slot and picture together until it sends the request to the guest. The app reports further requests
-as busy and logs any waiting request it cancels when the run ends.
+One further request can wait during the write. The render thread keeps the action, slot,
+checked directory and picture together for the menu and mapped shortcuts. A second save to
+the same slot is refused. A confirmed load of that slot waits for the new state and is
+cancelled if the write fails. The app reports further requests as busy and logs any
+waiting request it cancels when the run ends.
 
 The rename makes the save atomic: a kill during a save leaves the old state or none, never a
 partial one. On Android's shared storage, `renameat2` with `RENAME_EXCHANGE` fails with
@@ -851,7 +856,6 @@ the app as an input script:
   gravity change;
 - HOME and SLEEP at the frame where `apt` took them;
 - each open of a save file as an anchor, so a replay on another build stays in step;
-- each mark of the player (L3) as a comment `# mark <k> at frame <n>`;
 - every 600 frames the GX fingerprint: the count and the FNV-1a hash of the command lists so
   far.
 
@@ -865,8 +869,8 @@ REPLAY: SAME <k> lines and <j> GX fingerprints through frame <n>
 
 This works because the guest process is deterministic: the virtual clock moves only with the
 game's calls, and all host input follows guest progress. A recording of a hang on the device
-names the hang on the host, where a debugger can look at it. The marks lead straight to the
-frame where the player saw a stutter.
+names the hang on the host, where a debugger can look at it. Older recordings can also contain diagnostic
+comments of the form `# mark <k> at frame <n>`.
 
 ## Sources
 
@@ -875,6 +879,6 @@ frame where the player saw a stutter.
 - `app/jni/guest_file.h`, `app/jni/read_ahead.h`, `app/linux/cli.cpp`: `slow_files`
 - `app/jni/input.h`, `app/jni/input.cpp`, `app/jni/motion.cpp`: dead zone, circle pad, touch mapping, sensor thread
 - `app/src/dev/okarina/app/Main.java`: the `FAIL no presentation display` line
-- `docs/savestate.md`: state format, save point, refusal rule, load by restart, chords, shared storage
+- `docs/savestate.md`: state format, save point, refusal rule, load by restart, shortcuts, shared storage
 - `docs/builder.md`: PC builder, import, builder APK, settings override, saves in shared storage
 - `docs/guest-process.md` §11, `tools/recording.sh`: recordings and `REPLAY: SAME`

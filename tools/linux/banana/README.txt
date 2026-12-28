@@ -25,8 +25,11 @@ and its notices are in /data/okarina/vulkan. Allow several minutes for
 the first start to prepare graphics from your game. Later starts reuse
 the cache. A new effect can still cause a short pause.
 
-Open the menu with the Anbernic button to save or load a slot. Press
-both sticks to quick-save. Hold SELECT and press both sticks to load.
+Open the menu with the Anbernic button. On Save state or Load state,
+press X to pick Quick or a slot from 1 to 99. Press A on the row.
+To replace or load a state, press Right then A. B cancels.
+L3 saves to Quick. Load Quick from the menu or assign Quick load to
+L2, R2 or L3 in Controls. D-pad up opens View / Navi and down Ocarina.
 Wait for the Saved message before turning off the device.
 Keep using the game's own save function as well.
 

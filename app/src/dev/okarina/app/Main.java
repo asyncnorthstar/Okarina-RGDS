@@ -83,7 +83,7 @@
 //            it has it (runtime/guest/title.h), e.g. de (default: settings' lang, 1-5 one
 //            the builder chose, 0 the system's, Locale.getDefault().getLanguage()). The in-game
 //            menu's choice (app/jni/menu.h, files/settings.txt) wins over both (app.cpp)
-//   state    item 131 (D43): the run starts from the savestate states/<state> (L3+R3
+//   state    the run starts from the savestate states/<state> (Quick save
 //            saves into states/quick; docs/savestate.md, "In the app"), with the save as it is
 //            in `save` (default: none, the run starts from the beginning). A packaged game with
 //            its saves in shared storage keeps its states there too, Okarina-RGDS/states
@@ -657,7 +657,7 @@ public final class Main extends Activity {
                 poll.removeCallbacks(hideNote);
                 poll.postDelayed(hideNote, NOTE_MS);
             }
-            // After its end the run may start again from a state (SELECT+L3+R3, app.cpp
+            // After its end the run may start again from Quick (menu key, app.cpp
             // wait_for_load()): the end line goes, and the polling never stops.
             if (why == null) {
                 if (shownEnd != null) {

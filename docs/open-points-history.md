@@ -663,7 +663,7 @@ belongs to the build described there. See [Open points](open-points.md) for curr
    ran to END ok in one run, 1501 frames, no guest or PICA STOP (`build/plus-runs/issue1-f01`).
    Open:
    - The boots on the d-pad and changing the mappings in play still need a check on the RG DS Plus.
-    - The d-pad's up and down are free.
+   - Check the new View / Navi and Ocarina defaults on D-pad up and down in play.
     - EUR and JPN have no address for the boots' hook; L2 and R2 work there.
 
 ## 22. Ending

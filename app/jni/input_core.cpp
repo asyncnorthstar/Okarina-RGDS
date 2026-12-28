@@ -34,7 +34,6 @@
 
 #include "app_core.h"
 #include "app_log.h"
-#include "chord.h"
 #include "input.h"
 #include "menu.h"
 
@@ -46,7 +45,6 @@ int g_place[5];                          // x, y, w, h, width; valid once g_plac
 uint32_t g_placed = 0;
 boundary::Input g_sample;                // the input thread's latest sample
 boundary::Latch g_latch;                 // the buttons latched for the guest (input thread only)
-Chord g_chord;                           // the stick clicks (input thread only, chord.h)
 uint32_t g_pad_held = 0;                 // the pad as the platform gave it last, SELECT included
 // The in-game menu (menu.h; input thread only). While it is open the game gets nothing: at its
 // opening the buttons, the stick and the touch are released for the game, and the pad's presses
@@ -59,9 +57,25 @@ bool g_touch_mask = false;               // it was there when the menu opened or
                                          // until it is lifted
 float g_stick[2] = {0, 0};               // the stick as the platform gave it last
 uint32_t g_finger_xy = 0, g_finger = 0;  // the real finger (input thread only)
-int g_held[2] = {kTriggerOff, kTriggerOff};  // what L2 and R2 hold down now (input thread only)
-int g_newest = 0;                        // the trigger pressed last: with both held, its button
-std::atomic<int> g_trigger[2] = {kTriggerOff, kTriggerOff};  // input_triggers
+// Remember physical presses even across a menu. Releasing the most recent
+// mapped touch restores the previous one.
+enum Binding { kL2, kR2, kL3, kUp, kDown, kR3, kBindings };
+std::atomic<int> g_binding[kBindings] = {};
+bool g_down[kBindings] = {};
+struct Contact { Binding key; uint32_t xy; };
+Contact g_contacts[kBindings];
+int g_count = 0;
+
+void contact(Binding key, uint32_t xy) {
+  for (int i = 0; i < g_count; ++i) {
+    if (g_contacts[i].key != key) continue;
+    for (int j = i + 1; j < g_count; ++j) g_contacts[j - 1] = g_contacts[j];
+    --g_count;
+    break;
+  }
+  if (xy) g_contacts[g_count++] = {key, xy};
+}
+
 std::atomic<int> g_dead_zone{10};        // percent (input_dead_zone)
 
 // Changes the sample by `set` and writes it, under g_mu.
@@ -73,28 +87,20 @@ void publish(F set) {
   // Before the boundary exists the sample is only kept: it is written with the next event.
 }
 
-// The game's pad from the held one: SELECT left out while a load's chord holds it (chord.h).
-void set_pad(uint32_t held) {
-  const uint32_t pad = g_chord.pad(held & ~g_menu_mask, kPadSelect);
-  if (pad == g_sample.pad) return;
-  publish([pad](boundary::Input& in) { in.pad = pad; });
-  LOG("input: pad 0x%03x", unsigned(pad));
-}
-
 uint32_t cpad_now() {
   return stick_cpad(g_stick[0], g_stick[1], float(g_dead_zone.load(std::memory_order_relaxed)) / 100.0f);
 }
 
-// The game's touch: the finger, else the button a held trigger stands for.
-void set_touch() {
-  uint32_t xy = g_finger_xy, down = g_finger;
-  if (down == 0) {
-    const int what = g_held[g_newest] != kTriggerOff ? g_held[g_newest] : g_held[1 - g_newest];
-    xy = trigger_xy(what);
-    down = what != kTriggerOff ? 1 : 0;
-  }
-  if (xy == g_sample.touch_xy && down == g_sample.touch_down) return;
-  publish([xy, down](boundary::Input& in) {
+// Publish a direction and its touch together. Physical directions still reach
+// the game's own menus. The real finger takes priority over all mapped touches.
+void set_buttons() {
+  const uint32_t pad = g_pad_held & ~g_menu_mask;
+  const uint32_t xy = g_finger ? g_finger_xy : g_count ? g_contacts[g_count - 1].xy : 0;
+  const uint32_t down = g_finger || g_count;
+  if (pad == g_sample.pad && xy == g_sample.touch_xy && down == g_sample.touch_down) return;
+  if (pad != g_sample.pad) LOG("input: pad 0x%03x", unsigned(pad));
+  publish([pad, xy, down](boundary::Input& in) {
+    in.pad = pad;
     in.touch_xy = xy;
     in.touch_down = down;
   });
@@ -107,11 +113,9 @@ bool menu_has_input() {
   const bool open = core::menu_showing();
   if (open && !g_menu_was) {
     g_menu_was = true;
-    g_chord.release();
-    g_chord.pad(0, kPadSelect);
     g_finger_xy = g_finger = 0;
     g_touch_mask = g_touching;
-    g_held[0] = g_held[1] = kTriggerOff;  // the next press is the game's again
+    g_count = 0;
     publish([](boundary::Input& in) {
       in.pad = 0;
       in.cpad = 0;
@@ -162,20 +166,27 @@ void input_dead_zone(int percent) {
   g_dead_zone.store(percent < 0 ? 0 : percent > 100 ? 100 : percent, std::memory_order_relaxed);
 }
 
-void input_triggers(int l2, int r2) {
-  g_trigger[0].store(l2 > 0 && l2 < kTriggers ? l2 : int(kTriggerOff), std::memory_order_relaxed);
-  g_trigger[1].store(r2 > 0 && r2 < kTriggers ? r2 : int(kTriggerOff), std::memory_order_relaxed);
+void input_triggers(int l2, int r2, int l3, int up, int down) {
+  const int values[kBindings] = {l2, r2, l3, up, down, kTriggerCounter};
+  for (int i = 0; i < kBindings; ++i) {
+    const int limit = i == kUp || i == kDown ? kTouchChoices : kTriggers;
+    g_binding[i].store(values[i] >= 0 && values[i] < limit ? values[i] : int(kTriggerOff),
+                       std::memory_order_relaxed);
+  }
 }
 
 namespace input {
 
 void pad(uint32_t bits) {
   bits &= boundary::kPadMask;
-  if (menu_has_input()) {
+  const bool in_menu = menu_has_input();
+  const uint32_t changed = bits ^ g_pad_held;
+  if (in_menu) {
     // PAD bits ("PAD State"): A 0, B 1, right 4, left 5, up 6, down 7.
     static const struct { uint32_t bit; int key; } keys[] = {
         {1u << 6, menu::kKeyUp},   {1u << 7, menu::kKeyDown},  {1u << 5, menu::kKeyLeft},
-        {1u << 4, menu::kKeyRight}, {1u << 0, menu::kKeyAccept}, {1u << 1, menu::kKeyBack}};
+        {1u << 4, menu::kKeyRight}, {1u << 0, menu::kKeyAccept}, {1u << 1, menu::kKeyBack},
+        {1u << 9, menu::kKeyPrevTen}, {1u << 8, menu::kKeyNextTen}, {1u << 10, menu::kKeySlots}};
     const uint32_t pressed = bits & ~g_pad_held;
     g_pad_held = bits;
     for (const auto& k : keys)
@@ -184,7 +195,13 @@ void pad(uint32_t bits) {
   }
   g_menu_mask &= bits;  // a button released is the game's again
   g_pad_held = bits;
-  set_pad(g_pad_held);
+  for (int i = 0; i < 2; ++i) {
+    const uint32_t bit = 1u << (6 + i);
+    if (!(changed & bit)) continue;
+    const Binding key = i == 0 ? kUp : kDown;
+    contact(key, (bits & bit) ? trigger_xy(g_binding[key].load(std::memory_order_relaxed)) : 0);
+  }
+  set_buttons();
 }
 
 void menu_button(bool down) {
@@ -194,42 +211,29 @@ void menu_button(bool down) {
   menu_has_input();
 }
 
-// L3 (0) and R3 (1), pressed or released: a mark, R3's counter, or a
-// savestate's save or load for the render thread (app.cpp, state_want), which asks the guest at
-// its next frame.
-void thumb(int which, bool down) {
-  if (menu_has_input()) return;  // no mark, counter or savestate chord under the menu
-  const bool select = (g_pad_held & kPadSelect) != 0;
-  switch (g_chord.click(which, down, select)) {
-    case ChordAction::kNone:
-      break;
-    case ChordAction::kMark:
-      mark();
-      break;
-    case ChordAction::kCounter:
-      core::counter();
-      break;
-    case ChordAction::kSave:
-      LOG("input: L3+R3: save the state");
-      state_want(boundary::kStateSave);
-      break;
-    case ChordAction::kLoad:
-      LOG("input: SELECT+L3+R3: load the state; SELECT is kept from the game until it is released");
-      set_pad(g_pad_held);  // SELECT taken back from the game
-      state_want(boundary::kStateLoad);
-      break;
+static void button(Binding key, bool down) {
+  const bool in_menu = menu_has_input();
+  if (down == g_down[key]) return;
+  g_down[key] = down;
+  if (in_menu) return;
+  const int what = down ? g_binding[key].load(std::memory_order_relaxed) : int(kTriggerOff);
+  if (what == kTriggerQuickSave || what == kTriggerQuickLoad) {
+    core::menu_toggle(what == kTriggerQuickSave ? menu::kKeyQuickSave : menu::kKeyQuickLoad);
+    menu_has_input();
+  } else if (what == kTriggerCounter) {
+    core::counter();
+  } else {
+    contact(key, trigger_xy(what));
+    set_buttons();
   }
 }
 
+void thumb(int which, bool down) {
+  if (which == 0 || which == 1) button(which == 0 ? kL3 : kR3, down);
+}
+
 void trigger(int which, bool down) {
-  if (which != 0 && which != 1) return;
-  if (menu_has_input()) return;
-  const int what = down ? g_trigger[which].load(std::memory_order_relaxed) : int(kTriggerOff);
-  if (what == g_held[which]) return;
-  g_held[which] = what;
-  if (down) g_newest = which;
-  LOG("input: %s %s", which == 0 ? "L2" : "R2", down ? "down" : "up");
-  set_touch();
+  if (which == 0 || which == 1) button(which == 0 ? kL2 : kR2, down);
 }
 
 static void touch_event(menu::Finger what, float x, float y) {
@@ -255,7 +259,7 @@ static void touch_event(menu::Finger what, float x, float y) {
     LOG("input: touch %s at %.1f %.1f -> %u %u", touched ? "down" : "up", double(x), double(y),
         unsigned(xy & 0xFFFF), unsigned(xy >> 16));
   g_finger_xy = xy, g_finger = touched;
-  set_touch();
+  set_buttons();
 }
 
 void touch(bool down, float x, float y) {
@@ -277,15 +281,12 @@ void stick(float x, float y) {
 
 // The platform's buttons stopped reaching the app (Android: the window lost the
 // focus). What is held now would stay held for the game until the same control moves again:
-// every button (SELECT included) is released, the stick centred and both clicks counted as up
-// with no action (chord.h, release), and so are L2 and R2. The finger is left alone: its own end (Android's
-// ACTION_UP/CANCEL) ends it, as before.
+// release every button and centre the stick. The real finger has its own end event.
 void lost(const char* why) {
-  g_chord.release();
-  g_pad_held = 0;
-  g_stick[0] = g_stick[1] = 0;  // Resume reads these even when the menu already centred the sample.
-  g_held[0] = g_held[1] = kTriggerOff;
-  set_touch();
+  g_pad_held = g_menu_mask = 0;
+  g_stick[0] = g_stick[1] = 0;
+  for (bool& down : g_down) down = false;
+  g_count = 0;
   const bool held = g_sample.pad != 0 || g_sample.cpad != 0;
   if (held) {
     publish([](boundary::Input& in) {
@@ -293,22 +294,8 @@ void lost(const char* why) {
       in.cpad = 0;
     });
   }
-  g_chord.pad(0, kPadSelect);  // ends a load's hold on SELECT
+  set_buttons();
   LOG("input: %s: %s", why, held ? "the buttons and the stick released" : "nothing held");
-}
-
-// L3 - the app_mark word's one writer: one mark more for the
-// guest, which logs it and writes it into the run's recording at the frame it reads it
-// (runtime/shared/boundary.h, "Marks"). Before the boundary exists there is no run to mark.
-void mark() {
-  std::lock_guard<std::mutex> l(g_mu);
-  boundary::Control* c = g_control;
-  if (c == nullptr) {
-    LOG("input: mark: no run to mark");
-    return;
-  }
-  boundary::send_mark(*c);
-  LOG("input: mark %u written for the guest", unsigned(boundary::load(c->app_mark)));
 }
 
 // The app_event word's one writer, as for the input block: HOME

@@ -50,21 +50,8 @@ final class Input {
     // hat axes HAT_X/HAT_Y). A LAYOUT CHOICE, for the owner to check (H5): each face button goes to
     // the 3DS button of the same name - KEYCODE_BUTTON_A is 3DS A, B is B, X is X, Y is Y - which
     // is right if the buttons labelled A/B/X/Y on the RG DS send those codes, as their names say.
-    // If the owner finds A and B (or X and Y) swapped, swap them here. The stick clicks, C,
-    // Z and MODE have no button among the 3DS's twelve and are left to Android; L2 and R2 have none
-    // either and go to trigger(), what they do is the in-game menu's choice. Round 096: the
-    // left analog stick (AXIS_X/AXIS_Y) is the circle pad (app/jni/input.h, stick_cpad); the
-    // right stick is not mapped (the old 3DS has no second stick; no saved page says the game
-    // reads one). Round 150 (ROADMAP item 104, the integrator's choice): L3, the left stick's
-    // click (KEYCODE_BUTTON_THUMBL, unmapped until then, A181), is the mark key - "it stutters
-    // here" goes into the guest's log and the run's recording (key()); it never reaches the game.
-    // Round 150 (ROADMAP item 110, the owner's H12): R3, the right stick's click
-    // (KEYCODE_BUTTON_THUMBR, unmapped, A181), shows or hides the counter of new pictures a
-    // second (app/jni/counter.h); it never reaches the game either.
-    // ROADMAP item 131 (D43): L3+R3 together saves a savestate, SELECT+L3+R3 loads the last one
-    // (app/jni/chord.h, which decides it natively: thumb()). L3 alone is still the mark and R3
-    // alone the counter, acting now at their release, since a held click may still become a
-    // chord; a chord fires once at the press that completes it and never repeats while held.
+    // L2, R2 and L3 use the in-game Controls settings. R3 toggles the counter
+    // on devices with a right stick. The left stick axes drive the circle pad.
     static int bit(int keyCode) {
         switch (keyCode) {
             case KeyEvent.KEYCODE_BUTTON_A: return A;
@@ -85,7 +72,7 @@ final class Input {
 
     // A key event: true when it was one of the 3DS's buttons (and is consumed).
     static boolean key(KeyEvent e) {
-        // Round 150: L3 the mark key, R3 the counter's key; item 131: together the savestates.
+        // Send both stick clicks independently.
         if (e.getKeyCode() == KeyEvent.KEYCODE_BUTTON_THUMBL
                 || e.getKeyCode() == KeyEvent.KEYCODE_BUTTON_THUMBR) {
             final int which = e.getKeyCode() == KeyEvent.KEYCODE_BUTTON_THUMBL ? 0 : 1;

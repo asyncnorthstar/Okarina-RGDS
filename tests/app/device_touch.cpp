@@ -19,7 +19,7 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_okarina_app_TouchTest_setup(JNIEnv*, 
   g_menu = menu::State{};
   g_menu.open = row != 0;
   const int items[]{menu::kResume, menu::kSaveState, menu::kLoadState, menu::kQuitGame, menu::kCounter};
-  const menu::Action actions[]{menu::kNone, menu::kSave, menu::kLoad, menu::kQuit, menu::kSetting};
+  const menu::Action actions[]{menu::kNone, menu::kCheckSlot, menu::kCheckSlot, menu::kQuit, menu::kSetting};
   expected = actions[row];
   g_menu.sel = items[row];
   g_menu.confirm = g_menu.sel == menu::kQuitGame;

@@ -82,9 +82,13 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   averaged 2.043 and 2.045 s. Measure both Android devices separately.
   Refresh the [automated P5 report](open-points-history.md#2-first-start), which
   still quotes an older build. The maintainer already accepted P5 manually.
-- **Check controls in play.** Equip and remove both pairs of boots with the
-  D-pad and change the [button mappings](open-points-history.md#21-button-mappings)
-  while playing. Listen for sounds that end early after the
+- **Check controls in play.** The menu and both evdev tests passed with simulated
+  input on the RG DS Plus. Check D-pad up (View / Navi) and down (Ocarina) in
+  play, on the file screen and in the inventory. Equip and remove both pairs of
+  boots. Change the [button mappings](open-points-history.md#21-button-mappings)
+  for L2, R2 and L3. Try Quick save and Quick load, cancel an overwrite, then
+  confirm a load by touch. Check the same prompts on Android.
+  Listen for sounds that end early after the
   [voice buffer fix](open-points-history.md#20-voice-buffers) on the Plus and RG DS.
 
 ## Android

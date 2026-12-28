@@ -39,6 +39,7 @@
 #include <errno.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -178,27 +179,22 @@ std::atomic<bool> g_quit{false}, g_running{false};
 char g_end_text[768] = "";
 // Read by the UI after the render thread ends, including a stop during activity teardown.
 const char* g_save_error = nullptr;
-// The run has ended and its render thread waits for the player's SELECT+L3+R3 to start a run
-// from the last state (wait_for_load()): running() is false meanwhile, and ended() gives
-// g_end_text. Written under g_note_mu.
-std::atomic<bool> g_ended{false};
+// After a stop the menu button can restart from Quick. No live session remains.
+std::atomic<bool> g_ended{false}, g_restart_quick{false};
 // Round 150 (ROADMAP item 110, counter.h): R3's counter of new pictures a second. g_counter is
 // the UI thread's toggle (Input.java, counter()), read by the render thread at each present;
 // g_counter_allowed is false in a measurement run (--ei measure, --ei profile, --es input), where
 // R3 changes nothing. Both are set off by start(): the counter is hidden at every run's start.
 std::atomic<bool> g_counter{false}, g_counter_allowed{false};
 std::atomic<int> g_counter_drawn{-1};   // the value drawn last (-1: none), for the hide's line
-// One waiting place. A chord only tries to reserve it. The render thread alone fills and
-// consumes the menu request, including its picture, and reports refusals over the game.
+// Menu and mapped shortcuts share one waiting place on the render thread.
 struct StateRequest {
   uint32_t kind = 0;
-  int slot = 0;  // zero for the stick clicks
+  int slot = 0;  // zero is Quick
+  StateSlot checked;
+  bool after_save = false;  // load the new state still being written to this slot
   state_picture::Picture picture;
 };
-enum class Pending { Closed, Empty, QuickSave, QuickLoad, Menu };
-std::atomic<Pending> g_pending{Pending::Closed};
-std::atomic<unsigned> g_refused{0};  // quick actions to tell the player about on the render thread
-constexpr char kQuickState[] = "quick";
 std::mutex g_note_mu;
 char g_note[300] = "";
 uint32_t g_note_seq = 0, g_note_shown = 0;  // g_note_shown: the UI thread's
@@ -1852,7 +1848,7 @@ struct Run {
   char state_dir[1300] = "";
   uint32_t ask_frame = 0;
   char ask_why[300] = "";
-  StateRequest waiting;  // owned by Pending::Menu
+  StateRequest waiting;
   // Only the request already sent to the guest may supply the renderer with a picture.
   state_picture::Picture picture;
   // The shared memory the renderer's part of a save goes into (state_part.h), so that the guest
@@ -1907,15 +1903,6 @@ const char* const kSkipName[kSkipRules] = {"newest", "", "", "", "changed"};
 bool skip_present(int rule, uint32_t newer, uint32_t in_row, bool changed, bool in_time) {
   if (rule == kSkipChanged) return !changed || (newer >= 2 && !in_time && in_row < kMaxSkipped);
   return newer >= 1 && in_row < kMaxSkipped;
-}
-
-// input.h: the player's savestate chord (the UI thread); the render thread takes it (state_step).
-void state_want(uint32_t kind) {
-  Pending empty = Pending::Empty;
-  const bool save = kind == boundary::kStateSave;
-  if (!g_pending.compare_exchange_strong(empty, save ? Pending::QuickSave : Pending::QuickLoad) &&
-      empty != Pending::Closed)
-    g_refused.fetch_or(save ? 1u : 2u);
 }
 
 // Sound after a pause (docs/architecture/07-audio.md).
@@ -2156,6 +2143,11 @@ void state_answer(Run& r, const boundary::Control& c) {
     note("saved: %s at frame %u", r.state_dir, r.ask_frame);
     toast("Saved: %s", strrchr(r.state_dir, '/') + 1);
   } else {
+    // A load requested during this write must never fall back to the older state.
+    if (save && r.waiting.after_save) {
+      LOG("state: waiting load cancelled because the save failed");
+      r.waiting = {};
+    }
     char why[300];
     if (r.ask_why[0] != '\0') snprintf(why, sizeof why, "%s", r.ask_why);
     else last_guest_line(r, "guest: STATE ", why, sizeof why);
@@ -2167,32 +2159,13 @@ void state_answer(Run& r, const boundary::Control& c) {
   r.state_told = false;
 }
 
-void report_refusals() {
-  const unsigned refused = g_refused.exchange(0);
-  if (!refused) return;
-  const char* action = refused == 1 ? "Quick save" : refused == 2 ? "Quick load" : "Quick save and load";
-  note("%s refused: another request was waiting", action);
-  toast("%s refused. Busy.", action);
-}
-
-StateRequest take_state(Run& r) {
-  switch (g_pending.exchange(Pending::Empty)) {
-    case Pending::Menu: return std::move(r.waiting);
-    case Pending::QuickSave: return {boundary::kStateSave, 0, {}};
-    case Pending::QuickLoad: return {boundary::kStateLoad, 0, {}};
-    default: return {};
-  }
-}
-
-void close_requests(Run* run = nullptr) {
-  const Pending pending = g_pending.exchange(Pending::Closed);
-  report_refusals();
-  if (pending == Pending::Menu && run) {
-    note("%s slot%d cancelled: the run ended", run->waiting.kind == boundary::kStateSave ? "save" : "load",
-         run->waiting.slot);
-    run->waiting.picture.clear();
-  } else if (pending == Pending::QuickSave || pending == Pending::QuickLoad)
-    note("%s quick cancelled: the run ended", pending == Pending::QuickSave ? "save" : "load");
+void cancel_waiting(Run& r) {
+  if (!r.waiting.kind) return;
+  char dir[1300];
+  StateSlot::path(dir, sizeof dir, r.states, r.waiting.slot);
+  note("%s %s cancelled: the run ended", r.waiting.kind == boundary::kStateSave ? "save" : "load",
+       strrchr(dir, '/') + 1);
+  r.waiting = {};
 }
 
 // At each turn of the frame loop: the guest's answer to the open request, then the player's new
@@ -2203,25 +2176,29 @@ void close_requests(Run* run = nullptr) {
 void state_step(Run& r, boundary::Control& c, bool resumed) {
   state_answer(r, c);
   if (save_open(r)) {
-    if (g_pending.load() != Pending::Empty && !r.state_told) {
+    if (r.waiting.kind && !r.state_told) {
       r.state_told = true;
       LOG("state: the next request waits until %s is saved", r.state_dir);
       toast("Saving %s first.", strrchr(r.state_dir, '/') + 1);
     }
     return;
   }
-  StateRequest request = take_state(r);
+  if (!r.waiting.kind) return;
+  StateRequest request = std::move(r.waiting);
+  r.waiting = {};
   const uint32_t want = request.kind;
   const int slot = request.slot;
-  if (!want) return;
   const char* what = want == boundary::kStateSave ? "save" : "load";
   if (r.state_req != 0) {
     toast("%s refused. Loading.", want == boundary::kStateSave ? "Save" : "Load");
     return note("%s refused: the last request is not answered yet", what);
   }
   if (r.states[0] == '\0') return note("%s refused: the states directory was refused at the start", what);
-  if (slot == 0) snprintf(r.state_dir, sizeof r.state_dir, "%s/%s", r.states, kQuickState);
-  else snprintf(r.state_dir, sizeof r.state_dir, "%s/slot%u", r.states, unsigned(slot));
+  if (!request.after_save && !request.checked.same(StateSlot::find(r.states, slot))) {
+    toast("Slot changed. Please select it again.");
+    return note("%s refused: slot changed after selection", what);
+  }
+  StateSlot::path(r.state_dir, sizeof r.state_dir, r.states, slot);
   r.ask_why[0] = '\0';
   if (!boundary::request_state(c, want, r.state_dir))
     return note("%s refused: %s is longer than the boundary's %u bytes", what, r.state_dir,
@@ -2451,13 +2428,22 @@ void menu_apply(const menu::State& s) {
   g_counter.store(s.set.counter != 0);
   set_interp(menu::fps60_on(s));
   input_dead_zone(s.set.dead_zone);
-  input_triggers(s.set.trigger[0], s.set.trigger[1]);
+  input_triggers(s.set.trigger[0], s.set.trigger[1], s.set.trigger[2], s.set.vertical[0], s.set.vertical[1]);
   g_boots_want.store(boundary::boots_word(uint32_t(s.set.boots[0]), uint32_t(s.set.boots[1])));
 }
 
-// What the menu shows of the run: the clock, the battery, the slots and the info page.
-void menu_view(const Run& r, const Screen* screen, menu::View* v, StateSlot* slots) {
-  *v = menu::View();
+// Check the storage that actually holds the states, which can be a removable card.
+void menu_grid(const Run& r, menu::View& v) {
+  for (int i = 0; i <= menu::kSlots; ++i) v.occupied[i] = StateSlot::find(r.states, i).occupied();
+  struct statvfs fs{};
+  v.free_mib = -1;
+  if (r.states[0] && statvfs(r.states, &fs) == 0)
+    v.free_mib = int64_t((uint64_t(fs.f_bavail) * fs.f_frsize) >> 20);
+}
+
+// What the menu shows of the run: the clock, the battery and the info page.
+void menu_view(const Run& r, const Screen* screen, menu::View* v) {
+  v->clock[0] = '\0';
   const time_t now = time(nullptr);
   struct tm tm;
   if (now > 0 && localtime_r(&now, &tm) != nullptr) strftime(v->clock, sizeof v->clock, "%H:%M", &tm);
@@ -2469,10 +2455,6 @@ void menu_view(const Run& r, const Screen* screen, menu::View* v, StateSlot* slo
                                    : int(g_interp_word.load());
   v->boots = g_opt.interp_offer ? int(g_boots_word.load()) : int(boundary::kBootsUnavailable);
   v->language_auto = menu::language_of(g_menu.region, g_opt.language);
-  for (int i = 0; i < menu::kSlots && r.states[0] != '\0'; ++i) {
-    slots[i] = StateSlot::find(r.states, i + 1);
-    slots[i].date(v->slot[i], sizeof v->slot[i]);
-  }
   int n = 0;
   char version[40] = "";
   char path[1300];
@@ -2531,7 +2513,7 @@ bool menu_hold(Run& r, bool sound, const boundary::Control& c, const Display& ou
   }
   menu::State& s = g_menu;
   const menu::Settings before = s.set;
-  s.open = true, s.page = 0, s.sel = menu::kResume, s.confirm = false, s.message[0] = '\0';
+  s.open = true, s.page = menu::kList, s.sel = menu::kResume, s.confirm = false, s.message[0] = '\0';
   s.set.counter = g_counter.load() ? 1 : 0;  // R3 may have changed it
   s.finger = false;
   s.sizes = platform::chooses_size();
@@ -2558,53 +2540,76 @@ bool menu_hold(Run& r, bool sound, const boundary::Control& c, const Display& ou
     }
     return true;
   };
-  auto reserve = [&](uint32_t kind) {
-    Pending empty = Pending::Empty;
-    if (!g_pending.compare_exchange_strong(empty, Pending::Menu)) {
-      const char* action = kind == boundary::kStateSave ? "Save" : "Load";
-      note("%s slot%d refused: another request was waiting", action, s.slot);
-      toast("%s slot%d refused. Busy.", action, s.slot);
-      s.open = false;
-      return false;
+  StateSlot checked;
+  bool after_save = false;
+  auto check_slot = [&]() -> menu::Action {
+    const bool save = s.sel == menu::kSaveState;
+    const char* action = save ? "save" : "load";
+    char dir[1300];
+    StateSlot::path(dir, sizeof dir, r.states, s.slot);
+    if (!r.states[0]) {
+      toast("State folder unavailable.");
+      note("%s refused: the states directory was refused at the start", action);
+      return menu::kClose;
     }
-    r.waiting = {kind, s.slot, {}};
-    return true;
+    if (r.state_req && !save_open(r)) {
+      toast("Loading. Please wait.");
+      note("%s refused: the last request is not answered yet", action);
+      return menu::kClose;
+    }
+    after_save = save_open(r) && strcmp(dir, r.state_dir) == 0;
+    if (r.waiting.kind || (after_save && save)) {
+      const char* name = strrchr(dir, '/') + 1;
+      note("%s %s refused: another request is pending", action, name);
+      if (s.shortcut) toast("Quick %s refused. Busy.", action);
+      else toast("%s %s refused. Busy.", save ? "Save" : "Load", name);
+      return menu::kClose;
+    }
+    checked = StateSlot::find(r.states, s.slot);
+    const auto result = menu::check_slot(s, after_save || checked.occupied());
+    if (result == menu::kClose) toast("%s", s.message);
+    if (s.page == menu::kConfirmState) LOG("MENU confirm %s %s", action, strrchr(dir, '/') + 1);
+    return result;
   };
   bool dirty = true, shot = false, saving = false;
   char clock_shown[sizeof(menu::View::clock)] = "";
   menu::View v;
-  StateSlot slots[menu::kSlots];
-  menu_view(r, screen, &v, slots);
-  state_picture::Picture picture;  // slot picture_slot's, read when the menu first shows it
-  int picture_slot = 0;
+  menu_view(r, screen, &v);
+  const StateSlot initial = StateSlot::find(r.states, s.slot);
+  v.occupied[s.slot] = initial.occupied();
+  initial.date(v.date, sizeof v.date);
+  state_picture::Picture picture;
+  int picture_slot = -1;
+  bool grid_shown = false;
   StateSlot shown;
   while (!g_quit && s.open) {
+    // A background write can finish while the menu is paused. Keep the
+    // requested generation pinned while its confirmation is on screen.
+    if (s.page != menu::kConfirmState && save_open(r)) {
+      state_answer(r, c);
+      if (!save_open(r)) {
+        grid_shown = false;
+        dirty = true;
+      }
+    }
     MenuInput k;
     while (s.open && !saving && menu_pop(&k)) {
       if (k.key < 0 || k.key > menu::kFingerCancel) continue;
       const menu::Canvas bottom{nullptr, screen[1].width / 2, screen[1].height / 2};
-      const menu::Action did = k.key < menu::kKeys ? menu::key(s, menu::Key(k.key))
-                                                   : menu::touch(s, v, menu::Finger(k.key), k.x / 2, k.y / 2, bottom);
+      menu::Action did = k.key < menu::kKeys ? menu::key(s, menu::Key(k.key))
+                                            : menu::touch(s, v, menu::Finger(k.key), k.x / 2, k.y / 2, bottom);
+      if (did == menu::kCheckSlot) did = check_slot();
       if (did != menu::kNone) dirty = true;
       switch (did) {
         case menu::kClose:
           s.open = false;
           break;
         case menu::kSave:
-          saving = reserve(boundary::kStateSave);
+        case menu::kLoad:
+          saving = did == menu::kSave;
+          r.waiting = {saving ? boundary::kStateSave : boundary::kStateLoad, s.slot, checked, after_save, {}};
+          s.open = saving;  // take the picture before closing on save
           break;
-        case menu::kLoad: {
-          // state_step waits for a pending save and sends the primary name to the guest.
-          if (StateSlot::find(r.states, s.slot).source != state_dir::kMissing) {
-            reserve(boundary::kStateLoad);
-            s.open = false;
-          } else {
-            char line[48];
-            snprintf(line, sizeof line, "Slot %d is empty.", s.slot);
-            menu::say(s, line);
-          }
-          break;
-        }
         case menu::kShot:
           shot = true;
           break;
@@ -2622,16 +2627,22 @@ bool menu_hold(Run& r, bool sound, const boundary::Control& c, const Display& ou
       }
     }
     if (!s.open) break;
-    menu_view(r, screen, &v, slots);
-    const StateSlot& slot = slots[s.slot - 1];
-    if ((s.sel == menu::kSaveState || s.sel == menu::kLoadState) &&
-        (picture_slot != s.slot || shown.source != slot.source || shown.inode != slot.inode)) {
+    menu_view(r, screen, &v);
+    // Refresh all slots only on grid entry or when a background save finishes.
+    if (s.page == menu::kSlotGrid && !grid_shown) menu_grid(r, v);
+    grid_shown = s.page == menu::kSlotGrid;
+    const bool confirming = s.page == menu::kConfirmState;
+    const StateSlot slot = confirming ? checked : StateSlot::find(r.states, s.slot);
+    v.occupied[s.slot] = slot.occupied() || (confirming && after_save);
+    slot.date(v.date, sizeof v.date);
+    if (confirming && after_save) snprintf(v.date, sizeof v.date, "Save in progress");
+    if (menu::state_row(s) && (picture_slot != s.slot || !shown.same(slot))) {
       slot.preview(r.states, s.slot, &picture);
       shown = slot;
       picture_slot = s.slot;
       dirty = true;
     }
-    v.picture = picture.empty() ? nullptr : &picture;
+    v.picture = picture.empty() || (confirming && after_save) ? nullptr : &picture;
     if (strcmp(v.clock, clock_shown) != 0) dirty = true;
     {
       std::unique_lock<std::mutex> l(g_present_mu);
@@ -2702,6 +2713,8 @@ bool menu_hold(Run& r, bool sound, const boundary::Control& c, const Display& ou
     g_menu_wake = false;
   }
   s.open = false;
+  if (s.shortcut) s.slot = s.previous_slot;
+  s.shortcut = false;
   g_overlay.menu = false;
   {
     std::lock_guard<std::mutex> l(g_menu_mu);
@@ -3278,7 +3291,6 @@ void play(Run& r, const Display& out, Screen* screen, DisplayClock& clock) {
     title_step(r);
     state_step(r, c, resumed);
     wake_step(r, c);
-    report_refusals();
     if (!r.wake_counted && now_ns() - r.resumed_ns >= 3000000000ull) {
       r.wake_counted = true;
       wake_nice(r, false);
@@ -3901,23 +3913,18 @@ void finish(Run& r) {
   if (!ok) leave_end_log(r, end_line);
 }
 
-// A player's run has ended (a renderer's or the guest's stop, a fault, its frames): the owner
-// took the frozen screens for a hang when SELECT+L3+R3 did nothing after a stop (device log
-// 2026-12-03, pica: STOP at frame 3796). The end line stays shown with a hint, and the render
-// thread waits here - its context, the last frame and the run's boundary file kept - for a load
-// chord: true when one asks for <states>/quick and that directory is there (the new run's
-// start checks its parts, and a start that fails ends back here); false when the activity ends
-// (g_quit). A save chord is refused with a note: no guest is left to save.
+// With no live guest or menu left, the menu key can restart from Quick.
 bool wait_for_load() {
   char dir[1300];
-  snprintf(dir, sizeof dir, "%s/%s", g_opt.states, kQuickState);
+  StateSlot::path(dir, sizeof dir, g_opt.states, 0);
+  g_restart_quick.store(false);
   {
     std::lock_guard<std::mutex> l(g_note_mu);
     const size_t n = strlen(g_end_text);
-    snprintf(g_end_text + n, sizeof g_end_text - n, " (SELECT+L3+R3 loads the last state)");
+    snprintf(g_end_text + n, sizeof g_end_text - n, " (Menu loads Quick)");
     g_ended.store(true);
   }
-  LOG("state: the run has ended; SELECT+L3+R3 loads %s", dir);
+  LOG("state: the run has ended; Menu loads %s", dir);
   while (!g_quit) {
     {
       std::unique_lock lock(g_present_mu);
@@ -3926,10 +3933,7 @@ bool wait_for_load() {
         g_resume_cv.wait(lock, [] { return !g_paused || g_quit.load(); });
       }
     }
-    report_refusals();
-    const Pending pending = g_pending.exchange(Pending::Empty);
-    if (pending == Pending::QuickSave) note("save refused: the run has ended, no game to save");
-    if (pending == Pending::QuickLoad) {
+    if (g_restart_quick.exchange(false)) {
       struct stat st;
       // finish() has reaped the writer. The app needs renderer.bin before the next guest starts.
       const auto source = state_dir::find(dir, &st);
@@ -4029,11 +4033,10 @@ void* run(void*) {
     LOG("END FAIL: start-up: an unknown fault");
     return nullptr;
   }
-  // A run the player plays (not measured, not profiled, no input script): after its end, a load
-  // chord starts a run from the last state (wait_for_load()).
+  // Only an interactive run can restart after a stop.
   const bool player = g_opt.measure_s <= 0 && g_opt.profile == 0 && g_opt.input[0] == '\0';
   // Item 131: --es state <name> starts the run from <states>/<name>; a load the guest took
-  // (play(), the player's SELECT+L3+R3) ends this run and starts the next from that state - a
+  // (play()) ends this run and starts the next from that state - a
   // new guest (it cannot replace its threads in place, boundary.h "Savestates"), boundary file
   // and session, as pica-live's restart does. Each run has its own END line.
   char from[1300] = "";
@@ -4055,13 +4058,12 @@ void* run(void*) {
       snprintf(r.from, sizeof r.from, "%s", from);
       boss::reset_game();
       play(r, out, screen, clock);
-      close_requests(&r);
+      cancel_waiting(r);
       finish(r);
       if (r.session != nullptr) session_close(r.session);
       const bool taken = r.load_next[0] != '\0' && r.ok && r.code == 7 && !g_quit;
       if (r.state_req != 0 && !taken)
         note("%s %s cancelled: the run ended", save_open(r) ? "save" : "load", strrchr(r.state_dir, '/') + 1);
-      if (taken || (player && !g_quit)) g_pending.store(Pending::Empty);
       if (!taken && (!player || g_quit || !wait_for_load())) {
         g_boundary = r.m;  // stop() unmaps it (also one create() left half made)
         break;
@@ -4072,7 +4074,7 @@ void* run(void*) {
       if (r.m.base != nullptr) munmap(r.m.base, boundary::kFileBytes);
       if (r.m.fd >= 0) close(r.m.fd);
       if (taken) snprintf(from, sizeof from, "%s", r.load_next);
-      else snprintf(from, sizeof from, "%s/%s", g_opt.states, kQuickState);
+      else StateSlot::path(from, sizeof from, g_opt.states, 0);
       {
         std::lock_guard<std::mutex> l(g_note_mu);
         g_end_text[0] = '\0';
@@ -4123,7 +4125,6 @@ extern "C" int play_cancelled() { return g_quit.load(); }
 
 void* run_thread(void*) {
   run(nullptr);
-  close_requests();
   if (g_end_text[0] == '\0')  // a start-up failure, which ends before finish()
     snprintf(g_end_text, sizeof g_end_text,
              "The run ended (FAIL) at its start; the log (logcat -s OOT3D) says why");
@@ -4232,8 +4233,6 @@ uint64_t start(const Start& a) {
   g_quit_why.store("the activity ended");
   g_end_text[0] = '\0';
   g_ended.store(false);
-  g_refused.store(0);
-  g_pending.store(Pending::Empty);
   // The in-game menu: its settings file gives the stick's dead zone and the top screen's size the
   // player chose for the next start; the counter is this run's as the platform started it
   // (okarina-linux reads the same file for it, main.cpp).
@@ -4261,7 +4260,8 @@ uint64_t start(const Start& a) {
   g_opt.interp_offer = !(g_opt.image[0] == '\0' && g_opt.game_romfs[0] == '\0');
   g_interp_offered.store(g_opt.interp_offer);
   input_dead_zone(g_menu.set.dead_zone);
-  input_triggers(g_menu.set.trigger[0], g_menu.set.trigger[1]);
+  input_triggers(g_menu.set.trigger[0], g_menu.set.trigger[1], g_menu.set.trigger[2],
+                 g_menu.set.vertical[0], g_menu.set.vertical[1]);
   g_boots_want.store(boundary::boots_word(uint32_t(g_menu.set.boots[0]), uint32_t(g_menu.set.boots[1])));
   g_menu_language_now = g_menu.set.language;
   g_menu_render_now = g_opt.native == 2 ? 0 : -1;
@@ -4281,7 +4281,6 @@ uint64_t start(const Start& a) {
   g_thread_live = pthread_create(&g_thread, nullptr, run_thread, nullptr) == 0;
   if (!g_thread_live) {
     snprintf(g_end_text, sizeof g_end_text, "The run did not start: no render thread");
-    close_requests();
     g_running.store(false);
     LOG("FAIL start: no render thread");
   }
@@ -4300,8 +4299,13 @@ static void menu_push(const MenuInput& in) {
   g_menu_cv.notify_all();
 }
 
-bool menu_toggle() {
+bool menu_toggle(int shortcut) {
   std::lock_guard<std::mutex> l(g_menu_mu);
+  if (g_ended.load() && !g_quit.load()) {
+    if (shortcut == menu::kKeyQuickSave) ::note("save refused: the run has ended, no game to save");
+    else g_restart_quick.store(true);
+    return false;
+  }
   if (g_menu_open.load()) {
     menu_push({menu::kKeyToggle, 0, 0});
     return false;
@@ -4311,6 +4315,7 @@ bool menu_toggle() {
     return false;
   }
   g_menu_nkeys = 0;
+  if (shortcut >= 0) menu_push({shortcut, 0, 0});
   g_menu_open.store(true);
   return true;
 }

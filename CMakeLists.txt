@@ -174,13 +174,6 @@ target_compile_options(app_t_counter PRIVATE -Wall -Wextra -Werror -fno-exceptio
 set_target_properties(app_t_counter PROPERTIES OUTPUT_NAME t_counter
                       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/app")
 
-# The stick clicks and their savestate chords (app/jni/chord.h), as build/app/t_chord.
-add_executable(app_t_chord tests/app/t_chord.cpp)
-target_include_directories(app_t_chord PRIVATE app/jni)
-target_compile_options(app_t_chord PRIVATE -Wall -Wextra -Werror -fno-exceptions -fno-rtti)
-set_target_properties(app_t_chord PROPERTIES OUTPUT_NAME t_chord
-                      RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/app")
-
 # The in-game menu without the run (app/jni/menu.h) and its screenshot's PNG (app/jni/png_store.h),
 # as build/app/t_menu; with the guest's title table, which the menu's languages are compared to.
 add_executable(app_t_menu tests/app/t_menu.cpp app/linux/text.cpp runtime/guest/title.cpp)

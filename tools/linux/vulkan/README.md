@@ -366,7 +366,7 @@ timed out, dropped audio blocks or reported an ALSA xrun.
 ### Savestates on the Plus, 2026-12-23
 
 Replay `20261213-165552-kokiri` with `VK_CHECK_IMAGES=1`, no guest
-profiling, and use the stick-click chords to save and rewind. This
+profiling, and use Quick save and Quick load to save and rewind. This
 diagnostic reads and hashes both selected images before presentation on
 every record. It makes realtime audio and timing comparisons invalid.
 

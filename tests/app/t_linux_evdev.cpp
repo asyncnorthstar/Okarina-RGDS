@@ -54,8 +54,7 @@ void app_log(const char* fmt, ...) {
   printf("log: %s\n", line);
 }
 // The core's two calls the input half makes (app.cpp): counted here.
-int g_counter = 0, g_state = 0;
-void state_want(uint32_t kind) { g_state = int(kind); }
+std::atomic<int> g_counter{0};
 // The core's menu (app.cpp), as far as the input half sees it: the menu key opens and closes it,
 // its keys are kept in order.
 std::atomic<bool> g_menu{false};
@@ -63,7 +62,8 @@ std::mutex g_menu_mu;
 std::vector<int> g_menu_keys;
 namespace core {
 void counter() { ++g_counter; }
-bool menu_toggle() {
+bool menu_toggle(int shortcut) {
+  if (shortcut >= 0) menu_key(shortcut);
   g_menu.store(!g_menu.load());
   return g_menu.load();
 }
@@ -247,7 +247,46 @@ int main() {
   menu_contact([](bool down) { input::touch(down, 512, 384); }, 160u | 120u << 16, true);
   menu_contact([](bool down) { input::trigger(0, down); }, 292u | 27u << 16);
   menu_contact([](bool down) { input::trigger(1, down); }, 292u | 212u << 16);
+  input_triggers(kTriggerSlot1, kTriggerSlot2, kTriggerOcarina, kTriggerView, kTriggerOcarina);
+  menu_contact([](bool down) { input::thumb(0, down); }, trigger_xy(kTriggerOcarina));
+  menu_contact([](bool down) { input::pad(down ? 0x40 : 0); }, trigger_xy(kTriggerView));
+  menu_contact([](bool down) { input::pad(down ? 0x80 : 0); }, trigger_xy(kTriggerOcarina));
+  input::trigger(0, true);
+  input::thumb(0, true);
+  input::pad(0x40);
+  check(sample().pad == 0x40 && sample().touch_xy == trigger_xy(kTriggerView), "Up also holds View");
+  input::touch(true, 512, 384);
+  check(sample().touch_xy == (160u | 120u << 16), "finger wins over the D-pad");
+  input::touch(false, 0, 0);
+  input::pad(0);
+  check(sample().touch_xy == trigger_xy(kTriggerOcarina), "L3 is still held");
+  input::thumb(0, false);
+  check(sample().touch_xy == trigger_xy(kTriggerSlot1), "L2 is still held");
+  input::lost("test");
+  check(!sample().touch_down, "focus loss releases mapped touches");
+  input_triggers(kTriggerQuickLoad, kTriggerCounter, kTriggerQuickSave);
+  input::thumb(0, true);
+  input::thumb(0, true);
+  input::thumb(0, false);
+  input::trigger(1, true);
+  input::trigger(1, false);
+  check(g_menu && g_counter == 0 && !sample().touch_down, "no counter or touch under the prompt");
+  g_menu = false;
+  input::trigger(0, true);
+  input::trigger(0, false);
+  check(g_menu_keys == std::vector<int>{menu::kKeyQuickSave, menu::kKeyQuickLoad},
+        "each shortcut opens only its own prompt once");
+  g_menu_keys.clear();
+  g_menu = false;
+  input::trigger(1, true);
+  input::trigger(1, true);
+  input::trigger(1, false);
+  check(g_counter == 1 && !sample().touch_down, "counter fires once on press without a touch");
+  g_counter = 0;
   input_triggers(kTriggerOff, kTriggerOff);
+  input::pad(0x80);
+  check(sample().pad == 0x80 && !sample().touch_down, "unmapped Down is only a direction");
+  input::pad(0);
 
   evdev::Reader r;
   evdev::Caps joy;
@@ -422,12 +461,14 @@ int main() {
   send(j, EV_ABS, ABS_Y, 2048);
   syn(j);
   check(until([] { return sample().cpad == 0; }), "the stick centred");
-  // The stick clicks: L3 alone is the mark (at its release), R3 the counter.
+  // A mapped L3 and the optional R3 work independently.
+  input_triggers(kTriggerSlot1, kTriggerSlot2, kTriggerView);
   send(j, EV_KEY, BTN_THUMBL, 1);
   syn(j);
+  check(until([] { return sample().touch_xy == trigger_xy(kTriggerView); }), "L3 holds View");
   send(j, EV_KEY, BTN_THUMBL, 0);
   syn(j);
-  check(until([] { return boundary::load_mark(*g_c) == 1; }), "L3 is a mark for the guest");
+  check(until([] { return !sample().touch_down; }), "L3 releases the touch");
   send(j, EV_KEY, BTN_THUMBR, 1);
   syn(j);
   send(j, EV_KEY, BTN_THUMBR, 0);

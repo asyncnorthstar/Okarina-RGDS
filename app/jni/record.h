@@ -1,17 +1,17 @@
-// Round 150 (ROADMAP item 104): the recording of an owner's play. A run without an input script
+// Recording an owner's play. A run without an input script
 // (no --es input: the owner plays) is recorded into <files>/recordings/<name>/, <name> the run's
 // start time (local, YYYYMMDD-HHMMSS, "-2" ... "-9" added when a run in the same second has the
 // name already):
 //   save/       a copy of the save directory as it was before the guest started (the replay's
 //               --save-dir; the guest changes the original while it plays)
-//   play.input  the guest's --record-input: the input HID took, per VBlank pair, with the marks
-//               (L3) as comments (docs/guest-process.md section 11, "Recording")
+//   play.input  the guest's --record-input: the input HID took, per VBlank pair
+//               (docs/guest-process.md section 11, "Recording")
 //   guest.log   the guest's log of the run; <files>/guest.log is then a symlink to it, so the
 //               tools that read guest.log find this run's
 // One recording per app start; the newest kRecordKeep are kept, older ones are deleted when a new
 // one begins (only names of the recording form are touched). Every directory is the app's own
 // and 0700 (private_dir.h), every file 0600. tools/recording.sh pulls one to the host and replays
-// it there. A design decision of round 150 (the integrator's): the replay needs the save of the
+// it there. The replay needs the save of the
 // run's start and its log, so all three live together and are pulled together.
 #pragma once
 

@@ -1,4 +1,4 @@
-// The app's input half (round 082, app/jni/input_core.cpp): the render thread tells it where the
+// The app's input half (app/jni/input_core.cpp): the render thread tells it where the
 // boundary's control page is and where the bottom screen is drawn; the platform's input events
 // (Android: Input.java's on the UI thread, input.cpp; okarina-linux: the evdev reader thread,
 // app/linux/evdev.cpp) arrive through namespace input below and are written into the boundary's
@@ -10,11 +10,11 @@
 
 #include "../../runtime/shared/boundary.h"
 
-// The RG DS's left stick as the 3DS circle pad (round 096, ledger A254): Android's AXIS_X and
+// The RG DS's left stick as the 3DS circle pad: Android's AXIS_X and
 // AXIS_Y, each -1..1 with +1 right and +1 down (MotionEvent's joystick axes), become X and Y of
 // boundary::Input::cpad, each -kCpadMax..kCpadMax with Y positive up (HID Shared Memory, PAD
 // entry +0xC; ledger A200). Within a radius of kStickDeadZone of the centre the pad is centred
-// (0, 0) - a choice of round 096, to keep a resting stick's noise out of the guest; outside it
+// (0, 0) to keep a resting stick's noise out of the guest. Outside it
 // each axis is scaled by kCpadMax and rounded to the nearest integer. The game has its own dead
 // zone of 40 (A200), far larger. A value that is not a number is centred.
 //
@@ -48,7 +48,7 @@ inline uint32_t stick_cpad(float x, float y, float dead = kStickDeadZone) {
   return boundary::cpad_word(cx, cy);
 }
 
-// Round 149: a touch at surface point (x, y) (MotionEvent's coordinates, from the surface's top
+// A touch at surface point (x, y) (MotionEvent's coordinates, from the surface's top
 // left) on the bottom screen drawn at `place` = {left, top, w, h, width} (input_place: an image
 // of width x 240 pixels at its top-left corner (left, top), w x h on the surface): bottom-screen
 // pixel (floor((x - left) * width / w), floor((y - top) * 240 / h)), (0, 0) the image's top left
@@ -71,17 +71,11 @@ inline bool touch_pixel(const int place[5], float x, float y, uint32_t* xy) {
   return true;
 }
 
-// SELECT's bit of "PAD State" (docs/reference/HID Shared Memory - 3dbrew.html, bit 2; Input.java).
-constexpr uint32_t kPadSelect = 1u << 2;
-
 // The boundary's control page, once created and before the guest starts, or nullptr (the render
 // thread). Once it has returned, no write of the UI thread into the page it replaced is in flight.
 void input_attach(boundary::Control* control);
-// app.cpp: a savestate's save (boundary::kStateSave) or load (kStateLoad) the player asked for
-// (the UI thread, chord.h); the render thread asks the guest for it at its next frame.
-void state_want(uint32_t kind);
-// ROADMAP item 128: the sensor thread's (motion.cpp) new accumulated angles (boundary.h,
-// "Motion"), written into the sample with its other words; item 133: with the gravity (x, y, z,
+// The sensor thread's (motion.cpp) new accumulated angles (boundary.h,
+// "Motion"), written into the sample with its other words, with the gravity (x, y, z,
 // boundary::kGravityUnitsPerG units; all 0: none).
 void input_gyro(uint32_t yaw, uint32_t pitch, uint32_t roll, const int32_t grav[3]);
 // Where the bottom screen's image of `width` x 240 pixels is drawn on its surface: top-left
@@ -93,10 +87,14 @@ void input_place(int x, int y, int w, int h, int width);
 // is mapped with it.
 void input_dead_zone(int percent);
 
-// What L2 and R2 do (the in-game menu's "Controls"): the 3DS has neither, so each can hold a finger on
-// one of the bottom screen's buttons that are there in play. The points are the middle of each button
-// in the 320x240 picture (read off a captured frame of the USA game, 2026-12-18).
-enum Trigger : int { kTriggerOff, kTriggerSlot1, kTriggerSlot2, kTriggerOcarina, kTriggerView, kTriggers };
+// Stored in settings.txt. Keep existing numbers. D-pad shortcuts can only
+// hold a touch. L2, R2 and L3 also offer actions that fire once per press.
+enum Trigger : int {
+  kTriggerOff, kTriggerSlot1, kTriggerSlot2, kTriggerOcarina, kTriggerView,
+  kTriggerQuickSave, kTriggerQuickLoad, kTriggerCounter, kTriggers
+};
+constexpr int kTouchChoices = kTriggerQuickSave;
+// Button centres in a 320x240 capture of the USA game, 2026-12-18.
 constexpr uint32_t trigger_xy(int what) {
   return what == kTriggerSlot1     ? 292u | 27u << 16
          : what == kTriggerSlot2   ? 292u | 212u << 16
@@ -104,9 +102,8 @@ constexpr uint32_t trigger_xy(int what) {
          : what == kTriggerView    ? 28u | 25u << 16
                                    : 0u;
 }
-// The choice for L2 and R2, from the menu's settings (app.cpp: at the run's start and when the player
-// changes it). A trigger held meanwhile takes it at its next press.
-void input_triggers(int l2, int r2);
+// The menu installs bindings at startup and on change. Held keys take the new choice on the next press.
+void input_triggers(int l2, int r2, int l3 = kTriggerOff, int up = kTriggerOff, int down = kTriggerOff);
 
 // The platform's input events, each mapped and written into the boundary's input block
 // (input_core.cpp). All are called by one thread, the platform's input thread (Android's UI
@@ -114,10 +111,9 @@ void input_triggers(int l2, int r2);
 namespace input {
 // The 3DS buttons held: PAD bits 0-11 ("PAD State"); bits above are dropped.
 void pad(uint32_t bits);
-// L3 (which 0) or R3 (1) pressed or released (chord.h: the mark, the counter, the savestates).
+// L3 (which 0) uses its binding. R3 (1) toggles the frame counter where present.
 void thumb(int which, bool down);
-// L2 (which 0) or R2 (1) pressed or released: a finger on the button input_triggers chose, while no
-// real finger is down; a real one always wins.
+// L2 (which 0) or R2 (1) pressed or released. A real finger always wins over a mapped touch.
 void trigger(int which, bool down);
 // The first finger on the bottom screen's surface at (x, y) (from its top left, in surface
 // pixels), or lifted (down false); mapped by touch_pixel onto where input_place said the image is.
@@ -135,8 +131,6 @@ void lost(const char* why);
 // screen as its touch; a button or a finger still held when the menu closes stays up for the game
 // until it is released, and a finger already down when it opens is not the menu's.
 void menu_button(bool down);
-// One mark more for the guest (L3; boundary.h "Marks").
-void mark();
 // HOME (boundary::kEventHome) or SLEEP (kEventSleep) for the game (boundary.h "System events");
 // any other value is refused by name.
 void system_event(uint32_t event);

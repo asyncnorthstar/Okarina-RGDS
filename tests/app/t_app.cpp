@@ -234,11 +234,11 @@
 //                    guest and renderer refusals, a stalled guest and stopping during the hold
 //   state-path  a guest without the shared memory: the renderer's part into the state's directory
 //   state-behind  a save written for 2 s behind the game: frames go on, a load meanwhile waits
-//   state-behind-menu  the waiting slot keeps its picture through further chords and menu saves
+//   state-behind-menu  the waiting slot keeps its picture through further shortcuts and menu saves
 //   state-behind-quit  the game ended meanwhile: the save is finished, the guest not killed
 //   state-load-clock  a load can take the guest back while both display surfaces stay open
 //   state-load-after-stop  a player's run stopped by the renderer waits: running() false, ended()
-//                 with the hint, a save refused by note, SELECT+L3+R3 starts a run from the state
+//                 with the hint, a save refused by note, Menu starts a run from the state
 //   state-load-after-end-none  the same wait without a state: the load refused by note; a
 //                 measured run does not wait
 // Every case: no Vulkan misuse (tests/app/fake.h, display_misuse).
@@ -267,6 +267,7 @@
 
 #include "../../runtime/shared/boundary.h"
 
+#include "app_core.h"
 #include "audio.h"
 #include "blit.h"
 #include "fake.h"
@@ -297,7 +298,7 @@ extern "C" jstring Java_dev_okarina_app_Main_note(JNIEnv*, jclass, jlong);
 extern "C" void Java_dev_okarina_app_Input_cancelTouch(JNIEnv*, jclass);
 extern "C" void Java_dev_okarina_app_Input_touch(JNIEnv*, jclass, jboolean, jfloat, jfloat);
 extern "C" void Java_dev_okarina_app_Input_menu(JNIEnv*, jclass, jboolean);
-extern "C" void Java_dev_okarina_app_Input_mark(JNIEnv*, jclass);
+extern "C" void Java_dev_okarina_app_Input_trigger(JNIEnv*, jclass, jint, jboolean);
 extern "C" void Java_dev_okarina_app_Input_counter(JNIEnv*, jclass);
 extern "C" void Java_dev_okarina_app_Input_lost(JNIEnv*, jclass);  // item 146
 bool skip_present(int rule, uint32_t newer, uint32_t in_row, bool changed, bool in_time);  // app.cpp
@@ -443,13 +444,21 @@ void pad(int bits) { Java_dev_okarina_app_Input_pad(&g_env, nullptr, bits); }
 const char* note(jlong id = g_run) {
   return reinterpret_cast<const char*>(Java_dev_okarina_app_Main_note(&g_env, nullptr, id));
 }
-// L3 and R3 pressed together (L3 first), then released.
-void chord() {
+void tap_pad(int bits) { pad(bits); pad(0); }
+void accept_state() { tap_pad(0x10); tap_pad(1); }  // Right, A
+void quick_save() {
   thumb(0, true);
-  thumb(1, true);
-  usleep(100000);  // held: a held chord does not repeat
-  thumb(1, false);
   thumb(0, false);
+}
+void quick_load() {
+  input_triggers(kTriggerQuickLoad, kTriggerSlot2, kTriggerQuickSave);
+  Java_dev_okarina_app_Input_trigger(&g_env, nullptr, 0, 1);
+  Java_dev_okarina_app_Input_trigger(&g_env, nullptr, 0, 0);
+  accept_state();
+}
+void menu_button() {
+  Java_dev_okarina_app_Input_menu(&g_env, nullptr, jboolean(1));
+  Java_dev_okarina_app_Input_menu(&g_env, nullptr, jboolean(0));
 }
 // A state as the fake guest and the fake session write one, at frame k, in <files>/states/<name>.
 void put_state(const char* name, uint32_t k) {
@@ -2827,7 +2836,7 @@ int main(int argc, char** argv) {
   } else if (strcmp(g_case, "guest-stop") == 0) {
     // ROADMAP item 126: the guest's STOP (exit 3, fake guest "stop") ends the run FAIL by name,
     // its STOP line goes to logcat, the player is told what stopped and that the save is kept,
-    // and no run starts after it (the ended run waits for a load chord).
+    // and no run starts after it (the ended run waits for a load shortcut).
     Args a;
     a.image = "stop";
     a.frames = 3;
@@ -2847,7 +2856,7 @@ int main(int argc, char** argv) {
     const char* want = "The game reached something this port does not do yet: forced at frame 3 "
                        "(test). Your save is kept; the next start continues from it.";
     check(why != nullptr && strncmp(why, want, strlen(want)) == 0 &&
-              strstr(why, "(SELECT+L3+R3 loads the last state)") != nullptr,
+              strstr(why, "(Menu loads Quick)") != nullptr,
           "ended() does not name the STOP, the kept save and the load hint");
     if (why != nullptr) printf("ended: %s\n", why);
     usleep(300000);
@@ -2856,7 +2865,7 @@ int main(int argc, char** argv) {
     check_end_log("guest: STOP forced at frame 3 (test)\n", "ended: the guest stopped", "guest-stop");
     char newest[1400], named[1500];
     end_logs(newest, sizeof newest);
-    snprintf(named, sizeof named, " The log: %s. (SELECT+L3+R3", newest);
+    snprintf(named, sizeof named, " The log: %s. (Menu loads Quick", newest);
     check(why != nullptr && strstr(why, named) != nullptr, "ended() does not name the end log");
     // Falsify round 269: <files>/logs of a run with private saves is the app's private 0700
     // folder (private_dir.h), not the shared folder's 0770.
@@ -3027,7 +3036,7 @@ int main(int argc, char** argv) {
     check(fake::log_wait("end log: /", 0) == nullptr, "an end log was named");
     const char* why = ended();
     check(why != nullptr && strncmp(why, "The game reached something", 26) == 0 &&
-              strstr(why, "The log:") == nullptr && strstr(why, "(SELECT+L3+R3 loads the last state)") != nullptr,
+              strstr(why, "The log:") == nullptr && strstr(why, "(Menu loads Quick)") != nullptr,
           "the player's line is not the STOP's, without a log");
     DIR* d = opendir(elsewhere);
     int n = 0;
@@ -4468,36 +4477,70 @@ int main(int argc, char** argv) {
       for (int i = 0; i < 100 && running(); ++i) usleep(10000);
       stop();
     }
-  } else if (strcmp(g_case, "mark") == 0) {
-    // Round 150: L3 (Input.java's mark()) before the run marks nothing; during the run each press
-    // is one more in the boundary's app_mark (0x1c0), logged with its count.
-    Java_dev_okarina_app_Input_mark(&g_env, nullptr);
-    check(fake::log_wait("input: mark: no run to mark", 0) != nullptr, "a mark before the run");
-    fake::frame_ms(50);
+  } else if (strcmp(g_case, "menu-quick") == 0) {
     Args a;
-    a.frames = 40;
+    a.image = "states";
+    a.frames = 100000;
     start(a);
-    check(fake::log_wait("guest started:", 5000) != nullptr, "no guest");
-    usleep(300000);
-    Java_dev_okarina_app_Input_mark(&g_env, nullptr);
-    Java_dev_okarina_app_Input_mark(&g_env, nullptr);
-    check(fake::log_wait("input: mark 1 written for the guest", 0) != nullptr &&
-              fake::log_wait("input: mark 2 written for the guest", 0) != nullptr,
-          "the marks were not logged with their counts");
-    char path[1300];
-    snprintf(path, sizeof path, "%s/boundary.bin", g_files);
-    uint32_t v = 0;
-    const int fd = open(path, O_RDONLY | O_CLOEXEC);
-    check(fd >= 0 && pread(fd, &v, sizeof v, 0x1c0) == ssize_t(sizeof v) && v == 2,
-          "app_mark is not 2");
-    if (fd >= 0) close(fd);
-    const char* end = fake::log_wait("END ", 8000);
-    check(end != nullptr && strncmp(end, "END ok:", 7) == 0, "the run did not end ok");
+    check(fake::log_wait("first frame shown", 5000) != nullptr, "no first frame");
+    menu_button();
+    tap_pad(0x80);
+    tap_pad(0x400);  // grid
+    tap_pad(0x20);
+    tap_pad(0x20);   // slot 99
+    tap_pad(1);      // pick
+    tap_pad(1);      // save
+    char path[1400], saved[80];
+    snprintf(path, sizeof path, "%s/states/slot99/fake.txt", g_files);
+    check(fake::log_wait("state: saved: ", 5000) && access(path, F_OK) == 0, "no slot 99");
+    snprintf(saved, sizeof saved, "%s", slurp(path));
+    int from = fake::log_count();
+    quick_save();
+    check(fake::log_wait("state: saved: ", 5000, from) != nullptr, "no quick save");
+    check(strcmp(saved, slurp(path)) == 0, "shortcut replaced numbered state");
+    from = fake::log_count();
+    quick_save();
+    check(fake::log_wait("MENU confirm save quick", 2000, from), "L3 bypassed confirmation");
+    tap_pad(1);
+    check(fake::log_wait("MENU closed", 2000, from) && fake::log_lines("state: save of ") == 2,
+          "default confirmation overwrote Quick");
+    from = fake::log_count();
+    menu_button();
+    tap_pad(0x80);
+    tap_pad(1);
+    check(fake::log_wait("MENU confirm save slot99", 2000, from), "shortcut lost manual selection");
+    tap_pad(1);
+    tap_pad(2);
+    check(fake::log_wait("MENU closed", 2000, from) && fake::log_lines("state: save of ") == 2,
+          "a double A overwrote a slot");
+    from = fake::log_count();
+    menu_button();
+    tap_pad(0x80);
+    tap_pad(0x80);
+    tap_pad(1);
+    check(fake::log_wait("MENU confirm load slot99", 2000, from), "no load confirmation");
+    tap_pad(2);
+    tap_pad(2);
+    check(fake::log_wait("MENU closed", 2000, from) && !fake::log_lines("state: load of "),
+          "cancel restarted the guest");
+    // A replacement while the confirmation is visible invalidates the consent.
+    from = fake::log_count();
+    menu_button();
+    tap_pad(0x80);
+    tap_pad(1);
+    check(fake::log_wait("MENU confirm save slot99", 2000, from), "no second overwrite confirmation");
+    char dir[1400], moved[1400];
+    snprintf(dir, sizeof dir, "%s/states/slot99", g_files);
+    snprintf(moved, sizeof moved, "%s/states/previous", g_files);
+    check(rename(dir, moved) == 0, "could not move the selected state");
+    put_state("slot99", 777);
+    accept_state();
+    check(fake::log_wait("state: save refused: slot changed", 2000, from) &&
+              fake::log_lines("state: save of ") == 2 && strcmp(slurp(path), "fake state 777\n") == 0,
+          "confirmed a different state from the one shown");
+    stop();
   } else if (strcmp(g_case, "focus-lost") == 0) {
-    // Item 146: A and DOWN held, the stick pushed and L3 held when the window loses the focus
-    // (Input.focusLost -> lost()): the boundary's sample holds no button and a centred stick; back,
-    // R3 alone is the counter, not a save, and L3's late release is no mark. A second loss with
-    // nothing held says so.
+    // Losing focus releases the stick, D-pad and the touch assigned to L3.
     fake::frame_ms(50);
     Args a;
     a.frames = 40;
@@ -4521,6 +4564,7 @@ int main(int argc, char** argv) {
                unsigned(in.cpad), unsigned(pad), unsigned(cpad));
         return false;
       };
+      input_triggers(kTriggerSlot1, kTriggerSlot2, kTriggerView, kTriggerView, kTriggerOcarina);
       pad(0x081);
       Java_dev_okarina_app_Input_stick(&g_env, nullptr, 0.5f, 0.0f);
       thumb(0, true);
@@ -4533,7 +4577,7 @@ int main(int argc, char** argv) {
       thumb(1, false);
       thumb(0, false);
       check(fake::log_wait("counter: ", 2000) != nullptr, "R3 alone after the loss is not the counter");
-      check(fake::log_lines("input: L3+R3") == 0 && fake::log_lines("state: saved") == 0,
+      check(fake::log_lines("state: saved") == 0,
             "L3 held across the loss made R3 a save");
       check(fake::log_lines("input: mark") == 0, "L3's release after the loss marked");
       Java_dev_okarina_app_Input_lost(&g_env, nullptr);
@@ -4545,16 +4589,17 @@ int main(int argc, char** argv) {
     const char* end = fake::log_wait("END ", 8000);
     check(end != nullptr && strncmp(end, "END ok:", 7) == 0, "the run did not end ok");
   } else if (strcmp(g_case, "state-save") == 0) {
-    // Item 131: L3+R3 saves the moment into <files>/states/quick: the guest's part and the
-    // renderer's (the app's session_save, asked over the boundary); one save for a held chord, no
-    // mark and no counter for its clicks; the note for the player once; the run goes on to its end.
+    // Default L3 saves once, including both parts, and the game continues.
     Args a;
     a.image = "states";
     a.frames = 60;
     start(a);
     check(fake::log_wait("first frame shown", 5000) != nullptr, "no first frame");
     usleep(100000);
-    chord();
+    thumb(0, true);
+    usleep(100000);
+    thumb(0, true);
+    thumb(0, false);
     const char* saved = fake::log_wait("state: saved: ", 5000);
     char want[1400];
     snprintf(want, sizeof want, "state: saved: %s/states/quick at frame ", g_files);
@@ -4573,9 +4618,9 @@ int main(int argc, char** argv) {
     check(note() == nullptr, "the note came twice");
     const char* end = fake::log_wait("END ", 8000);
     check(end != nullptr && strncmp(end, "END ok:", 7) == 0, "the run did not end ok");
-    check(fake::log_lines("state: saved: ") == 1 && fake::renderer_saves() == 1, "a held chord saved more than once");
+    check(fake::log_lines("state: saved: ") == 1 && fake::renderer_saves() == 1, "a held shortcut saved more than once");
     check(fake::log_lines("input: mark") == 0 && fake::log_lines("counter:") == 0,
-          "a chord's clicks marked or toggled the counter");
+          "saving marked or toggled the counter");
     check(fake::log_lines("guest started:") == 1, "a save started another guest");
   } else if (strncmp(g_case, "menu-save-audio", 15) == 0) {
     // The Plus starts a menu save with enough sound to pass the normal
@@ -4658,7 +4703,7 @@ int main(int argc, char** argv) {
   } else if (strcmp(g_case, "menu-save") == 0) {
     // The in-game menu's save: A on "Save state" closes the menu, the slot's directory gets the top
     // screen's picture beside the renderer's part, and a second save, made with the finger, replaces
-    // both. A chord's state has no picture.
+    // both. The quick slot has its own picture.
     Args a;
     a.image = "states";
     a.frames = 120;
@@ -4703,13 +4748,18 @@ int main(int argc, char** argv) {
         check(fake::log_wait("MENU closed", 200, from) == nullptr, "a cancelled tap saved");
       }
     }
-    check(fake::log_wait("state: saved: ", 5000, from) != nullptr, "the second tap did not save");
+    check(fake::log_wait("MENU confirm save slot1", 2000, from) &&
+              !fake::log_wait("MENU closed", 100, from), "tap overwrote slot1 without asking");
+    const auto yes = menu::confirm_button(c, 1);
+    Java_dev_okarina_app_Input_touch(&g_env, nullptr, jboolean(1), float(2 * yes.x + 4), float(2 * yes.y + 4));
+    Java_dev_okarina_app_Input_touch(&g_env, nullptr, jboolean(0), 0, 0);
+    check(fake::log_wait("state: saved: ", 5000, from) != nullptr, "confirmed tap did not save");
     check(state_picture::read(f, &p), "the replaced slot has no picture");
-    chord();
+    quick_save();
     snprintf(want, sizeof want, "state: saved: %s/states/quick at frame ", g_files);
-    check(fake::log_wait(want, 5000, from) != nullptr, "the chord did not save");
+    check(fake::log_wait(want, 5000, from) != nullptr, "the shortcut did not save");
     snprintf(f, sizeof f, "%s/states/quick/picture.ppm", g_files);
-    check(access(f, F_OK) != 0, "a chord's state got a picture");
+    check(state_picture::read(f, &p), "quick state has no preview");
     // Stop between the two renames, first with a picture, then without one.
     char root[1220], dir[1400], old[1400];
     snprintf(root, sizeof root, "%s/states", g_files);
@@ -4754,6 +4804,8 @@ int main(int argc, char** argv) {
       check(access(dir, F_OK) != 0 && access(old, F_OK) == 0, "menu moved a writer's backup");
       pad(1);
       pad(0);
+      check(fake::log_wait("MENU confirm load slot1", 2000, from), "backup load did not ask");
+      accept_state();
       int line = 0;
       check(fake::log_wait("guest started:", 5000, from, &line) &&
                 fake::log_wait("first frame shown", 5000, line), "menu did not restart from backup");
@@ -4778,7 +4830,7 @@ int main(int argc, char** argv) {
     boundary::Control c{};
     const bool both = strstr(g_case, "both") != nullptr;
     if (both) {
-      chord();
+      quick_save();
       check(fake::log_wait("toast: Saving: quick", 5000) != nullptr, "no savestate started");
       snprintf(path, sizeof path, "%s/save/savedata/go.bin", g_files);
       put_file(path, "go\n");
@@ -4849,9 +4901,7 @@ int main(int argc, char** argv) {
     const int before = fake::presentation_times(nullptr, 0);
     check(before >= 10, "no queued pictures before the load");
     const int from = fake::log_count();
-    pad(4);
-    chord();
-    pad(0);
+    quick_load();
     int loaded = 0;
     check(fake::log_wait("guest started:", 5000, from, &loaded) != nullptr &&
               fake::log_wait("first frame shown", 5000, loaded) != nullptr,
@@ -4862,31 +4912,21 @@ int main(int argc, char** argv) {
     // The Plus caps each wait at 100 ms (kms::Screens::kMaxHoldNs).
     check(fake::queue_leads_below(100000000) == total, "a picture was queued at least 100 ms ahead");
   } else if (strcmp(g_case, "state-load") == 0) {
-    // Item 131: SELECT+L3+R3 loads the last state: this guest ends (exit 7), and a new guest
-    // (--state-load, --state-saves live, the same --save-dir: the player's saves stay), boundary
-    // and session start from it; SELECT is kept from the game while the chord holds it; the run
-    // from the state is not recorded; the UI thread's input reaches the new boundary.
+    // A confirmed load starts a new guest with the live save directory.
     Args a;
     a.image = "states";
     a.frames = 60;
     start(a);
     check(fake::log_wait("first frame shown", 5000) != nullptr, "no first frame");
     usleep(100000);
-    chord();
+    quick_save();
     const char* saved = fake::log_wait("state: saved: ", 5000);
     char want[1400];
     snprintf(want, sizeof want, "state: saved: %s/states/quick at frame ", g_files);
     const unsigned at = saved != nullptr ? unsigned(atoi(saved + strlen(want))) : 0;
     usleep(200000);  // later frames, so that the load goes back
     int from = fake::log_count();
-    pad(4);  // SELECT held first
-    check(fake::log_wait("input: pad 0x004", 0, from) != nullptr, "SELECT did not reach the game");
-    thumb(0, true);
-    thumb(1, true);
-    check(fake::log_wait("input: pad 0x000", 0, from) != nullptr, "SELECT was not taken from the game by the chord");
-    thumb(1, false);
-    thumb(0, false);
-    pad(0);
+    quick_load();
     const char* loading = fake::log_wait("state: loading ", 5000, from);
     check(loading != nullptr, "no load");
     const char* first_end = fake::log_wait("END ", 0, from);
@@ -4903,10 +4943,8 @@ int main(int argc, char** argv) {
           "the run from the state was recorded");
     check(fake::log_wait("first frame shown", 5000, at_line) != nullptr, "the loaded run showed no frame");
     from = fake::log_count();
-    thumb(0, true);
-    thumb(0, false);
-    check(fake::log_wait("input: mark 1 written for the guest", 2000, from) != nullptr,
-          "L3 after the load did not reach the new boundary");
+    tap_pad(4);
+    check(fake::log_wait("input: pad 0x004", 2000, from), "no SELECT after restart");
     const char* end = fake::log_wait("END ", 8000, at_line);
     check(end != nullptr && strncmp(end, "END ok:", 7) == 0, "the loaded run did not end ok");
     char log[1300];
@@ -4937,7 +4975,7 @@ int main(int argc, char** argv) {
     a.frames = 60;
     start(a);
     check(fake::log_wait("first frame shown", 5000) != nullptr, "no first frame");
-    chord();
+    quick_save();
     check(fake::log_wait("state: saved: ", 5000) != nullptr, "no save");
     check(fake::log_wait("state: the renderer's part for frame ", 0) != nullptr &&
               fake::log_lines("toast: Saving: ") == 0, "the part is not told as written");
@@ -4972,11 +5010,9 @@ int main(int argc, char** argv) {
     check(fake::log_wait("toast: Saving: slot1", 2000) != nullptr, "no first save");
     save_slot(2);
     check(fake::log_wait("toast: Saving slot1 first.", 1000) != nullptr, "no waiting slot");
-    chord();
+    quick_save();
     check(fake::log_wait("toast: Quick save refused", 500) != nullptr, "silent quick save");
-    pad(4);
-    chord();
-    pad(0);
+    quick_load();
     check(fake::log_wait("toast: Quick load refused", 500) != nullptr, "silent quick load");
     save_slot(3);
     check(fake::log_wait("toast: Save slot3 refused", 500) != nullptr, "silent menu save");
@@ -4993,10 +5029,11 @@ int main(int argc, char** argv) {
     check(access(f, F_OK) != 0, "refused slot was written");
     snprintf(f, sizeof f, "%s/states/quick", g_files);
     check(access(f, F_OK) != 0, "refused quick save was written");
-    chord();
+    quick_save();
     check(fake::log_wait("toast: Saved: quick", 4000) != nullptr, "no later quick save");
     const int from = fake::log_count();
-    chord();
+    quick_save();
+    accept_state();
     check(fake::log_wait("toast: Saving: quick", 2000, from) != nullptr, "no save before quit");
     save_slot(4);
     check(fake::log_wait("toast: Saving quick first.", 1000, from) != nullptr, "no waiting menu save");
@@ -5005,7 +5042,8 @@ int main(int argc, char** argv) {
     snprintf(f, sizeof f, "%s/states/slot4", g_files);
     check(access(f, F_OK) != 0, "cancelled slot was written");
     snprintf(f, sizeof f, "%s/states/quick/picture.ppm", g_files);
-    check(access(f, F_OK) != 0, "slot picture leaked into quick");
+    state_picture::Picture p;
+    check(state_picture::read(f, &p) && p.rgb[0] == 43, "waiting slot replaced the quick picture");
   } else if (strcmp(g_case, "state-behind") == 0) {
     // A save the guest writes for 2 s behind the game: the frames go on, the player is told when it
     // begins and when it is on the disk, and a load pressed meanwhile waits for it, not refused.
@@ -5014,17 +5052,15 @@ int main(int argc, char** argv) {
     a.frames = 400;
     start(a);
     check(fake::log_wait("first frame shown", 5000) != nullptr, "no first frame");
-    chord();
+    quick_save();
     check(fake::log_wait("toast: Saving: quick", 2000) != nullptr, "the save's begin is not told");
     const int frames0 = fake::frames_replayed();
     usleep(500000);
     check(fake::frames_replayed() >= frames0 + 15, "the game stood while the state was written");
-    pad(4);
-    chord();  // a load of the state that is not on the disk yet
-    pad(0);
+    quick_load();  // a load of the state that is not on the disk yet
     check(fake::log_wait("state: the next request waits until ", 1000) != nullptr, "the load's wait is not told");
     check(fake::log_lines("state: saved: ") == 0, "the save was answered before it was on the disk");
-    chord();
+    quick_save();
     check(fake::log_wait("toast: Quick save refused", 500) != nullptr, "silent save over a load");
     check(fake::log_wait("state: saved: ", 4000) != nullptr, "no save");
     check(fake::log_wait("state: loading ", 4000) != nullptr, "the load did not follow the save");
@@ -5041,11 +5077,9 @@ int main(int argc, char** argv) {
     a.frames = 100000;
     start(a);
     check(fake::log_wait("first frame shown", 5000) != nullptr, "no first frame");
-    chord();
+    quick_save();
     check(fake::log_wait("toast: Saving: quick", 2000) != nullptr, "the save's begin is not told");
-    pad(4);
-    chord();
-    pad(0);
+    quick_load();
     check(fake::log_wait("state: the next request waits", 1000) != nullptr, "no waiting load");
     stop();
     check(fake::log_lines("state: load quick cancelled: the run ended") == 1, "silent loss on quit");
@@ -5064,21 +5098,16 @@ int main(int argc, char** argv) {
     start(a);
     check(fake::log_wait("first frame shown", 5000) != nullptr, "no first frame");
     usleep(100000);
-    chord();
+    quick_save();
     const char* r1 = fake::log_wait("state: save refused: ", 5000);
     check(r1 != nullptr && strstr(r1, "STATE refused at frame") == nullptr &&
               strstr(r1, ": --measure (fake): in use, not stored yet") != nullptr,
           "the guest's refusal was not given with its reason");
     const char* n = note();
     check(n != nullptr && strncmp(n, "save refused: ", 14) == 0, "no note for the refusal");
-    pad(4);
-    chord();
-    pad(0);
-    const char* r2 = fake::log_wait("state: load refused: ", 5000);
-    char want[1400];
-    snprintf(want, sizeof want, "state: load refused: refused at frame");
-    check(r2 != nullptr && strstr(r2, "/states/quick: its guest.bin is missing") != nullptr,
-          "a load of no state was not refused with the guest's reason");
+    quick_load();
+    check(fake::log_wait("toast: Quick is empty.", 2000), "empty quick slot not reported");
+    check(!fake::log_lines("state: load of "), "empty slot reached guest");
     const char* end = fake::log_wait("END ", 8000);
     check(end != nullptr && strncmp(end, "END ok:", 7) == 0, "a refusal ended the run");
     check(fake::log_lines("guest started:") == 1, "a refusal started another guest");
@@ -5091,7 +5120,7 @@ int main(int argc, char** argv) {
     a.frames = 60;
     start(a);
     check(fake::log_wait("first frame shown", 5000) != nullptr, "no first frame");
-    chord();
+    quick_save();
     const char* r = fake::log_wait("state: save refused: ", 5000);
     check(r != nullptr && strstr(r, "the renderer's part: renderer state: a buffer was drawn into") != nullptr,
           "the renderer's refusal was not given with its reason");
@@ -5156,25 +5185,21 @@ int main(int argc, char** argv) {
     a.frames = 200;
     start(a);
     check(fake::log_wait("first frame shown", 5000) != nullptr, "no first frame");
-    chord();
+    quick_save();
     const char* saved = fake::log_wait("state: saved: ", 5000);
     char want[1400];
     snprintf(want, sizeof want, "state: saved: %s/states/quick at frame ", g_files);
     check(saved != nullptr && strncmp(saved, want, strlen(want)) == 0, "no first save");
     const unsigned at = saved != nullptr ? unsigned(atoi(saved + strlen(want))) : 0;
     int from = fake::log_count();
-    pad(4);
-    chord();
-    pad(0);
+    quick_load();
     check(fake::log_wait("state: load of ", 3000, from) != nullptr, "the load was not asked");
     from = fake::log_count();
-    chord();  // a save during the load
+    quick_save();  // a save during the load
     check(fake::log_wait("state: save refused: the last request is not answered yet", 1000, from) != nullptr,
           "a save during an open load was not refused by name");
     from = fake::log_count();
-    pad(4);
-    chord();  // a second load
-    pad(0);
+    quick_load();  // a second load
     check(fake::log_wait("state: load refused: the last request is not answered yet", 1000, from) != nullptr,
           "a second load during an open load was not refused by name");
     check(fake::log_wait("state: loading ", 5000) != nullptr, "the first load did not restart the run");
@@ -5198,21 +5223,18 @@ int main(int argc, char** argv) {
     a.frames = 60;
     start(a);
     check(fake::log_wait("first frame shown", 5000) != nullptr, "no first frame");
-    chord();
+    quick_save();
     check(fake::log_wait("state: saved: ", 5000) != nullptr, "no save");
     const int from = fake::log_count();
-    // The load's chord pressed and released at once (chord() holds it 100 ms, by when the load
-    // has already restarted the run), so that the writes below span the restart.
-    pad(4);
-    thumb(0, true);
-    thumb(1, true);
-    thumb(1, false);
-    thumb(0, false);
-    pad(0);
+    quick_load();
     // From here only the spinning thread calls into input.cpp (the UI thread's role).
     static std::atomic<bool> spin{true};
     pthread_t t;
     pthread_create(&t, nullptr, [](void*) -> void* {
+      // Start from centre once the dialog releases the input. Otherwise the
+      // first stick value is restored on resume without a centre crossing.
+      while (spin.load() && core::menu_showing()) usleep(100);
+      Java_dev_okarina_app_Input_stick(nullptr, nullptr, 0, 0);
       for (int i = 0; spin.load(); ++i)
         Java_dev_okarina_app_Input_stick(nullptr, nullptr, i & 1 ? 0.5f : 0.7f, 0.5f);
       return nullptr;
@@ -5230,8 +5252,8 @@ int main(int argc, char** argv) {
     pthread_join(t, nullptr);
     const char* end = fake::log_wait("END ", 8000, at_line);
     check(end != nullptr && strncmp(end, "END ok:", 7) == 0, "the run from the state did not end ok");
-  } else if (strcmp(g_case, "state-stale-chord") == 0) {
-    // Falsify round 186: a chord after a run's end (the activity still shows its last frame) is
+  } else if (strcmp(g_case, "state-stale-shortcut") == 0) {
+    // Falsify round 186: a shortcut after a run's end (the activity still shows its last frame) is
     // not taken by the next run: that run neither saves over states/quick nor loads it.
     Args a;
     a.image = "states";
@@ -5239,7 +5261,7 @@ int main(int argc, char** argv) {
     start(a);
     check(fake::log_wait("END ", 5000) != nullptr, "the first run did not end");
     for (int i = 0; i < 100 && running(); ++i) usleep(10000);
-    chord();  // L3+R3 after the end
+    quick_save();  // L3 after the end
     stop();
     const int from = fake::log_count();
     a.frames = 30;
@@ -5247,11 +5269,11 @@ int main(int argc, char** argv) {
     const char* end = fake::log_wait("END ", 8000, from);
     check(end != nullptr && strncmp(end, "END ok:", 7) == 0, "the second run did not end ok");
     check(fake::log_wait("state: save of ", 0, from) == nullptr && fake::log_wait("state: saved", 0, from) == nullptr,
-          "a chord of the earlier run saved in the next run");
+          "a shortcut of the earlier run saved in the next run");
     char d[1300];
     snprintf(d, sizeof d, "%s/states/quick", g_files);
     struct stat st;
-    check(stat(d, &st) != 0, "a state was written though no chord was pressed in this run");
+    check(stat(d, &st) != 0, "a state was written though no shortcut was pressed in this run");
   } else if (strcmp(g_case, "state-load-exit3") == 0) {
     // Falsify round 186: a guest that took the load (kStateLoading) but ended by another code
     // than 7 starts no run from the state.
@@ -5260,11 +5282,9 @@ int main(int argc, char** argv) {
     a.frames = 60;
     start(a);
     check(fake::log_wait("first frame shown", 5000) != nullptr, "no first frame");
-    chord();
+    quick_save();
     check(fake::log_wait("state: saved: ", 5000) != nullptr, "no save");
-    pad(4);
-    chord();
-    pad(0);
+    quick_load();
     const char* end = fake::log_wait("END ", 8000);
     check(end != nullptr && strstr(end, "guest exit 3") != nullptr, "the guest's exit 3 is not on the END line");
     for (int i = 0; i < 100 && running(); ++i) usleep(10000);
@@ -5277,7 +5297,7 @@ int main(int argc, char** argv) {
     a.frames = 300;
     start(a);
     check(fake::log_wait("first frame shown", 5000) != nullptr, "no first frame");
-    chord();
+    quick_save();
     check(fake::log_wait("state: saved: ", 5000) != nullptr, "no save");
     note();
     char f[1400], guest[1400], renderer[1400], original[80], saved[80];
@@ -5290,9 +5310,7 @@ int main(int argc, char** argv) {
     snprintf(f, sizeof f, "%s/save/savedata/save00.bin", g_files);
     put_file(f, "live");
     auto load = [] {
-      pad(4);
-      chord();
-      pad(0);
+      quick_load();
     };
     auto refused = [&](const char* reason) {
       const int from = fake::log_count();
@@ -5321,17 +5339,14 @@ int main(int argc, char** argv) {
     check(strcmp(slurp(f), "live") == 0, "a load changed the live save");
     stop();
   } else if (strcmp(g_case, "state-load-after-stop") == 0) {
-    // Device log 2026-12-03: after a renderer's stop SELECT+L3+R3 did nothing, the screens stayed
-    // frozen. Now the ended run waits for the load chord: running() is false and ended() names the
-    // stop with the hint; a save chord is refused by note; the load starts a guest from the state
-    // and the run goes on again (running() true, ended() null).
+    // Menu can restart from Quick when the guest has already stopped.
     fake::stop_at_frame(60);
     Args a;
     a.image = "states";
     a.frames = 2000;
     start(a);
     check(fake::log_wait("first frame shown", 5000) != nullptr, "no first frame");
-    chord();
+    quick_save();
     const char* saved = fake::log_wait("state: saved: ", 5000);
     char want[1400];
     snprintf(want, sizeof want, "state: saved: %s/states/quick at frame ", g_files);
@@ -5343,11 +5358,11 @@ int main(int argc, char** argv) {
     check(!running(), "running() is true after the stop");
     const char* why = ended();
     check(why != nullptr && strstr(why, "The game stopped") == why &&
-              strstr(why, "SELECT+L3+R3 loads the last state") != nullptr,
+              strstr(why, "Menu loads Quick") != nullptr,
           "ended() does not name the stop with the load's hint");
     fake::stop_at_frame(-1);
     note();
-    chord();  // L3+R3: a save, with no game left
+    quick_save();  // L3: a save, with no game left
     const char* n = nullptr;
     for (int i = 0; i < 200 && (n = note()) == nullptr; ++i) usleep(10000);
     check(n != nullptr && strncmp(n, "save refused: the run has ended", 31) == 0,
@@ -5359,10 +5374,8 @@ int main(int argc, char** argv) {
     put_file(want, "");
     check(rename(quick, backup) == 0, "cannot stage interrupted quicksave");
     const int from = fake::log_count();
-    pad(4);
-    chord();
-    pad(0);
-    check(fake::log_wait("state: loading ", 5000, from) != nullptr, "the load chord after the stop started no run");
+    menu_button();
+    check(fake::log_wait("state: loading ", 5000, from) != nullptr, "Menu after the stop started no run");
     int at_line = 0;
     const char* second = fake::log_wait("guest started:", 5000, from, &at_line);
     char st[1400];
@@ -5380,13 +5393,11 @@ int main(int argc, char** argv) {
     a.frames = 5;
     start(a);
     check(fake::log_wait("END ", 5000) != nullptr, "the run did not end");
-    check(fake::log_wait("state: the run has ended; SELECT+L3+R3 loads ", 2000) != nullptr,
+    check(fake::log_wait("state: the run has ended; Menu loads ", 2000) != nullptr,
           "the player's run does not wait for a load");
     for (int i = 0; i < 200 && running(); ++i) usleep(10000);
     note();
-    pad(4);
-    chord();
-    pad(0);
+    menu_button();
     const char* n = nullptr;
     for (int i = 0; i < 200 && (n = note()) == nullptr; ++i) usleep(10000);
     check(n != nullptr && strncmp(n, "load refused: no state saved in ", 32) == 0,

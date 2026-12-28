@@ -38,7 +38,7 @@ All three regions support interpolation. Choose **Pictures a second** in the in-
 - Both screens. The bottom screen is a touch screen.
 - The top screen uses the full panel. On the RG DS and the RG DS Plus the view is widened to 4:3; the RG DDS's top panel has the 3DS screen's own shape.
 - Motion aiming works on Android. On Linux the RG DS uses its IIO sensors. The RG DS Plus has no gyro.
-- Item slots I and II on L2 and R2, and the Iron and Hover Boots on the D-pad. You can change these buttons in the in-game menu.
+- Configurable shortcuts on L2, R2, L3 and the D-pad. The in-game menu has 99 save state slots and a separate Quick slot.
 - Save states. A state loads only on the kind of device that saved it: the RG DS and the RG DDS cannot load each other's.
 - On Android, saves and save states are in the `Okarina-RGDS` folder. They stay when you remove the game. On Linux, saves are in `/data/okarina`.
 
@@ -156,13 +156,24 @@ The buttons, the stick and the touch screen work as on the 3DS. The port adds th
 | R2 | Use item slot II |
 | D-pad left | Put on the Iron Boots. Press again to take them off |
 | D-pad right | Put on the Hover Boots. Press again to take them off |
-| L3 + R3 | Save a state |
-| SELECT + L3 + R3 (hold SELECT first) | Load the state |
-| R3 | Show or hide the frame counter |
+| D-pad up | View / Navi |
+| D-pad down | Ocarina |
+| L3 (press the left stick) | Quick save |
+| R3 (where available) | Show or hide the frame counter |
 
-L3 and R3 are the stick clicks. These two button combinations use one save state. A new one replaces the old one. The in-game menu has four more slots and shows a picture of each on the top screen. While a state is being written, one more save or load can wait. The game shows a busy message if you ask again. Quitting finishes the current write and cancels the waiting request. If a save was interrupted while replacing a state, you can still load the previous state from the menu or with the stick clicks. You can use the menu with the buttons or by touch. If you press a menu button while touching a row, the button takes over. Lift your finger and tap again to use touch.
+Press the **Anbernic key** and open **Controls** to change the shortcuts. L2, R2 and L3 each offer either item slot, Ocarina, View / Navi, Quick save, Quick load, Frame counter or off. For example, set L3 to Quick save and R2 to Quick load on the Plus. D-pad up and down can use either item slot, Ocarina, View / Navi or off. The D-pad still works in the game's own menus. The boots on left and right work in the US version only, and only when Link is an adult and has the boots.
 
-If you open the menu while touching the lower screen or holding L2 or R2, the game releases that touch. After resuming, lift your finger or release the trigger before using it again.
+If you open the menu while touching the lower screen or holding a shortcut, the game releases that touch. Lift your finger or release the button before using it again.
+
+### Save states
+
+In **Save state** or **Load state**, choose **Quick** or a numbered slot from 1 to 99. Quick save and Quick load always use Quick and leave the numbered selection alone. You can also load Quick from the menu without assigning a button.
+
+- Press left or right to step by one, or L or R to jump by ten. The top screen shows the selected state's picture and time when available.
+- Press **X** or tap **all slots** to see the grid. A star means the slot has a state. Pick one with **A** or a tap to return to the list. **B** goes back without changing the selection.
+- Press **A** on the row to save or load. By touch, tap the row to select it first. An empty slot saves immediately. Replacing a state or loading one asks first, including with shortcuts. **Cancel** is selected. Press right then **A** to confirm, or **B** to cancel. You can also tap the button you want.
+
+One more request can wait during a save. You cannot save over the slot while it is being written. Quitting finishes the current write and cancels the waiting request. If a replacement was interrupted, the previous state can still be loaded.
 
 The game checks both parts of a state before loading it. If either part is incomplete or they come from different frames, the game tells you and you can keep playing. Loading a state keeps your current in-game saves. If a file was open when you saved the state, the game can load that state only if the file still exists and is at least as large as it was then.
 
@@ -170,11 +181,9 @@ When you quit, the game waits up to 30 seconds for an in-game save or a save sta
 
 The game goes on while a state is saved. Leave the device on until the bottom screen says "Saved". On Linux, this can take several seconds depending on the memory card.
 
-To change L2, R2 and the D-pad, open the in-game menu with the key that has Anbernic's mark and select **Controls**. L2 and R2 can also open the Ocarina or the View. The boots on the D-pad work in the US version only, and only when Link is an adult and has the boots.
-
 ## Settings
 
-Press the **Anbernic key** during play to change controls, game language or frame rate and to save or load states. **R3** toggles the frame counter.
+Press the **Anbernic key** during play to change controls, game language or frame rate and to save or load states. You can also turn on **Frame counter** here.
 
 On Android, Okarina starts at 2× with motion aiming enabled. The RG DS uses 4:3 and the RG DDS keeps its 5:3 panel shape. Use left or right on **Top screen size** to choose a resolution and screen shape. Restart the game to apply the change. **Game language** is independent of the launcher language.
 

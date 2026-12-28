@@ -157,17 +157,43 @@ int main(int argc, char** argv) {
     EXPECT(press(s, kKeyToggle) == kClose);
     EXPECT(press(s, kKeyBack) == kRedraw && s.page == 0);
   }
-  {  // savestates: the slot is chosen with left and right on either entry, wraps 1..4
+  {  // Quick and 99 numbered slots. The grid only selects, even on a saved slot.
     State s = opened();
     s.sel = kSaveState;
     EXPECT(s.slot == 1);
-    EXPECT(press(s, kKeyLeft) == kRedraw && s.slot == kSlots);
-    EXPECT(press(s, kKeyRight) == kRedraw && s.slot == 1);
-    EXPECT(press(s, kKeyRight, 2) == kRedraw && s.slot == 3);
-    EXPECT(press(s, kKeyAccept) == kSave && s.slot == 3);
+    EXPECT(press(s, kKeyLeft) == kRedraw && s.slot == 0);
+    EXPECT(press(s, kKeyLeft) == kRedraw && s.slot == 99);
+    EXPECT(press(s, kKeyNextTen) == kRedraw && s.slot == 9);
+    EXPECT(press(s, kKeyPrevTen) == kRedraw && s.slot == 99);
+    EXPECT(press(s, kKeySlots) == kRedraw && s.page == kSlotGrid);
+    EXPECT(press(s, kKeyDown) == kRedraw && s.slot == 9);
+    EXPECT(press(s, kKeyBack) == kRedraw && s.slot == 99 && s.page == kList);
+    press(s, kKeySlots);
+    press(s, kKeyUp, 3);
+    EXPECT(press(s, kKeyAccept) == kRedraw && s.slot == 69 && s.page == kList);
+    EXPECT(press(s, kKeyAccept) == kCheckSlot && check_slot(s, false) == kSave);
     s.sel = kLoadState;
-    EXPECT(press(s, kKeyRight) == kRedraw && s.slot == 4);
-    EXPECT(press(s, kKeyAccept) == kLoad && s.slot == 4);
+    EXPECT(press(s, kKeyAccept) == kCheckSlot && check_slot(s, false) == kRedraw);
+    EXPECT(s.page == kList && strstr(s.message, "69 is empty") != nullptr);
+    for (int item : {kSaveState, kLoadState}) {
+      s.sel = item;
+      for (Key cancel : {kKeyAccept, kKeyBack}) {
+        EXPECT(press(s, kKeyAccept) == kCheckSlot && check_slot(s, true) == kRedraw);
+        EXPECT(s.page == kConfirmState && !s.proceed);
+        EXPECT(press(s, kKeyDown) == kNone && press(s, kKeyPrevTen) == kNone && s.slot == 69);
+        EXPECT(press(s, cancel) == kRedraw && s.page == kList && s.sel == item);
+      }
+      EXPECT(press(s, kKeyAccept) == kCheckSlot && check_slot(s, true) == kRedraw);
+      EXPECT(press(s, kKeyRight) == kRedraw && s.proceed);
+      EXPECT(press(s, kKeyAccept) == (item == kSaveState ? kSave : kLoad));
+    }
+    for (Key shortcut : {kKeyQuickLoad, kKeyQuickSave}) {
+      s = opened();
+      s.slot = 85;
+      EXPECT(press(s, shortcut) == kCheckSlot && s.slot == 0 && s.previous_slot == 85);
+      EXPECT(check_slot(s, true) == kRedraw && !s.proceed);
+      EXPECT(press(s, kKeyAccept) == kClose);
+    }
   }
   {  // Standalone Android keeps the view and counter together with the other menu settings.
     State s = opened();
@@ -225,9 +251,15 @@ int main(int argc, char** argv) {
     EXPECT(s.set.trigger[0] == kTriggerSlot1 && s.set.trigger[1] == kTriggerSlot2);
     EXPECT(s.set.boots[0] == 1 && s.set.boots[1] == 2);  // iron left, hover right
     EXPECT(press(s, kKeyLeft) == kSetting && s.set.trigger[0] == kTriggerOff);
+    EXPECT(press(s, kKeyLeft) == kSetting && s.set.trigger[0] == kTriggerCounter);
+    EXPECT(press(s, kKeyLeft) == kSetting && s.set.trigger[0] == kTriggerQuickLoad);
+    EXPECT(press(s, kKeyLeft) == kSetting && s.set.trigger[0] == kTriggerQuickSave);
     EXPECT(press(s, kKeyLeft) == kSetting && s.set.trigger[0] == kTriggerView);
     press(s, kKeyDown);
     EXPECT(s.control == kR2 && press(s, kKeyAccept) == kSetting && s.set.trigger[1] == kTriggerOcarina);
+    press(s, kKeyDown);
+    EXPECT(s.control == kL3 && s.set.trigger[2] == kTriggerQuickSave);
+    EXPECT(press(s, kKeyRight) == kSetting && s.set.trigger[2] == kTriggerQuickLoad);
     press(s, kKeyDown);
     EXPECT(press(s, kKeyRight) == kSetting && s.set.boots[0] == 2);
     EXPECT(press(s, kKeyRight) == kSetting && s.set.boots[0] == 0);
@@ -236,6 +268,11 @@ int main(int argc, char** argv) {
     v.boots = 2;  // the guest has no hook for this title
     control_value(s, v, kPadLeft, val, sizeof val);
     EXPECT(strcmp(val, "not available") == 0 && strstr(hint(s, v), "game version") != nullptr);
+    EXPECT(s.set.vertical[0] == kTriggerView && s.set.vertical[1] == kTriggerOcarina);
+    s.control = kPadUp;
+    EXPECT(press(s, kKeyRight) == kSetting && s.set.vertical[0] == kTriggerOff);
+    s.control = kPadDown;
+    EXPECT(press(s, kKeyLeft) == kSetting && s.set.vertical[1] == kTriggerSlot2);
     s.control = kL2;
     EXPECT(press(s, kKeyUp) == kRedraw && s.control == kControlsBack);
     EXPECT(press(s, kKeyRight) == kNone && press(s, kKeyAccept) == kRedraw && s.page == 0 && s.sel == kControls);
@@ -249,18 +286,21 @@ int main(int argc, char** argv) {
     format(s.set, text, sizeof text);
     parse(text, &b);
     EXPECT(b.trigger[0] == kTriggerView && b.trigger[1] == kTriggerOcarina && b.boots[0] == 0 && b.boots[1] == 2);
+    EXPECT(b.trigger[2] == kTriggerQuickLoad && b.vertical[0] == kTriggerOff && b.vertical[1] == kTriggerSlot2);
+    parse("pad_up=5\npad_down=-1\nl_three=10\n", &b);
+    EXPECT(b.trigger[2] == kTriggerQuickSave && b.vertical[0] == kTriggerView && b.vertical[1] == kTriggerOcarina);
     parse("l_two=9\nr_two=0\npad_left=3\npad_right=1\n", &b);
     EXPECT(b.trigger[0] == kTriggerSlot1 && b.trigger[1] == kTriggerOff && b.boots[0] == 1 && b.boots[1] == 1);
     // The page on the RG DS Plus's canvas: every line fits.
     std::vector<uint32_t> px(512 * 384);
     const Canvas c{px.data(), 512, 384};
     const int cols = (512 - 2 * 6 * 2) / (text::kCellW * 2);
-    s.page = 2;
+    s.page = kControlsPage;
     for (int boots = 0; boots <= 2; ++boots)
       for (int t = 0; t < kTriggers; ++t)
         for (int i = 0; i < kControlItems; ++i) {
           s.control = i, v.boots = boots;
-          s.set.trigger[0] = s.set.trigger[1] = t;
+          s.set.trigger[0] = s.set.trigger[1] = s.set.trigger[2] = t;
           s.set.boots[0] = s.set.boots[1] = t % kBootsChoices;
           control_value(s, v, i, val, sizeof val);
           EXPECT(int(strlen(control_label(i)) + 1 + strlen(val)) <= cols);
@@ -399,7 +439,8 @@ int main(int argc, char** argv) {
     View v;
     snprintf(v.clock, sizeof v.clock, "12:41");
     v.battery = 100;
-    for (int i = 0; i < kSlots; ++i) snprintf(v.slot[i], sizeof v.slot[i], "12-14 12:31");
+    for (bool& occupied : v.occupied) occupied = true;
+    snprintf(v.date, sizeof v.date, "12-14 12:31");
     for (int region = -1; region <= 2; ++region)
       for (int lang = 0; lang <= kLanguageMax; ++lang)
         for (int i = 0; i < kItems; ++i) {
@@ -451,11 +492,30 @@ int main(int argc, char** argv) {
            list_row(s, small) == 20);
     paint_bottom(s, v, small);
     EXPECT(count(small, kChosen) > 0);
+    s.slot = 99;
+    s.sel = kSaveState;
+    for (const Canvas& c : {small, bottom}) {
+      s.page = kSlotGrid;
+      const auto cell = grid_cell(c, s.slot);
+      for (int mib : {-1, 0, 1023, 3481, 1024 * 1024}) {
+        v.free_mib = mib;
+        paint_bottom(s, v, c);
+        EXPECT(c.px[cell.y * c.w + cell.x] == kChosen);
+        for (int y = 0; y < row_of(c); ++y)
+          EXPECT(c.px[y * c.w] == kPanel && c.px[y * c.w + c.w - 1] == kPanel);
+      }
+      s.page = kConfirmState;
+      s.proceed = false;
+      const auto cancel = confirm_button(c, 0), ok = confirm_button(c, 1);
+      paint_bottom(s, v, c);
+      EXPECT(c.px[cancel.y * c.w + cancel.x] == kChosen && c.px[ok.y * c.w + ok.x] == kLine);
+    }
   }
   {  // the finger: the row under it is chosen while it is down, lifting it does what the row does
     State s = opened();
     View v;
-    for (int i = 0; i < kSlots; ++i) snprintf(v.slot[i], sizeof v.slot[i], "12-14 12:31");
+    for (bool& occupied : v.occupied) occupied = true;
+    snprintf(v.date, sizeof v.date, "12-14 12:31");
     for (const auto& size : {std::pair<int, int>{512, 384}, {320, 240}, {480, 360}}) {
       const Canvas c{nullptr, size.first, size.second};
       s = opened();
@@ -478,7 +538,7 @@ int main(int argc, char** argv) {
         EXPECT(!s.finger && s.finger_row == -1);
         EXPECT(touch(s, v, kFingerMove, x, row_y(kResume), c) == kNone);
         EXPECT(lift() == kNone && s.sel == item && s.set.render == 0 && s.slot == 1);
-        const Action expected = item == kSaveState ? kSave : item == kLoadState ? kLoad :
+        const Action expected = state_row(s) ? kCheckSlot :
                                 item == kQuitGame ? kQuit : kSetting;
         EXPECT(tap(x, row_y(item)) == expected);
       }
@@ -523,11 +583,25 @@ int main(int argc, char** argv) {
       EXPECT(tap(left, row_y(kRender)) == kSetting && s.set.render == 0);
       EXPECT(tap(label_x, row_y(kRender)) == kNone && s.set.render == 0);
       EXPECT(tap(label_x, row_y(kCounter)) == kSetting && s.set.counter == 1);
-      // Load: the first tap only chooses it, its value turns the slot, the second tap loads.
+      // Load: the first tap only chooses it, its value turns the slot, the second tap checks the slot.
       EXPECT(tap(label_x, row_y(kLoadState)) == kNone && s.sel == kLoadState);
       EXPECT(tap(right, row_y(kLoadState)) == kRedraw && s.slot == 2);
-      EXPECT(tap(label_x, row_y(kLoadState)) == kLoad);
-      EXPECT(tap(label_x, row_y(kSaveState)) == kNone && tap(label_x, row_y(kSaveState)) == kSave);
+      EXPECT(tap(label_x, row_y(kLoadState)) == kCheckSlot);
+      EXPECT(tap(label_x, row_y(kSaveState)) == kNone && tap(label_x, row_y(kSaveState)) == kCheckSlot);
+      EXPECT(tap(label_x, c.h - 2) == kRedraw && s.page == kSlotGrid);
+      const Rect cell = grid_cell(c, 99);
+      EXPECT(tap(cell.x + 2, cell.y + 2) == kRedraw && s.slot == 99 && s.page == kList);
+      EXPECT(tap(label_x, row_y(kSaveState)) == kCheckSlot && check_slot(s, true) == kRedraw);
+      EXPECT(tap(label_x, row_y(kSaveState)) == kNone && s.page == kConfirmState);
+      const Rect yes = confirm_button(c, 1), no = confirm_button(c, 0);
+      touch(s, v, kFingerDown, no.x + 1, no.y + 1, c);
+      touch(s, v, kFingerMove, yes.x + 1, yes.y + 1, c);
+      EXPECT(lift() == kNone && s.page == kConfirmState);
+      touch(s, v, kFingerDown, yes.x + 1, yes.y + 1, c);
+      touch(s, v, kFingerCancel, 0, 0, c);
+      EXPECT(lift() == kNone && s.page == kConfirmState);
+      EXPECT(tap(no.x + 2, no.y + 2) == kRedraw && s.page == kList);
+      EXPECT(check_slot(s, true) == kRedraw && tap(yes.x + 1, yes.y + 1) == kSave);
       // A slide: the row under the finger is the chosen one, and coming back is no second tap.
       EXPECT(touch(s, v, kFingerDown, label_x, row_y(kSaveState), c) == kNone);
       EXPECT(touch(s, v, kFingerMove, label_x, row_y(kLoadState), c) == kRedraw && s.sel == kLoadState);
@@ -577,7 +651,8 @@ int main(int argc, char** argv) {
       const Canvas c{px.data(), w, h};
       State s = opened();
       View v;
-      snprintf(v.slot[0], sizeof v.slot[0], "12-19 12:31");
+      v.occupied[1] = true;
+      snprintf(v.date, sizeof v.date, "12-19 12:31");
       v.picture = &a;
       s.sel = kLoadState;
       paint_top(s, v, c);
@@ -589,7 +664,7 @@ int main(int argc, char** argv) {
       v.picture = nullptr;  // a slot of before, then an empty one
       paint_top(s, v, c);
       EXPECT(count(c, red) == 0 && count(c, kPanel) > 0 && count(c, kHint) > 0);
-      v.slot[0][0] = '\0';
+      v.occupied[1] = false;
       paint_top(s, v, c);
       EXPECT(count(c, kPanel) > 0);
       s.sel = kResume;  // any other entry: the game's picture alone

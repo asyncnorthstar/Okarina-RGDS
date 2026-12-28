@@ -45,11 +45,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_okarina_app_Input_lost(JNIEnv*, jclas
   input::lost("focus lost");
 }
 
-extern "C" JNIEXPORT void JNICALL Java_dev_okarina_app_Input_mark(JNIEnv*, jclass) {
-  input::mark();
-}
-
-// Round 138 (ROADMAP item 74): Main.java's onPause - HOME or SLEEP for the game.
+// Main.java's onPause sends HOME or SLEEP to the game.
 extern "C" JNIEXPORT void JNICALL Java_dev_okarina_app_Main_system(JNIEnv*, jclass, jint event) {
   input::system_event(uint32_t(event));
 }

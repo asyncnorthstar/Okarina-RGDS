@@ -127,23 +127,13 @@ else
   echo "FAIL: t_counter (exit $tco):"; sed 's/^/      /' "$FIX/t_counter.txt" | tail -n 12; fail=1
 fi
 
-# --- ROADMAP item 131 (D43): the stick clicks' chords (tests/app/t_chord.cpp over app/jni/chord.h)
-set +e
-timeout -s KILL 60 "$BUILD/app/t_chord" >"$FIX/t_chord.txt" 2>&1; tch=$?
-set -e
-if [ "$tch" -eq 0 ] && [ "$(tail -n 1 "$FIX/t_chord.txt")" = "PASS chord" ]; then
-  echo "ok:   the stick clicks: L3 alone a mark and R3 alone the counter at their release, L3+R3 a save and SELECT+L3+R3 a load at the press that completes the chord, once while held, a new edge again, SELECT kept from the game while a load's chord holds it (t_chord)"
-else
-  echo "FAIL: t_chord (exit $tch):"; sed 's/^/      /' "$FIX/t_chord.txt" | tail -n 12; fail=1
-fi
-
 # --- The in-game menu without the run (tests/app/t_menu.cpp over app/jni/menu.h and png_store.h)
 mkdir -p "$FIX/menu"
 set +e
 timeout -s KILL 60 "$BUILD/app/t_menu" "$FIX/menu" >"$FIX/t_menu.txt" 2>&1; tmn=$?
 set -e
 if [ "$tmn" -eq 0 ] && [ "$(tail -n 1 "$FIX/t_menu.txt")" = "PASS menu" ]; then
-  echo "ok:   the in-game menu: the list wraps, A on Resume, B and the menu key close it, a finger on three canvases (the row under it chosen, its value's halves, a second tap to save or load), a slot's picture made, kept, read back and shown in the top screen's middle, the slot chosen on either savestate entry, each setting told and kept in its range, the game language offered per region as title.cpp has it, Quit game only at the second A, the settings file read back with bad lines left out, every line within the RG DS Plus's 40 columns, the chosen row and the top's bars painted, the screenshot's PNG read back block by block (t_menu)"
+  echo "ok:   the in-game menu: the list wraps, A on Resume, B and the menu key close it, a finger on three canvases (the row under it chosen, its value's halves, the slot grid and confirmation buttons), a slot's picture made, kept, read back and shown in the top screen's middle, the slot chosen on either savestate entry, each setting told and kept in its range, the game language offered per region as title.cpp has it, Quit game only at the second A, the settings file read back with bad lines left out, every line within the RG DS Plus's 40 columns, the chosen row and the top's bars painted, the screenshot's PNG read back block by block (t_menu)"
 else
   echo "FAIL: t_menu (exit $tmn):"; sed 's/^/      /' "$FIX/t_menu.txt" | tail -n 12; fail=1
 fi
@@ -252,7 +242,7 @@ else
   echo "FAIL: t_linux_evdev (exit $tle):"; sed 's/^/      /' "$FIX/t_linux_evdev.txt" | grep -v '^      log: ' | tail -n 12; fail=1
 fi
 if [ "$tlee" -eq 0 ] && [ "$(tail -n 1 "$FIX/t_linux_evdev_edges.txt")" = "PASS linux_evdev_edges" ]; then
-  echo "ok:   falsify round 305: SELECT+L3+R3 in one packet loads, never saves; a touchscreen's last value is the image's last pixel; the lid opened tells the game nothing; the hat's d-pad released when the joypad goes; a finger put down again where it was lifted touches (t_linux_evdev_edges)"
+  echo "ok:   the stick clicks have independent bindings, SELECT stays with the game; a touchscreen's last value is the image's last pixel; the lid opened tells the game nothing; the hat's d-pad released when the joypad goes; a finger put down again where it was lifted touches (t_linux_evdev_edges)"
 else
   echo "FAIL: t_linux_evdev_edges (exit $tlee):"; sed 's/^/      /' "$FIX/t_linux_evdev_edges.txt" | grep -v '^      log: ' | tail -n 12; fail=1
 fi
@@ -398,7 +388,7 @@ nta=0; bta=""
 # outgrow the sample buffer within one second, and the success case must also
 # read the last guest frame in that window.
 TA_SERIAL="state-behind state-behind-menu state-behind-quit measure-pictures measure-display measure-ontime measure-late measure-refresh measure-partial late-unmeasured present-queue present-queue-run present-queue-run-60 measure-gpu-done measure-gpu-margin measure-gpu-margin-1x measure-compositor measure-compositor-gpu measure-compositor-display measure-phase measure-phase-off timing-grow timing-grow-fails"
-TA_ALL="normal timing-first timing-second timing-grow timing-grow-fails lever exit session-fails session-fault spawn-fails guest64 guest64-foreign guest64-missing spawn-fault boundary-fails quiet quiet-stubborn slow restart activity-end pause pause-quiet pause-stop pause-early takeover takeover-paused missing-panel swapchain-retry swapchain-lost stop-in-startup present-newest present-cap present-all skip-rules present-changed present-changed-behind pause-changed wake-audio wake-ring wake-held wake-nice wake-held-screen wake-held-late wake-nice-values place-nice place-cores place-both place-order place-mask skip-low skip-high skip-1 skip-2 skip-3 measure-pictures measure-display present-queue present-queue-run present-queue-run-60 measure-gpu-done measure-gpu-margin measure-gpu-margin-1x late-cause measure-compositor measure-compositor-gpu measure-compositor-display measure-compositor-off queue-phase measure-phase measure-phase-off refused-extra resume-unpaused present-queue-early present-queue-late present-queue-no-timing present-queue-interval0 measure-ontime measure-late measure-refresh late-unmeasured measure-partial ship-layout defaults native-layout native-twice native-first-small native-small native-off panel-layout touch-placed-panel touch-scaled touch-lift touch-placed end-text guest-stop end-log-text stop-frame language left-out pica-stop-frame end-log-refused end-log-file save-repair save-symlink record record-prune record-scripted record-nolink mark focus-lost counter counter-measure counter-scripted counter-restart counter-forced measure-present state-save menu-save menu-quit state-load state-load-clock state-refused state-renderer state-unasked state-path state-behind state-behind-menu state-behind-quit state-start state-start-bad state-load-busy state-load-input state-stale-chord state-load-exit3 state-load-bad-renderer state-load-after-stop state-load-after-end-none gyro gyro-none gyro-options gyro-bounds gyro-stop-busy gyro-race packaged shared-save imported import-stop"
+TA_ALL="normal timing-first timing-second timing-grow timing-grow-fails lever exit session-fails session-fault spawn-fails guest64 guest64-foreign guest64-missing spawn-fault boundary-fails quiet quiet-stubborn slow restart activity-end pause pause-quiet pause-stop pause-early takeover takeover-paused missing-panel swapchain-retry swapchain-lost stop-in-startup present-newest present-cap present-all skip-rules present-changed present-changed-behind pause-changed wake-audio wake-ring wake-held wake-nice wake-held-screen wake-held-late wake-nice-values place-nice place-cores place-both place-order place-mask skip-low skip-high skip-1 skip-2 skip-3 measure-pictures measure-display present-queue present-queue-run present-queue-run-60 measure-gpu-done measure-gpu-margin measure-gpu-margin-1x late-cause measure-compositor measure-compositor-gpu measure-compositor-display measure-compositor-off queue-phase measure-phase measure-phase-off refused-extra resume-unpaused present-queue-early present-queue-late present-queue-no-timing present-queue-interval0 measure-ontime measure-late measure-refresh late-unmeasured measure-partial ship-layout defaults native-layout native-twice native-first-small native-small native-off panel-layout touch-placed-panel touch-scaled touch-lift touch-placed end-text guest-stop end-log-text stop-frame language left-out pica-stop-frame end-log-refused end-log-file save-repair save-symlink record record-prune record-scripted record-nolink menu-quick focus-lost counter counter-measure counter-scripted counter-restart counter-forced measure-present state-save menu-save menu-quit state-load state-load-clock state-refused state-renderer state-unasked state-path state-behind state-behind-menu state-behind-quit state-start state-start-bad state-load-busy state-load-input state-stale-shortcut state-load-exit3 state-load-bad-renderer state-load-after-stop state-load-after-end-none gyro gyro-none gyro-options gyro-bounds gyro-stop-busy gyro-race packaged shared-save imported import-stop"
 TA_ALL="$TA_ALL menu-save-audio menu-save-audio-guest menu-save-audio-packed menu-save-audio-full menu-save-audio-refuse menu-save-audio-fail menu-save-audio-timeout menu-save-audio-stop"
 TA_PAR=""
 for c in $TA_ALL; do case " $TA_SERIAL " in *" $c "*) ;; *) TA_PAR="$TA_PAR $c" ;; esac; done
