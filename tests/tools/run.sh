@@ -30,6 +30,7 @@ bgstart replay-same python3 tests/tools/replay-same-check.py "$FIX/replay-same"
 bgstart scene-sweep python3 tests/tools/scene-sweep-check.py "$FIX/scene-sweep"
 bgstart shader-usage python3 tests/tools/shader-usage-check.py "$FIX/shader-usage"
 bgstart room-state python3 tests/tools/room-state-check.py "$FIX/room-state"
+bgstart play-save python3 tests/tools/play-save-check.py
 bgstart boss python3 tests/tools/boss-check.py "$FIX/boss"
 bgstart material-sweep python3 tests/tools/material-sweep-check.py "$FIX/material-sweep"
 bgstart ctxb-decode python3 tests/tools/ctxb-decode-check.py "$FIX/ctxb-decode"
@@ -931,6 +932,13 @@ if bgwait room-state &&
   echo "ok:   tools/room-state.py: $(tail -n 1 "$FIX/room-state.txt" | sed 's/.*PASS //')"
 else
   echo "FAIL: the room state check:"; sed 's/^/      /' "$FIX/room-state.txt" | tail -n 12; fail=1
+fi
+
+if bgwait play-save && grep -Eq '^Ran [1-9][0-9]* tests? in ' "$FIX/play-save.txt" &&
+   tail -n 1 "$FIX/play-save.txt" | grep -qx OK; then
+  echo "ok:   play.sh save: backup, replace and restore over simulated SSH"
+else
+  echo "FAIL: play.sh save"; cat "$FIX/play-save.txt"; fail=1
 fi
 
 # --- tools/boss.py and tools/linux/play.sh state (tests/tools/boss-check.py) ----------------------
