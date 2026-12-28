@@ -126,6 +126,13 @@ History* g_before = &g_history[1];
 bool g_camera_blended = false, g_scene_blended = false;
 uint32_t g_elapsed = 0, g_earliest = 0, g_smoothed = 0;
 
+// The circular wipe updates its UVs once per step (USA Rev 1, 0x45F958 calls
+// 0x317D1C). It fills the next buffer, but drawing advances the index each
+// time. Keep that advance only on the true draw. The pointer is the literal
+// at 0x45FACC (EUR +32, JPN -40), checked in all three images.
+constexpr uint32_t kWipe = 0x00531274, kWipeIndex = 0x124;
+uint32_t g_wipe = 0, g_wipe_index = 0;
+
 struct {
   uint64_t steps, between, late, cut, behind, off, models, bones, moved, fresh, jumped;
   uint64_t backlog[kBacklogKinds];
@@ -564,6 +571,11 @@ void interp_scene(GuestCpu* cpu) {
   if (g_step != Step::between) return;
   put_camera(g_cam_between);
   blend_models();
+  g_wipe = word(kWipe);
+  if (g_wipe && guest_range_writable(g_wipe, kWipeIndex + 4))
+    g_wipe_index = word(g_wipe + kWipeIndex);
+  else
+    g_wipe = 0;
   g_camera_blended = g_scene_blended = true;
 }
 
@@ -573,6 +585,9 @@ void interp_end(GuestCpu* cpu) {
   const uint32_t r = cpu->r[0];
   if (g_camera_blended) put_camera(g_now->cam);
   if (g_scene_blended) restore_models();
+  if (g_scene_blended && g_wipe && word(kWipe) == g_wipe &&
+      word(g_wipe + kWipeIndex) != g_wipe_index)
+    word(g_wipe + kWipeIndex) = g_wipe_index;
   g_camera_blended = g_scene_blended = false;
   word(r + kElapsed) = g_elapsed;
   word(r + kEarliest) = g_earliest;

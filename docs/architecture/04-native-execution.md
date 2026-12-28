@@ -516,6 +516,11 @@ numbers from `0x101` on, like the poll yield's. The work is in `runtime/hle/inte
 - **Once a step.** The draw also sorts the queue and runs seven updates (the HUD's, texture
   animations). These run in the picture in between and are left out of the true one. Run twice,
   the game crashed at a scene change. The bottom screen is drawn with the true picture only.
+- **Circular wipe.** The transition at a shop door writes nine pairs of texture coordinates
+  into the next vertex buffer once per step (USA Rev 1, call at `0x45F958` to `0x317D1C`).
+  The pointer at `0x531274` is shared by the three images. The buffer index at offset
+  `0x124` advances during the draw. Restore it after the extra draw so both pictures use
+  the updated coordinates. Otherwise one buffer keeps its initial values throughout the wipe.
 - **No blend.** At a camera cut, without a camera, or when a VBlank has passed already, the step has
   one picture. A model that was put somewhere else is drawn where it is now.
 - **Load.** An app that falls behind slows the guest's VBlanks, which the VBlank check misses.
@@ -539,6 +544,13 @@ the pictures in between take their old place. Over the boss recording (13184 fra
 the host) all 6402 true top pictures are the same to the pixel: 6375 one VBlank earlier, and 27,
 after a step with one picture, at the old place. The bottom screen's picture is the same at each
 frame, and so are the save files.
+
+On 2026-12-28 the Plus replayed `20261228-194958-transition60` from frame 5131 at 2×
+with adaptive 60 FPS. Separate runs captured adjacent upper panel pictures. At frames
+5316–5317 the absolute change in mean RGB (0–255) fell from 78.30 to 0.03. At 5761–5762
+it fell from 79.45 to 0.02. Over the complete fades in the host Vulkan replay
+(5300–5389 and 5740–5829), the largest changes fell from 80.56 and 81.66 to 6.24
+and 6.41. The same input at 30 FPS gave 6.27 and 6.40.
 
 What is drawn from vertices that the game computes itself (particles, some effects), texture
 animations and the HUD are not blended: they change every second picture. [Performance](09-performance.md)

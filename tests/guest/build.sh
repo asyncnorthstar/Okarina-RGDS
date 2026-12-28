@@ -60,7 +60,7 @@ done
 for row in interp:0x494be4 interp-eur:0x494c04 interp-jpn:0x494bbc; do
   $CC $TARGET $LINK -Wl,--section-start=.drawcall=0x416390 -Wl,--section-start=.draw=0x418b88 \
     -Wl,--section-start=.pollsite="${row#*:}" -Wl,--section-start=.ARM.exidx=0x4a0000,--section-start=.rodata=0x4a1000 \
-    -Wl,--section-start=.vblanks=0x54c000 -Wl,-z,stack-size=0x4000 \
+    -Wl,--section-start=.wipe=0x531000,--section-start=.vblanks=0x54c000 -Wl,-z,stack-size=0x4000 \
     -o "$OUT/${row%%:*}.elf" "$OBJ/rt.o" "$OBJ/interp.o" "$OBJ/rt_mem.o"
 done
 # --boots' program (boots_patch) with the item call at the USA row's place.

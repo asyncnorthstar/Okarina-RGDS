@@ -180,6 +180,10 @@ as USA Rev 1. Only USA has been checked on the Plus with Vulkan-only presentatio
 
 ## Adaptive 60 FPS
 
+- **Check other transitions at 60 FPS.** The [circular wipe at two shop entrances](architecture/04-native-execution.md#picture-in-between-lever)
+  passed the recorded Plus comparison. Check other houses and area boundaries
+  for flicker, especially transitions that use a different effect.
+
 - **Plus.** Six of the [nine release replays](../tools/linux/vulkan/README.md#full-release-replays-with-one-cache)
   fell short of 58.8 upper FPS on `649e12e`. In [short Plus replays](architecture/12-vulkan.md#short-plus-replays-on-2026-12-27)
   the upper rate on `232821` rose from 53.4–53.6 to 59.2 FPS over

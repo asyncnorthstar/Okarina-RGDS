@@ -17,6 +17,11 @@ typedef uint32_t u32;
 
 // The game's addresses (runtime/guest/title.cpp) as sections; build.sh places them.
 volatile u32 vb_page[0x1000 / 4] __attribute__((section(".vblanks"), used));
+static volatile u32 wipe[0x12c / 4];
+static volatile u32* volatile wipe_page[0x1000 / 4] __attribute__((section(".wipe"), used));
+static u32 uv[2], generation;
+#define active_wipe wipe_page[0x274 / 4]
+#define slot wipe[0x124 / 4]
 #define vblanks vb_page[0xC3C / 4]
 u32 draw_step(void* renderer, void* state);
 __asm__(
@@ -101,10 +106,15 @@ static void copy(float* to, const float* from, u32 n) { while (n--) *to++ = *fro
 
 void fake_sort(void) { event[events++] = SORT; }
 void fake_updates(void) {
+  // The door wipe fills the next buffer once per step. Both draws must use it.
+  active_wipe = wipe;
+  uv[slot ^ 1] = ++generation;
   event[events++] = UPDATES;
   seen[3].eye = EYE[0];   // the updates are the step's: they see the true camera
 }
 void fake_scene(void* cam, u32* sp, u32 r5) {
+  slot ^= 1;
+  CHECK(uv[slot] == generation);
   const u32 r = (u32)renderer;
   CHECK(cam == (void*)renderer[0xFC / 4].u);
   CHECK(r5 == r + 0x7000 && sp[0x97C / 4] == r + 0x59A0 && sp[0x974 / 4] == r + 0x72FC && sp[0x978 / 4] == r + 0x25F0);
