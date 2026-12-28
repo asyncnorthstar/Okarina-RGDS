@@ -84,6 +84,28 @@ with tempfile.TemporaryDirectory() as tmp:
     check("failed ROM verdict with exit zero", 1, RESULT="FAIL")
     check("ROM skipped without a reason", 1, RESULT="SKIPPED")
 
+    # Run the real ROM stage on a synthetic European header and a stub guest.
+    for script in ("tests/rom/run.sh", "tools/rom-range.sh"):
+        shutil.copyfile(script, root / script)
+    if "ROM stage" not in check("no local ROM", 0):
+        errors.append("missing ROM must remain a named skip")
+    (root / "eur.img").write_bytes(bytes(0x150) + b"CTR-P-AQEP")
+    env["ROM"] = "eur.img:0:1"
+    stub("build/import/code.elf")
+    stub("tools/run-guest.sh", 'echo "guest: END after 60 frames"\nexit "${GUEST_EXIT:-4}"')
+    check("missing suite", 1)
+    stub("tests/rom/checks/us.sh", "# expect: ok\n# us-only: USA input\nexit 1")
+    last = check("all checks region-specific", 0)
+    if "ROM stage" not in last or "ROM check us" not in last:
+        errors.append(f"missing skipped coverage in {last}")
+    check("earlier guest failure despite all checks skipped", 1, GUEST_EXIT="1")
+    stub("tests/rom/checks/local.sh", "# expect: ok\necho ok")
+    last = check("one applicable check", 0)
+    if "ROM stage" in last or "ROM check us" not in last:
+        errors.append(f"wrong mixed coverage in {last}")
+    stub("tests/rom/checks/local.sh", "# expect: ok\necho 'skip unavailable'\nexit 1")
+    check("nonzero exit despite skip text", 1)
+
 if errors:
     raise SystemExit("\n".join(errors))
 print("PREFLIGHT CHECK: PASS")
