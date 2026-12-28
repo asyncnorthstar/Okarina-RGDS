@@ -1,10 +1,20 @@
-# Limits and risks
+# Compatibility and implementation limits
 
-This chapter lists where the port behaves differently from a 3DS, what is not built yet, and
-what could stop the port from working. It is a snapshot of 2026-12-09. The port plays the game
-on the RG DS and the RG DDS with picture, sound, saves and savestates, but nobody has played it from start to
-end yet. Read this chapter before you trust a result in a place of the game that no run has
-visited.
+[Porting wiki](README.md) · [Coverage and unresolved observations](../experiments/11-limits-and-risks.md)
+
+Okarina supplies the 3DS interfaces that *Ocarina of Time 3D* uses.
+Direct CPU execution leaves the operating system, memory layout, timing and peripherals to the port.
+Use these limits to decide which parts of the design can transfer to another device or title.
+
+## Portability checklist
+
+| Change | What can stay | What needs a new check |
+| --- | --- | --- |
+| RG DS to RG DS Plus | Native guest, service handlers and Vulkan renderer | Larger panel buffers, available memory, touch ranges and the absence of motion sensors |
+| Android to BananaOS on RG DS | Shared records, game logic and rendering commands | Process startup, DRM/KMS, input events, motion axes, audio output, paths and shutdown |
+| New firmware | Game-specific interfaces | 32-bit process support, permissions, display assignments and driver capabilities |
+| New game revision | 3DS architecture and service protocols | Image identity, patched instructions, region, text, file paths and pipeline coverage |
+| Different title | Device interfaces and the division into two processes | CPU modes, scheduler assumptions, service requests, graphics state, DSP protocol and save semantics |
 
 ## Differences from a 3DS by design
 
@@ -21,197 +31,92 @@ executes at any moment.
 | a processor-1 thread | runs in parallel with the application core | waits for the guest lock like every other thread |
 | preemption | only when a higher-priority thread is woken | only inside a kernel call or a service request |
 
-Why: the 3DS scheduler on the application core never time-slices. Game code is written against
-that. Two guest threads that run truly in parallel would create races that the original never
-had, and those would look like random corruption. The price is that the sound-frame thread
-cannot overlap with the main thread. So far no place of the game has shown a problem from this.
-See [Kernel and services](05-hle-kernel-and-services.md).
+The guest lock preserves the order of threads that share the 3DS application core.
+It also prevents the sound thread on processor 1 from running in parallel with the main thread.
+A slow file read on one guest thread can therefore delay the next audio block.
 
 ### No interrupt from outside the game's calls
 
-On a 3DS, an interrupt can wake a higher-priority thread at any instruction. In the port, a
-thread runs until it makes a kernel call or a service request. Nothing from outside interrupts
-it. The VBlank and the audio frame are raised only at an idle, when no guest thread can run.
+A 3DS interrupt can wake a higher-priority thread at any instruction.
+The guest changes threads at calls. It delivers scheduled VBlank and audio events when the scheduler reaches idle.
 
-This keeps every run deterministic, which the tests, the recordings and the savestates need. It
-fails for code that waits in a loop without any call. The game has one such loop that we know:
-its movie thread (the vision of a Sheikah stone) polls a state byte. The loader rewrites the
-loop's back-edge at `0x00494BE4` into a yield, a title patch. While only such pollers are ready,
-the virtual clock moves on to the next event, and then the pollers run again.
-
-Another such loop would hang the game with no STOP line. Its site would then need its own title
-patch. We chose this over a timer that preempts the guest, because a host timer breaks the
-byte-identical replays and the exact savestates.
+A loop without a call can prevent the next event. The movie thread for a Sheikah stone vision polls a state byte.
+The loader changes the branch at `0x00494BE4` in USA Rev 1 to a [yield](04-native-execution.md#poll-yield).
+When only polling threads remain ready, the clock can advance to the next event.
+Another loop of this kind could hang the guest without a STOP line.
 
 ### Virtual time and real time
 
-The game sees a virtual clock. It steps at every kernel call. When no thread can run, it jumps
-to the earliest of three events: the next VBlank grid point, the next audio frame, the earliest
-timeout.
-The VBlank comes on a grid of 60 points in one virtual second.
+The [virtual clock](05-hle-kernel-and-services.md#the-virtual-clock) advances at calls and at idle.
+The game sees 60 VBlank pairs per virtual second while the display events are active.
+The app can delay the guest while it reads [frame records](08-boundary-and-app.md#the-boundary) or [audio blocks](07-audio.md#back-pressure).
 
-Real time enters only through the sound. The guest process waits while 8 audio frames are
-unread in the boundary, so the speaker's clock paces the game. Host runs never wait, so they
-run as fast as the host allows and stay deterministic.
-
-Consequences:
-
-- A game second is not a wall-clock second exactly. Over a run they agree because the sound is
-  consumed at its real rate.
-- When the app process stops reading (the app in the background, the screen off), the guest
-  process stops with it. The game does not run on while the player is away.
-- A wait with a timeout ends at its virtual time, not its real time.
+A late picture or an empty audio ring can occur even when the virtual clock is correct.
+The 60 FPS setting lets the guest omit intermediate pictures under load.
+The same input and savestate can therefore produce different numbers of pictures in adaptive play.
 
 ### Short-vector floating point
 
-ARMv6 VFP has a short-vector mode, set by the vector length in `FPSCR`. The CPU of the RG DS
-(Cortex-A55 in 32-bit mode) does not have it. The game writes `FPSCR` at one site, and that
-write sets vector length zero, flush-to-zero and default-NaN. If a game version ever asked for
-short vectors, the results would be wrong without any error.
+ARMv6 VFP has a short-vector mode, set by the vector length in `FPSCR`. The Cortex-A55 lacks this mode on both handhelds. The game writes `FPSCR` at one site, and that
+write sets vector length zero, flush-to-zero and default-NaN. A program that uses short vectors can produce incorrect results without a fault.
+Check these modes before extending [native execution](04-native-execution.md) to another title.
 
-## What the port does not support yet
+## Game images, controls and saved state
 
-### One game version, one file kind
+The [importer](02-3ds-hardware.md#the-rom-container) accepts supported decrypted `.cci` and `.3ds` card images.
+Encrypted files, `.cia` packages and `.cxi` files are outside this interface.
+[USA Rev 1, EUR and JPN](01-overview.md#from-the-card-image-to-the-running-game) share a Vulkan pipeline catalogue.
+The [D-pad boots hook](04-native-execution.md#the-boots-on-the-d-pad) requires USA Rev 1.
 
-The port takes only the USA version, Rev 1 (`CTR-P-AQEE`), decrypted, as a card image. Each
-region has its own `code.elf`. Every place that names a game address is a fact of this version:
+The RG DS Plus has no motion sensor. Keep the [input service](05-hle-kernel-and-services.md#hiduser)
+active for the events the game requests. A thread can wait for an event even when the input values stay constant.
 
-- the rewritten instructions and the title patches;
-- the yield of the polling loop;
-- the levers that widen the top screen's view and set the 2D layer to 1:1;
-- the savestate's save point checks.
+An [in-game save](05-hle-kernel-and-services.md#fsuser) consists of the files that the game commits together.
+A process interruption during a background write can lose the newest change. The previous complete commit provides a recovery point.
+A [savestate](08-boundary-and-app.md#savestates) also depends on the program image, guest implementation and state format.
+Formats 3 and 4 lack the previous pose. Format 5 preserves it when one is available.
+The first regular picture after a restore can therefore have no preceding pose for interpolation.
 
-Other regions (EUR, JPN) and `.cia` files are planned. They wait on dumps from the maintainer. The
-builder also offers `.3ds` files, as the same NCSD layout as `.cci`. No `.3ds` dump has been
-checked yet.
+## Kernel and sound
 
-### Renderer gaps
+- The [scheduler](05-hle-kernel-and-services.md#threads) has room for 16 guest threads, including the main thread.
+  A busy loop that makes no calls can prevent all other guest threads from running.
+- The [dispatcher](05-hle-kernel-and-services.md#the-dispatcher) knows the names of calls such as `UnmapMemoryBlock` and `Break`.
+  Without a handler, reaching one of those calls stops execution. A named service can also lack specific commands or parameter combinations.
+- The [mixer](07-audio.md#what-stops) handles effects that the game computes through the auxiliary buses.
+  It rejects nonzero DSP effect blocks and ignores the undocumented front bypass bit. The port outputs stereo.
 
-The renderer stops by name at what it does not handle. Known open stops and doubts on
-2026-12-09:
+## Renderer gaps
 
-| Area | State |
+| Area | Limit |
 | --- | --- |
-| fragment lighting | ambient light, directional diffuse, the secondary colour with specular, and bump mode 1 are built. Lookup tables, spot lights, distance attenuation, fresnel, shadow and some clamp cases stop by name. |
-| a light with a zero direction vector | stops: `pica: STOP LIGHT0_XY (0x144) is the zero vector`, in one cutscene setup. It waits for a behaviour note. |
-| combiner sources | some sources still stop, for example a stage-0 source 13 |
-| disabled sources | sources 1 and 2 with lighting off, and a disabled texture unit, read as zero, alpha included. This comes from a behaviour note, not from a hardware test. A lift in the Spirit Temple then draws fully transparent. The maintainer has not compared it with a reference yet. |
-| face culling | the winding for two of the culling values is not confirmed against a reference |
-| Mobiclip video | the game's own player runs as game code. A Sheikah stone's vision plays. No place has needed a decoder of ours so far. |
+| [Fragment lighting](06-graphics.md#fragment-lighting) | The renderer supports directional lighting, normal maps, the D0 table and highlight clamping. Other lookup tables, spot lights, distance attenuation, Fresnel and shadows can still stop a draw. |
+| Zero light vector | [The lighting code](../../runtime/pica/lighting.cpp) assumes a zero direction with no diffuse contribution. The hardware result remains uncertain. |
+| [Combiner](../../runtime/pica/combiner.cpp) | Stage 0 rejects previous-buffer source 13. With lighting off, sources 1 and 2 give zero, including alpha. A disabled texture unit also gives zero. |
+| Intermediate pictures | A second draw must preserve the state the next regular draw expects, including the vertex buffer index. An effect that updates state on every draw needs special handling. |
+| Screen effects | The ending's sepia readback and inverted RGB shader remain outside the supported effects. |
 
-In the player's build of the app, a renderer STOP leaves out the one draw, shows a short note
-and lets the game go on. This is built and tested on the host. Its check on the device is still
-open.
-
-### The game's own faults
-
-The scene sweep forces the game to load an entrance directly. Some entrances then fault inside
-the game code:
-
-- In the sweep of all 1581 entrances, 42 runs ended with `guest: STOP data abort`. We traced
-  these to the game's own reads of table entries that it never pairs with those setups in play.
-- In the sweep of cutscene setups, data aborts remain at `pc 0x00478340`, `0x003513F4`,
-  `0x0024AF54` and `0x0011800C`. One more abort at `pc 0x00256C4C` comes from a spawn command.
-  Each is either a gap of the port or a read that the forced pair causes. This is not settled.
-- Random runs out of the grottos (scenes 60 and 62) ended in a data abort at `pc 0x003EF278`: the
-  forced entrance left the place their exit leads back to empty, which the hole a player falls
-  through fills. Settled on 2026-12-16 ([scene exits](../open-points-history.md#15-scene-exits)). The sweep fills it now.
-- One cutscene setup runs into the time limit: the guest loops on `SleepThread` and
-  `SendSyncRequest`.
-
-A fault of this kind on a path that a player reaches in normal play would be a real bug. None
-has been seen in the maintainer's play so far.
-
-### Not played through
-
-On the device the maintainer has played from a new game to the sword, the Deku Tree, Hyrule Field,
-the market and the Temple of Time, and the Ganondorf fight from a late save. Other runs reached
-Goron City and the Lost Woods. Nobody has
-played the whole game from start to end on the port. Places that no run reached may hold STOP
-lines, picture differences or hangs. Public issue threads of emulators name some places to check
-next. Among them are the Lost Woods' Skulltula as child, Gerudo Fortress and the inventory icons.
-
-### Smaller gaps in the guest
-
-- The guest restores `d0`-`d15` after a handler, but no test proves it: a build that skips the
-  restore still passes, because no handler changes those registers today.
-- Three rewritten words lie outside every block that the frozen recompiler's block recovery
-  finds. Nothing has run into them.
-- At most 16 guest threads.
-- Two 3DS facts are still from memory, not from a saved page: that resource-limit name 1 means
-  committed memory, and the header word of each service reply.
-- The DSP has no effects, no front bypass and no surround.
+[Player mode](06-graphics.md#effects-the-renderer-does-not-have) can omit a valid draw with unsupported state and warn the player.
+The resulting picture is incomplete. Malformed commands, Vulkan failures and guest stops still end the run.
+See [the STOP line](10-method.md#the-stop-line) for the diagnostic format.
 
 ## Firmware dependence
 
-Native execution depends on conditions of this firmware, not on constants of the device:
+A firmware update can change the kernel, system libraries and access policies independently.
+Establish that the installed app can start a 32-bit process, reserve the guest addresses, install the guest filter and exchange shared records.
+A shell can have different permissions from the app. A launch failure caused by file access or policy needs a different diagnosis from an unsupported executable format.
+BananaOS packages use the native guest only.
 
-| Condition | Measured on |
-| --- | --- |
-| the kernel runs 32-bit programs (`CONFIG_COMPAT=y`, kernel 6.1.141) | 2026-11-25 |
-| the kernel emulates `SWP`, CP15 barriers and `SETEND` for 32-bit code | 2026-11-25 |
-| an unprivileged app may execute a 32-bit program from its library directory | 2026-11-25 |
-| app processes carry no seccomp filter that kills a 32-bit child | 2026-11-25 |
-| the guest, its seccomp safety net and the boundary work with SELinux enforcing on this firmware's policy | 2026-12-09 |
-| the process id limit is 32768 (the 32-bit C library needs at most 65535) | 2026-11-25 |
+For each panel, check orientation and ownership from the [device interface](03-rg-ds.md#display-interfaces)
+to the [Vulkan submission](12-vulkan.md#follow-one-submission).
+A driver may support rendering while lacking a required presentation or synchronization feature.
+For input, map the lower touch surface back to the displayed rectangle, including after a surface change.
 
-A firmware update could change any of these. Stock Android installs a seccomp filter for apps;
-this firmware does not. The SELinux test set the mode at run time; it did not test enforcing
-from boot.
+## Scope of a compatibility claim
 
-What we do about it:
+Importing an image establishes its identity. Reaching a scene establishes a path into it.
+Entering the same scene from gameplay can require inventory, event flags or a return location that a direct entry lacks.
+Trace a failure back through the preceding state changes before attributing it to the game or the port.
 
-1. The maintainer keeps the firmware pinned. No update has been offered (2026-12-05).
-2. After any firmware update, we run the two reproducers first: the CPU test against
-   `qemu-arm -cpu arm11mpcore`, and the app-starts-a-32-bit-process test.
-3. If a firmware stops native execution, the fallback is the recompiler. Its code (`recomp/`,
-   `romtool cfg`) is no longer in the tree; the git history has it up to commit `ceead00`, and the
-   work would restart there.
-
-An early guest test under BananaOS on the RG DS passed 433 of 433 programs and reached
-the main game loop. See [Vulkan](12-vulkan.md) for the Linux player.
-
-## The risk register
-
-Ranked as in the plan. "State" is the state on 2026-12-09.
-
-| # | Risk | What it means | State |
-| --- | --- | --- | --- |
-| R1 | PICA200 combiner and lighting fidelity | wrong colours or a STOP in a place nobody has visited | open. The combiner stops by name at a source it does not handle; lighting is built in parts from saved pages, the papers 3dbrew names and behaviour notes; the sweeps look for what is left. |
-| R11 | native execution depends on this firmware | a firmware update could stop the game from starting | open. Firmware pinned; SELinux enforcing tested; the frozen recompiler is the fallback. |
-| R13 | thread model: one guest thread at a time, switching only at calls | a hang or a wrong order in code that relies on an interrupt | open. Triggered once: the movie thread's polling loop, patched into a yield. Another such loop would hang until its site is patched. A processor-1 thread does not run in parallel. |
-| R15 | 3DS facts not confirmed by a saved page | a handler on a wrong fact fails far from its cause | mostly closed. Address map, thread-local block, request format and scheduler rules confirmed. Open: resource-limit names, service reply headers. |
-| R4 | audio: the DSP runs code that the game supplies | silence or a high CPU cost | closed for play. The DSP firmware never runs; our code does its work on the shared memory once per audio frame. The maintainer accepted the sound by ear. Open: effects, front bypass, surround. |
-| R12 | two processes | latency or stutter from the boundary | closed. About 65 µs one way; only bulk data crosses. |
-| R14 | a rewritten word that was data, or a call that was not rewritten | a corrupted constant, or a call through the slow path | guarded. Patterns need at least 20 fixed bits; the one ambiguous shape, a conditional `svc 0`, is the float 0.5 and is left alone; a missed call reaches the safety net, which reports each site once. |
-| R3 | Mobiclip video | black or broken cutscene videos | open but quiet. The game's player runs as game code; one vision plays; no decoder of ours needed yet. |
-| R5 | quality of the GPU driver | rendering bugs, display quirks | check Vulkan format support, compare reference pictures and verify presentation on each handheld |
-| R6 | memory: 2.9 GiB of RAM, a 32-bit guest address space | out of memory | closed so far. The RomFS is read from the file, never loaded whole; no asset cache; RSS far under the 900 MiB budget. |
-| R7 | legal exposure of a public repository | takedown | open. The repository is not public; no game data in it; a clean-room audit of `docs/reference/` comes before any publication. |
-| R8 | effort | scope creep | open. Left: the rest of the game, lighting, other regions, the product shell. |
-| R2 | indirect branch coverage of a recompiler | none | retired: native execution needs no branch-target list |
-| R9, R10 | the `.code` payload not code, metadata inconsistent | none | closed: the payload was compressed, and `romtool` decodes it |
-
-## Lessons from beliefs that turned out false
-
-Some limits were found only after we believed the opposite. They show where the next surprise
-may come from:
-
-- **A wait nobody signals.** We believed that HID writes nothing without input. The ocarina then
-  waited forever for the accelerometer's event while the music played on. Since then HID updates
-  the accelerometer and signals its event every frame once enabled.
-- **A torn save.** We believed that save files written through to the host need no commit. A
-  kill between two of the game's writes left a torn save. The commit is now atomic, and a save
-  survives a kill on host and device.
-- **A skipped VBlank.** We believed that the clock may skip a VBlank while all threads sleep. The
-  guest then ran 59.44-59.75 VBlanks in one second, and each skipped VBlank was a late picture.
-  The clock now never passes a grid point without raising it.
-- **The emulator's own setting.** An observation of the oracle once showed a GSP answer that
-  depends on other processes. Azahar runs the game alone, so the answer was its own choice, not
-  the hardware's. We dropped the fix before it merged.
-
-## Sources
-
-- `README.md` "Status": not played to the end
-- `docs/guest-process.md` §9, §10: what is not done or not proven, facts still from memory
-- `builder/oot3d_builder/gui.py`: `.3ds` offered beside `.cci`
+For device and revision coverage, see the [verification records](../experiments/11-limits-and-risks.md)
+and [open points](../open-points.md).

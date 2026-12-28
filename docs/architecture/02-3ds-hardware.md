@@ -1,10 +1,17 @@
-# The 3DS
+# Nintendo 3DS hardware and program format
 
-This chapter describes the parts of the Nintendo 3DS that the game uses and that the port must
-rebuild or reproduce. It does not describe the whole console. Each section says what the 3DS does,
-what the game asks for, and which chapter shows how the port answers. The values come from saved
-public documentation pages (listed in `docs/reference/SOURCES.md`) and from measurements on the
-game image.
+[Porting wiki](README.md) · [Game image analysis](../experiments/02-3ds-hardware.md)
+
+The game runs on the ARM11 application processor and communicates with the rest of the 3DS through kernel calls,
+service requests and shared memory. The port must reproduce the parts of each interface that the game uses.
+
+| 3DS interface | What crosses it | Implementation in the port |
+| --- | --- | --- |
+| [CPU](#the-cpu) and [memory](#the-user-address-space) | Instructions and pointers | [Native guest](04-native-execution.md) |
+| [Kernel](#the-kernel) and [services](#services) | Call numbers, registers, handles and messages | [High-level emulation](05-hle-kernel-and-services.md) |
+| [PICA200](#the-pica200-gpu) | Commands and referenced buffers | [Graphics](06-graphics.md) |
+| [DSP](#the-dsp) | Voice settings, samples and events | [Sound](07-audio.md) |
+| [Card image](#the-rom-container) | Program segments and files | [Importer](../../romtool/src/romtool.cpp) and [file service](05-hle-kernel-and-services.md#fsuser) |
 
 ## The CPU
 
@@ -34,25 +41,21 @@ runs all game threads under one guest lock, so it has exactly one guest core.
 
 ### What the game code needs from the CPU
 
-We counted the instructions that need special care over the whole `.text` of the game image
-(USA, Rev 1, measured 2026-11-25):
+| Instruction or mode | Compatibility requirement |
+| --- | --- |
+| `svc N` | Dispatch a 3DS call using the immediate operand. Linux uses another calling convention. |
+| `mrc p15, 0, Rt, c13, c0, 3` | Supply the address of the current thread's 3DS local storage. |
+| CP15 barriers | Preserve ordering when replacing an ARM11 barrier with an ARMv7 barrier. |
+| `FPSCR` | Preserve floating-point flags and modes. The Cortex-A55 lacks VFPv2 short-vector mode. |
 
-| Instruction kind | Sites | Why it matters |
-| --- | --- | --- |
-| `svc N`, the kernel call | 326 (322 unconditional with 23 distinct numbers, 4 conditional) | The kernel of the RG DS reads `svc` differently. |
-| `mrc p15, 0, Rt, c13, c0, 3`, the thread-register read | 221 (53 conditional) | The game finds its thread-local block through it. |
-| CP15 barriers `mcr p15, 0, Rt, c7, c10, 4` or `5` | 61 (1 conditional) | ARMv6 barriers. Later CPUs trap them. |
-| Writes to the floating-point control register `FPSCR` | 1 | It sets flush-to-zero and default-NaN, with vector length zero. |
-| `SWP`, Thumb kernel calls | none | |
-
-The single `FPSCR` write is important. VFPv2 has a short-vector mode (`FPSCR.LEN`). ARMv8 CPUs do
-not support it. The game never asks for it, so native execution can give the same results.
-[Native execution](04-native-execution.md) explains what the port does with each kind.
+The ARM11 can execute ARM and Thumb code. Okarina's native loader scans ARM words.
+The [instruction rewrites](04-native-execution.md#rewritten-instructions) depend on the target program's instruction set.
 
 ## The user address space
 
-A 3DS application sees a fixed virtual address space. The port reproduces it one to one in the
-guest process. The table shows the regions that the game uses.
+The 3DS uses fixed virtual addresses for system regions. The program header supplies the segment sizes and stack size.
+The table shows how Okarina maps these regions. The image and stack ranges use USA Rev 1 as an example.
+Each range excludes its upper endpoint. The stack occupies the top of the heap address range.
 
 | Range | What | Notes |
 | --- | --- | --- |
@@ -61,7 +64,7 @@ guest process. The table shows the regions that the game uses.
 | `0x0FFFC000`–`0x10000000` | Main-thread stack, 0x4000 bytes | It ends at `0x10000000`. The size comes from the exheader. |
 | `0x10000000`–`0x14000000` | Shared memory blocks | GSP's block (0x1000 bytes) and HID's block (0x1000 bytes, read-only for the game). |
 | `0x14000000`–`0x1C000000` | Linear heap | Committed with `ControlMemory` and the linear flag. The GPU reads it. |
-| `0x1F000000`–`0x1F600000` | VRAM, 0x600000 bytes (6 MB) | Read-only for the game. Only GSP writes it. |
+| `0x1F000000`–`0x1F600000` | VRAM, 0x600000 bytes (6 MB) | Read-only for the game. The guest writes VRAM through GSP. |
 | `0x1FF00000`–`0x1FF80000` | DSP memory, 0x80000 bytes | Shared between the game and the DSP. |
 | `0x1FF80000` | Configuration memory, one page, read-only | Kernel and system values. |
 | `0x1FF81000` | Shared page, one page, read-only | The date and time (`DATETIME_0` at `+0x20`), and more. |
@@ -71,7 +74,7 @@ The game image must load at `0x00100000`. The documentation says that this is th
 program whose exheader does not set the "special memory" flag. The entry point is also
 `0x00100000`, the start of `.text`.
 
-The thread-local block has a fixed layout:
+The following fields reside in each thread-local block.
 
 | Offset | Size | Content |
 | --- | --- | --- |
@@ -84,7 +87,8 @@ The thread-local block has a fixed layout:
 
 The 3DS kernel is a small real-time kernel. An application talks to it only through the `svc`
 instruction. The number `N` in `svc N` selects the kernel call. The arguments are in `r0` to `r5`.
-After the call, `r0` holds the result code: 0 means success, and bit 31 set means failure.
+For calls that return a result code, `r0` holds that code. Zero means success. A set bit 31 means failure.
+Some calls return data directly. For example, `GetSystemTick` returns a 64-bit tick count in `r0` and `r1`.
 
 ### Handles
 
@@ -96,41 +100,9 @@ code for a closed handle, or a handle of the wrong kind, is `0xD8E007F7`.
 
 ### The kernel calls that the game makes
 
-The game uses 23 distinct kernel call numbers. A number that is not in this table does not occur
-in the game code.
-
-| Number | Name | Sites | What it does |
-| --- | --- | --- | --- |
-| `0x01` | ControlMemory | 1 | Commits heap or linear-heap pages. |
-| `0x03` | ExitProcess | 2 | Ends the process. |
-| `0x08` | CreateThread | 1 | Makes a thread with a priority, an entry point, a stack top and a core. |
-| `0x09` | ExitThread | 1 | Ends the calling thread. |
-| `0x0A` | SleepThread | 14 | Sleeps for a time in nanoseconds. |
-| `0x14` | ReleaseMutex | 21 | Releases a mutex. |
-| `0x17` | CreateEvent | 1 | Makes an event with a reset type. |
-| `0x18` | SignalEvent | 11 | Signals an event. |
-| `0x19` | ClearEvent | 8 | Clears an event. |
-| `0x1F` | MapMemoryBlock | 1 | Maps a shared memory block. |
-| `0x20` | UnmapMemoryBlock | 1 | Unmaps it. |
-| `0x21` | CreateAddressArbiter | 1 | Makes an address arbiter. This is the game's first kernel call. |
-| `0x22` | ArbitrateAddress | 48 | Waits on, or wakes threads at, an address. |
-| `0x23` | CloseHandle | 64 | Closes a handle. |
-| `0x25` | WaitSynchronizationN | 1 | Waits for one or all of several handles, with a timeout. |
-| `0x27` | DuplicateHandle | 1 | Makes a second handle for an object. |
-| `0x28` | GetSystemTick | 36 | Reads the system clock. |
-| `0x2D` | ConnectToPort | 1 | Opens a session to a named port. |
-| `0x32` | SendSyncRequest | 104 | Sends a service request and waits for the reply. |
-| `0x35` | GetProcessId | 1 | Reads a process number. |
-| `0x38` | GetResourceLimit | 1 | Gets the resource-limit object of a process. |
-| `0x3A` | GetResourceLimitCurrentValues | 1 | Reads current values from it. |
-| `0x3C` | Break | 1 | Reports a fatal condition. |
-
-Two absences are worth knowing. The game never calls `CreateMutex`, but it releases mutexes 21
-times: the mutex handles come from service replies. The game never calls `WaitSynchronization1`
-either: every wait goes through the single `WaitSynchronizationN` site, inside a shared wrapper.
-
-The first eleven kernel calls of a run are always the same, on the host and on the device:
-`0x21`, `0x38`, `0x3A`, `0x23`, `0x01`, `0x01`, `0x27`, `0x2D`, `0x32`, `0x32`, `0x08`.
+Kernel calls create objects, allocate memory, coordinate threads and send service requests.
+A call's register layout depends on its number. [The handler table](05-hle-kernel-and-services.md#the-kernel-calls-of-the-game)
+gives the inputs, outputs and limits for this game.
 
 ### Threads and the scheduler
 
@@ -143,11 +115,10 @@ every thread of equal or lower priority on the same core.
 | --- | --- |
 | Priority range for applications | `0x18` to `0x3F`. A lower number is a higher priority. |
 | Main thread priority | `0x30` (the documentation says "seems to be") |
-| The game's first `CreateThread` | priority `0x18`, `processorid` -2 |
 | Ways to yield | wait on an event, mutex or arbiter, sleep, or wait for a service reply |
 
-Game code is written against this rule. It may assume that no other thread of its core runs
-between two of its own kernel calls. That is why the port lets only one game thread run at a time.
+Okarina serializes the guest threads. A thread can yield in a handler or give way to a thread with higher priority.
+This removes the original overlap with processor 1.
 [Kernel and services](05-hle-kernel-and-services.md) describes the thread model.
 
 ### The address arbiter
@@ -201,9 +172,6 @@ For example, `0x00010040` to `APT:U` is command 1 with one normal parameter.
 | `y2r:u` | YUV to RGB conversion: used for the movie at a Sheikah stone and on the wake-up from HOME. |
 | `err:f` | A port, not a service: the game connects to it only to report a fatal error. |
 
-In our runs the game asked for no other service. `ptm`, `mic`, `ir`, `cam`, `soc`, `ssl`, `cecd`,
-`boss`, `news`, `ac` and `am` were never seen.
-
 Some services use shared memory as a second channel. `gsp::Gpu` and `hid:USER` each give the game
 a memory block of 0x1000 bytes. The game maps it with `MapMemoryBlock` into the range
 `0x10000000`–`0x14000000`. A service request then only says "look at the block".
@@ -221,7 +189,7 @@ register writes in memory. It then asks the `gsp::Gpu` service to run it.
 
 The request goes through the GX command queue in GSP's shared block. The queue is at
 `+0x800 + clientID * 0x200`, with a header and up to 15 commands of 8 words each. After the game
-adds a command, it sends the request `TriggerCmdReqQueue`. The commands are:
+adds a command, it sends the request `TriggerCmdReqQueue`.
 
 | GX command | Name | What it does |
 | --- | --- | --- |
@@ -249,7 +217,7 @@ block. GSP then signals the event that the game registered with `RegisterInterru
 | --- | --- |
 | Vertex fetch | Reads vertex attributes from memory in fixed-point and float formats. |
 | Vertex shader | A programmable unit. Its programs are PICA200 shader binaries (`.shbin`, `DVLB` header). |
-| Geometry shader | A second programmable unit. The game sends none up to the title screen. |
+| Geometry shader | A second programmable unit. A geometry shader can process the output of the vertex stage. |
 | Texture units | Three units for images, in many formats, ETC1 and ETC1A4 among them. A fourth unit makes procedural textures. |
 | Fragment lighting | Per-pixel lighting with lookup tables. |
 | Combiner | Six stages that mix colours from textures, lighting and vertex colour. |
@@ -281,7 +249,7 @@ event that the game registered.
 | --- | --- |
 | Sample rate | 32 728 Hz |
 | Audio frame | 160 samples, so 204.55 audio frames per second |
-| Audio frame in ticks | 1 310 740 ticks of the system clock |
+| Audio frame in ticks | About 1,310,740 ticks of the system clock |
 | Channels | 24 |
 | DSP memory | `0x1FF00000`, 0x80000 bytes |
 
@@ -291,7 +259,6 @@ The port never runs the DSP firmware. [Sound](07-audio.md) explains how our code
 
 The system clock counts ticks at the CPU clock rate: 268 111 856 ticks in one second.
 `GetSystemTick` returns the tick count as a 64-bit value in `r0` and `r1`, with no result code.
-The game calls it from 36 sites.
 
 `SleepThread` and the timeouts of the wait calls take nanoseconds. The port converts nanoseconds
 to ticks with the same rate (`runtime/hle/threads.cpp`, `kTicksPerSecond`).
@@ -301,126 +268,73 @@ The shared page at `0x1FF81000` holds the date and time. `DATETIME_0` contains m
 
 ## The ROM container
 
-The game comes as a card image (`.cci`, an NCSD container). A dump must be decrypted already: the
-port never handles keys. Inside the card image are nested containers:
+The import path starts with a decrypted `.cci` or `.3ds` card image.
+Okarina uses the application partition. The electronic manual and system update partitions are separate.
 
+```text
+NCSD card image
+└── NCCH application partition
+    ├── Extended header   → segment addresses, sizes, stack and compression flag
+    ├── ExeFS             → .code → decoded ARM program → code.elf
+    └── RomFS             → directories and file data → fs:USER
 ```
-NCSD  card image, 512 MiB (media size 0x100000 units of 0x200 bytes)
- +-- partition 0: NCCH  the game, at file offset 0x4000, 454.6 MiB
- |    +-- NCCH header        0x4000
- |    +-- exheader (0x400)   0x4200     code segments, stack size, flags, access rights
- |    +-- ExeFS              0x4C00     .code (compressed program), banner, icon, logo
- |    +-- RomFS              0x2FC800   451.6 MiB, the file tree of the game
- +-- partition 1: NCCH  the electronic manual, 0.5 MiB
- +-- partition 7: NCCH  a system update, 30.1 MiB
-```
-
-All offsets in this section are for the USA Rev 1 dump.
 
 ### NCSD
 
-The NCSD header starts with a 0x100-byte signature. The magic `NCSD` is therefore at `0x100`, not at
-0. The header holds a table of 8 partitions, each an offset and a size in media units of 0x200
-bytes. The game is partition 0.
+The NCSD header has a 0x100-byte signature followed by the `NCSD` identifier.
+Each of the eight partition entries gives an offset and a length in media units.
+For the supported card images one media unit is 0x200 bytes. Locate partition 0 from that table.
+Check that the partition fits inside the file before reading any of its contents.
 
 ### NCCH
 
-| NCCH offset | Field | Value |
-| --- | --- | --- |
-| `0x100` | magic | `NCCH` |
-| `0x118` | program id | `0004000000033500` |
-| `0x150` | product code | `CTR-P-AQEE` |
-| `0x160` | sha256 of the exheader | |
-| `0x180` | exheader size | `0x400` |
-| `0x1A0` | ExeFS offset and size | 6 units, `0x17BE` units |
-| `0x1B0` | RomFS offset and size | `0x17C4` units, `0x0E1CB8` units |
+Read the partition header relative to the start of the partition. The following offsets are in bytes.
 
-The exheader hash is also the import gate. `sha256` of the bytes `0x4200`–`0x45FF` must equal the
-32 bytes at header `+0x160`. A dump that is still encrypted fails this test.
+| Header offset | Field |
+| --- | --- |
+| `0x100` | `NCCH` identifier |
+| `0x118` | Program ID |
+| `0x150` | Product code |
+| `0x160` | SHA-256 digest of the extended header |
+| `0x180` | Extended header size |
+| `0x1A0` | ExeFS offset and size in media units |
+| `0x1B0` | RomFS offset and size in media units |
+
+Check the digest of the extended header before using its fields.
+Identify the [game build](01-overview.md#from-the-card-image-to-the-running-game) before applying any title-specific address.
+The importer requires decrypted input.
 
 ### ExeFS
 
-The ExeFS has a 0x200-byte header with 10 entries. Each entry is a name of 8 bytes, then an offset
-and a size. The name comes first. A parser that expects the offset first reads every name one slot
-off. The file hashes in the header are in reverse order: the hash at `+0x1E0` belongs to the first
-file.
-
-| File | Size |
-| --- | --- |
-| `.code` | 2 784 928 bytes, compressed |
-| `banner` | 303 392 bytes |
-| `icon` | 14 016 bytes |
-| `logo` | 8 192 bytes |
+The ExeFS header occupies 0x200 bytes. Each of its ten entries starts with an eight-byte name, then an offset and a length.
+File offsets are relative to the area after the header. The hash entries run in reverse order.
+For example, the digest at header offset `0x1E0` belongs to the first file.
 
 ### The compressed `.code`
 
-The `.code` file is compressed with LZrev, a reverse LZSS scheme. The decoder reads it from the end
-towards the start. The parameters are in a footer, not a header. Bit 0 of the exheader byte at
-`+0x0D` is the documented "compressed `.code`" flag, and it is set in this dump.
+Bit 0 of the extended header byte at `+0x0D` indicates compression.
+For a compressed program, the LZrev decoder reads its parameters from the footer and works backwards.
+Interpret instructions only after decompression.
 
-`romtool` decodes it in these steps:
-
-1. `romtool decode` reads the flag, undoes the LZrev compression and writes the program image,
-   4 567 040 bytes.
-2. It checks that this size equals the page-aligned span of the three code segments in the
-   exheader. It does, exactly.
-3. `romtool payload` checks that the result looks like ARM code. 72.98 % of the words have the
-   condition "always", and there are 8881 function prologues. The gate is at least 60 % and at
-   least 1000 prologues per MiB.
-4. `romtool elf` wraps the image in an ELF32 ARM file, `code.elf`. It has one `PT_LOAD` per
-   exheader segment at its real address, and a `PT_GNU_STACK` that carries the stack size,
-   0x4000 bytes.
-
-`code.elf` is the game image. The guest process reads nothing else for code.
-
-**The lesson.** For one day we measured the stored `.code` and concluded that it was not ARM code.
-Every test ran on the compressed bytes, so every result was true about the wrong object. We read
-the field at `+0x008` as a block of bytes and took the compressed flag as clear. The documented
-field is the single byte at `+0x0D`, and it said the opposite. Now `romtool payload` refuses to
-measure a `.code` that the exheader marks as compressed without decoding it first.
+The extended header supplies the addresses and page counts for code, read-only data and writable data.
+Check the decoded size against the page-aligned segment layout.
+The importer creates an ARM ELF32 image with a `PT_LOAD` header per segment.
+The `PT_GNU_STACK` header carries the stack size. [The loader](04-native-execution.md#loading-the-game-image)
+uses these headers to set up the guest process.
 
 ### RomFS
 
-The RomFS holds the game's files: models, textures, sound and text. Its header (`IVFC`) is at
-`0x2FC800`. The file tree starts at RomFS `+0x1000`, the level-3 area. The level-3 offset in the
-IVFC header does not point there; it describes hash data.
+RomFS contains the models, textures, sounds and text. Its IVFC header describes the integrity tree.
+For the supported images the level-3 file system begins at RomFS offset `0x1000`.
+Use the level-3 directory and file tables to resolve a path.
 
-The level-3 area has a header and four tables, then the file data:
+A name has a length in bytes followed by UTF-16LE data.
+A file entry includes its parent directory and sibling link. Two 64-bit fields at `+0x08` and `+0x10` give the file data offset and size.
+Check the complete range before reading it. Keep directory offsets, offsets within file data and absolute card offsets distinct.
 
-| Table | Offset from RomFS `+0x1000` | Size |
-| --- | --- | --- |
-| Header | `0x0` | `0x28` |
-| Directory hash table | `0x28` | `0xD4` |
-| Directory metadata | `0xFC` | `0x794` |
-| File hash table | `0x890` | `0x1E74` |
-| File metadata | `0x2704` | `0x20DE4` |
-| File data | `0x234F0` | 469 667 584 bytes |
-
-Names are UTF-16LE with a 32-bit length in bytes. A file entry holds its directory, its next
-sibling, a 64-bit data offset at `+0x08` and a 64-bit size at `+0x10`. `romtool tree` walks the tree
-from the root: 50 directories, 1944 files, all reachable, no cycles.
-
-An IVFC hash tree with three levels covers the data. `romtool verif` checks all
-114 701 + 897 + 8 block hashes. The last block of each level is hashed padded to 4096 bytes, not
-cut to its real length.
-
-The top of the tree:
-
-| Path | Content |
-| --- | --- |
-| `/` | 8 directories and 2 files: `CmbVShader.shbin`, `profile.shbin` |
-| `/actor` | 348 files, and `/actor/keep` |
-| `/scene` | 830 files, for example `bdan.zar` and `bdan_0_info.zsi` |
-| `/menu` | 5 files, 10 language directories, and a map directory per dungeon |
-| `/message` | 7 files and `/message/us` |
-| `/misc` | 32 files, `/misc/hint` with the hint movies, and per-language text |
-| `/sound` | 2 files and `/sound/stream` (`.bcstm` streams) |
-| `/kankyo`, `/ending` | 6 files and 1 file |
-
-By file type: 724 `.zsi`, 576 `.ctxb` (one texture each), 461 `.zar` (archives), 136 `.moflex`
-(Mobiclip video), and 2 `.shbin`. `romtool romfs-range` prints the byte range of the level-3 area,
-`0x2fd800:0x1c00c3f0`. The guest process takes this range with `--romfs` and reads the files in
-place.
+BananaOS passes the original file range to the guest. The standalone Android importer copies the range to `romfs.bin`.
+Both supply the same file system to the game. [The file service](05-hle-kernel-and-services.md#fsuser)
+reads individual ranges on demand.
 
 ## Sources
 
@@ -434,7 +348,6 @@ place.
 - GBATEK "3DS GPU" ([problemkaputt.de/gbatek.htm](https://problemkaputt.de/gbatek.htm)): PICA200 memory map, combiner stages, shader units
 - 3dbrew [DSP Services](https://www.3dbrew.org/wiki/DSP_Services): `dsp::DSP` commands
 - 3dbrew [Configuration Memory](https://www.3dbrew.org/wiki/Configuration_Memory): `DATETIME_0` in the shared page
-- `docs/guest-process.md` §2, §4, §5: the address space as the port maps it, `.text` size, site counts
-- `docs/hle-services.md` §1, §2: the 23 kernel calls with sites, the first eleven calls, the services and their requests
-- `runtime/hle/threads.cpp`: `kTicksPerSecond = 268111856`
-- `docs/rom-layout.md`: NCSD, NCCH, ExeFS, `.code`, RomFS tables, tree, file counts, `romfs-range`
+
+- [Saved public documentation](../reference/SOURCES.md)
+- [Memory layout constants](../../runtime/guest/guest.h), [guest clock](../../runtime/hle/threads.cpp) and [ROM format notes](../rom-layout.md)

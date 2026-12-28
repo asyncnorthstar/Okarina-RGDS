@@ -37,7 +37,7 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   Install & Play and on automatic restart. SELECT paused automatic start,
   X switched to German and B returned to the shelf. Vulkan preparation
   took 120.38 s cold and 2.11 s warm. Check uninstall separately and
-  confirm the storage reserve after a cold start with each renderer.
+  confirm the storage reserve after a cold start with empty Vulkan caches.
 - **Play through the game.** No one has played from start to finish on the port.
   Check first visits, boss fights, inventory and song effects. Keep the recording
   and logs for any missing draw, pause or audio gap. The [boss room tests](open-points-history.md#13-boss-rooms)
@@ -49,36 +49,36 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   covered about 27 minutes per power source.
 - **Reproduce the Kokiri audio gaps on battery.** Check the first 20 seconds
   separately from steady play. The [two warm-ups](open-points-history.md#11-heat-and-battery)
-  had 231.8 ms and 33.5 ms of inserted silence. A [short restore](architecture/12-vulkan.md#texture-uploads-at-scene-changes)
+  had 231.8 ms and 33.5 ms of inserted silence. A [short restore](experiments/12-vulkan.md#texture-uploads-at-scene-changes)
   reproduced 10.54 ms around record 945 once in four runs on external
-  power. [Guest timing](architecture/09-performance.md#kokiri-reads-between-audio-writes)
+  power. [Guest timing](experiments/09-performance.md#kokiri-reads-between-audio-writes)
   traced gaps at 945 and 2920 to a large RomFS read. At 2920 a private
   copy removed 38.33 ms of silence in both comparisons. The guest now
   warms the file cache without retaining the copy. In a controlled
-  [cold read of the second archive](architecture/09-performance.md#the-second-actor-archive)
+  [cold read of the second archive](experiments/09-performance.md#the-second-actor-archive)
   before play, 186.52 ms of silence at 3003 fell to zero twice.
   Check residence over longer routes and under memory pressure.
-  A [separate gap at the next door](architecture/09-performance.md#an-isolated-dip-in-the-audio-reserve)
+  A [separate gap at the next door](experiments/09-performance.md#an-isolated-dip-in-the-audio-reserve)
   near 3418 remains unexplained.
-  A [slow first upload](architecture/12-vulkan.md#the-first-upload-and-the-sound-reserve)
+  A [slow first upload](experiments/12-vulkan.md#the-first-upload-and-the-sound-reserve)
   after a restore at 4300 outlasted the old ALSA startup limit.
   The longer limit covered an injected repeat. Check for further
   delayed calls and short reserves on real starts. At a separate
-  [fixed-pose readback](architecture/12-vulkan.md#package-confirmation-on-the-plus)
+  [fixed-pose readback](experiments/12-vulkan.md#package-confirmation-on-the-plus)
   the app waited 1,315 ms for the first frame. Check that delay in
   adaptive play without the readback.
-- **Check pauses while saving on the Plus.** Faster [page checks](architecture/09-performance.md#a-savestate-on-the-rg-ds-plus)
-  reduced the copy at 9779 from 319–345 to 197–217 ms. All eight
-  quick saves still lost sound. The [hold on menu saves](architecture/07-audio.md#resuming-after-save-state)
-  needs an already paused sink and does not cover quick saves. Trace first
-  presentation after the copy separately from the wait for the background
-  writer on exit.
+- **Check pauses while saving on the Plus.** Faster [page checks](experiments/09-performance.md#a-savestate-on-the-rg-ds-plus)
+  reduced the copy at 9779 from 319–345 to 197–217 ms. All eight Quick
+  saves lost sound in that test. Since `52c9a18`, the app also
+  [pauses audio during a Quick save](experiments/07-audio.md#resuming-after-save-state).
+  Repeat the test on the Plus. Check sound and the first picture after
+  the copy separately from the wait for the background writer on exit.
 - **Reduce Vulkan startup time.** Measure cold and warm starts separately and
   check for shader compilation on first visits. Cold preparation took 183.52 s
   in the [played run](open-points-history.md#19-interpolation-and-vulkan).
-  With warm Mesa and an empty application cache, [parallel stage compilation](architecture/12-vulkan.md#schedule-the-work)
+  With warm Mesa and an empty application cache, [parallel stage compilation](experiments/12-vulkan.md#schedule-the-work)
   cut preparation from 28.5–28.9 to 12.7–13.1 s on the Plus. Check the
-  [fully cold comparison](architecture/12-vulkan.md#schedule-the-work) again
+  [fully cold comparison](experiments/12-vulkan.md#schedule-the-work) again
   under sustained load. The first pair took 187.7 and 125.7 s with both
   caches empty. Reading the shader cache during catalogue creation
   cut mean warm preparation on the Plus from 2.122 to 2.046 s in
@@ -150,7 +150,7 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
 - **RG DS Vulkan at 2×.** Extend the [78-second sword test](open-points-history.md#26-android-vulkan)
   to longer gameplay. Investigate the audio underrun, compare upper-screen
   differences with the earlier title captures and test Vulkan savestates.
-- **RG DS Vulkan at 60 FPS.** The maintainer confirmed the [lightning audio fix](architecture/07-audio.md#lightning-on-the-rg-ds).
+- **RG DS Vulkan at 60 FPS.** The maintainer confirmed the [lightning audio fix](experiments/07-audio.md#lightning-on-the-rg-ds).
   Check sound timing against button presses and switching back to 30 FPS
   in the menu on the handheld.
 - **RG DDS Vulkan at 3×.** Measure warm launch time and sustained frame rate
@@ -181,46 +181,46 @@ as USA Rev 1. Only USA has been checked on the Plus with Vulkan-only presentatio
 
 ## Adaptive 60 FPS
 
-- **Check other transitions at 60 FPS.** The [circular wipe at two shop entrances](architecture/04-native-execution.md#picture-in-between-lever)
+- **Check other transitions at 60 FPS.** The [circular wipe at two shop entrances](experiments/04-native-execution.md#picture-in-between-lever)
   passed the recorded Plus comparison. Check other houses and area boundaries
   for flicker, especially transitions that use a different effect.
 
 - **Plus.** Six of the [nine release replays](../tools/linux/vulkan/README.md#full-release-replays-with-one-cache)
-  fell short of 58.8 upper FPS on `649e12e`. In [short Plus replays](architecture/12-vulkan.md#short-plus-replays-on-2026-12-27)
+  fell short of 58.8 upper FPS on `649e12e`. In [short Plus replays](experiments/12-vulkan.md#short-plus-replays-on-2026-12-27)
   the upper rate on `232821` rose from 53.4–53.6 to 59.2 FPS over
   11601–12640 with the same [audio reserve](../tools/linux/vulkan/README.md#combined-plus-check).
-  With [adjacent instances](architecture/12-vulkan.md#adjacent-draws-in-free-play)
-  the combined player reached 59.37 FPS through 13600. [Two further fights](architecture/12-vulkan.md#package-confirmation-on-the-plus)
+  With [adjacent instances](experiments/12-vulkan.md#adjacent-draws-in-free-play)
+  the combined player reached 59.37 FPS through 13600. [Two further fights](experiments/12-vulkan.md#package-confirmation-on-the-plus)
   reached 57.59–57.75 and 59.83–59.91 FPS. The 13251–13504 interval
   of `020004` reached 56.40–58.33 after grouping. Handling an
-  [isolated dip in the audio reserve](architecture/09-performance.md#an-isolated-dip-in-the-audio-reserve)
+  [isolated dip in the audio reserve](experiments/09-performance.md#an-isolated-dip-in-the-audio-reserve)
   reached 58.80 twice and 59.17 through 13762 with the faster
-  [audio mixer](architecture/09-performance.md#cpu-time-in-the-audio-mixer).
+  [audio mixer](experiments/09-performance.md#cpu-time-in-the-audio-mixer).
   Requiring two ready steps before the dip gave 59.04 / 58.08 FPS
-  at 13251–13504. [Holding an unchanged lower picture](architecture/12-vulkan.md#lower-screen-composition-after-a-framebuffer-switch)
+  at 13251–13504. [Holding an unchanged lower picture](experiments/12-vulkan.md#lower-screen-composition-after-a-framebuffer-switch)
   saved render CPU time in the short smoke replay and cost a little in
   Hyrule Field. Check reserve and panel gaps over full routes.
   Kokiri draws at 50, 968 and 2948 got faster but the opening still
-  averaged 57.46 FPS. [Narrower DMA permission changes](architecture/09-performance.md#dma-during-the-kokiri-transition)
-  cut a guest pause in the fade near 2930 to 25 ms. [Repeated-write tracking](architecture/09-performance.md#repeated-writes-during-dma)
-  brought it to 18 ms. The [combined renderer](architecture/12-vulkan.md#compact-texture-uploads)
+  averaged 57.46 FPS. [Narrower DMA permission changes](experiments/09-performance.md#dma-during-the-kokiri-transition)
+  cut a guest pause in the fade near 2930 to 25 ms. [Repeated-write tracking](experiments/09-performance.md#repeated-writes-during-dma)
+  brought it to 18 ms. The [combined renderer](experiments/12-vulkan.md#compact-texture-uploads)
   reached 59.91 upper FPS twice in the later lightning window of
-  `024458` through 15988. The [longer check](architecture/09-performance.md#combined-player-after-the-command-and-memory-changes)
+  `024458` through 15988. The [longer check](experiments/09-performance.md#combined-player-after-the-command-and-memory-changes)
   through 16394 reached 59.83. The earlier attack at 9901–10082
-  reached 58.66–58.99 FPS after [skipping redundant shadow writes](architecture/09-performance.md#recording-a-memory-range).
-  [Sampler bias](architecture/12-vulkan.md#sampler-bias-in-live-materials)
+  reached 58.66–58.99 FPS after [skipping redundant shadow writes](experiments/09-performance.md#recording-a-memory-range).
+  [Sampler bias](experiments/12-vulkan.md#sampler-bias-in-live-materials)
   raised the menu rate from 52.55 to 55.49–55.69 FPS over 20471–20780.
-  [Grouping contiguous triangles](architecture/12-vulkan.md#contiguous-triangle-lists-on-the-plus)
-  brought that interval to 59.61 FPS in two runs. The [live queue](architecture/09-performance.md#repeated-command-lists-in-the-live-queue)
-  reduced guest CPU in three fights. In the [combined player](architecture/09-performance.md#short-checks-of-the-combined-vulkan-player)
+  [Grouping contiguous triangles](experiments/12-vulkan.md#contiguous-triangle-lists-on-the-plus)
+  brought that interval to 59.61 FPS in two runs. The [live queue](experiments/09-performance.md#repeated-command-lists-in-the-live-queue)
+  reduced guest CPU in three fights. In the [combined player](experiments/09-performance.md#short-checks-of-the-combined-vulkan-player)
   two `121725` intervals reached 59.87 and 59.93 FPS. The attack in
   `020004` at 13251–13504 reached 57.60 FPS and in a later package
-  58.80 FPS. [Constant colour through smoke](architecture/12-vulkan.md#constant-colour-through-smoke)
+  58.80 FPS. [Constant colour through smoke](experiments/12-vulkan.md#constant-colour-through-smoke)
   brought Boss Rush at 63960–64320 from 56.13 to 57.98 FPS and
   64096–64210 from 46.61 to 53.03–53.57. Check the 50 ms interval
   at 57726, more song effects and sound and motion in play.
 - **RG DS.** Replay `20261220-013112` to investigate sound loss under load.
-  Compare against the [30 FPS control](architecture/09-performance.md#the-rg-ds-at-60-2026-12-20)
+  Compare against the [30 FPS control](experiments/09-performance.md#the-rg-ds-at-60-2026-12-20)
   and isolate the [vertex cache](open-points-history.md#23-vertex-cache) in the boss fight.
 - **Visual checks.** Check camera cuts and jumps outside the boss recording,
   faster lightning flicker and the 30 Hz HUD, particles and texture animations.

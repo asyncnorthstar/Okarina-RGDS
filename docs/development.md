@@ -33,10 +33,10 @@ and hands on only notes in its own words (`docs/architecture/10-method.md`).
   the device.
 - **The RG DDS plays the same APK** at 3x and, by default, 60 pictures a second, with savestates
   (checked on the device on 2026-12-19, `docs/savestate.md`). Its CPU has no 32-bit state: the app
-  picks the 64-bit guest there (`docs/architecture/04-native-execution.md`).
+  picks the 64-bit guest there (`docs/experiments/04-native-execution.md`).
 - **Linux on RG DS Plus.** One file, `Okarina.sh`, installs
   it from BananaOS's menu. Vulkan composites each panel into a linear DMA-BUF for DRM/KMS.
-  See [Vulkan on Linux and Android](architecture/12-vulkan.md) for measurements.
+  See the [Vulkan measurements](experiments/12-vulkan.md).
 - **Not finished:** places and events no run has reached yet, fragment lighting beyond its first
   slices.
 
@@ -142,7 +142,7 @@ For a slowdown or sound dropout at a known point, use
 by default. [Save the approach once](savestate.md#replaying-recorded-input-from-a-savestate-on-the-plus)
 and replay the same critical frames for each change.
 
-The acceptance runs (`docs/architecture/09-performance.md`, "The ship gate on the RG DS Plus")
+The acceptance runs (`docs/experiments/09-performance.md`, "The ship gate on the RG DS Plus")
 are replays too. They measure the version that is installed and install nothing:
 
 ```bash
@@ -193,7 +193,8 @@ adb uninstall dev.okarina.game
 
 | File | What it gives you |
 | --- | --- |
-| `docs/architecture/` | the technical reference: how the 3DS, the two handhelds and the port work, and how we know it |
+| [Porting wiki](architecture/README.md) | 3DS interfaces and the port for RG DS and RG DS Plus |
+| [Experiments](experiments/index.md) | Test procedures, measurements and device comparisons |
 | `docs/architecture/10-method.md` | the rules: clean room, no game data in git, stop by name instead of guessing |
 | `docs/guest-process.md` | the 32-bit process that runs the game: loader, rewriting, memory map, threads |
 | `docs/hle-services.md` | what the game sends each kernel call and service; status: `python3 tools/hle-status.py` |
@@ -214,7 +215,7 @@ screen is 320×240 → 2.0× (640×480, fullscreen, and it is the touch surface)
 
 Anbernic RG DDS (`pineapple`, Android 16): Snapdragon SG6275P with 8 cores, Adreno 22,
 7.2 GiB RAM, a 1200×720 upper and a 960×720 lower panel at 60 Hz. Both screens are drawn at 3x and
-fill their panels (`docs/architecture/03-rg-ds.md`, "The RG DDS").
+fill their panels (`docs/experiments/03-rg-ds.md`, "The RG DDS").
 
 Anbernic RG DS Plus (BananaOS 0.7.0, kernel 7.2.7, read on 2026-12-13): the same RK3568,
 981 MB RAM without swap, and two 1024×768@60 Hz panels. The

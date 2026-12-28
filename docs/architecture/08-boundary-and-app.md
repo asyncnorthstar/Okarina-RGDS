@@ -1,204 +1,221 @@
 # Boundary and app
 
-The port runs as two Linux processes on the device. The 32-bit guest process executes the game
-code and our HLE. The 64-bit app process draws, plays the sound and reads the input. This
-chapter explains why there are two, how they talk through the boundary and how the app starts
-the guest process. It also shows how input, savestates and the game data reach the game. The
-boundary is the only interface between the two halves, so most design limits of the app come
-from it.
+[Porting wiki](README.md) · [App experiments](../experiments/08-boundary-and-app.md)
+
+The app runs one guest process at a time. The guest runs the game,
+kernel, services and DSP. The 64-bit app runs the Vulkan renderer, presents both
+screens, plays the sound and collects input. Both platforms use the same
+shared-memory protocol for frames, sound, input and control.
+
+Follow a [frame](#the-frame-queue), a [button press](#input) or a
+[save request](#save-and-load-over-the-boundary) across the two processes.
+For the launcher and storage layout, see [installation](#getting-the-game-onto-the-device).
 
 ## Why two processes
 
-The game code is 32-bit ARM code, and the device runs it natively (see
-[Native execution](04-native-execution.md)). The Android user space of the RG DS is 64-bit
-only: `ro.product.cpu.abilist32` is empty, and there is no `/system/lib`. The Mali GPU driver
-therefore exists only as a 64-bit library. A 32-bit process cannot load it.
+Both the RG DS and the RG DS Plus can [execute the game's ARM
+instructions](04-native-execution.md) in a 32-bit process. The Vulkan driver
+runs in a 64-bit process. To connect them, the port separates the game from
+the platform code and gives both processes a common file layout.
 
-So the work splits by what each process can do:
+```text
+32-bit guest                 Shared memory                  64-bit app
+Game → GSP and capture   ──→ frame queue     ──→ Vulkan → upper and lower panels
+Game → DSP mixer         ──→ audio ring      ──→ resampler → sound device
+Game ← HID               ←── input sample    ←── buttons, stick, touch, motion
+Game ← APT               ←── system events   ←── Android activity
+Guest state              ←─→ control words   ←─→ menu and renderer state
+```
 
-| Process | Bits | Runs | Why there |
-| --- | --- | --- | --- |
-| guest process (`runtime/guest`, `runtime/hle`) | 32 | the game code, the kernel calls, the services, the DSP work, the frame records | the game code must run in a 32-bit process |
-| app process (`app/`, `runtime/pica`) | 64 | the renderer, the two panels, the sound output, buttons, touch, sensors, settings | only a 64-bit process can load the GPU driver and the Android libraries |
+The [app core](../../app/jni/app_core.h) uses the same protocol on both
+systems. Platform code supplies the windows, sound output and input events.
 
-We accepted this price when we chose native execution over a recompiler. A recompiler would
-have made one 64-bit process, but it would also have brought instruction decoding and the
-indirect-jump problem into the project.
+| Platform | Entry point | Display | Audio | Input |
+| --- | --- | --- | --- | --- |
+| Android on RG DS | [Activity](../../app/src/dev/okarina/app/Main.java) and [JNI](../../app/jni/app_android.cpp) | [Vulkan swapchains](../../app/jni/vulkan_android.cpp) | [AAudio](../../app/jni/audio.cpp) | [Android events](../../app/jni/input.cpp) |
+| BananaOS on RG DS and RG DS Plus | [Linux player](../../app/linux/main.cpp) | [DRM/KMS](../../app/linux/kms.cpp) | [ALSA](../../app/linux/audio_alsa.cpp) | [evdev](../../app/linux/evdev.cpp) |
 
 ### Why the HLE stays in the guest process
 
-The game makes a kernel call or a service request very often, and the caller waits for the
-answer. A rewritten `svc` enters its handler in about 6 ns on the device. One crossing of the
-boundary costs about 65 µs one way with the other side asleep. A kernel call that crossed to
-the app process would be about 10 000 times slower than one answered in place.
+A game thread often needs the result of a kernel call or a service request
+before it can execute its next instruction. The [high-level implementation
+of the 3DS services](05-hle-kernel-and-services.md) answers in the same process.
+Only the resulting batches of graphics commands, memory changes and mixed
+sound cross to the app. The app can omit a picture from the display but
+must consume each frame's memory changes in order.
 
-The rule is therefore: every kernel call and every service request is answered inside the
-guest process. Only bulk data crosses the boundary: one frame record per guest frame, the
-mixed sound, the input sample and a few control words. The renderer is the one part of the 3DS
-that we put in the app process, because it needs the GPU.
+## Starting the guest process
+
+1. The launcher selects the game executable, the RomFS byte range and the
+   player's save directory. See [Installation](#getting-the-game-onto-the-device)
+   for the different storage layouts.
+2. The [app](../../app/jni/app.cpp) prepares the renderer and creates the
+   shared file. It sets `first_frame`, `frame_seq` and `frame_done` to zero
+   for a new game or to the frame in a [savestate](#savestates).
+3. The app calls `posix_spawn` with the game image, `--romfs`, `--save-dir`
+   and the shared file's path after `--boundary-refs`. The guest checks the
+   layout and starting frame before it publishes anything.
+
+The [Android build](../../app/build.sh) puts the static 32-bit executable
+in `lib/arm64-v8a/libguest.so`. The library name lets Android install it in
+the app's executable native-library directory. The guest links the NDK's
+32-bit C library for API level 34. When the APK contains both guest programs,
+[guest selection](../../app/jni/guest_pick.h) tries the 32-bit executable
+without arguments. Only `ENOEXEC` selects the alternative. BananaOS packages
+only the native 32-bit guest.
 
 ## The boundary
 
-The boundary is one file in the app's private storage, `files/boundary.bin`. Both processes
-map it with `MAP_SHARED`. The layout is one header, `runtime/shared/boundary.h`, that three
-compilers build: the guest (NDK, armv7a, 32-bit), the app's native library (NDK, aarch64) and
-the host tools (x86-64).
+Both processes map one file with `MAP_SHARED`. On Android the app creates
+`boundary.bin` in the run's private files directory. On BananaOS it uses an
+anonymous file (`memfd_create`) and passes `/proc/<app>/fd/<n>` to the guest.
+This keeps frame traffic off the SD card.
 
-On Linux the file has no name on a disk: the app makes it as shared memory
-(`create_in_memory`, `memfd_create`) and gives the guest the name `/proc/<app>/fd/<n>`. The layout,
-the lock and the wake-ups are the same. The reason is in
-[Nothing waits for the card](#nothing-waits-for-the-card).
+The [protocol header](../../runtime/shared/boundary.h) defines layout
+version 13. When changing this interface, keep the following properties.
 
-Rules of the layout:
-
-- Only fixed-width fields. A `static_assert` pins every offset and size, so a difference
-  between the three compilers stops the build.
-- The file never holds a pointer. Each process maps the file at its own address, so every
-  reference inside it is an offset or an index.
-- Each word has exactly one writer. The other side only reads it.
-- Each counter and each futex word sits on a cache line of its own.
-- The header carries a magic word (`OT3B` in file order) and `kLayoutVersion`. We raise the
-  version with every change. The guest refuses a file whose magic, version or sizes are not
-  its own.
-
-The layout version is 13 today. It grew one region at a time, as the work needed it:
-
-| Version | Added |
-| --- | --- |
-| 1 | the control page and the three-slot frame queue |
-| 2 | the input block: buttons and touch |
-| 3 | the circle pad and the latch for short presses |
-| 4 | the audio ring |
-| 5 | system events (HOME, SLEEP) |
-| 6 | the player's marks |
-| 7 | the publish time of each frame slot |
-| 8 | savestate requests and answers |
-| 9 | the gyroscope's turn angles |
-| 10 | the gravity from the accelerometer |
-| 11 | the render thread's CPU time (`app_busy_us`), the player's switch for the pictures in between (`app_interp`) and the guest's word whether it has them (`guest_interp`) |
-| 12 | the boots on the d-pad (`app_boots`) and the guest's word whether it has the hook for them (`guest_boots`) |
-| 13 | the in-game save queue (`guest_commit`) |
+- Fixed-width fields and `static_assert` checks keep offsets and sizes identical.
+- References use offsets or indices. A process can map the file at any address.
+- Each control word has one writer. The three futex words each have their own
+  cache line. The frame counters share the first line.
+- When attaching, the guest checks the magic (`OT3B`), layout version, file and
+  ring sizes, audio format and starting frame.
 
 ### Regions
 
 ```
-offset 0x0000    control page (4 KiB)
-                   0x000  identity, sizes, run state, exit code, stop request
-                   0x040  guest_signal   (futex word, guest writes)
-                   0x080  app_signal     (futex word, app writes)
-                   0x100  input sample   (app writes, guest reads once per frame)
-                   0x180  app_event      (HOME, SLEEP)
-                   0x1c0  reserved       (former diagnostic counter)
-                   0x200  audio ring counters and constants
-                   0x340  savestate words (0x340-0x447) and two 512-byte paths (0x500)
-                   0x480  app_busy_us    (the render thread's CPU time)
-                   0x484  app_interp     (the pictures in between wanted)
-                   0x4c0  guest_interp   (the guest has them for this title)
-                   0x488  app_boots      (which boots the d-pad's left and right put on)
-                   0x4c4  guest_boots    (the guest has the hook for this title)
-offset 0x1000    frame slot 0   (8 MiB)
-                 frame slot 1   (8 MiB)
-                 frame slot 2   (8 MiB)
-then             audio ring     (32 entries x 640 bytes)
+0x0000000  control page (4 KiB, offsets below)
+             0x000  identity, sizes, run state, stop request, wait and timeout counters
+             0x02c  frame_seq             0x030  frame_done
+             0x040  guest_signal          0x080  app_signal
+             0x100  input sample          0x140  input_ack
+             0x180  app_event             0x1c0  reserved
+             0x200  audio_written         0x240  audio_read
+             0x280  audio_signal          0x2c0  audio format, high-water mark, consumer
+             0x300  audio_timeouts        0x304  audio_dropped
+             0x340  first_frame           0x380  app_state
+             0x3c0  renderer_done         0x400  guest_state
+             0x440  renderer_ask          0x444  renderer_frame
+             0x480  app_busy_us           0x484  app_interp
+             0x488  app_boots             0x4c0  guest_interp
+             0x4c4  guest_boots           0x4c8  guest_commit
+             0x500  app_state_path        0x700  renderer_path (512 bytes each)
+0x0001000  frame slot 0 (8 MiB including the 64-byte slot header)
+0x0801000  frame slot 1
+0x1001000  frame slot 2
+0x1801000  audio ring (32 entries of 640 bytes)
+0x1806000  end of file
 ```
 
 | Region | Writer | Reader | Content |
 | --- | --- | --- | --- |
 | control | both, word by word | both | run state, exit code, stop request, frame counters, wait timeout, timeout counters |
-| frame queue | guest process | app process | one frame record per guest frame, in the `--capture` format of `docs/pica-capture.md` |
+| frame queue | guest process | app process | frame records with optional LIST references for live playback |
 | input | app process | guest process | the twelve buttons, the circle pad, touch, the latch, gyroscope angles, gravity |
 | audio ring | guest process | app process | mixed stereo PCM16 audio frames, 160 samples each, at 32728 samples in one second |
 | events | app process | guest process | HOME, SLEEP |
-| savestates | both | both | requests, answers, the renderer's part (see [Savestates](#savestates)) |
+| savestates | both | both | requests, answers and paths for [saving and loading](#save-and-load-over-the-boundary) |
 
 ### The frame queue
 
+Frame `k` uses slot `k % 3`. Each slot can hold 8 MiB minus its 64-byte
+header. The guest refuses an oversized record with `kTooBig`.
+
+1. The guest reads `frame_done` to check ownership. If the slot is free,
+   it can build the record there. If the slot is busy, the guest records
+   into a local buffer and copies the result once it owns the slot.
+2. The guest completes the header and payload before it publishes `k + 1`
+   to `frame_seq` with a release store. The app reads that counter with
+   acquire ordering before it reads the slot.
+3. After the renderer consumes the record, the app advances `frame_done`
+   to `k + 1`. The guest can then reuse that storage. When the queue is
+   full, the guest waits before publishing.
+
+The [BananaOS launcher](../../tools/linux/vulkan/launch.sh) sets
+`PACE_RESERVE=14`. When at least 14 audio blocks are unread, the guest
+limits publication to two outstanding records. This leaves one slot for
+the next record. When the reserve drops, all three are available again.
+
+At the 32-bit counter wrap, both `UINT32_MAX` and zero use slot zero.
+The guest must wait for the app to finish `UINT32_MAX` before writing
+frame zero there. At shutdown the app reads `run_state` before `frame_seq`
+so that it sees the final publication even if the guest has already stopped.
+
+On Android, if a direct recording outgrows its slot, the guest copies the
+prefix to the local buffer and finishes there. A simultaneous file recording
+still gets the complete frame. Publication still fails. On Linux a direct
+recording stops at overflow.
+
+#### Live LIST references
+
 The frame queue starts with the [capture format](../pica-capture.md). Ordinary
 `--boundary` and every file capture use that format unchanged. The two-screen
-Vulkan player can request `--boundary-refs` instead. Only that live reader
+Vulkan player requests `--boundary-refs`. Only that live reader
 also accepts a 16-byte record with four little-endian words, type 5, size 16,
 guest address and byte count. It stands in for a LIST that repeats a MEMORY
 payload. The boundary layout and savestate formats stay the same.
 
-Both ends use `live_list::Source`. Within one frame remember the last MEMORY
-of at least 4096 bytes since the previous LIST. Even a one-byte overlap by
+Both ends use [`live_list::Source`](../../runtime/shared/live-list.h).
+Within a frame they track the last MEMORY of at least 4096 bytes since
+the previous LIST. Even a one-byte overlap by
 a later small MEMORY cancels it. A reference must match its address and
-length exactly, both multiples of eight, wholly in the linear heap. Consume
-the candidate at every LIST. The reader uses the bytes in the immutable
+length exactly, both multiples of eight, wholly in the linear heap. Each
+LIST consumes the candidate. The reader uses the bytes in the immutable
 frame because intervening GPU work could change the renderer's copy. It
 still checks the GX request and executes the list in full. An unmatched
-reference fails the frame. The [recorder](06-graphics.md#write-tracking)
+reference fails the frame. The [recorder](../../runtime/hle/capture.cpp)
 also checks that the game's bytes still agree before emitting a reference.
-Frame stream hashes cover the transmitted bytes, so compare expanded lists
-or panel images across encodings.
-
-The queue has three slots: one that the guest process writes, one that the app process renders,
-and one ready. Frame `k` goes into slot `k % 3`. The guest process counts published frames in
-`frame_seq`; the app process counts finished frames in `frame_done`.
-
-The guest checks `frame_done` before starting a frame. When its slot
-is already free, the producer can build the record there. Only the
-release store to `frame_seq` makes it readable. A busy slot means
-using a local buffer and copying at publication as usual. On Android,
-if a record outgrows a free slot, move its prefix into the local
-buffer and finish the record there. A simultaneous recording still
-receives every byte and publication still refuses the oversized frame.
-The Linux player already uses direct writes and stops on slot overflow.
-At the 32-bit counter wrap, both UINT32_MAX and zero use slot zero.
-Both direct recording and publication wait for ownership of that slot.
-Until the consumer finishes UINT32_MAX, only the local buffer is safe.
-
-On 2026-12-27 the two Android guests ran Kokiri through frame 60
-under QEMU with a fast reader. They built all 61 records directly
-in the slots, avoiding 16,110,056 bytes of copying for ARM32 and
-16,111,496 for ARM64. Each matched its own control's records and
-204 audio blocks. With the reader held back, both switched to a
-local buffer and preserved frame order. Slot availability under
-Android display load remains unmeasured.
-
-Then compare the packaged guest binaries in Android templates
-`short27/and11` and `and12` to `and10` under QEMU. The ARM32 guest gave
-byte-identical live records and PCM for Kokiri through 180,
-`boss` 2841–3510 and 11201–11640, `024458` 9641–10082,
-`020004` 13251–13504 and Hyrule 7651–7829, for 2,166 records and
-7,377 blocks in total. The ARM64 guest matched its control for
-181 records and 613 blocks in Kokiri. The test read the queue
-with file capture disabled.
-
-A slot holds 8 MiB. The largest frame record we measured is 7.2 MB (frame 2 of the game, when
-the first heap comparison records all that the game put there). The 95th percentile is 373 KB
-and the median 42 KB. A larger frame is refused by name (`kTooBig`), never cut.
-
-When all three slots are full, the guest process waits. This is back-pressure: the game cannot
-run ahead of the renderer. We cannot drop a frame record, because the records are deltas of
-memory. A dropped record would make every later frame wrong. The app process reads every frame
-record and shows only the newest finished picture.
 
 ### Wake-ups
 
-Each side sleeps on a futex word in the file while it waits. The two words are event counters:
+A waiter reads an event counter, checks the condition and calls the shared
+`FUTEX_WAIT` with the counter value it read. A change before the call
+prevents the thread from sleeping. A change while it sleeps wakes it.
+The waiter then checks the condition again. A stop request can wake a
+frame waiter even when no new frame arrived.
 
-- `guest_signal`: the guest process adds 1 after each publish and each change of the run state.
-  The app process waits on it.
-- `app_signal`: the app process adds 1 after each change of `frame_done` and of the stop
-  request. The guest process waits on it.
-- `audio_signal`: the app adds 1 after reading sound, raising the high-water mark or requesting
-  a stop. The guest samples this word before loading the read position and the mark, so a
-  change between the check and the wait prevents it from sleeping on the old limit.
+| Counter | Writer | What wakes the reader |
+| --- | --- | --- |
+| `guest_signal` | Guest | A new frame, a run state change, a renderer request or a savestate reply |
+| `app_signal` | App | A free frame slot, a renderer reply or a stop request |
+| `audio_signal` | App | Sound consumed, a higher audio limit or a stop request |
 
-The frame counters are plain words beside the futex words. An earlier sketch used the frame
-counters themselves as futex words. Then a stop request changed no futex word, and a wake sent
-between the waiter's check and its `FUTEX_WAIT` was lost. A counter that changes with every
-event the other side waits for avoids that race.
-
-The futex must be the non-private form. A test with `FUTEX_WAIT_PRIVATE` showed that no wake-up
-ever crossed between the two processes: every wait ended at its 100 ms timeout.
-
-Every wait has a timeout, 100 ms by default (`wait_ms`). A wait that ends by its timeout is
-counted (`guest_timeouts`, `app_timeouts`), and a test fails on any.
-While [resuming a menu save](07-audio.md#resuming-after-save-state), the app checks
+Both players set `wait_ms` to 1,000 ms. The boundary header's default is
+100 ms. The control page counts expired frame waits in `guest_timeouts`
+and `app_timeouts` and expired audio waits in `audio_timeouts`.
+When [resuming after a save](07-audio.md#resuming-after-save-state), the app checks
 the audio ring between shorter sleeps in the same frame wait. Only expiry of
 the full wait counts as a timeout and triggers the child liveness check.
+
+### The audio ring
+
+The guest writes a block of 160 stereo PCM16 samples (640 bytes) when the DSP
+runs. The ring holds 32 blocks at 32,728 Hz. The app resamples the sound for
+AAudio on Android and ALSA on BananaOS. The sound device sets the pace because
+the guest waits when the unread block count reaches the app's high-water mark.
+
+| Player | Normal high-water mark |
+| --- | --- |
+| Android, RG DS | 16 blocks at 60 FPS, 8 at 30 FPS |
+| BananaOS shelf launcher | 22 blocks at either frame rate, with a 40 ms ALSA buffer |
+| `okarina-linux` without launcher options | 16 blocks |
+
+Eight blocks hold 39.1 ms of sound. [Sound](07-audio.md) explains the higher
+target during recovery. If the consumer stalls for a full wait, the guest
+counts each new block it drops in `audio_dropped` until `audio_read` advances.
+The unread blocks stay intact.
+
+### Liveness: the app's lock
+
+The app holds an exclusive `flock` on the shared file. Its descriptor
+closes on execution of the guest (`O_CLOEXEC`). The guest opens the file
+itself and tries to take a shared lock after a wait expires. If the lock
+succeeds, the app has released its lock or exited. The guest ends the run.
+
+For a normal exit, the guest publishes its exit code and `kStopped`.
+The app also checks the child with `waitpid`. On Android the app creates,
+locks and sizes each new file beside the old one before renaming it over
+the old path. An older guest can finish using the previous mapping safely.
 
 ### Quitting during a save
 
@@ -212,262 +229,133 @@ The app checks both kinds of save while waiting for the child, including a commi
 the stop request. Either extends the one-second wait to 30 seconds from the original request.
 A failed or interrupted commit makes the run fail and warns the player even on activity teardown.
 
-### What a crossing costs
+<a id="nothing-waits-for-the-card"></a>
 
-We measured the hand-over in a spike with a 32-bit child and a 64-bit app on the RG DS
-(2026-11-26). Each run sent 1000 frames of 256 KiB, 30 frames in one second:
+### Storage and the frame loop
 
-| Wait | One way, guest to app (p50 / p95) | Waiting side's CPU |
-| --- | --- | --- |
-| futex, non-private | 62-65 µs / 73-81 µs | 0.1 % |
-| polling with `sched_yield` | about 1 µs | 98.5-99.8 % of a core |
-| polling in a tight loop | 0.3-0.6 µs | 99.3-99.8 % of a core |
+On BananaOS, writing a dirty page to the SD card can block the thread
+that needs it. The player sets `core::Start::slow_files` to move frequent
+writes away from the render and game threads.
 
-Polling is faster by about 60 µs. But it holds one of the four cores at almost 100 %, and the
-render thread needs that core. The 65 µs come from waking an idle core: the CPU's idle state
-`cpu-sleep` declares an exit latency of 220 µs. The futex costs under 1 % of a 33.3 ms
-picture.
-
-Reading the data costs more than the wake-up. 256 KiB took 145 µs to read once, about
-1.8 GB/s. Copying the largest 7.2 MB record costs about 4 ms on each side, once. The 95th
-percentile record costs about 0.2 ms.
-
-### The audio ring
-
-The audio ring is 32 entries. Each entry is one audio frame: 160 stereo samples of 16 bits, 640
-bytes. The guest process writes an audio frame at each idle where the DSP runs (see
-[Sound](07-audio.md)). The app's AAudio callback reads the ring and resamples it from 32728 Hz.
-
-The guest process waits when the unread count reaches the app's target. Android
-normally uses 8 audio frames (`kAudioHighWater`, 39.1 ms of sound). On the RG DS,
-[Vulkan at 60 FPS](07-audio.md#lightning-on-the-rg-ds) uses 16.
-The callback of the app process never waits, so the device's sound clock paces the guest
-process. This is how real time enters the port. The virtual clock of the game moves with the game's
-calls, and the audio ring holds the guest process back to the speed of the speaker. If
-the app process stops reading, the guest process drops audio frames instead of waiting forever
-(`audio_dropped`).
-
-### Liveness: the app's lock
-
-The guest process must know when the app process dies. A futex cannot tell it that.
-
-The app process takes an exclusive `flock` on the boundary file and holds it for as long as it
-lives. It opens the file with `O_CLOEXEC`, so the guest process does not inherit the lock. The
-guest process opens the file itself. It can take a shared lock on it only after the app
-process's lock is gone, and that happens only when the app process has died. A waiter that
-times out checks this (`app_gone()`) and ends the run.
-
-The other direction uses the run state. The guest process writes `kStopped` and its exit code
-into the control page before it ends. The app process also sees the child's exit through
-`waitpid`.
-
-A new run never truncates a file that an older guest process may still map. The app process
-makes the new file beside the old one, locks it, sizes it, and renames it over the old path.
-
-### Nothing waits for the card
-
-On Linux the files directory lies on the SD card, with exFAT. A write there can wait for
-the card, also when the program only writes to memory that is mapped from a file. The kernel
-writes the changed pages back every 2 seconds and then write-protects them, so the next write to
-each of them enters the file system again. `core::Start::slow_files` (1 on `okarina-linux`, 0 on
-Android) keeps the run's threads away from that:
-
-| What | Where it goes with `slow_files` |
+| Data | Path |
 | --- | --- |
-| the boundary | shared memory without a file |
-| the guest's `guest.log` and, in a played run, `play.input` | a pipe each; a thread of the app writes them to the card (`app/jni/guest_file.h`). The app reads the guest's lines from memory |
-| the app's own log | a ring in memory and a thread (`app/linux/log_ring.h`) |
-| the save | the guest's helper thread, on both devices (`runtime/hle/ipc_fs.cpp`) |
-| a savestate | copied into memory at the frame boundary; a thread of the guest writes it, on every device (`runtime/hle/state.cpp`) |
+| Shared frames and sound | Anonymous file in memory |
+| Guest log and recorded input | One pipe per stream with an [app writer](../../app/jni/guest_file.h) on a background thread. The guest writes directly if the pipe cannot open |
+| App log | [In-memory ring](../../app/linux/log_ring.h) with a writer thread |
+| In-game saves on either system | [Filesystem helper](../../runtime/hle/ipc_fs.cpp) in the guest |
+| Savestates on either system | Snapshot in memory at the frame boundary and a [guest writer](../../runtime/hle/state.cpp) |
 
-The guest warms the file cache for the [actor archive used in Kokiri](09-performance.md#kokiri-reads-between-audio-writes)
-and [another in the boss recording](09-performance.md#the-second-actor-archive).
-Every RomFS read still waits for any pages missing from the cache.
-
-## Starting the guest process
-
-The app process starts the guest process. Two facts of the device decide how:
-
-1. The installer extracts only the `lib/arm64-v8a/` directory of an APK, and only files named
-   `lib*.so`.
-2. An unprivileged app may execute a static 32-bit program from its native-library directory.
-   We tested this as uid 10117 in the SELinux context `untrusted_app`.
-
-So `app/build.sh` copies the 32-bit guest program into the APK as `lib/arm64-v8a/libguest.so`.
-The file is not a shared library. It is a static 32-bit executable with a library name. The
-app's native code starts it with `posix_spawn` from the native-library directory, with the
-boundary file's path as `--boundary <path>`.
-
-The APK carries a second guest, `libguest64.so`, for a CPU without 32-bit state
-([Native execution](04-native-execution.md)). Before each run the app executes `libguest.so` once
-without arguments, which prints its usage and exits. Only when the kernel answers `ENOEXEC` does it
-start `libguest64.so` (`app/jni/guest_pick.h`). The try takes 2 ms on the RG DS and under 1 ms on the
-RG DDS. Android's ABI list cannot decide this: `ro.product.cpu.abilist32` is empty on both devices
-(read on 2026-12-17). The Linux package ships only the 32-bit guest and skips the probe.
-
-The 32-bit guest program is linked statically against the NDK's 32-bit C library for API level 34. A
-build for API level 26 aborted at start with "TLS segment is underaligned".
-
-The guest's standard output and standard error go to a log file in the app's storage. The
-guest inherits the nice value of the thread that called `posix_spawn`; see
-[Performance](09-performance.md) for the thread places.
-
-The first test of this ran under SELinux permissive. A later test ran the app, the guest's
-seccomp safety net and the boundary with SELinux enforcing on this firmware's policy. Both
-worked. A future firmware with another policy or an app seccomp filter is a risk; see
-[Limits and risks](11-limits-and-risks.md).
+The guest can warm the file cache for selected assets. A RomFS read still
+waits for any pages missing from the cache.
 
 ## The two panels
 
-Vulkan draws the game and composites both panels on Linux and Android.
-Linux counts KMS page flips. Android uses presentation timestamps from
-`VK_GOOGLE_display_timing` when available. Otherwise the frame counter
-reports submissions, which can differ from displayed pictures.
-See [Vulkan presentation](12-vulkan.md#follow-one-submission).
+The 3DS images measure 400×240 above and 320×240 below. Vulkan renders them at
+the following default sizes and fits them to the panels.
 
-The RG DS has two displays, each 640×480 at 60 Hz. Android shows them as two independent
-displays:
-
-| Android display | Name | Physical panel | 3DS screen | Window |
-| --- | --- | --- | --- | --- |
-| 0 | "Built-in Screen", INTERNAL | lower panel | bottom screen | the `Activity` |
-| 2 | "HDMI Screen", EXTERNAL, `FLAG_PRESENTATION` | upper panel | top screen | a `Presentation` |
-
-Each `SurfaceView` supplies an `ANativeWindow` for its own Vulkan swapchain. The panel order was first read from
-`dumpsys` and was wrong. A look at the device settled it.
-
-The default picture:
-
-| Screen | Native size | Drawn at | On the panel |
+| Device | Upper / lower render size | Upper / lower panel size | Top view |
 | --- | --- | --- | --- |
-| top screen | 400×240 | 2x, 800×480 | the game's view widened to 4:3, box-filtered onto the whole 640×480 upper panel; the 2D layer at 1:1 |
-| top screen, letterboxed (`lever 0`) | 400×240 | 1.6x | 640×384, centred, 48 px bars above and below |
-| bottom screen | 320×240 | 2x | 640×480, the whole lower panel |
+| RG DS | 800×480 / 640×480 | 640×480 / 640×480 | 4:3 |
+| RG DS Plus | 800×480 / 640×480 | 1024×768 / 1024×768 | 4:3 |
 
-On the RG DDS the panels are the other way round: the `Activity` on display 0 has the upper panel and
-the top screen, and the `Presentation` on display 2 the lower panel and the bottom screen
-([The RG DS](03-rg-ds.md#the-rg-dds)). The default picture there is 3x on both: 400×240 at 1200×720
-and 320×240 at 960×720, each on its whole panel. The top panel has the 3DS screen's own shape, so
-the view is not widened.
+On the RG DS, a saved 5:3 view on Android puts the top image in a 640×384 rectangle
+with 48-pixel bars above and below the image. [Graphics](06-graphics.md) explains how
+the default 4:3 view adjusts the projection and positions the 2D layer.
 
-Upscaling is nearest only. [Graphics](06-graphics.md) explains the widened view and the 2D
-layer.
+On Android the RG DS uses a `SurfaceView` for each display. Each provides
+an `ANativeWindow` for its own Vulkan swapchain. The `Activity` on display
+0 drives the lower panel. A `Presentation` on display 2 drives the upper
+panel. The frame counter uses `VK_GOOGLE_display_timing` when available.
+Otherwise it counts submissions, which can differ from displayed pictures.
+
+On BananaOS the [connector defaults](../../app/linux/cli.h) put the upper
+screen on `DSI-2` and the lower on `DSI-1`. The [KMS code](../../app/linux/kms.cpp)
+selects a mode and a separate compatible display controller for each panel.
+The counter uses page flips. See [Vulkan presentation](12-vulkan.md#follow-one-submission).
 
 ### No single-display fallback
 
-The split layout is the only layout. When the app finds no presentation display, it stops with
-the line `FAIL no presentation display: one screen has nowhere to go`.
-
-We chose this on purpose. Every device we support has both panels. A
-single-display layout would need a second composition path, a focus switch between screens and
-its own tests. The settings are a separate activity, not an overlay, so no screen ever takes
-the key focus from the game.
+Both the game and the menu require two surfaces. The Android app stops with
+`FAIL no presentation display: one screen has nowhere to go` if it cannot
+find the second display.
 
 ## Input
 
-The app process writes one input sample into the boundary at every event. The guest process
-reads the sample once per guest frame and gives it to `hid:USER`.
-
-A sample is protected by a sequence lock: `input_seq` is odd while the app process writes, and
-even when the words form one whole sample. The guest process never waits for the app process.
-If it reads a torn sample several times, it keeps the old one.
+The [input code](../../app/jni/input_core.cpp) combines device events into
+one sample. The guest reads it once per frame for `hid:USER`. The app makes
+`input_seq` odd while it writes the sample and even when it finishes. The
+guest accepts a sample only if it reads the same even sequence number
+before and after copying the fields. If all 64 attempts fail, it keeps
+the previous sample and sends no acknowledgement.
 
 ### Buttons and the latch
 
-The twelve 3DS buttons are bits 0-11 of "PAD State" on 3dbrew's HID page:
+The low twelve bits of the pad state represent the 3DS buttons. A, B, X,
+Y, L, R, START and SELECT map directly. The hat supplies the D-pad.
 
-| 3DS | RG DS |
-| --- | --- |
-| A, B, X, Y | A, B, X, Y |
-| L, R | L, R |
-| START, SELECT | START, SELECT |
-| d-pad | the hat axes |
-| circle pad | the left stick |
-
-A short press can begin and end between two guest frames. The latch (`input_pressed`) holds
-every button that was down in any sample since the guest process last acknowledged a sample
-(`input_ack`). So the game sees each press for at least one frame.
+A press can start and end between guest frames. The app accumulates every
+pressed button in `input_pressed` until `input_ack` matches the last
+published sample. The guest uses `pad | pressed` on the first frame that
+takes a sample and `pad` on later frames that reuse it. This preserves a
+short press even if the latest sample already shows a release.
 
 ### Circle pad
 
-The left stick gives Android's `AXIS_X` and `AXIS_Y`, each from -1 to 1. `app/jni/input.h`
-converts them:
+The [stick conversion](../../app/jni/input.h) maps the left stick to a
+circle with radius 156 in 3DS units.
 
-1. Inside a radius of 0.10 from the centre, the pad is centred. This keeps a resting stick's
-   noise out of the game. The game has its own, larger dead zone.
-2. A vector longer than 1 is shortened to length 1. The 3DS circle pad is round, and a square
-   stick's diagonal would otherwise reach a radius that no 3DS reports.
-3. Each axis is scaled to ±156 (`kCpadMax = 0x9C`, from the HID page), Y positive up.
+1. Centre the pad inside the radial dead zone. It defaults to 10% and can
+   range from 0% to 30% in steps of five percentage points.
+2. Shorten any vector longer than one to unit length, keeping its direction.
+3. Scale both axes to ±156, with positive Y up. Round to integer coordinates
+   and correct any point that rounding put outside the circle.
 
 ### Touch
 
-Touch goes only to the lower panel. A point maps through the place where the app draws the
-bottom screen, at 2.0x on the RG DS:
+Only the lower panel supplies touch. Reject points outside the bottom
+image's rectangle. For a point inside it, use the displayed rectangle
+`(left, top, w, h)` in surface pixels, independent of the render resolution.
 
-```
+```text
 x_3ds = floor((x - left) * 320 / w)
 y_3ds = floor((y - top)  * 240 / h)
 ```
 
-Surface pixels 2n and 2n+1 both give 3DS pixel n. There is no offset and no dead zone. A point
-off the image is no touch, because a 3DS has no touch outside its screen.
-
 ### Aiming by motion
 
-The game aims in first person with the 3DS gyroscope, which `hid:USER` reports in a ring of its
-shared memory. On the RG DS, BananaOS exposes the ICM-42607P at I²C bus 2, address 0x68.
-On 2026-12-27 both IIO devices reported a mount matrix of diag(-1, 1, -1) and the gyro
-reported 100 Hz. The Linux thread (`app/linux/motion_iio.cpp`) polls the raw axes at that
-rate and applies each sensor's scale. In RG DS recording 20261228-004609, pitch inversion
-alone made gyro and gravity disagree. One turn measured +18.7 degrees by gyro and
--18.6 degrees from the change in atan2(Y,Z) over 45 samples with gravity delayed by
-three samples. Rotate both sensors by 180 degrees about Z after the mount transform,
-giving (+X,-Y,-Z) from raw axes with pitch inversion off. With the hinge raised on
-the RG DS on 2026-12-28, eight samples averaged Y = +6.20 and Z = +7.47 m/s² in screen
-coordinates, confirming positive pitch (39.7 degrees).
-The maintainer confirmed bow aiming in play that day. The Linux thread timestamps
-samples with a monotonic clock. In a standalone RG DS test on 2026-12-27 it delivered
-290 samples in three seconds, none during a one-second pause and 198 in the next
-two seconds. Scripted runs skip the thread.
-The RG DS Plus has no IMU and supplies zero rotation.
+The RG DS supplies angular velocity and acceleration. The RG DS Plus has
+no IMU and supplies zero rotation. Use the same lower-panel coordinates
+for both sensors so that the game's gravity correction agrees with a turn.
+The standalone Android launcher enables aiming at 100% sensitivity
+without inversion.
 
-On Android a thread reads the sensors through an `ASensorEventQueue` with its own looper.
-On both platforms `motion::Core` integrates the turn and the thread writes three
-accumulated angles (yaw, pitch, roll) and a low-passed gravity vector into the input sample:
+- On BananaOS the [IIO thread](../../app/linux/motion_iio.cpp) applies
+  each sensor's scale. The [orientation transform](../../app/linux/motion_iio.h)
+  maps the raw axes of the RG DS to `(+X, -Y, -Z)`.
+- On Android the [sensor thread](../../app/jni/motion.cpp) reads an
+  `ASensorEventQueue`. It uses the lower display's `getRotation()` to
+  account for the difference between natural and displayed orientation.
+
+The [motion code](../../app/jni/motion_core.h) integrates angular velocity
+and filters gravity. Positive yaw turns left and positive roll turns
+clockwise. Cumulative angles preserve a turn across several sensor updates
+between guest frames.
 
 | Field | Unit | Note |
 | --- | --- | --- |
 | `input_gyro_yaw`, `_pitch`, `_roll` | 2⁻¹⁶ degree | each wraps modulo 2³², so the guest takes the difference of two samples |
-| `input_grav_x`, `_y`, `_z` | 1/512 g | in the lower panel's frame; all three 0 means no sensor |
+| `input_grav_x`, `_y`, `_z` | 1/512 g | in the lower panel's frame. All three 0 means no sensor |
 
-The axes are the player's: yaw is positive when the device turns left, roll is positive when
-it rolls clockwise. Android reports the sensors in the device's natural orientation and does not turn
-them with the picture. The app therefore turns each event by the lower screen's
-`Display.getRotation()` (`app/jni/motion_core.h`, `to_screen`). The RG DS reports 0, so nothing
-changes there. The panels of the RG DDS are portrait by nature and report 1. A thread of its own keeps the sensor events out of the queue of the UI
-thread and the render thread.
+The guest converts the changes in angle to entries in the `hid:USER` ring.
+The game assumes 0.01 s per entry, filters drift and uses a 1.8 °/s dead
+zone. It multiplies yaw by 2.1 and pitch by 1.46. The writer accounts for
+the dead zone and carries rounding error into the next entry.
 
-The guest's `hid:USER` turns the angles into ring entries. We read from the game code how the
-game uses them:
-
-- one fixed step of 0.01 s per ring entry;
-- a stillness and drift filter;
-- a dead zone of 1.8 °/s;
-- an amplification of 2.1 on yaw and 1.46 on pitch.
-
-The writer avoids the dead zone and carries the rounding residue to the next entry, so slow turns are not lost. The
-accelerometer keeps the game's own "up" correction true.
-
-The render thread pauses motion when it stops taking frames for the menu. The Activity
-also pauses motion when it leaves the screen. Under `g_present_mu`, either may resume motion
-only when both pauses have ended and the run is still active. Linux suspends polling and Android turns off
-both sensors. Event publication and pause share a lock so even a batch already being read
-cannot write a turn after pause returns. On resume we discard events older than the resume
-time (Android sensor timestamps and `CLOCK_BOOTTIME` include suspend). The first fresh gyro
-event sets the time and rate for the next interval. The accumulated angles stay intact,
-even if the looper missed the entire pause.
-
-Aiming by motion is on by default. Sensitivity and inversion are settings.
+Opening the menu or leaving the Activity pauses motion. Polling resumes
+only when both pauses have ended and the run is active. The app discards
+events older than the resume time and uses the first fresh gyro event to
+start a new interval. This keeps the accumulated angles and excludes any
+turn during the pause.
 
 ### Keys of the port
 
@@ -479,229 +367,205 @@ The default bindings are as follows. The RG DS Plus has no R3.
 | L3 | Quick save |
 | R3, where fitted | Toggle the frame counter |
 | D-pad up, down | View / Navi, Ocarina |
-| D-pad left, right | Toggle the Iron Boots or Hover Boots |
+| D-pad left, right | Toggle Iron Boots or Hover Boots respectively (USA Rev 1 only) |
 
 The Controls page lets each of L2, R2 and L3 choose off, item I or II, Ocarina, View / Navi,
 Quick save, Quick load or the frame counter. The last three act once per press. The app
-treats the stick clicks independently and passes SELECT to the game. There is no mark key.
+treats the stick clicks independently and passes SELECT to the game.
+
+The RG DS can report L2 and R2 as both trigger axes and keys. The app
+combines them into one press per trigger.
 
 D-pad up and down have the same touch choices and off. A mapped touch lands at the centre
 of the chosen button on the bottom screen. The most recent held binding wins until released.
 A real finger takes priority over all bindings. These coordinates apply on other game
 screens too. Opening the port menu clears the touches until a fresh press.
 
-On the RG DS the joypad's key layout has L2 and R2 as keys (312, 313) and as trigger axes; the app
-takes either, and both at once are one press (checked on 2026-12-18 with `sendevent`).
-
-The boots need the game's own code: see [Native execution](04-native-execution.md#the-boots-on-the-d-pad).
-The d-pad still reaches the game, which uses it in its menus.
+Only USA Rev 1 has the [boots hook](04-native-execution.md#the-boots-on-the-d-pad).
+Adult Link must have the boots and be able to use them. A second press removes
+them. The d-pad still reaches the game's menus in all regions.
 
 ### The menu
 
-The handhelds have a key with Anbernic's mark beside the home key. It opens a menu over the
-game. On the Plus the key is the joypad's `BTN_MODE` (316), read at the device on 2026-12-14; the home key
-is another device (`adc-keys-back`, 309), so the two cannot be confused.
+The Anbernic key opens the [menu](../../app/jni/menu.h). BananaOS uses
+`BTN_MODE` for this key. Holding Home for 1.5 s ends the game on BananaOS.
+On Android, `KEYCODE_F10` can move focus to the other display. The second
+window forwards keys and joystick events to the Activity, so either
+window can receive input.
 
-While the menu is open the game stands still. The render thread reads no frame, so the guest
-process waits on the full frame queue, as it does while the app is away, and the sound is
-paused. The top screen keeps its last picture, dimmed, under a line with the time and the
-battery. The bottom screen shows the list. The d-pad, A, B, X, L, R and the finger go to the menu and the
-game gets no input. A button still held when the menu closes stays up for the game until it is released,
-so the A that chose "Resume" does not also act in the game.
+The render thread stops consuming frames. The guest blocks when the frame
+queue fills. Sound pauses. Vulkan blends the menu over the last picture
+using textures that the CPU updates when the menu changes. The upper panel
+shows the time, battery and available previews. The lower panel shows
+the menu entries.
 
-| Entry | What it does |
+| Entry | Action |
 | --- | --- |
-| Resume | closes the menu; B and the menu key do the same |
-| Save state, Load state | `states/quick` and `states/slot1` through `slot99`. Left and right step by one, L and R by ten. X opens the grid |
-| Frames per Second | 30 or 60, at once while the game runs: 60 draws a picture between two steps of the game's logic ([Native execution](04-native-execution.md#picture-in-between-lever)). Linux and Android default to 60 FPS. The menu saves a choice as `fps=30` or `fps=60`. All three supported regions offer both settings |
+| Resume | Close the menu with A, B or the menu key |
+| Save state, Load state | Choose Quick or a numbered slot. Left and Right step by one, L and R by ten. X opens the grid |
+| Frames per Second | Select 30 or 60 FPS during play. The default is 60 FPS in all regions on Android and BananaOS |
 | Frame counter | Toggle the counter immediately |
-| Controls | L2, R2, L3, D-pad up and down as above, left and right (off, Iron Boots, Hover Boots) and the stick's dead zone (0 to 30 %). Each applies at once |
-| Game language | Auto or one of the languages the version has (USA English, French, Spanish; Europe English, French, German, Italian, Spanish; Japan only Japanese); takes effect at the next start |
-| Screenshot | both screens without the menu, top above bottom, as a PNG in `screenshots/` |
-| Info | the build, the sizes the screens are rendered at, the run's folder |
-| Quit game | asks once, then ends the run as the held home key does. On Android the app closes and its task leaves the recents list, so the launcher is back; until 2026-12-19 it stayed, with the line of how the run ended over the frozen screens. That line is now only for a run that ended by itself |
+| Controls | Change the bindings and stick dead zone immediately |
+| Game language | Choose Auto or one of the game's languages for the next start |
+| Screenshot | Store both panels without the menu in `screenshots/` |
+| Info | Show the build, render sizes and run directory |
+| Quit game | Ask for confirmation and [stop the run](#quitting-during-a-save). Android removes the task from recents |
 
-The finger chooses the row under it while it is down, so one that landed beside its row can slide
-onto it; lifting it does what the row does. On a value `< ... >` the left half steps back and the
-right half steps on, anywhere else on the row the finger is A. The first tap on an unselected
-state row selects it. A tap on the selected row requests the action. A finger
-that was on the screen when the menu opened or closed counts for nobody until it is lifted.
-A menu key cancels a held touch. Moving or lifting that finger cannot act on the new selection,
-even if another key returns to the original row, page or slot. Android's ACTION_CANCEL also
-discards the tap. Only a fresh ACTION_DOWN starts another gesture. During play, cancellation
-releases the finger just as lifting it does.
+The finger can slide between rows before release. On a value in angle
+brackets, the left half steps back and the right half steps forward.
+Tapping an unselected state row selects it. A second tap requests the
+action. Switching between play and the menu cancels the current touch
+and suppresses held buttons until release.
 
-X or a tap on "all slots" opens a grid with Quick and 99 numbered slots. It reads directory
-metadata and available disk space on entry and after a save finishes. Only the selected slot
-needs a picture. A or a tap picks a slot without acting on it. B restores the old selection.
-The top screen shows the selected state's time and a picture two fifths of the screen wide.
-The app saves that picture, up to 480 pixels wide, as `picture.ppm` for Quick and numbered
-slots alike ([Savestates](../savestate.md)). Older states may have no picture.
+The [PNG writer](../../app/jni/png_store.h) streams the upper panel first
+and centres the narrower panel with black margins. It holds one RGB row
+plus its filter byte and renames the temporary file after a successful close.
 
-The render thread checks the selected slot before acting. An empty slot accepts a save
-immediately. A load or replacement asks for confirmation with Cancel selected. A fresh tap
-on the action button or Right followed by A confirms. Shortcuts use this same path for
-Quick, then restore the manual selection. The app rechecks the directory identity before
-dispatch. A save or load closes the menu so the guest can answer. A load starts a new guest
-process from the slot. After a stop, with no live run left, the menu key can restart from Quick.
+### Settings
 
-The menu's picture is drawn on the CPU with the port's own 5x7 font into a canvas of half the
-panel's size (the top's has the whole panel's, for the slot's picture), uploaded as a texture and
-blended over the screen by Vulkan. The app uploads a new menu texture when the menu
-changes. The host test uses the same CPU drawing code.
+The menu writes `settings.txt` in the run's folder. An absent `fps` line
+selects 60 FPS. An explicit `fps=30` or `fps=60` persists across starts.
+Both settings keep the game at 30 logic steps per second. At 60 FPS the guest
+can [interpolate a top-screen picture](04-native-execution.md#picture-in-between-lever)
+between steps. The app tells the guest the selection in `app_interp` and
+reports render thread CPU time in `app_busy_us`. The guest reports support
+in `guest_interp`. The guest checks the frame queue,
+render thread load and remaining audio before drawing an extra picture. A request for
+60 FPS therefore does not guarantee 60 displayed pictures each second.
 
-For a screenshot the app reads both panels without the menu. The PNG writer walks each
-RGBA capture from its last row to its first, starting with the upper panel. It centres the
-narrower panel with black margins. Only one RGB row and its filter byte are needed at a time
-(3,073 bytes at the Plus's width of 1,024 pixels). Stored deflate blocks can span rows or
-split a pixel. The writer updates the checksums as it goes and renames the temporary file
-only after a successful close. The slot preview still uses its own PPM writer.
+The menu keeps the `render` and `view` values when saving other settings.
+On BananaOS the `render` presets are `800x480`, `1024x576` and `1024x768`
+for the Plus. The first uses 2×, the second keeps the bottom at 640×480 and
+the third uses the panel dimensions. Explicit `--native` or `--render` options
+take priority. The Android [launcher](../../app/src/dev/okarina/app/Launcher.java)
+reads the saved view and counter before Vulkan setup. The in-game menu
+has no size selector.
 
-The settings live in `settings.txt` in the run's folder.
-The menu keeps the `render` and `view` values from previous versions.
-Without an `fps` line the player requests 60 FPS.
-On BananaOS the `render` presets are `800x480`, `1024x576` and `1024x768` for the Plus.
-The `--native` and `--render` options override the saved resolution.
-
-The game asks cfg:u for its language once, at its start, so the menu's choice waits for the
-next start. The menu learns the version from the guest's `guest: title <US|EUR|JPN>` line and
-says "not known yet" before it. A chosen language goes to the guest as `--language`; Auto passes
-what the platform gives: on Android the APK's `lang` setting or the device's language, on
-Linux no override, which selects English (BananaOS sets no `LANG`, checked 2026-12-14). The menu's own
-words stay English: its font has ASCII only.
-
-On the RG DS (Android) the same key is scancode 68, `KEYCODE_F10` through the joypad's key
-layout, and the system already uses it: at every press `system_server` moves the key focus to
-the other display (`KEYCODE_F10: switchFocusedScreen` in logcat, 2026-12-14). The app cannot
-stop that; consuming the key does not. So the app takes the key for the menu and makes the
-focus move harmless: the window on the second display takes the focus too and hands its keys
-and joystick events to the activity. Before, that window refused the focus and the buttons
-were dead after every second press of the key.
-
-The Android builder and developer shell use a separate settings screen for size.
-The menu had a "Brightness" entry on the Plus until 2026-12-19. The maintainer had it taken out on
-every device that day. An app could not have offered it for both panels everywhere: on the RG DS
-no window and no setting an app may write moves the top panel's backlight (a test app, 2026-12-19:
-0.7 on the bottom's window took its backlight from 24 to 179 of 255, the top's stayed 36 with every
-way tried); on the RG DDS each window moves its own panel.
-The menu had a "Smoothing" entry until 2026-12-14 (the smoothed upscale of
-`docs/architecture/06-graphics.md`). It is gone: the filter cost GPU time that the fight against
-Ganondorf does not have (`docs/architecture/07-audio.md`). A `smooth=` line in an older
-`settings.txt` is ignored. A slot takes about 45 MB
-(measured on the Plus on 2026-12-14, one save in the Kokiri replay).
+The game reads its language from `cfg:u` at startup. The guest reports
+the build so the menu can offer the correct choices. USA supports English,
+French and Spanish. Europe adds German and Italian. Japan uses Japanese.
+An explicit choice sets `--language`. Auto uses the Android language
+setting or the device language. BananaOS sends no override.
 
 ### HOME and SLEEP
 
-A 3DS tells an application when the player presses HOME or closes the shell. The app does the
-same when it leaves the screen:
-
-- The screen goes off (power key, the shell closed): the game gets SLEEP through `apt`.
-- Any other leave (HOME, the recent apps, another app in front): the game gets HOME.
-
-The app writes `app_event`: the newest event in bits 0-7 and a count in bits 8-31. The guest
-process takes the word once per frame and holds a new event until `apt` can take it. Several
-events while the app is away count as one: the player's last step decides. We did not use a
-queue, because a queue would make the game replay a pause that the player has long ended.
-
-While the app is away, the guest process waits on the full frame queue, so the game does not
-run on.
+When the Android Activity leaves the screen, the app sends SLEEP if the
+device is no longer interactive and HOME otherwise. The low byte of
+`app_event` holds the latest event. The upper 24 bits count changes.
+The guest checks the word once per frame and retains the most recent event
+until `apt` accepts it. The frame queue fills while the app is away, so the
+guest pauses without building up a queue of obsolete events.
 
 ## Savestates
 
-A savestate is one moment of the game that the player can load again in seconds. It has two
-parts:
+A savestate records the game and the renderer at the same frame boundary.
+The game can leave registers unchanged across frames. Only the renderer
+knows the contents of those registers because it executes the command lists.
 
-| Part | File | Written by | Holds |
-| --- | --- | --- | --- |
-| the guest's part | `guest.bin`, `savedata/`, `meta.txt` | the guest process | guest memory, the HLE state, the scheduler, the threads, the save files |
-| the renderer's part | `renderer.bin` | the app process | the PICA200 register file and shader memory, VRAM and the linear heap as the renderer has them, which buffers the screens show |
+| Part | Files | Contents |
+| --- | --- | --- |
+| Guest | `guest.bin`, `savedata/`, `meta.txt` | Guest memory, HLE state, scheduler, threads and save files |
+| Renderer | `renderer.bin` | PICA200 registers, shaders, VRAM, linear heap, screen buffers and, in version 2, the panel images |
+| Menu | `picture.ppm`, if present | A preview of the top screen |
 
-The renderer must store its own part. The game writes a PICA200 register only when its value
-changes, and the guest process does not parse the command lists. So only the renderer knows
-the state that the next picture depends on.
+Both Vulkan players read renderer version 1 and write version 2. Version 2
+also preserves the colour attachments and pending VRAM ranges. A load needs
+the same render layout, including both resolutions. Guest and renderer
+version numbers are independent.
 
 ### What the guest's part stores
 
-`docs/savestate.md` describes guest formats 3 to 5. The contents of `guest.bin` include
+The [format reference](../savestate.md) covers guest versions 3 to 5.
+`guest.bin` includes the following data.
 
-- every range of the guest's address space, with its writability, and the bytes of every
-  writable range and of the read-only ranges that the HLE writes (VRAM, the configuration and
-  shared pages, HID's block); pages of zeros are left out;
-- every live kernel object, with pointers written as indices, and the handle table;
-- each thread's record and its saved registers, the virtual clock and the scheduler counters;
-- the globals of each service: GSP, APT, HID, the DSP with its 24 voices, `fs:USER` with its
-  open save files, `y2r:u`;
-- the shadow of the write tracking, so the guest can resume frame records at the saved pair,
-- the last camera, models and bone matrices for interpolation when available (format 5).
+- Address ranges and their permissions. The file stores writable memory
+  and read-only ranges that the HLE writes, such as VRAM, shared pages and
+  the HID block. It omits zero pages.
+- Live kernel objects, references encoded as indices and the handle table.
+- Thread records, saved registers, virtual clock and scheduler counters.
+- State for GSP, APT, HID, DSP (24 voices), `fs:USER` (including open save
+  files) and `y2r:u`.
+- The memory shadow for resuming write tracking at the saved pair.
+- The previous camera, models and bone matrices for interpolation when
+  available (format 5).
 
-It does not store `.text`, `.rodata` or the stub area. The new process makes them again, and an
-FNV-1a 64 hash of the patched game image proves they are the same.
+The new process recreates `.text`, `.rodata` and the stubs. The guest checks
+that the 64-bit FNV-1a hash of its game image matches the stored hash.
 
 ### The save point
 
-A state is written at one place: right after a VBlank pair, before that frame's input. At that
-moment no thread holds the guest lock, and every thread is parked in a blocking call. A spike
-showed that every parked kind resumes exactly in a new process (20 of 20 cases on the RG DS,
-under the seccomp net).
+`idle_vblank` finishes a VBlank pair and the previous frame record before
+taking the new frame's input. At that point no thread holds the guest lock.
+Threads are waiting, have yielded while polling or have just woken with their
+results in their saved registers. On load the guest resumes at this point
+and takes the saved frame's input.
 
 ### The refusal rule
 
-A save that cannot be taken exactly is refused by name. It never ends the run and never leaves
-a directory. Examples of a refusal:
+If a save cannot reproduce the state, the guest refuses it and play continues.
+The following conditions can cause a refusal.
 
-- a thread is inside a call that the seccomp safety net answers (its float registers are in a
-  signal frame, not in its saved record);
-- the frame record of the current frame already holds data;
-- the renderer did not write its part;
-- a kernel object has a reference that no module declared;
-- a file in the save folder that the game could not have made.
+- A thread's floating-point registers are still in a seccomp signal frame.
+- The current frame record already contains data.
+- The renderer could not supply its part.
+- A kernel object has a reference that no module declared.
+- The save folder contains a file that the game could not have created.
 
-The app shows the reason for 3 s over the lower panel and writes it to logcat:
-`state: save refused: <why>`.
+The app logs the reason. The message at the bottom of the upper panel lasts
+2.5 seconds and reads `Save refused. The game goes on.` or `Load refused. The game goes on.`
 
-A load checks everything before it touches guest memory: the magic, the version, the image
-hash, every record's size, every index and every stored address. A hostile file for each field
-is in `tests/guest/state_hostile.sh`.
+The load checks the magic, version, image hash, record sizes, indices and
+stored addresses.
 
 ### Save and load over the boundary
 
-A save:
+The menu lists [slots](../../app/jni/state_slot.h) under `states/quick` and
+`states/slot1` through `states/slot99`. It reads metadata for all slots
+and loads only the selected preview. Saving to an empty slot needs no
+confirmation. Loading or overwriting a slot requires confirmation with
+**Cancel** selected by default. Quick shortcuts follow the same rules.
+The app rechecks the directory identity before dispatch and closes the
+menu so the guest can answer.
 
-1. The app process writes a request into `app_state`, with the directory in `app_state_path`.
-2. At its next VBlank pair, the guest process asks the app process for the renderer's part
-   (`renderer_ask`) and copies its own part into memory.
-3. The app process has finished every frame before the state's. It writes `renderer.bin`'s bytes
-   and the slot's picture into shared memory that both processes have (`--state-part-fd`), and
-   answers. The game goes on. A shared copy needs an open save
-   request from the app. Without one there is no slot to name, so
-   the app refuses the copy. A standalone guest save supplies its
-   own directory.
-4. A thread of the guest process writes everything into `<dir>.tmp`, syncs it, renames
-   `<dir>.tmp` to `<dir>`, syncs the parent directory and answers `kStateSaved`. The panel says
-   "Saved" only then.
+For both Quick and numbered slots the app and guest use the same save protocol.
 
-So the game stands for the copies and not for the disk. Until 2026-12-19 it stood until the files
-were synced, 4.4 to 7.3 s on the RG DS Plus ([Performance](09-performance.md), "A savestate on the
-RG DS Plus"). The end of a run waits for the thread.
+1. The app sets `app_state_path` and publishes a save request in `app_state`.
+2. At the next VBlank pair the guest sets `renderer_frame`, asks for the
+   renderer's part through `renderer_ask` and copies its own state into memory.
+3. After consuming all earlier records the app copies the renderer bytes and
+   preview to a separate shared file (`--state-part-fd`) and answers through
+   `renderer_done`. It accepts a shared copy only for an open save request.
+   `Saving: quick` means the write is still in progress.
+4. A guest thread writes the files in `<dir>.tmp`, syncs them, publishes the
+   directory and syncs its parent. Only then does `guest_state` report
+   `kStateSaved` and the app show `Saved: quick` or the numbered slot name.
+
+When the app dispatches a save as it resumes from the pause for the preview,
+it keeps audio paused until the first guest frame after the renderer's answer.
+That frame confirms both copies have finished. The [audio recovery rules](07-audio.md#resuming-after-save-state)
+also release the pause on refusal, a blocked audio writer or a 500 ms limit.
+A request waiting behind a disk write does not extend the pause.
+
+Play resumes during the background write. Quitting [waits for the writer](#quitting-during-a-save).
+If the app cannot create the shared file, the guest supplies a directory
+for the renderer and saves synchronously.
+
 One further request can wait during the write. The render thread keeps the action, slot,
 checked directory and picture together for the menu and mapped shortcuts. A second save to
 the same slot is refused. A confirmed load of that slot waits for the new state and is
 cancelled if the write fails. The app reports further requests as busy and logs any
 waiting request it cancels when the run ends.
 
-The rename makes the save atomic: a kill during a save leaves the old state or none, never a
-partial one. On Android's shared storage, `renameat2` with `RENAME_EXCHANGE` fails with
-`EINVAL`, so there the guest process renames through `<dir>.old`. If the primary name is missing, the menu reads the date and optional picture
+The [state writer](../../runtime/hle/state.cpp) exchanges the temporary
+directory with an existing slot using `renameat2` and `RENAME_EXCHANGE`
+where supported. Otherwise it moves the old slot to `<dir>.old` first.
+An interruption between renames can leave the primary name missing.
+If the primary name is missing, the menu reads the date and optional picture
 from a backup with a regular `OOT3DSST` marker. It sends the primary name after any pending save
 finishes, so only the guest restores the backup during play. After the guest exits, the app itself
 restores a quick state on request before opening `renderer.bin`.
 
-Before the copies, a quicksave in shared storage
-held the game for 1.78-1.88 s on the RG DS, against 1.09 s in private storage. On the RG DDS it was
-0.38-0.56 s, against 0.23-0.38 s (2026-12-19, `docs/savestate.md`).
-
-A load does not happen inside the running guest process. A guest's threads cannot be replaced
-in a running process. So:
+A load starts a fresh guest process.
 
 1. The app process asks for a load.
 2. The guest checks the records, pages and live save files against the requirements of a fresh
@@ -712,58 +576,90 @@ in a running process. So:
    `first_frame` is the state's frame.
 5. It starts a new guest process with `--state-load <dir> --state-saves live`.
 
-A load on the RG DS took 0.24 s. On the RG DDS the first picture came 0.33-0.57 s after the key press. `--state-saves live` leaves the player's own save files as they
-are. A load on the host uses the state's copy of the save files instead.
-
-A run is deterministic, so a loaded state can be checked against the run that was never
-stopped. `tools/state-same.sh` saves at frame N, loads, runs to frame M, and compares the
-guest log, the GX fingerprints and (with `capture`) the pictures. It prints `STATE: SAME`.
+`--state-saves live` leaves the player's save data in place. Each save file
+that was open at the save point must still exist as a regular file and be at
+least as large as it was when the guest saved the state.
 
 ## Getting the game onto the device
 
-The repository, the APKs we publish and the builder carry no game data. The player supplies
-their own decrypted dump of `CTR-P-AQEE` Rev 1.
+The [release packages](../../README.md#select-your-download) contain no
+game data. The importer takes a decrypted `.cci` or `.3ds` card dump and
+checks the product code and executable against the supported builds.
+The two platforms differ in where they read RomFS during play.
+
+| System | Package | Executable | RomFS source |
+| --- | --- | --- | --- |
+| BananaOS | `Okarina.sh` | `/data/okarina/<build>/code.elf` | A byte range in the original card dump |
+| Android | `Okarina.apk` | Private game directory for the selected volume | An imported file on that volume |
 
 ### The rule on keys
 
-The port never handles key material: no AES, no keyX or keyY, no tickets. It accepts only a
-container that the player has already decrypted with their own tool. `romtool verif` proves
-that an image is decrypted without any key: it checks the exheader hash, the superblock hashes,
-the per-file hashes and the hash tree. An encrypted dump is refused by name.
+The importer has no game decryption keys. `romtool verif` checks the exheader,
+superblocks, files and hash tree of the player's decrypted dump. It refuses an
+encrypted dump by name. The importer decompresses `.code` and writes `code.elf`
+(see [The 3DS](02-3ds-hardware.md)). APK signing is separate.
 
-A decrypted container still holds a compressed `.code`. `romtool` decodes it into `code.elf`
-without any key (see [The 3DS](02-3ds-hardware.md)).
+### BananaOS installation
+
+Both the dump and `Okarina.sh` stay in `BANANA/roms/3ds` on the card.
+The [shelf script](../../tools/linux/banana/Okarina.sh) checks the
+unpacked package size plus a 192 MiB reserve for the ELF, filesystem
+overhead and caches.
+
+1. The shelf script checks for a complete installation of its version under
+   `/data/okarina`. If necessary it checks and unpacks its payload in a staging
+   directory. It identifies game candidates by header. L and R select a file.
+2. On **Install & Play**, [`okarina-import prepare`](../../app/linux/import_cache.cpp) checks the dump and creates
+   `/data/okarina/<build>/code.elf`. It can reuse this import when the dump's
+   size and modification time and the ELF's size and digest match the stamp.
+   It returns the RomFS offset and length in the original dump.
+3. The script publishes the package files and then `VERSION`. An interrupted
+   installation with no valid marker triggers another install on the next
+   start. `run.sh` supplies the build directory and RomFS range to the Vulkan
+   launcher. The game reads RomFS from the dump as needed.
+
+The script remembers the selected filename in `launcher-game`. For a complete
+installation with that game present the countdown lasts two seconds. A starts
+immediately, SELECT pauses the countdown, X changes the launcher language and
+B returns to the shelf. The uninstall option removes the installed program
+and launcher preferences. The build directories and saves remain. Removing
+the shelf entry also requires deleting `Okarina.sh`.
 
 ### BananaOS launcher updates
 
-The shelf script embeds `tools/linux/banana/update.py`. During the two-second
-automatic start it runs the system Python 3 and curl in the background. Only
-a complete result at timeout can interrupt play. SELECT then START runs a
-foreground check. Developer launches and initial setup do not contact GitHub.
+The installed launcher determines which update path is available. For a
+manual update, replace the shelf script and confirm **Replace version**.
 
-The helper compares numeric `vMAJOR.MINOR.PATCH` tags from the first 30 GitHub
-releases, including published pre-releases with a Linux package. It trusts
-the repository and GitHub over verified HTTPS. The asset size and SHA-256 come
-from that API. There is no separate publisher signature. Build the package
-from the clean release tag so its header matches the advertised version.
+The [development updater](../../tools/linux/banana/update.py) checks for
+releases in the background during automatic start. Only a complete result
+at the end of the countdown can interrupt play. Initial setup and developer
+launches skip the check. SELECT then START checks in the foreground.
 
-After confirmation the helper downloads beside the shelf entry, checks the
-size, digest and header, backs up the old script and replaces it by rename.
+It compares numeric release tags, including published pre-releases with a
+Linux package. It gets the size and SHA-256 digest from the release API
+over HTTPS. There is no separate publisher signature.
+
+The check requires a single uploaded `Okarina.sh` asset of at most 128 MiB
+with a SHA-256 digest. Before download the launcher requires free space for
+both scripts plus 256 MiB. The helper downloads beside the shelf entry, checks
+the size, digest and version header, backs up the old script as `Okarina.sh.bak`
+and replaces it by rename.
 The new script runs its normal `--install-only` path before restart. If that
 fails, the old script is restored and run in the same mode to repair any
-partial installation. The existing VERSION-last publication rule still applies.
+partial installation. Both installations publish `VERSION` last.
 
 ### Standalone Android launcher
 
-After storage access is granted, `Main` settles the old folder name before
-`Launcher` creates or scans `Okarina-RGDS` on the selected volume. On API 30+
-`StorageManager` supplies the directories and IDs of mounted, writable removable
-volumes. On earlier versions the launcher uses primary storage. Only the ID
-is saved. A missing ID on a later launch returns to the picker before any
-folder is created. Switching volumes leaves each folder and its saves intact.
-A failed directory listing gets its own error message.
+The [Activity](../../app/src/dev/okarina/app/Main.java) requests storage
+access and resolves the shared folder name before the launcher scans
+`Okarina-RGDS`. From API level 30, the [volume picker](../../app/src/dev/okarina/app/Volume.java)
+can also select a mounted, writable removable volume. It stores only the
+volume ID. If the volume is missing, the app returns to the picker before
+creating any directories. Changing volumes leaves each volume's saves in
+place.
+
 While waiting for a ROM, the launcher scans again on resume. **Search again**
-also works when a USB transfer leaves the app in the foreground.
+starts a scan when a USB transfer leaves the app in the foreground.
 
 The picker reads usable space from the private files directory and the
 mounted card. The import checks the staging directories again after clearing
@@ -779,7 +675,7 @@ The importer writes RomFS directly to the matching Android app directory
 on the card, in the inactive one of `game-0` and `game-1`. No full internal
 copy is needed. A private symbolic link at `game.next/romfs.bin` points to
 that file. Before stamping, the app checks its length against the import
-result. `GameStore` publishes the link and executable together by renaming
+result. [`GameStore`](../../app/src/dev/okarina/app/GameStore.java) publishes the link and executable together by renaming
 `game.next` to `game` after moving the previous game aside. Recovery restores
 the old directory if publication was interrupted. Only after publication
 does it remove the previous data. A launch checks that the link targets one
@@ -794,109 +690,31 @@ storage access, the selected volume, the installed game stamp and the original
 file attributes again. A missing file key or a symbolic link skips the offer.
 No delete request survives a restart.
 
-### Three earlier packaging methods
-
-We built the ways onto the device in this order:
-
-| Way | Where it runs | What it does | State on 2026-12-09 |
-| --- | --- | --- | --- |
-| PC builder | the player's computer | `oot3d-builder build --rom <rom> --out <apk>`: checks the dump, writes `code.elf` and the RomFS into a copy of the template APK, signs it with a key it keeps for the player | built; frozen at its command line |
-| import in the shell APK | the RG DS | finds the dump in `OoT3D-Native/`, checks it, copies the RomFS and writes `code.elf` into the app's private storage | built |
-| builder APK | the RG DS | reads the dump, builds and signs the game APK on the device, installs it through Android's package installer | built and run on the RG DS; replaces the two above once it plays from a clean device |
-
-All three use the same template APK: a shell without game data. A game APK has its own package,
-`dev.oot3dnative.game`, and the dump's own HOME Menu icon. A developer build,
-`dev.oot3dnative.app`, stays separate.
-
-In a game APK, the RomFS is stored uncompressed and 4-byte aligned in
-`assets/game/romfs.bin`. The guest process reads it in place from `base.apk` with `pread`:
-`--romfs <sourceDir>/base.apk:<offset>:<size>`. Nothing is stored twice. `code.elf` is
-unpacked once into `files/` at the first start.
-
-Measured on the RG DS:
-
-| Step | Time | Source |
-| --- | --- | --- |
-| import in the shell APK (check, copy while hashing, `code.elf`) | 11.07-11.22 s | measurement log, 2026-12-05 |
-| builder APK: build of the 474 MB game APK | 12.5-13.7 s, of which the dump read 7-8 s and the v2 signature 1.1 s | a spike, 2026-12-08 |
-| builder APK: first install, with one Install tap | 13.4 s | `docs/builder.md`, 2026-12-09 |
-
-The first install needs the "install unknown apps" switch and one Install tap. A later build by
-the same builder installs as an update without a dialog on Android 14 and keeps the game's
-private files.
-
-The signature is APK Signature Scheme v2 with RSA-2048 and SHA-256, made with Android's own
-APIs. No third-party library is used. The builder makes the player's key at the first build
-and keeps it in its private storage. If the key is lost, the builder guides the player through
-one reinstall.
-
-### Settings
-
-The standalone Okarina.apk offers storage selection and launcher language before play. Its manifest omits
-SettingsScreen. Motion aiming stays on at 100% without inversion. Before Vulkan setup,
-Launcher.displaySettings reads the menu's view and counter from files/settings.txt.
-Without a saved `view`, the RG DS starts at 2× in 4:3 and the RG DDS at 3× in 5:3.
-The RG DDS always uses 5:3. The app ignores `settings.properties`.
-
-A builder-generated game APK carries its settings in `assets/settings.properties`: resolution (2x, panel size,
-1x), the 4:3 top screen, aiming by motion with sensitivity and inversion, and the fps counter.
-On the RG DDS the settings screen offers 3x and 1x, and no 4:3: its top panel is 5:3 and
-3x is its panels' size, so the other choices would change nothing (`Settings.java`, `forStart`).
-Sound is always on. Settings that the game's own settings screen changes go into
-`files/settings-override.properties`. At start the order is: intent extra, then the override,
-then the builder's value, then the built-in constant. A rebuild with a new builder value wins
-over the player's older override of the same key.
-
 ### Where saves live
 
-A packaged or imported game keeps its saves on the selected shared volume. On internal storage the path is
-`/storage/emulated/0/Okarina-RGDS/saves/savedata/`, and its savestates in
-`Okarina-RGDS/states/`. An uninstall does not remove this folder. A new install, even one signed
-with another key, finds the saves there. The game needs "All files access" for it; on the RG DS
-and the RG DDS this is granted by default.
+On Android the selected volume holds `Okarina-RGDS/saves/savedata/` and
+`Okarina-RGDS/states/`. The internal volume starts at `/storage/emulated/0/`.
+An uninstall preserves these shared directories. Reinstalling with another
+signing key can still recover them once the app has access. Other apps with
+all files access can change these files, so private directory checks such as
+mode 0700 and ownership cannot apply here.
 
-The price is weaker protection. Any app with all files access can change these files. The
-checks for a private directory (mode 0700, own uid) cannot hold on shared storage.
+An uninstall removes private recordings, caches and imported game files.
+[SharedFolder](../../app/src/dev/okarina/app/SharedFolder.java) handles migration from the old `OoT3D-Native/` folder.
 
-Recordings, the shader cache and the private game import are lost with an uninstall.
-
-The folder was named `OoT3D-Native/` before; the app renames an old one at its start
-(`SharedFolder.java`).
+On BananaOS, `/data/okarina/<build>/` holds `save/savedata/`, `states/`,
+`settings.txt`, shader caches and recordings. The launcher leaves this data
+in place during an update or uninstall.
 
 ## Play recordings
 
-The app records each run that has no input script and does not start from a savestate. It
-keeps the newest recordings in `files/recordings/` with a copy of the save as it was before the
-run. With `--record-input <file>`, the guest process writes all input that `hid:USER` takes from
-the app as an input script:
+The [app](../../app/jni/record.h) records runs that start from boot without
+an input script. If it cannot prepare the recording, play can continue. The run's
+`recordings/` folder keeps the latest recordings with a copy of the save
+from before each run. The guest uses `--record-input <file>` to record the following data.
 
-- a line at each frame where the buttons, the circle pad, touch, the gyroscope turn or the
-  gravity change;
-- HOME and SLEEP at the frame where `apt` took them;
-- each open of a save file as an anchor, so a replay on another build stays in step;
-- every 600 frames the GX fingerprint: the count and the FNV-1a hash of the command lists so
-  far.
-
-`tools/recording.sh pull` gets the recording from the device. `tools/recording.sh replay` runs
-the game code on the host with the recorded input and the save as it was before the run, and
-compares the logs and the fingerprints:
-
-```
-REPLAY: SAME <k> lines and <j> GX fingerprints through frame <n>
-```
-
-This works because the guest process is deterministic: the virtual clock moves only with the
-game's calls, and all host input follows guest progress. A recording of a hang on the device
-names the hang on the host, where a debugger can look at it. Older recordings can also contain diagnostic
-comments of the form `# mark <k> at frame <n>`.
-
-## Sources
-
-- `runtime/shared/boundary.h`: layout version 13, offsets, futex words, lock, input, events, savestate words
-- `app/jni/app.cpp`, `app/build.sh`: `posix_spawn`, `libguest.so`, `boundary.bin`
-- `app/jni/guest_file.h`, `app/jni/read_ahead.h`, `app/linux/cli.cpp`: `slow_files`
-- `app/jni/input.h`, `app/jni/input.cpp`, `app/jni/motion.cpp`: dead zone, circle pad, touch mapping, sensor thread
-- `app/src/dev/okarina/app/Main.java`: the `FAIL no presentation display` line
-- `docs/savestate.md`: state format, save point, refusal rule, load by restart, shortcuts, shared storage
-- `docs/builder.md`: PC builder, import, builder APK, settings override, saves in shared storage
-- `docs/guest-process.md` §11, `tools/recording.sh`: recordings and `REPLAY: SAME`
+- changes to buttons, circle pad, touch, gyroscope turn and gravity
+- HOME and SLEEP at the frame where `apt` took them
+- each save file open as a replay anchor
+- a GX fingerprint every 600 frames, with the cumulative command list count
+  and FNV-1a hash.
