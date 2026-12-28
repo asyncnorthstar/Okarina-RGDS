@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -860,7 +861,7 @@ int cmd_tree(const char* path, size_t limit) {
     std::printf("RESULT: FAIL\n");
     return 1;
   }
-  // Acceptance tests for the FST (ROADMAP queue item 2), each its own line so a
+  // Acceptance tests for the FST, each its own line so a
   // regression names itself instead of showing up as a smaller file count.
   if (t.sequential)
     r.ok("level-3 tables sequential", "4 tables + 16-byte-aligned file data");
@@ -901,6 +902,102 @@ int cmd_tree(const char* path, size_t limit) {
   return r.fails == 0 ? 0 : 1;
 }
 
+bool export_error(const fs::path& path, const std::string& reason) {
+  std::printf("FAIL: %s: %s\nRESULT: FAIL\n", path.c_str(), reason.c_str());
+  return false;
+}
+
+bool export_directory(const fs::path& path) {
+  std::error_code ec;
+  fs::create_directories(path, ec);
+  return !ec || export_error(path, ec.message());
+}
+
+// Keep all writes private until every stream has closed successfully. For a
+// multi-file export, retain the previous files until the manifest is in place.
+class Export {
+  struct File {
+    fs::path dst, staged, backup;
+    bool saved = false, published = false;
+  };
+  fs::path dir;
+  std::vector<File> files;
+
+ public:
+  ~Export() {
+    if (dir.empty()) return;
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+  }
+
+  template <class Writer>
+  bool stage(const fs::path& dst, Writer write) {
+    std::error_code ec;
+    const auto status = fs::symlink_status(dst, ec);
+    if (ec && ec != std::errc::no_such_file_or_directory)
+      return export_error(dst, ec.message());
+    if (fs::exists(status) && !fs::is_regular_file(status))
+      return export_error(dst, "expected a regular file");
+    if (dir.empty()) {
+      auto pattern = (dst.parent_path() / ".romtool-XXXXXX").string();
+      if (!mkdtemp(pattern.data())) return export_error(dst, std::strerror(errno));
+      dir = pattern;
+    }
+    const auto name = std::to_string(files.size());
+    const fs::path staged = dir / name;
+    std::FILE* f = std::fopen(staged.c_str(), "wb");
+    if (!f) return export_error(dst, std::strerror(errno));
+    bool ok = write(f) && !std::ferror(f);
+    if (std::fflush(f) != 0) ok = false;
+    if (std::fclose(f) != 0) ok = false;
+    if (!ok) return export_error(dst, "cannot write complete file");
+    files.push_back({dst, staged, dir / (name + ".old")});
+    return true;
+  }
+
+  bool bytes(const fs::path& dst, const std::vector<uint8_t>& data) {
+    return stage(dst, [&](std::FILE* f) {
+      return data.empty() || std::fwrite(data.data(), 1, data.size(), f) == data.size();
+    });
+  }
+
+  bool publish() {
+    std::error_code ec;
+    // Withdraw the old manifest first. Restore it last if a rename fails.
+    if (files.size() > 1) {
+      for (auto it = files.rbegin(); it != files.rend(); ++it) {
+        fs::rename(it->dst, it->backup, ec);
+        if (ec == std::errc::no_such_file_or_directory) continue;
+        if (ec) return rollback(it->dst, ec);
+        it->saved = true;
+      }
+    }
+    for (auto& file : files) {
+      fs::rename(file.staged, file.dst, ec);
+      if (ec) return rollback(file.dst, ec);
+      file.published = true;
+    }
+    return true;
+  }
+
+ private:
+  bool rollback(const fs::path& failed, std::error_code reason) {
+    for (const auto& file : files) {
+      std::error_code ec;
+      if (file.saved) fs::rename(file.backup, file.dst, ec);
+      else if (file.published) fs::remove(file.dst, ec);
+      if (ec) {
+        std::printf("FAIL: cannot restore %s: %s\n", file.dst.c_str(), ec.message().c_str());
+        if (!dir.empty()) {
+          std::printf("  kept recovery files in %s\n", dir.c_str());
+          dir.clear();
+        }
+      }
+    }
+    return export_error(failed, reason.message());
+  }
+};
+
 int cmd_get(const char* path, const std::string& want, const fs::path& out) {
   std::FILE* f = nullptr;
   Loaded l;
@@ -911,26 +1008,27 @@ int cmd_get(const char* path, const std::string& want, const fs::path& out) {
   for (const auto& e : t.files)
     if (e.path == want || e.path == "/" + want) hit = &e;
   if (!t.valid || !hit) {
-    std::printf("FAIL: %s not in the RomFS tree\n", want.c_str());
+    std::printf("FAIL: %s not in the RomFS tree\nRESULT: FAIL\n", want.c_str());
     std::fclose(f);
     return 1;
   }
-  std::vector<uint8_t> buf(hit->size);
   const uint64_t base = l.ncch.offset + uint64_t(l.ncch.romfs_off) * kMediaUnit;
-  if (!read_at(f, base + 0x1000 + t.file_data_off + hit->offset, buf.data(),
-               buf.size())) {
-    std::printf("FAIL: short read of %s\n", want.c_str());
+  const uint64_t data = base + 0x1000 + t.file_data_off;
+  if (hit->offset > t.data_region || hit->size > t.data_region - hit->offset ||
+      !in_file(l, data, hit->offset) || !in_file(l, data + hit->offset, hit->size)) {
+    std::fclose(f);
+    std::printf("FAIL: invalid RomFS range for %s\nRESULT: FAIL\n", want.c_str());
+    return 1;
+  }
+  std::vector<uint8_t> buf(hit->size);
+  if (!read_at(f, data + hit->offset, buf.data(), buf.size())) {
+    std::printf("FAIL: short read of %s\nRESULT: FAIL\n", want.c_str());
     std::fclose(f);
     return 1;
   }
   std::fclose(f);
-  std::FILE* o = std::fopen(out.string().c_str(), "wb");
-  if (!o || std::fwrite(buf.data(), 1, buf.size(), o) != buf.size()) {
-    if (o) std::fclose(o);
-    std::printf("FAIL: cannot write %s\n", out.string().c_str());
-    return 1;
-  }
-  std::fclose(o);
+  Export output;
+  if (!output.bytes(out, buf) || !output.publish()) return 1;
   std::printf("%s -> %s\n", hit->path.c_str(), out.string().c_str());
   std::printf("  %zu B  sha256 %s\n", buf.size(),
               sha256_hex(buf.data(), buf.size()).c_str());
@@ -1605,7 +1703,7 @@ int cmd_payload(const char* path, bool scan) {
 // A raw blob: no container, no offsets, no name. This exists because the cheapest
 // way to settle what the ExeFS .code encoding is, is to look at a known *decoded*
 // image - a memory dump of the running game - and this is the tool that finds one
-// inside an arbitrary blob and measures it (ROADMAP queue item 1e).
+// inside an arbitrary blob and measures it.
 int cmd_raw(const char* path, bool scan) {
   std::printf("romtool raw %s\n", path);
   std::error_code ec;
@@ -1687,16 +1785,9 @@ int cmd_decode(const char* path, const fs::path& out) {
     std::printf("  note           exheader flag bit 0 is clear, so this is the "
                 "stored .code written verbatim\n");
 
-  std::error_code ec;
-  fs::create_directories(out, ec);
   const fs::path dst = out / "code.image";
-  std::FILE* o = std::fopen(dst.string().c_str(), "wb");
-  if (!o || std::fwrite(buf.data(), 1, buf.size(), o) != buf.size()) {
-    if (o) std::fclose(o);
-    std::printf("FAIL: cannot write %s\nRESULT: FAIL\n", dst.string().c_str());
-    return 1;
-  }
-  std::fclose(o);
+  Export output;
+  if (!export_directory(out) || !output.bytes(dst, buf) || !output.publish()) return 1;
   std::printf("  wrote          %s\n", dst.string().c_str());
   std::printf("RESULT: PASS\n");
   return 0;
@@ -1859,52 +1950,69 @@ int cmd_extract(const char* path, const fs::path& out) {
   Report r;
   if (!load(path, f, l, r)) { std::printf("RESULT: FAIL\n"); return 1; }
 
-  std::error_code ec;
-  fs::create_directories(out, ec);
-  fs::path exefs_dir = out / "exefs";
-  fs::create_directories(exefs_dir, ec);
+  const fs::path exefs_dir = out / "exefs";
+  const fs::path names_file = out / "romfs-names.txt";
+  const fs::path mf = out / "manifest.json";
+  const auto fail_read = [&](const fs::path& dst, const std::string& reason) {
+    std::fclose(f);
+    export_error(dst, reason);
+    return 1;
+  };
+  if (l.exefs.empty()) return fail_read(exefs_dir, "empty or unreadable ExeFS");
+  const RomfsTree tree = read_romfs_tree(f, l.ncch);
+  if (!tree.valid) return fail_read(names_file, "RomFS: " + tree.error);
+  if (!tree.no_cycles || !tree.parents_agree || !tree.extents_inside ||
+      tree.dirs_visited != tree.dir_entries || tree.files.size() != tree.file_entries)
+    return fail_read(names_file, "incomplete RomFS tree");
+  if (!export_directory(exefs_dir)) {
+    std::fclose(f);
+    return 1;
+  }
 
+  Export output;
   std::map<std::string, std::pair<uint64_t, std::string>> manifest;
   const uint64_t data = l.ncch.offset + uint64_t(l.ncch.exefs_off) * kMediaUnit + 0x200;
   for (const auto& e : l.exefs) {
-    if (!in_file(l, data + e.offset, e.size)) continue;
+    const std::string fn = e.name == ".code" ? "code.bin" : e.name;
+    if (fn.empty() || fn == "." || fn == ".." || fn.find_first_of("/\\\"") != std::string::npos ||
+        manifest.count(fn))
+      return fail_read(exefs_dir, "invalid or duplicate ExeFS name: " + fn);
+    const fs::path dst = exefs_dir / fn;
+    if (!in_file(l, data + e.offset, e.size))
+      return fail_read(dst, "ExeFS entry extends past the end of the input");
     std::vector<uint8_t> buf(e.size);
-    if (!read_at(f, data + e.offset, buf.data(), buf.size())) continue;
-    std::string fn = e.name == ".code" ? "code.bin" : e.name;
-    fs::path dst = exefs_dir / fn;
-    std::FILE* o = std::fopen(dst.string().c_str(), "wb");
-    if (!o) continue;
-    std::fwrite(buf.data(), 1, buf.size(), o);
-    std::fclose(o);
+    if (!read_at(f, data + e.offset, buf.data(), buf.size()))
+      return fail_read(dst, "short read of ExeFS entry");
+    if (!output.bytes(dst, buf)) {
+      std::fclose(f);
+      return 1;
+    }
     manifest[fn] = {buf.size(), sha256_hex(buf.data(), buf.size())};
   }
-  const RomfsTree tree = read_romfs_tree(f, l.ncch);
   std::fclose(f);
 
-  fs::path names_file = out / "romfs-names.txt";
-  std::FILE* nf = std::fopen(names_file.string().c_str(), "wb");
-  if (nf) {
-    for (const auto& e : tree.files)
-      std::fprintf(nf, "%s\n", e.path.size() > 1 ? e.path.c_str() + 1 : e.path.c_str());
-    std::fclose(nf);
-  }
+  if (!output.stage(names_file, [&](std::FILE* nf) {
+        for (const auto& e : tree.files)
+          if (std::fprintf(nf, "%s\n", e.path.size() > 1 ? e.path.c_str() + 1 : e.path.c_str()) < 0)
+            return false;
+        return true;
+      })) return 1;
 
   // Deterministic manifest: sorted keys, no timestamps.
-  fs::path mf = out / "manifest.json";
-  std::FILE* m = std::fopen(mf.string().c_str(), "wb");
-  if (!m) return 1;
-  std::fprintf(m, "{\n  \"source_sha256_is_omitted\": true,\n  \"product_code\": \"%s\",\n",
-               l.ncch.product_code.c_str());
-  std::fprintf(m, "  \"program_id\": \"%016llx\",\n", (unsigned long long)l.ncch.program_id);
-  std::fprintf(m, "  \"exefs\": {\n");
-  size_t i = 0;
-  for (const auto& [name, info] : manifest)
-    std::fprintf(m, "    \"%s\": {\"size\": %llu, \"sha256\": \"%s\"}%s\n", name.c_str(),
-                 (unsigned long long)info.first, info.second.c_str(),
-                 ++i == manifest.size() ? "" : ",");
-  std::fprintf(m, "  },\n  \"romfs\": {\"directories\": %zu, \"files\": %zu}\n}\n",
-               tree.dirs_visited, tree.files.size());
-  std::fclose(m);
+  if (!output.stage(mf, [&](std::FILE* m) {
+        std::fprintf(m, "{\n  \"source_sha256_is_omitted\": true,\n  \"product_code\": \"%s\",\n",
+                     l.ncch.product_code.c_str());
+        std::fprintf(m, "  \"program_id\": \"%016llx\",\n", (unsigned long long)l.ncch.program_id);
+        std::fprintf(m, "  \"exefs\": {\n");
+        size_t i = 0;
+        for (const auto& [name, info] : manifest)
+          std::fprintf(m, "    \"%s\": {\"size\": %llu, \"sha256\": \"%s\"}%s\n", name.c_str(),
+                       (unsigned long long)info.first, info.second.c_str(),
+                       ++i == manifest.size() ? "" : ",");
+        std::fprintf(m, "  },\n  \"romfs\": {\"directories\": %zu, \"files\": %zu}\n}\n",
+                     tree.dirs_visited, tree.files.size());
+        return !std::ferror(m);
+      }) || !output.publish()) return 1;
 
   std::printf("extracted %zu ExeFS files -> %s\n", manifest.size(), out.string().c_str());
   for (const auto& [name, info] : manifest)
@@ -1925,7 +2033,7 @@ struct Title {
   const char* region;
   const char* code_sha256;  // the ExeFS header's SHA-256 of the stored .code, lowercase hex
 };
-// Ocarina of Time 3D, decrypted card images (ROADMAP D52, docs/spikes/S38-regions.md). Mirrors
+// Ocarina of Time 3D, decrypted card images (docs/spikes/S38-regions.md). Mirrors
 // builder/oot3d_builder/rom.py's TITLES, in the same order.
 // The build is told by its .code, not by the card's title version: the hash is read from the
 // ExeFS header (3dbrew ExeFS: each file's SHA-256, entry i's at 0x200 - 32*(i+1); romtool verif
@@ -2341,6 +2449,8 @@ int main(int argc, char** argv) {
     return 2;
   }
   std::string cmd = argv[1];
+  // Let stdio report a file size limit so the export can clean up and name the path.
+  if (cmd == "get" || cmd == "extract" || cmd == "decode") std::signal(SIGXFSZ, SIG_IGN);
   if (cmd == "verif") return cmd_verif(argv[2]);
   if (cmd == "check") return cmd_check(argv[2]);
   if (cmd == "import") {

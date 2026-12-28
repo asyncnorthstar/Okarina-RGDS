@@ -239,8 +239,7 @@ case "$LAST_OUT" in
   *) echo "FAIL: sweep found no code in a fixture that is code"; fail=1 ;;
 esac
 
-# RomFS FST: the walk is the product here, so it is checked against the three
-# acceptance tests ROADMAP queue item 2 names, plus both failure modes - a
+# RomFS FST: check the walk and both failure modes - a
 # dangling data extent and a sibling cycle - which a heuristic scan cannot see.
 expect 0 "tree walks the FST"                    "$ROMTOOL" tree "$FIX/good.cci"
 case "$LAST_OUT" in
@@ -295,7 +294,7 @@ else
   echo "FAIL: the build tables of romtool.cpp and rom.py differ"; fail=1
 fi
 
-# The app's import check (romtool check, romtool/src/romcore.h; ROADMAP item 144): rom.py's
+# The app's import check (romtool check, romtool/src/romcore.h): rom.py's
 # refusals by kind, in its order, then verif's hashes. Fixtures from good.cci: the product code
 # and title version patched as tests/builder/make_fixtures.py does (no hash covers them).
 python3 - "$FIX/good.cci" "$FIX/rc" <<'PYEOF'
@@ -433,6 +432,9 @@ done
 expect 1 "elf refuses a .code past the end of the file" \
   sh -c 'ulimit -v 2000000; exec "$1" elf "$2" --out "$3"' sh "$ROMTOOL" \
   "$FIX/rc/huge-exefs-entry.cci" "$FIX/rc/elf-huge"
+
+expect 0 "exports report failed writes and preserve earlier files" \
+  python3 tests/romtool/exports.py "$ROMTOOL" "$FIX"
 
 # The LZrev footer is unhashed beyond the ExeFS header (review of item 144 slice 2): a delta
 # that asks for a 2 GiB image is refused by the exheader's code span, not allocated.
