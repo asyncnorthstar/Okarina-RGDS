@@ -262,7 +262,7 @@ static int dual;
 #ifdef BOSS_REPLAY
 static int direct_panel, panel_slot[2];
 #endif
-#if defined(PLUS_VULKAN) && !defined(__ANDROID__)
+#if defined(PLUS_VULKAN) && !defined(__ANDROID__) && !defined(OKARINA_DISPLAY_BACKEND)
 enum { scanout_export = 1 };
 #else
 enum { scanout_export = 0 };

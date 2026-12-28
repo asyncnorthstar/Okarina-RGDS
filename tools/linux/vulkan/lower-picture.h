@@ -63,6 +63,8 @@ public:
     different = invalid = false;
   }
 
+  void invalidate(int slot) { slots[slot] = 0; }
+
   uint64_t picture(int slot) const {
     return slot >= 0 && slot < ScreenSlots ? slots[slot] : 0;
   }
