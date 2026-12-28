@@ -32,7 +32,7 @@ static VkSampler texture_sampler(VkDevice device, Texture t, float bias) {
        t.min >= 9984 && t.min <= 9987);
   VkSamplerCreateInfo si = {
       .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-      // GL minification modes 9984..9987 encode the texel filter
+      // Scene minification codes 9984..9987 encode the texel filter
       // in bit zero and the mip filter in bit one.
       .minFilter = (t.min & 1) ? VK_FILTER_LINEAR : VK_FILTER_NEAREST,
       .magFilter = t.mag == 9729 ? VK_FILTER_LINEAR : VK_FILTER_NEAREST,

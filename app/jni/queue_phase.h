@@ -17,8 +17,7 @@
 //   picture before it on this screen not shown, not read, not queued, or not in the window);
 //   pairs: a late picture directly followed by an early one, and an early one directly followed
 //   by a late one, on this screen.
-// The present times are EGL_DISPLAY_PRESENT_TIME_ANDROID's ("started to scan out", `docs/reference/
-// EGL_ANDROID_get_frame_timestamps - Khronos.txt`): each is a refresh of the panel.
+// Vulkan presentation timestamps and KMS flip times mark a panel refresh.
 // ASSUMPTION: the panel's refresh period is `period` (kRefresh, 60 Hz, docs/device-rgds.md) to
 // well under a tenth of a period over kPhaseReach periods; flips if the WINDOW lines' measured
 // refresh period differs from 16.667 ms by more than 0.04 ms (a hundredth of a period over 4

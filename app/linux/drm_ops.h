@@ -1,5 +1,5 @@
 // okarina-linux's DRM device: the card opened, its connectors and CRTCs
-// listed for kms::choose, a GBM device in the GLES build, and kms::Ops over libdrm and libgbm. Built
+// listed for kms::choose, and kms::Ops over libdrm. Built
 // only for the device (the host tests drive kms.cpp over a fake).
 #ifndef APP_LINUX_DRM_OPS_H
 #define APP_LINUX_DRM_OPS_H
@@ -12,17 +12,12 @@ namespace kms {
 
 struct Device;
 
-// Opens `path` (/dev/dri/card0), its KMS resources and, for GLES, a GBM device; null with `err` naming
-// what failed.
+// Open the DRM card and its KMS resources. On failure return null and fill err.
 Device* device_open(const char* path, char* err, size_t err_size);
 void device_close(Device* d);
 
 const Connector* connectors(const Device* d, int* n);
 const uint32_t* crtcs(const Device* d, int* n);
-#ifndef OKARINA_VK_DISPLAY
-// The gbm_device, the native display of EGL_PLATFORM_GBM_KHR.
-void* gbm(Device* d);
-#endif
 Ops ops(Device* d);
 
 // A buffer the CPU draws into and a panel scans out (message.h): a dumb buffer of w x h at 32 bits

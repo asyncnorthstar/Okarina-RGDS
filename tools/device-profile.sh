@@ -20,7 +20,7 @@
 #              itself, app/jni/app.cpp). The samples' symbols come from the app's unstripped library
 #              (app/build.sh writes liboot3d.unstripped.so beside the APK: --apk <that apk>, or
 #              DP_APP_SO), by source file. The summary (device-profile.py summary_app) splits the samples
-#              by leaf part - ours (runtime/pica ... by source file and function), the GL driver, libc,
+#              by leaf part - ours (runtime/pica ... by source file and function), the Vulkan driver, libc,
 #              kernel, other - and, with --call-graph, gives the driver's, libc's and the kernel's time
 #              to the function of ours that called it and each kernel sample to the user function that
 #              entered it; ms a frame and us a draw from the app's MEASURE lines. Last line:

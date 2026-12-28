@@ -11,7 +11,7 @@ import tempfile
 import time
 import zlib
 
-from recipes import compile_stages, material_source, recipes
+from recipes import SHADER_VERSION, compile_stages, material_source, recipes
 
 # pipeline.cpp kBlendFactors and kBlendEquations, in PICA order.
 FACTORS = (0, 1, 768, 769, 774, 775, 770, 771, 772, 773, 32769, 32770, 32771, 32772)
@@ -203,7 +203,7 @@ def score_snapshot(path, vertex, keys, rank, selected, spirv=None):
             length, words = struct.unpack('<II', take(8))
             text = take(length).decode('ascii')
             code = take(4*words)
-            if (not text.startswith('#version 310 es\n') or '\0' in text or words < 5
+            if (not text.startswith(SHADER_VERSION) or '\0' in text or words < 5
                     or not code.startswith(struct.pack('<I', 0x07230203))):
                 raise ValueError(f'{path}: invalid cached shader')
             source = material_source(text)
@@ -269,7 +269,8 @@ def main():
     spec, raw, read = import_materials(args.build, args.rom, args.code, out)
     rows, vertex, *parts, end = raw.decode().split('\0')
     sources = {part[:16]: part[16:] for part in parts}
-    if end or not vertex or not parts or len(sources) != len(parts):
+    if end or not parts or len(sources) != len(parts) or not all(
+            t.startswith(SHADER_VERSION) for t in (vertex, *sources.values())):
         raise ValueError('invalid shader-list export')
     origins, normal, baseline, expanded, rank, archives = candidates(
         rows, layouts(spec), sources, read)

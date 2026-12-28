@@ -78,7 +78,7 @@ put(DEV + "/data/banana/logs/banana-ui.log", "menu\n")
 put(DEV + "/data/roms/3ds/Game (USA).cci", "dump")
 put(PLAYER + "/code.elf", "elf")
 put(PLAYER + "/save/savedata/save00.bin", "the player's")
-put(PLAYER + "/shader-cache/a.bin", "shader")
+put(PLAYER + "/vulkan/a.bin", "shader")
 put(PLAYER + "/states/slot1/guest.bin", "the player's slot")
 before = tree(PLAYER)
 

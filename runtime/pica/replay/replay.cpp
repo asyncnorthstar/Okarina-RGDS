@@ -1,35 +1,7 @@
-// The replay of a --capture recording (replay.h). The format is docs/pica-capture.md, version 1;
-// this is its second reader after tests/capture-check.py and refuses what that document does not
-// allow. What the replay does with each record:
-//   MEMORY  copied, where it stands in the recording, into its own image of VRAM or the linear
-//           heap, which start as zeros (the document's "The memory a replay starts from");
-//           anywhere else stops by name. No assumption about which event wrote it. The GPU's
-//           own writes land in the same image: flushed GL targets, DisplayTransfer. Every
-//           reader and writer of either memory calls Targets::sync() first. Targets::finish()
-//           at the end of replay also writes back transfers held in GL.
-//           every writer of either memory tells the pipeline's texture cache (Pipeline::written,
-//           card 074-b), and the targets tell it of their own writes.
-//   LIST    fed to runtime/pica as one command list (pica::Gpu::submit_list), in order; its
-//           FRAMEBUFFER_FLUSH and _INVALIDATE act on the GL targets (targets.h), which hold the
-//           colour and depth buffers between VRAM and GL, and its draws go to the pipeline
-//           (pipeline.h, card 068-c), in the headless GL context the replay opens first.
-//   GX      RequestDMA and FlushCacheRegions have done their work through the MEMORY records that
-//           follow them, ProcessCommandList through its LIST; each must be followed by those
-//           records, in order, before the next GX or FBINFO record (other MEMORY records may come
-//           between them). DisplayTransfer (card 067-b) is done here, from our image to our image
-//           (runtime/pica/transfer.h), or in GL from a held colour buffer (Targets::transfer).
-//           Its FBINFO follows. TextureCopy (GX 4) is done here on the CPU
-//           from our image to our image (pica::texture_copy), after both ranges are synced, or in
-//           GL (Targets::texture_copy), and is followed by its FBINFO too. Every other GX command, and
-//           a transfer of another kind, stops by name.
-//   FBINFO  the one a DisplayTransfer causes loads the screens (load_screens); the others, at a
-//           frame's end, are what the game wrote and change nothing.
+// Capture and live frames share validation, memory, and ordered Vulkan draws.
 #include "replay.h"
 #include "../../shared/live-list.h"
 
-#ifndef OKARINA_VK_DISPLAY
-#include <GLES3/gl32.h>
-#endif
 #include <new>
 #include <stdarg.h>
 #include <stdio.h>
@@ -37,10 +9,8 @@
 #include <string.h>
 #include <unistd.h>
 
-#ifdef OKARINA_VK_DISPLAY
+#ifdef BOSS_REPLAY
 #include "replay-native.h"
-#else
-#include "egl.h"
 #endif
 #include "pica.h"
 #include "pipeline.h"
@@ -66,9 +36,7 @@ constexpr uint32_t kLinearBase = 0x14000000, kLinearSize = 0x08000000;
 const char* const kGxNames[] = {"RequestDMA",      "ProcessCommandList", "MemoryFill",
                                 "DisplayTransfer", "TextureCopy",        "FlushCacheRegions"};
 
-// The FAIL or STOP line. The longest the code makes is a GL failure's text, which a Targets
-// (targets.h) holds in 448 bytes at most, with its prefix and frame number; or a path the caller
-// gave, which is at most PATH_MAX (4096) with its reason; none is cut at this size.
+// Includes room for a full path and error message.
 char g_line[8192];
 
 __attribute__((format(printf, 1, 2))) bool bad(const char* format, ...) {
@@ -94,9 +62,6 @@ struct ReplayState {
   uint8_t* vram = nullptr;
   uint8_t* linear = nullptr;
   pica::Gpu gpu;
-#ifndef OKARINA_VK_DISPLAY
-  targets::Targets* targets = nullptr;
-#endif
   pipeline::Pipeline* pipeline = nullptr;
   Expected expected[3];
   int expect_next = 0, expect_end = 0;
@@ -133,11 +98,7 @@ struct ReplayState {
 // and the line of a draw left out (leave_out_draw()), so that the two cannot differ.
 void stop_line(const ReplayState& s, const pica::Status& st, uint32_t k, char* buf, size_t size) {
   pica::format_stop(st, buf, size);
-#ifndef OKARINA_VK_DISPLAY
-  // A draw's reader or an INVALIDATE that met a buffer drawn into after a FLUSH:
-  // the case, not the register the handler stopped at.
-  if (s.targets->stop_case() != nullptr)
-    snprintf(buf, size, "pica: STOP %s frame %u", s.targets->stop_case(), k);
+#ifndef BOSS_REPLAY
   // A draw stopped for a pipeline case (Pipeline::stop_case): the case.
   if (st.stop == pica::Stop::kRegister && s.pipeline->stop_case() != nullptr)
     snprintf(buf, size, "pica: STOP %s frame %u", s.pipeline->stop_case(), k);
@@ -148,26 +109,18 @@ void stop_line(const ReplayState& s, const pica::Status& st, uint32_t k, char* b
 
 // The player mode response to pica::Renderer::left_out (pipeline.h,
 // leave_out). A draw that would stop is left out, its STOP line kept once per kind; true.
-// False - the replay stops as before - for a stop that names FRAMEBUFFER_INVALIDATE or _FLUSH
-// (0x110, 0x111) or that comes with a GL failure: draw() names 0x111 for GL's failures and for a
-// write-back it could not make (pipeline.h), ours and not the game's, after which GL's state is
-// unknown. The game never reads the replay's memory or GL. Frames go one way across the
-// boundary, so leaving out a draw affects only the picture.
+// A renderer failure always ends the replay.
 bool leave_out_draw(void* ctx, const pica::Gpu&, uint32_t stop) {
   ReplayState& s = *static_cast<ReplayState*>(ctx);
   if (stop == 0x110 || stop == 0x111) return false;
-#ifndef OKARINA_VK_DISPLAY
-  if (s.targets->gl_failure() != nullptr) return false;
-#endif
   pica::Status st;
   st.stop = stop >= pica::kVertexShader ? pica::Stop::kVertexShader : pica::Stop::kRegister;
   st.id = stop;
   st.frame = s.k;
   char line[ReplayState::kKindBytes];
   stop_line(s, st, s.k, line, sizeof line);
-#ifndef OKARINA_VK_DISPLAY
+#ifndef BOSS_REPLAY
   s.pipeline->forget_stop_case();
-  s.targets->forget_stop_case();
 #endif
   s.forced = nullptr;
   ++s.left_out;
@@ -276,15 +229,7 @@ uint32_t physical(uint32_t addr) {
                            : addr - kLinearBase + targets::kFcramPhysical;
 }
 
-#ifndef OKARINA_VK_DISPLAY
-// Before a reader (`write` false) or a writer of `size` bytes at `addr` (place() found them): the
-// GL targets write back what they owe memory there (Targets::sync), a flush's buffers in VRAM or
-// a transfer's output in either. False when the targets cannot (a write over draws not flushed,
-// A126).
-bool sync(ReplayState& s, uint32_t addr, uint32_t size, bool write) {
-  return s.targets->sync(physical(addr), size, write);
-}
-#endif
+
 
 // Bytes [addr, addr + size) written (a MEMORY record, a DisplayTransfer's output): each loaded
 // screen whose framebuffer they overlap may show another picture (session_screen_changes_of).
@@ -372,27 +317,22 @@ bool act(ReplayState& s, const uint8_t* r, uint32_t k, uint32_t index, bool* sto
       if (from == nullptr || to == nullptr || (from < to + out_bytes && to < from + in_bytes))
         return bad("pica: STOP GX DisplayTransfer 0x%08X+0x%X to 0x%08X+0x%X frame %u", w[1],
                    in_bytes, w[2], out_bytes, k);
-#ifdef OKARINA_VK_DISPLAY
+#ifdef BOSS_REPLAY
       boss::display_transfer(t, physical(w[1]), to);
 #else
-      // In GL when the source is a held colour buffer: nothing is read back.
-      bool in_gl = false;
-      if (!s.targets->transfer(t, physical(w[1]), in_bytes, physical(w[2]), out_bytes, &in_gl) ||
-          (!in_gl && (!sync(s, w[1], in_bytes, false) || !sync(s, w[2], out_bytes, true)))) {
-        if (s.targets->gl_failure() != nullptr) {  // ours, not the game's: a FAIL (review 179)
-          *stop = false;
-          return bad("GL: frame %u GX DisplayTransfer: %s", k, s.targets->gl_failure());
-        }
-        if (s.targets->stop_case() != nullptr)  // its source drawn into after a FLUSH
-          return bad("pica: STOP GX DisplayTransfer %s frame %u", s.targets->stop_case(), k);
+      if (!s.pipeline->sync(physical(w[1]), in_bytes, false) ||
+          !s.pipeline->sync(physical(w[2]), out_bytes, true)) {
+        if (const char* why = s.pipeline->stop_case())
+          return bad("pica: STOP GX DisplayTransfer %s frame %u", why, k);
         return bad("pica: STOP GX DisplayTransfer into render targets not flushed frame %u", k);
       }
-      if (!in_gl) {
-        profile::Scope transfer(profile::kTransfer);
-        pica::display_transfer(t, from, to);
-      }
+      profile::Scope transfer(profile::kTransfer);
+      pica::display_transfer(t, from, to);
 #endif
       s.pipeline->written(physical(w[2]), out_bytes);
+#ifndef BOSS_REPLAY
+      s.pipeline->display_transfer(t, physical(w[1]), physical(w[2]));
+#endif
       screen_written(s, w[2], out_bytes);  // its output into a framebuffer a screen shows
       s.expected[s.expect_end++] = {kFbInfo, 0, 0};
     } else if (s.gx == 4) {  // TextureCopy: word 1 the source, 2 the destination (transfer.h)
@@ -406,38 +346,21 @@ bool act(ReplayState& s, const uint8_t* r, uint32_t k, uint32_t index, bool* sto
       if (from == nullptr || to == nullptr || (from < to + out_bytes && to < from + in_bytes))
         return bad("pica: STOP GX TextureCopy 0x%08X+0x%X to 0x%08X+0x%X frame %u", w[1], in_bytes,
                    w[2], out_bytes, k);
-#ifdef OKARINA_VK_DISPLAY
+#ifdef BOSS_REPLAY
       // Resolve pending Vulkan colour writes before copying tiled bytes on the CPU.
       const bool gaps = (c.flags & 4) && (c.out_dim >> 16);
       if (const char* why = boss::copy_colour(s.vram, physical(w[1]), in_bytes,
                                               physical(w[2]), out_bytes, gaps))
         return bad("pica: STOP GX TextureCopy %s frame %u", why, k);
-      {
 #else
-      // It copies bytes as they are, alpha included: a source that holds a colour buffer whose
-      // alpha was left unknown stops (Pipeline::alpha_unknown, A292).
-      if (s.pipeline->alpha_unknown(physical(w[1]), in_bytes))
-        return bad("pica: STOP GX TextureCopy read of 0x%08X+0x%X in a colour buffer of unknown "
-                   "alpha frame %u", physical(w[1]), in_bytes, k);
-      // In GL when it copies a whole held colour buffer into a tiled image (targets.h,
-      // texture_copy). Else on the CPU, from our image to our image: a held colour buffer it reads is
-      // written back first (at 1x when it is held at a scale), as for any reader of memory. The
-      // output's gaps keep their bytes, so what GL holds of them reaches memory too.
-      const bool gaps = (c.flags & 4) != 0 && c.out_dim >> 16 != 0;
-      bool in_gl = false;
-      if (!s.targets->texture_copy(c, physical(w[1]), in_bytes, physical(w[2]), out_bytes, &in_gl) ||
-          (!in_gl && (!sync(s, w[1], in_bytes, false) || (gaps && !sync(s, w[2], out_bytes, false)) ||
-                      !sync(s, w[2], out_bytes, true)))) {
-        if (s.targets->gl_failure() != nullptr) {  // ours, not the game's: a FAIL
-          *stop = false;
-          return bad("GL: frame %u GX TextureCopy: %s", k, s.targets->gl_failure());
-        }
-        if (s.targets->stop_case() != nullptr)
-          return bad("pica: STOP GX TextureCopy %s frame %u", s.targets->stop_case(), k);
+      if (!s.pipeline->sync(physical(w[1]), in_bytes, false) ||
+          !s.pipeline->sync(physical(w[2]), out_bytes, true)) {
+        if (const char* why = s.pipeline->stop_case())
+          return bad("pica: STOP GX TextureCopy %s frame %u", why, k);
         return bad("pica: STOP GX TextureCopy into render targets not flushed frame %u", k);
       }
-      if (!in_gl) {
 #endif
+      {
         profile::Scope transfer(profile::kTransfer);
         pica::texture_copy(c, from, to);
         s.pipeline->written(physical(w[2]), out_bytes);
@@ -472,13 +395,10 @@ bool act(ReplayState& s, const uint8_t* r, uint32_t k, uint32_t index, bool* sto
         s.gpu.submit_list(reinterpret_cast<const uint32_t*>(payload), size / 4);
     if (st.stop == pica::Stop::kNone) return true;
     *stop = true;
-#ifndef OKARINA_VK_DISPLAY
-    // A GL failure in bind(), invalidate() or sync() is ours, not the game's: the FAIL line names
-    // the call and GL's error, where the register they stop at would blame the game (review 179, m13).
-    if (st.stop == pica::Stop::kRegister && (st.id == 0x110 || st.id == 0x111) &&
-        s.targets->gl_line(g_line, sizeof g_line, k)) {
+#ifndef BOSS_REPLAY
+    if (const char* why = s.pipeline->failure()) {
       *stop = false;
-      return false;
+      return bad("Vulkan: frame %u: %s", k, why);
     }
 #endif
     stop_line(s, st, k, g_line, sizeof g_line);
@@ -490,11 +410,9 @@ bool act(ReplayState& s, const uint8_t* r, uint32_t k, uint32_t index, bool* sto
     return bad("pica: STOP MEMORY 0x%08X+0x%X outside VRAM and the linear heap frame %u", addr,
                size, k);
   }
-#ifndef OKARINA_VK_DISPLAY
-  if (!sync(s, addr, size, true)) {
-    *stop = s.targets->gl_failure() == nullptr;
-    if (!*stop)
-      return bad("GL: frame %u MEMORY 0x%08X+0x%X: %s", k, addr, size, s.targets->gl_failure());
+#ifndef BOSS_REPLAY
+  if (!s.pipeline->sync(physical(addr), size, true)) {
+    *stop = true;
     return bad("pica: STOP MEMORY 0x%08X+0x%X into render targets not flushed frame %u", addr,
                size, k);
   }
@@ -525,84 +443,35 @@ void screen_shown(const uint8_t* framebuffer, uint32_t rows, uint8_t* rgba) {
 
 namespace {
 
-#ifndef OKARINA_VK_DISPLAY
-// targets::native_screens returns screen i as the app presents it, from its GL texture
-// (Targets::screen_texture) at the panel's size, turned as screen_shown() turns a framebuffer:
-// image pixel (x, y) is texel (gw - 1 - y, x); gh x gw pixels (640x384, 640x480).
-bool native_screen(ReplayState& s, int i, png::Image* image) {
-  uint32_t gw = 0, gh = 0;
-  const uint32_t texture =
-      s.targets->screen_texture(physical(s.screen_addr[i]), kRows[i], i, &gw, &gh);
-  if (texture == 0) return false;
-  uint8_t* texels = static_cast<uint8_t*>(malloc(size_t(gw) * gh * 4));
-  image->rgba = static_cast<uint8_t*>(malloc(size_t(gw) * gh * 4));
-  if (texels == nullptr || image->rgba == nullptr) {
-    free(texels);
-    return false;
-  }
-  GLuint fbo = 0;
-  GLint read = 0;
-  glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
-  glGenFramebuffers(1, &fbo);
-  glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
-  glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
-  glPixelStorei(GL_PACK_ALIGNMENT, 4);
-  glReadPixels(0, 0, GLsizei(gw), GLsizei(gh), GL_RGBA, GL_UNSIGNED_BYTE, texels);
-  glBindFramebuffer(GL_READ_FRAMEBUFFER, GLuint(read));
-  glDeleteFramebuffers(1, &fbo);
-  const bool ok = glGetError() == GL_NO_ERROR;
-  image->width = gh, image->height = gw;
-  for (uint32_t y = 0; ok && y < gw; ++y)
-    for (uint32_t x = 0; x < gh; ++x) {
-      const uint8_t* q = texels + 4 * (size_t(x) * gw + (gw - 1 - y));
-      uint8_t* o = image->rgba + 4 * (size_t(y) * gh + x);
-      o[0] = q[0], o[1] = q[1], o[2] = q[2], o[3] = 255;
-    }
-  free(texels);
-  return ok;
-}
-
-// The two screens at the end of frame k (replay.h, Shot), turned by screen_shown(): rows x 240
-// pixels (400x240 top, 320x240 bottom), from memory after a sync (a transfer's output held in GL
-// is written there first). The app presents the same images from GL. With
-// targets::native_screens on, the GL textures at the panels' size instead (native_screen()).
+#ifndef BOSS_REPLAY
 bool write_screens(ReplayState& s, const Shot& shot, uint32_t k) {
   for (int i = 0; i < 2; ++i) {
     if (s.screen[i] == nullptr)
       return bad("frame %u: no DisplayTransfer has loaded the %s screen", k, kScreen[i]);
-    if (targets::native_screens) {
-      png::Image image;
-      if (!native_screen(s, i, &image)) {
-        png::release(&image);
-        if (s.targets->stop_case() != nullptr)
-          return bad("pica: STOP %s screen %s frame %u", kScreen[i], s.targets->stop_case(), k);
-        return bad("GL: frame %u %s screen at native size: %s", k, kScreen[i],
-                   s.targets->gl_failure() != nullptr ? s.targets->gl_failure() : "?");
-      }
-      const char* why;
-      const uint32_t w = image.width, h = image.height;
-      const bool ok = png::write(shot.path[i], image, &why);
-      png::release(&image);
-      if (!ok) return bad("%s: %s", shot.path[i], why);
-      printf("pica-replay: wrote %s %ux%u\n", shot.path[i], w, h);
-      continue;
-    }
-    const bool synced = sync(s, s.screen_addr[i], kRowPixels * 3 * kRows[i], false);
-    if (!synced && s.targets->stop_case() != nullptr)
-      return bad("pica: STOP %s screen %s frame %u", kScreen[i], s.targets->stop_case(), k);
-    if (!synced)
-      return bad("GL: frame %u %s screen: %s", k, kScreen[i],
-                 s.targets->gl_failure() != nullptr ? s.targets->gl_failure() : "?");
     png::Image image;
     image.width = kRows[i], image.height = kRowPixels;
-    image.rgba = static_cast<uint8_t*>(malloc(size_t(kRowPixels) * kRows[i] * 4));
+    s.pipeline->screen_size(image.width, image.height);
+    const uint32_t w = image.width, h = image.height;
+    image.rgba = static_cast<uint8_t*>(malloc(size_t(w) * h * 4));
     if (image.rgba == nullptr) return bad("out of memory");
-    screen_shown(s.screen[i], kRows[i], image.rgba);
+    if (h == kRowPixels) {
+      screen_shown(s.screen[i], kRows[i], image.rgba);
+    } else if (!s.pipeline->screen(physical(s.screen_addr[i]), kRows[i], image.rgba)) {
+      // A screen supplied directly by guest memory only has 1x samples.
+      for (uint32_t y = 0; y < h; ++y)
+        for (uint32_t x = 0; x < w; ++x) {
+          uint32_t sx = (2 * x + 1) * kRows[i] / (2 * w);
+          uint32_t sy = (2 * y + 1) * kRowPixels / (2 * h);
+          auto* q = s.screen[i] + 3 * (sx * kRowPixels + kRowPixels - 1 - sy);
+          auto* out = image.rgba + 4 * (y * w + x);
+          out[0] = q[2], out[1] = q[1], out[2] = q[0], out[3] = 255;
+        }
+    }
     const char* why;
     const bool ok = png::write(shot.path[i], image, &why);
     png::release(&image);
     if (!ok) return bad("%s: %s", shot.path[i], why);
-    printf("pica-replay: wrote %s %ux%u\n", shot.path[i], kRows[i], kRowPixels);
+    printf("pica-replay: wrote %s %ux%u\n", shot.path[i], w, h);
   }
   return true;
 }
@@ -616,13 +485,8 @@ bool one_frame(ReplayState& s, const uint8_t* frame, uint32_t size, uint32_t k, 
   s.gpu.begin_frame(k);
   s.k = k;
   if (s.force != nullptr && k >= s.force_from) s.gpu.set_renderer(s.force);
-#ifdef OKARINA_VK_DISPLAY
+#ifdef BOSS_REPLAY
   if (shot) return bad("frame %u: use the Vulkan panel capture for screenshots", k);
-#else
-  // Between two frames the app draws its own (the present); the pipeline's record of
-  // the GL state it set is not to be trusted after that.
-  s.pipeline->forget_gl_state();
-  s.pipeline->new_frame();
 #endif
   live_list::Source source;
   for (uint32_t p = 16, n = 0; ok && p < size; p += u32(frame + p + 4), ++n) {
@@ -640,27 +504,22 @@ bool one_frame(ReplayState& s, const uint8_t* frame, uint32_t size, uint32_t k, 
     }
     ok = act(s, r, k, n, stop, referenced);
   }
-  // The draw the pipeline holds (pipeline.h, repeats) is drawn before the frame ends:
-  // the app draws its own between frames.
   if (s.force != nullptr && s.force_done) {  // the test hook has stopped its draw
     s.gpu.set_renderer(s.pipeline);
     s.force = nullptr;
   }
-#ifndef OKARINA_VK_DISPLAY
-  if (ok && !s.pipeline->draw_held()) ok = bad("GL: frame %u: a held draw failed", k);
-#endif
   if (ok && s.expect_next < s.expect_end)
     ok = bad("frame %u: GX %s is not followed by the records it causes", k, kGxNames[s.gx]);
-#ifndef OKARINA_VK_DISPLAY
+#ifndef BOSS_REPLAY
   if (ok && shot != nullptr && k == shot->frame) {
     ok = write_screens(s, *shot, k);
-    if (!ok) *stop = s.targets->stop_case() != nullptr;  // a STOP, not a FAIL
+    if (!ok) *stop = false;
   }
 #endif
   return ok;
 }
 
-#ifndef OKARINA_VK_DISPLAY
+#ifndef BOSS_REPLAY
 // The whole replay; false with g_line set, *stop as in act().
 bool run(ReplayState& s, FILE* data, FILE* index, const Shot* shot, uint32_t* frames, bool* stop) {
   constexpr uint32_t kVersion = 1;
@@ -717,7 +576,7 @@ bool run(ReplayState& s, FILE* data, FILE* index, const Shot* shot, uint32_t* fr
 
 }  // namespace
 
-#ifndef OKARINA_VK_DISPLAY
+#ifndef BOSS_REPLAY
 int replay(const char* dir, const Shot* shot) {
   char path[4096];
   snprintf(path, sizeof path, "%s/capture.bin", dir);
@@ -727,38 +586,24 @@ int replay(const char* dir, const Shot* shot) {
   ReplayState s;
   s.vram = static_cast<uint8_t*>(calloc(kVramSize, 1));
   s.linear = static_cast<uint8_t*>(calloc(kLinearSize, 1));
-  targets::Targets targets(s.vram, s.linear);
-  pipeline::Pipeline pipeline(targets, s.vram, s.linear);
-  pipeline.hold_repeats();  // one_frame draws what is held
-  pipeline.keep_arrays();   // act() tells every write
-  s.targets = &targets;
+  pipeline::Pipeline pipeline(s.vram, s.linear);
   s.pipeline = &pipeline;
   s.gpu.set_renderer(&pipeline);
   uint32_t frames = 0;
   bool stop = false, ok = false;
-  const char* why = "";
   if (data == nullptr || index == nullptr)
     bad("%s: cannot open capture.bin and index.bin", dir);
   else if (s.vram == nullptr || s.linear == nullptr)
     bad("out of memory");
-  else if (!headless::open(&why))
-    bad("EGL: %s", why);
   else
     ok = run(s, data, index, shot, &frames, &stop);
   if (data != nullptr) fclose(data);
   if (index != nullptr) fclose(index);
-  // The end of the replay is the last reader of VRAM: what a flush left is written now (A126).
-  const bool written = !(ok || stop) || targets.finish();
-  if (!written && targets.stop_case() != nullptr) {
-    // Round 086: a buffer drawn into after a FLUSH is not written; the rest is. A replay that ran
-    // to its end stops naming that; one that stopped before keeps its own line.
-    if (ok) bad("pica: STOP %s after %u frames", targets.stop_case(), frames);
+  pipeline.finish();
+  if (ok && pipeline.after_flush()) {
+    bad("pica: STOP the end of the replay after draws that follow a FLUSH after %u frames", frames);
     ok = false;
     stop = true;
-  } else if (!written) {
-    ok = stop = false;
-    bad("GL: the render targets could not be written back to VRAM: %s",
-        targets.gl_failure() != nullptr ? targets.gl_failure() : "?");
   }
   int code = 2;
   if (ok || stop) {
@@ -779,29 +624,15 @@ int replay(const char* dir, const Shot* shot) {
 // --- one frame at a time (replay.h, Session) ----------------------------------------
 struct Session {
   ReplayState s;
-#ifndef OKARINA_VK_DISPLAY
-  targets::Targets targets;
-#endif
   pipeline::Pipeline pipeline;
   uint32_t next = 0;  // the frame record expected next
   bool over = false;  // a STOP or FAIL ended the replay
   Forced forced{s};   // the test hook (session_force_draw_stop)
-#ifdef OKARINA_VK_DISPLAY
   Session(uint8_t* vram, uint8_t* linear) : pipeline(vram, linear) {
-#else
-  Session(uint8_t* vram, uint8_t* linear) : targets(vram, linear), pipeline(targets, vram, linear) {
-#endif
     s.vram = vram;
     s.linear = linear;
-#ifndef OKARINA_VK_DISPLAY
-    s.targets = &targets;
-#endif
     s.pipeline = &pipeline;
     s.gpu.set_renderer(&pipeline);
-#ifndef OKARINA_VK_DISPLAY
-    pipeline.hold_repeats();  // one_frame draws what is held
-    pipeline.keep_arrays();   // act() tells every write
-#endif
   }
 };
 
@@ -833,7 +664,7 @@ int session_frame(Session* session, const uint8_t* frame, uint32_t size, uint32_
   return stop ? 3 : 2;
 }
 
-#ifndef OKARINA_VK_DISPLAY
+#ifndef BOSS_REPLAY
 bool session_shot(Session* session, const Shot* shot) {
   return session->next > 0 && shot->frame + 1 == session->next &&
          write_screens(session->s, *shot, shot->frame);
@@ -862,16 +693,6 @@ const uint8_t* session_screen(Session* session, int screen, uint32_t* rows) {
   ReplayState& s = session->s;
   *rows = kRows[screen];
   if (s.screen[screen] == nullptr) return nullptr;
-#ifndef OKARINA_VK_DISPLAY
-  if (!sync(s, s.screen_addr[screen], kRowPixels * 3 * kRows[screen], false)) {
-    if (s.targets->stop_case() != nullptr)
-      bad("pica: STOP %s screen %s", kScreen[screen], s.targets->stop_case());
-    else
-      bad("GL: the %s screen: %s", kScreen[screen],
-          s.targets->gl_failure() != nullptr ? s.targets->gl_failure() : "?");
-    return nullptr;
-  }
-#endif
   return s.screen[screen];
 }
 
@@ -884,23 +705,6 @@ bool session_screen_loaded(const Session* session, int screen) {
   return screen >= 0 && screen <= 1 && session->s.screen[screen] != nullptr;
 }
 
-#ifndef OKARINA_VK_DISPLAY
-uint32_t session_screen_texture(Session* session, int screen, uint32_t* rows, uint32_t* gl_w,
-                                uint32_t* gl_h) {
-  if (screen < 0 || screen > 1) return 0;
-  ReplayState& s = session->s;
-  *rows = kRows[screen];
-  if (s.screen[screen] == nullptr) return 0;
-  const uint32_t texture =
-      s.targets->screen_texture(physical(s.screen_addr[screen]), kRows[screen], screen, gl_w, gl_h);
-  if (texture == 0 && s.targets->stop_case() != nullptr)
-    bad("pica: STOP %s screen %s", kScreen[screen], s.targets->stop_case());
-  else if (texture == 0)
-    bad("GL: the %s screen: %s", kScreen[screen],
-        s.targets->gl_failure() != nullptr ? s.targets->gl_failure() : "not in memory");
-  return texture;
-}
-#endif
 
 // --- the renderer's part of a savestate (docs/savestate.md, "The renderer's part") -------------
 namespace {
@@ -943,24 +747,15 @@ bool put_pages(FILE* f, uint32_t type, const uint8_t* mem, uint32_t size) {
 
 namespace {
 
-// Whether the session can be stored now; what GL holds of memory is then written back there.
 bool save_ready(Session* session) {
   if (session->over) return bad("renderer state: the replay has ended");
   ReplayState& s = session->s;
   if (s.gpu.status().stop != pica::Stop::kNone) return bad("renderer state: the processor stopped");
   if (s.expect_next < s.expect_end) return bad("renderer state: a GX command's records are pending");
-#ifndef OKARINA_VK_DISPLAY
-  if (session->pipeline.unknown_buffers() != 0)
-    return bad("renderer state: %u colour buffers with their alpha left unknown (pipeline.h) are not stored",
-               session->pipeline.unknown_buffers());
-  if (const char* why = session->targets.save_refusal())
-    return bad("renderer state: %s is not stored", why);
-  // What GL holds of memory goes there: memory is then the whole picture.
-  if (!session->targets.finish()) {
-    if (session->targets.stop_case() != nullptr) return bad("renderer state: %s", session->targets.stop_case());
-    return bad("renderer state: GL: %s",
-               session->targets.gl_failure() != nullptr ? session->targets.gl_failure() : "?");
-  }
+#ifndef BOSS_REPLAY
+  if (const char* why = session->pipeline.save_refusal())
+    return bad("renderer state: %s", why);
+  session->pipeline.finish();
 #endif
   return true;
 }
@@ -1030,7 +825,6 @@ bool session_save(Session* session, const char* path) {
 }
 
 // With no destination, read every memory record through the GPU record buffer.
-// The live renderer, GL context and frame counter stay untouched.
 static bool read_memory(FILE* f, uint8_t* dest, uint8_t* scratch, size_t n) {
   if (dest != nullptr) return fread(dest, 1, n, f) == n;
   while (n != 0) {
@@ -1158,10 +952,6 @@ Session* session_open_state(const char* path, uint32_t* frame) {
   session->next = *frame;
   return session;
 }
-
-#ifndef OKARINA_VK_DISPLAY
-void session_idle(Session* session, uint64_t budget_ns) { session->s.pipeline->idle(budget_ns); }
-#endif
 
 uint32_t session_next(const Session* session) { return session->next; }
 

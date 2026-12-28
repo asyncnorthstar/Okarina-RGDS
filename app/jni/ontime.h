@@ -105,9 +105,7 @@ inline Why why_late(int64_t pub, int64_t recv, int64_t queued, int64_t target, i
 // A queued picture shown one refresh after its own: its GPU work outlasted the queue margin, or its
 // flip was not taken. The cadence then goes on from where it was shown (take(): what to add to the
 // last queued refresh), so the pictures after it have that refresh more for their work. Left where
-// it was, it kept every picture at the margin: with the fragment programs held (fshader.h
-// hold_open), the boss replay on the RG DS Plus had 11 to 34 pictures flipped a refresh late in six
-// runs, and 2 to 7 in five with the move (2026-12-16). picture_refresh() (app.cpp) still bounds how
+// it was, it kept every picture at the margin. picture_refresh() (app.cpp) still bounds how
 // far ahead a picture waits.
 // A picture later than that is a hitch, not the margin: moving for it only adds a second uneven
 // interval (tests/app measure-ontime: 77.9 % on time with such moves, 88.5 % without). And at most

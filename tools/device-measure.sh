@@ -87,7 +87,6 @@ while [ $# -gt 0 ]; do
     --apk) [ $# -ge 2 ] || usage; APK=$2; shift 2 ;;
     --commit) [ $# -ge 2 ] || usage; COMMIT=$2; shift 2 ;;
     --out) [ $# -ge 2 ] || usage; OUT=$2; shift 2 ;;
-    --cold) echo "device-measure: --cold cannot isolate Vulkan caches. No device changes made." >&2; exit 2 ;;
     --trace) [ $# -ge 2 ] || usage; TRACE=1; TRACE_S=$2; shift 2 ;;
     --extra) [ $# -ge 2 ] || usage; EXTRA=$2; shift 2 ;;
     --ab) [ $# -ge 3 ] || usage; AB=1; EXA=$2; EXB=$3; shift 3 ;;
@@ -134,7 +133,7 @@ PICTURE_1X="--ei native 0 --ei lever 0"
 case $PROFILE in
   title-10min-audio)    PROFILE_EXTRAS="--ei interval 1 --ei profile 1 --ei frames 40000 --ei warmup 300 --ei measure 300 $PICTURE_1X"; LEN=700 ;;
   sword-route-audio)    PROFILE_EXTRAS="--es input sword.input --ei frames 21500 --ei interval 1 --ei profile 1 --ei warmup 0 --ei measure 352 $PICTURE_1X"; LEN=380 ;;
-  village-cold-shaders) PROFILE_EXTRAS="--es input village.input --ei frames 16200 --ei interval 1 --ei profile 1 --ei warmup 0 --ei measure 265 $PICTURE_1X"; LEN=300 ;;
+  village) PROFILE_EXTRAS="--es input village.input --ei frames 16200 --ei interval 1 --ei profile 1 --ei warmup 0 --ei measure 265 $PICTURE_1X"; LEN=300 ;;
   title-power-wake)     PROFILE_EXTRAS="--ei frames 18000 $PICTURE_1X"; LEN=330 ;; # the power-key presses of the profile are not scripted here
   # The P5 scenes. SCENE_END = the recording's "# end at frame <n>" (checked against play.input, so a
   # different recording in the directory is refused). The window: warmup = the first whole second
@@ -156,7 +155,7 @@ case $PROFILE in
   # whose input the app reads as ganon-play.input. The window is the whole
   # run from the first frame shown; LEN = 680 s + 30 s of boot margin.
   ganon-fight-replay) SCENE_END=147057; SCENE_REL=owner-run-ganon/rec; SCENE_INPUT=ganon-play.input; PROFILE_EXTRAS="--es input ganon-play.input --ei frames 40000 --ei profile 1 --ei warmup 0 --ei measure 680"; LEN=710 ;;
-  *) echo "device-measure: unknown profile '$PROFILE' (title-10min-audio, sword-route-audio, village-cold-shaders, title-power-wake, p5-scene1, p5-scene2, p5-scene3, ganon-fight-replay)" >&2; exit 2 ;;
+  *) echo "device-measure: unknown profile '$PROFILE' (title-10min-audio, sword-route-audio, village, title-power-wake, p5-scene1, p5-scene2, p5-scene3, ganon-fight-replay)" >&2; exit 2 ;;
 esac
 if [ "$PLAN" -eq 1 ]; then
   if [ -n "$APK" ]; then
@@ -193,8 +192,8 @@ if [ -n "${SCENE_END:-}" ]; then
   odd=$(cd "$SCENE_DIR/save" && find . -mindepth 1 ! -type d ! -type f | head -n 1)
   [ -z "$odd" ] || { echo "device-measure: $SCENE_DIR/save holds something that is no file or directory: refused" >&2; exit 2; }
 fi
-if [ "$PROFILE" = village-cold-shaders ]; then
-  echo "device-measure: village-cold-shaders: Vulkan cache state unknown (left unchanged)"
+if [ "$PROFILE" = village ]; then
+  echo "device-measure: village: Vulkan cache state unknown (left unchanged)"
 fi
 WAIT=${DM_TIMEOUT:-$((LEN + 120))}
 [ -n "$OUT" ] || OUT=build/measure/$PROFILE-$(date +%Y%m%d-%H%M%S)
@@ -327,10 +326,7 @@ one_run() {
       A shell ps -A -T -o PID,TID,NI,PRI,PSR,CMD,NAME >"$base.ps" 2>/dev/null; psd=1
     fi
     lc=$(A logcat -d -s OOT3D 2>/dev/null) || { echo "device-measure: logcat failed" >&2; return 2; }
-    # A failed run logs a line with the word FAIL (app Main.java `FAIL start-up`, app.cpp `FAIL EGL`,
-    # `FAIL blit shader`, shaders.cpp `shaders: FAIL`, audio.cpp `AUDIO FAIL`, motion.cpp `motion: FAIL`).
-    # The whole word: app.cpp's benign `shader pair linked off the render thread: file X FAILED in N ms`
-    # (and `saved in`) must not end a run.
+    # Only the whole word FAIL ends a run.
     if printf '%s\n' "$lc" | grep -qw 'FAIL'; then state=fail; break; fi
     if printf '%s\n' "$lc" | grep -q 'END ok'; then state=ok; break; fi
   done

@@ -1,7 +1,7 @@
-// The texture units 0-2 of a draw (card 074-a; S12 card 9; ROADMAP D13, D16): their registers
-// decoded into what a sampler needs, and the GLSL ES that defines the combiner's
-// pica_texture<N>() over them. No GL and no memory here: the replay's texture cache
-// (runtime/pica/replay/textures.h) reads the memory and decodes it with texture_decode().
+// The texture units 0-2 of a draw (card 074-a; S12 card 9): their registers
+// decoded into what a sampler needs, and the Vulkan GLSL that defines the combiner's
+// pica_texture<N>() over them. No memory access here: the replay's texture cache
+// reads the memory and decodes it with texture_decode().
 //
 // Pages: docs/reference/GPU_Internal Registers - 3dbrew.html ("Texturing registers",
 // GPUREG_TEXUNIT_LOD_ENABLE), 3DS GPU - gbatek.html ("Texturing registers (Generic Textures)").
@@ -55,11 +55,11 @@ uint32_t texunit_config(const Gpu& gpu, uint32_t n, TexUnit* t);
 // mapped (the draw then stops at SH_OUTMAP_O0).
 bool texunit_coords(const VshConfig& v, uint32_t n, uint8_t uv[2]);
 
-// GLSL ES text for combiner_glsl()'s `textures`, for the units in `units` (bit n: unit n,
+// Vulkan GLSL text for combiner_glsl()'s `textures`, for the units in `units` (bit n: unit n,
 // whose coordinates texunit_coords() found): `uniform sampler2D pica_sampler<n>`, `uniform float
-// pica_bias[3]` and `vec4 pica_texture<n>()`, which samples with the bias (GL then applies the
+// pica_bias[3]` and `vec4 pica_texture<n>()`, which samples with the bias (Vulkan then applies the
 // sampler's filters, wraps and levels, and t = 0 is the last row in memory, A151); the outputs
-// it reads are declared by combiner_glsl(), every one of them (round 126). Writes at most `size`
+// it reads are declared by combiner_glsl(), every one of them. Writes at most `size`
 // bytes to `out` (always terminated); false when a unit's coordinates are not mapped, read an
 // output past v.outputs, or the text does not fit.
 bool texunit_glsl(const Combiner& c, const VshConfig& v, uint32_t units, char* out, size_t size);

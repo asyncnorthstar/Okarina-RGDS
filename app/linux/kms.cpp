@@ -159,9 +159,7 @@ void Screens::open(const Ops& ops, const Panel panels[2], int flip) {
 // while a flip is in flight. The wait for a time ends early for a new held flip, a release or the
 // stop, and the choice is made again. A flip answered with EBUSY stays held, due again
 // kBusyRetryMs later: the panel's next flip stays behind it, the other panel's goes out at its own
-// time meanwhile. Only the clock, the page flip and the event read are called
-// here: a buffer a completed flip took off the panel (flipped) and a refused flip's buffer are
-// given back by the panel's next present (GBM stays on the render thread).
+// time meanwhile.
 void Screens::flip_loop() {
   errno = 0;
   if (setpriority(PRIO_PROCESS, id_t(syscall(SYS_gettid)), kFlipNice) != 0)
@@ -202,7 +200,7 @@ void Screens::flip_loop() {
           continue;
         }
       }
-      const int r = ops_.page_flip(ops_.ctx, panel_[i].crtc_id, st.ready_fb, &st);
+      const int r = ops_.page_flip(ops_.ctx, panel_[i].crtc_id, *st.ready, &st);
       const Clock::time_point after = Clock::now();
       if (r == -EBUSY) {
         if (st.busy++ == 0) st.busy_since = after;
@@ -213,17 +211,17 @@ void Screens::flip_loop() {
       }
       const double busy_ms =
           st.busy == 0 ? 0 : std::chrono::duration<double, std::milli>(after - st.busy_since).count();
-      void* bo = st.ready;
+      const uint32_t* image = st.ready;
       st.ready = nullptr;
       if (r != 0) {
         char tried[64] = "";
         if (r == -EBUSY) snprintf(tried, sizeof tried, " (for %.0f ms, %d tries)", busy_ms, st.busy);
         LOG("FAIL kms: the page flip on %s (the %s screen) was refused: %s%s", panel_[i].name,
             kScreen[i], strerror(-r), tried);
-        st.refused = bo;
+        st.refused = image;
         record(st, st.ready_id, kNotShown);
       } else {
-        st.queued = bo;
+        st.queued = image;
         st.queued_id = st.ready_id;
         if (st.busy != 0 && st.busy_lines < kBusyLines) {
           ++st.busy_lines;
@@ -265,7 +263,7 @@ bool Screens::drained(int i) {
 }
 
 void Screens::reset_clock(State& st) {
-  // A new surface: its frames count from 1, and the grid is the next mode set's.
+  // A new ring: its frames count from 1, and the grid is the next mode set's.
   st.next_id = 1, st.queued_id = 0, st.grid = 0, st.grid_given = false, st.due = 0;
   for (Frame& f : st.frames) f = Frame();
 }
@@ -275,7 +273,7 @@ bool Screens::register_image(int i, int slot, int fd, uint32_t pitch, uint32_t o
   if (i < 0 || i >= 2 || slot < 0 || slot >= kImages || fd < 0) return false;
   State& st = state_[i];
   const Panel& p = panel_[i];
-  if (st.lost || st.surface || st.images[slot] || !ops_.import_fb || !ops_.remove_fb ||
+  if (st.lost || st.images[slot] || !ops_.import_fb || !ops_.remove_fb ||
       pitch < uint64_t(p.width) * 4) {
     LOG("FAIL kms: invalid Vulkan image registration on %s slot %d", p.name, slot);
     return false;
@@ -301,8 +299,8 @@ int Screens::acquire(int i) {
   // At most three occupied: scanned out, in flight, held. The fourth can be
   // drawn before the next event, even with both panels at full queue depth.
   for (int k = 0; k < kImages; ++k) {
-    void* bo = &st.images[k];
-    if (bo != st.shown && bo != st.queued && bo != st.ready) {
+    const uint32_t* image = &st.images[k];
+    if (image != st.shown && image != st.queued && image != st.ready) {
       st.acquired = k;
       return k;
     }
@@ -338,20 +336,6 @@ bool Screens::present_image(int i, int slot, int sync_fd) {
   return ok;
 }
 
-void* Screens::surface(int i, uint32_t format) {
-  Lock l(mu_);
-  State& st = state_[i];
-  if (st.surface != nullptr) return st.surface;
-  if (st.registered || st.lost || !ops_.surface_create) return nullptr;
-  reset_clock(st);
-  st.surface = ops_.surface_create(ops_.ctx, panel_[i].width, panel_[i].height, format);
-  if (st.surface == nullptr)
-    LOG("FAIL kms: no GBM surface %ux%u in format %c%c%c%c for %s (the %s screen)", panel_[i].width,
-        panel_[i].height, char(format), char(format >> 8), char(format >> 16), char(format >> 24),
-        panel_[i].name, kScreen[i]);
-  return st.surface;
-}
-
 void Screens::record(State& st, uint64_t id, int64_t t) { st.frames[id % kHistory] = Frame{id, t}; }
 
 bool Screens::shown_time(int i, uint64_t id, int64_t* t) const {
@@ -363,7 +347,7 @@ bool Screens::shown_time(int i, uint64_t id, int64_t* t) const {
 }
 
 // The device's calls that can wait, each its own part of the render thread's ledger (ledger.h):
-// the held flip's sleep, the event wait, the GBM buffer calls and the DRM calls.
+// the held flip's sleep, the event wait, and the DRM calls.
 void Screens::hold_until(int64_t t) {
   ledger::Scope s(ledger_, ledger::kHold);
   ops_.sleep_until(ops_.ctx, t);
@@ -371,19 +355,6 @@ void Screens::hold_until(int64_t t) {
 int Screens::wait_event(int timeout_ms) {
   ledger::Scope s(ledger_, ledger::kFlip);
   return ops_.wait_event(ops_.ctx, timeout_ms);
-}
-void* Screens::lock_front(void* surface) {
-  ledger::Scope s(ledger_, ledger::kGbm);
-  return ops_.lock_front(ops_.ctx, surface);
-}
-void Screens::release_bo(State& st, void* bo) {
-  if (!st.surface) return;
-  ledger::Scope s(ledger_, ledger::kGbm);
-  ops_.release(ops_.ctx, st.surface, bo);
-}
-int Screens::framebuffer(void* bo, uint32_t* fb) {
-  ledger::Scope s(ledger_, ledger::kDrm);
-  return ops_.framebuffer(ops_.ctx, bo, fb);
 }
 int Screens::set_crtc(const Panel& p, uint32_t fb) {
   ledger::Scope s(ledger_, ledger::kDrm);
@@ -399,16 +370,6 @@ void Screens::flipped(void* data, uint32_t tv_sec, uint32_t tv_usec, uint32_t) {
   Lock l(st->owner->mu_);
   if (st->queued == nullptr) return;  // ASSUMPTION: one event per queued flip; flips if never
   Screens* o = st->owner;
-  if (st->surface && st->shown != nullptr) {
-    // kFlipThread: this is the flip thread; the render thread gives the buffer back (give_back).
-    // At most two between presents (the flip in flight and the held one behind it).
-    if (o->flip_ != kFlipThread)
-      o->release_bo(*st, st->shown);
-    else if (st->gones < int(sizeof st->gone / sizeof st->gone[0]))
-      st->gone[st->gones++] = st->shown;
-    else
-      LOG("FAIL kms: more buffers off a panel than a surface has; one is not given back");
-  }
   st->shown = st->queued;
   st->queued = nullptr;
   if (o->flip_ == kFlipThread) o->cv_.notify_all();
@@ -505,17 +466,6 @@ bool Screens::wait_thread(Lock& l, int i, bool flight) {
   return ok;
 }
 
-// kFlipThread: the buffers the flip thread took off panel i go back to its surface.
-void Screens::give_back(State& st) {
-  for (int k = 0; k < st.gones; ++k) release_bo(st, st.gone[k]);
-  st.gones = 0;
-}
-
-bool Screens::present(int i) {
-  Lock l(mu_);
-  return state_[i].surface && present_locked(l, i, -1);
-}
-
 bool Screens::present_locked(Lock& l, int i, int sync_fd) {
   State& st = state_[i];
   const int64_t due = st.due;
@@ -532,7 +482,7 @@ bool Screens::present_locked(Lock& l, int i, int sync_fd) {
     ok = submit_ready();
   }
   ok = present_one(l, i, due, sync_fd) && ok;
-  // The top's held flip waits for the bottom's present when the bottom's surface shows by flips;
+  // The top's held flip waits for the bottom's present after both mode sets;
   // every other present submits what is held.
   const bool pair = i == 0 && state_[1].mode_set;
   if (!pair) ok = submit_ready() && ok;
@@ -549,72 +499,46 @@ bool Screens::submit_ready() {
       if (state_[k].ready != nullptr && (i < 0 || state_[k].ready_due < state_[i].ready_due)) i = k;
     if (i < 0) return ok;
     State& st = state_[i];
-    void* bo = st.ready;
+    const uint32_t* image = st.ready;
     st.ready = nullptr;
     if (ops_.now(ops_.ctx) < st.ready_due) hold_until(st.ready_due);
-    if (const int r = page_flip(panel_[i].crtc_id, st.ready_fb, &st); r != 0) {
+    if (const int r = page_flip(panel_[i].crtc_id, *image, &st); r != 0) {
       LOG("FAIL kms: the page flip on %s (the %s screen) was refused: %s", panel_[i].name,
           kScreen[i], strerror(-r));
-      release_bo(st, bo);
       record(st, st.ready_id, kNotShown);
       ok = false;
       continue;
     }
-    st.queued = bo;
+    st.queued = image;
     st.queued_id = st.ready_id;
   }
 }
 
 bool Screens::present_one(Lock& l, int i, int64_t due, int sync_fd) {
   State& st = state_[i];
-  // This swap's frame: never shown until its buffer is scanned out or queued.
+  // This present's frame: never shown until its buffer is scanned out or queued.
   const uint64_t id = st.next_id++;
   record(st, id, kNotShown);
-  bool ok = true;
   if (flip_ == kFlipThread) {
     // One flip may be in flight and one held behind it; this present's goes behind those, so it
-    // waits only for the held one to be submitted (the flip before it completed). The buffers
-    // the completed flips took off the panel are given back first: the surface needs one free
-    // for the next picture.
-    if (!wait_thread(l, i, false)) return false;
-    give_back(st);
-    // A refused flip, named by the flip thread, fails this present. Taken after the wait, which
-    // the refusal may have ended: this present's flip may be refused too, and st.refused holds one.
-    if (st.refused != nullptr) {
-      release_bo(st, st.refused);
-      st.refused = nullptr;
-      if (st.registered) return false;
-      ok = false;
-    }
+    // waits only until the held one is submitted or refused.
+    if (!wait_thread(l, i, false) || st.refused) return false;
   } else if (!wait_flip(l, i)) {
     return false;
   }
-  void* bo = st.surface ? lock_front(st.surface) : &st.images[st.acquired];
-  if (bo == nullptr) {
-    LOG("FAIL kms: no front buffer on %s's surface after the swap", panel_[i].name);
-    return false;
-  }
-  uint32_t fb = 0;
-  if (!st.surface) {
-    fb = st.images[st.acquired];
-  } else if (const int r = framebuffer(bo, &fb); r != 0) {
-    LOG("FAIL kms: no framebuffer for %s's buffer: %s", panel_[i].name, strerror(-r));
-    release_bo(st, bo);
-    return false;
-  }
+  const uint32_t* image = &st.images[st.acquired];
+  const uint32_t fb = *image;
   if (!st.mode_set) {
     const Panel& p = panel_[i];
     if (const int r = set_crtc(p, fb); r != 0) {
       LOG("FAIL kms: setting %s (the %s screen) to %ux%u@%u on CRTC %u failed: %s%s", p.name,
           kScreen[i], p.width, p.height, p.vrefresh, p.crtc_id, strerror(-r),
           r == -13 ? " (another program holds the display: DRM master)" : "");
-      release_bo(st, bo);
       return false;
     }
     LOG("kms: %s (the %s screen) %ux%u@%u on CRTC %u", p.name, kScreen[i], p.width, p.height,
         p.vrefresh, p.crtc_id);
-    if (st.shown != nullptr) release_bo(st, st.shown);
-    st.shown = bo;
+    st.shown = image;
     st.mode_set = true;
     ++st.mode_sets;
     record(st, id, kUnknown);  // shown, at a time no event reports
@@ -633,7 +557,7 @@ bool Screens::present_one(Lock& l, int i, int64_t due, int sync_fd) {
       st.cut_logged = true;
       until = now + kMaxHoldNs;
     }
-    st.ready = bo, st.ready_fb = fb, st.ready_id = id, st.ready_due = until;
+    st.ready = image, st.ready_id = id, st.ready_due = until;
     st.ready_at = std::chrono::steady_clock::now() +
                   std::chrono::nanoseconds(until > now ? until - now : 0);
     st.ready_fence = sync_fd;
@@ -641,7 +565,7 @@ bool Screens::present_one(Lock& l, int i, int64_t due, int sync_fd) {
     st.busy = 0;
     record(st, id, kPending);
     cv_.notify_all();
-    return ok;
+    return true;
   }
   // Held until the time the core asked (present_at): submitted then, the flip is taken at the
   // next vblank's start, never before it.
@@ -658,7 +582,7 @@ bool Screens::present_one(Lock& l, int i, int64_t due, int sync_fd) {
     }
     // kFlipPaired: held without blocking this present (submit_ready).
     if (flip_ == kFlipPaired && until > now) {
-      st.ready = bo, st.ready_fb = fb, st.ready_id = id, st.ready_due = until;
+      st.ready = image, st.ready_id = id, st.ready_due = until;
       record(st, id, kPending);
       return true;
     }
@@ -667,10 +591,9 @@ bool Screens::present_one(Lock& l, int i, int64_t due, int sync_fd) {
   if (const int r = page_flip(panel_[i].crtc_id, fb, &st); r != 0) {
     LOG("FAIL kms: the page flip on %s (the %s screen) was refused: %s", panel_[i].name,
         kScreen[i], strerror(-r));
-    release_bo(st, bo);
     return false;
   }
-  st.queued = bo;
+  st.queued = image;
   st.queued_id = id;
   record(st, id, kPending);
   return true;
@@ -679,33 +602,24 @@ bool Screens::present_one(Lock& l, int i, int64_t due, int sync_fd) {
 void Screens::release(int i) {
   Lock l(mu_);
   State& st = state_[i];
-  if (!st.surface && !st.registered) return;
+  if (!st.registered) return;
   if (st.ready_fence >= 0) {
     close(st.ready_fence);
     st.ready_fence = -1;
   }
   if (st.ready != nullptr) {  // a held flip never submitted: never shown
-    release_bo(st, st.ready);
     st.ready = nullptr;
     record(st, st.ready_id, kNotShown);
     cv_.notify_all();
   }
-  if (st.refused != nullptr) {  // kFlipThread: a refused flip's buffer, its present not come
-    release_bo(st, st.refused);
-    st.refused = nullptr;
-  }
+  st.refused = nullptr;
   if (st.queued != nullptr && !wait_flip(l, i)) {
     // A late event must never retire a buffer from a new ring on this CRTC.
-    if (st.registered) st.lost = true;
-    // The flip never completed: its buffer is given back with the rest (the surface goes).
-    release_bo(st, st.queued);
+    st.lost = true;
     st.queued = nullptr;
     record(st, st.queued_id, kUnknown);
   }
-  give_back(st);
-  if (st.shown != nullptr) release_bo(st, st.shown);
   st.shown = nullptr;
-  if (st.surface) ops_.surface_destroy(ops_.ctx, st.surface);
   for (uint32_t& fb : st.images) {
     if (!fb) continue;
     if (const int r = ops_.remove_fb(ops_.ctx, fb); r != 0)
@@ -714,15 +628,13 @@ void Screens::release(int i) {
   }
   st.registered = 0;
   st.acquired = -1;
-  st.surface = nullptr;
   st.mode_set = false;
 }
 
 int Screens::held(int i) const {
   Lock l(mu_);
   return (state_[i].shown != nullptr ? 1 : 0) + (state_[i].queued != nullptr ? 1 : 0) +
-         (state_[i].ready != nullptr ? 1 : 0) + (state_[i].refused != nullptr ? 1 : 0) +
-         state_[i].gones;
+         (state_[i].ready != nullptr ? 1 : 0) + (state_[i].refused != nullptr ? 1 : 0);
 }
 
 }  // namespace kms

@@ -197,8 +197,8 @@ for f in $vulkan_libs; do cp "$P/okarina-ui" "$P/vulkan/$f"; done
 for f in pan.json NOTICES.txt game.cci recipes.inc okarina-linux libguest.so 0.vert.spv 0.frag.spv; do
   echo fixture >"$P/vulkan/$f"
 done
-player libGLESv2.so.2 && ! sh tools/linux/package.sh --bin "$P" "$T/pkg2" 2>"$T/rejected" &&
-  grep -q 'Vulkan-only' "$T/rejected" && ok "reject a stale GLES build" || no "stale player"
+player libother.so.2 && ! sh tools/linux/package.sh --bin "$P" "$T/pkg2" 2>"$T/rejected" &&
+  grep -q 'Vulkan-only' "$T/rejected" && ok "reject a player without Vulkan" || no "stale player"
 player libvulkan.so.1 || exit 1
 mv "$P/vulkan/libvulkan.so.1" "$P/loader"
 if sh tools/linux/package.sh --bin "$P" "$T/pkg2" >/dev/null 2>&1; then
@@ -505,14 +505,14 @@ cat >"$O/okarina-linux" <<'STUB'
 if [ "$1" = --message ]; then echo "$2"; exit 0; fi
 [ "${#VK_PLAY_KEY}" = 64 ] || exit 9
 printf '%s\n' "$@" >"$(dirname "$0")/args"
-echo "$VK_DRIVER_FILES $XDG_CACHE_HOME $DUAL_SCREEN"
+echo "$VK_DRIVER_FILES $XDG_CACHE_HOME $OKARINA_VULKAN_PLAY"
 STUB
 chmod +x "$O/okarina-linux"
 sed 's/^.* | base64 -d | gzip -dc /printf bad /' "$T/linux/Okarina.sh" >"$T/bad-display.sh"
 start "$T/bad-display.sh"; rc=$?
 [ "$rc" = 1 ] && grep -q 'Copy Okarina.sh' "$W/out" &&
   ok "damaged display uses installed player with private loader" || no "damaged display"
-echo gles >"$O/renderer.txt"
+echo obsolete >"$O/renderer.txt"
 echo "--files $dir --input play.input --native 1 --render 640x384:640x480" >"$O/next-run.txt"
 [ "$(sh "$O/run.sh" "$ROM")" = "$O/vulkan/pan.json $dir 1" ] &&
   [ "$(tail -n 6 "$O/args" | paste -sd ' ' -)" = "--input play.input --native 1 --render 640x384:640x480" ] &&

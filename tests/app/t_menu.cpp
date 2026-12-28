@@ -553,7 +553,7 @@ int main(int argc, char** argv) {
   {  // a slot's picture: made of a surface's part, kept, read back, shown in the middle of the top
     const int sw = 1024, sh = 768;  // the RG DS Plus's top, its picture 1024x614 with bars
     std::vector<uint8_t> surface(size_t(sw) * sh * 4, 0);
-    for (int y = 77; y < 77 + 614; ++y)  // GL's rows: the upper half red, the lower one blue
+    for (int y = 77; y < 77 + 614; ++y)  // bottom-up readback: the upper half red, the lower one blue
       for (int x = 0; x < sw; ++x) {
         uint8_t* p = &surface[(size_t(y) * sw + x) * 4];
         p[0] = y >= 77 + 307 ? 200 : 0, p[2] = y >= 77 + 307 ? 0 : 200, p[3] = 255;

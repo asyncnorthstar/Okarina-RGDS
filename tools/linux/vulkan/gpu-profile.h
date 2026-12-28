@@ -1,14 +1,10 @@
 // Panfrost engine counters for this process only. Each client may have duplicate fds.
 #pragma once
 #include "native.h"
-#ifndef OKARINA_VK_DISPLAY
-#include <GLES3/gl32.h>
-#endif
 #include <dirent.h>
 #include <vector>
 namespace boss {
-bool split_gpu;
-[[maybe_unused]] static bool count_gpu;
+static bool count_gpu;
 static uint32_t gpu_frame, draw_mask;
 
 struct Engine {
@@ -43,7 +39,8 @@ struct Client {
 };
 static std::vector<Client> clients;
 
-[[maybe_unused]] static void discover_clients(size_t expected) {
+static void discover_clients() {
+  clients.clear();
   DIR *dir = opendir("/proc/self/fdinfo");
   TEST(dir);
   while (auto *entry = readdir(dir)) {
@@ -63,7 +60,7 @@ static std::vector<Client> clients;
       clients.push_back(c);
   }
   closedir(dir);
-  TEST(clients.size() == expected);
+  TEST(clients.size() == 1);
 }
 
 static void sample_gpu(const char *phase, unsigned height) {
@@ -74,31 +71,11 @@ static void sample_gpu(const char *phase, unsigned height) {
     auto &old = c.previous;
     TEST(value.vertex >= old.vertex && value.fragment >= old.fragment);
     if (phase)
-      printf("engine %u %s %u %u %s %llu %llu\n", gpu_frame, phase, height,
-             draw_mask, i ? "vk" : "gl", value.vertex - old.vertex,
+      fprintf(stderr, "engine %u %s %u %u %s %llu %llu\n", gpu_frame, phase, height,
+             draw_mask, "vk", value.vertex - old.vertex,
              value.fragment - old.fragment);
     old = value;
   }
 }
 
-void gpu_draw(unsigned height) {
-  TEST(height == 400 || height == 320);
-  draw_mask |= height == 400 ? 1 : 2;
-}
-
-void gpu_boundary(unsigned height, bool after_copy) {
-  if (!split_gpu)
-    return;
-  // Drain both queues for attribution only. The whole-frame counter runs
-  // have no extra waits and establish the cost of splitting the passes.
-  if (!after_copy && height == 400 && clients.size() == 2)
-    wait_top();
-#ifdef OKARINA_VK_DISPLAY
-  wait_display();
-#else
-  glFinish();
-#endif
-  sample_gpu(after_copy ? "copy" : "draw", height);
-  draw_mask = 0;
-}
 } // namespace boss

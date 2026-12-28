@@ -1,4 +1,4 @@
-// The vertex shader: configuration, GLSL ES translation and the reference interpreter (vsh.h).
+// The vertex shader: configuration, Vulkan GLSL translation and the reference interpreter (vsh.h).
 #include "vsh.h"
 
 #include <math.h>
@@ -231,7 +231,7 @@ void source(Text& t, const Ins& i, uint32_t s, uint32_t* inputs) {
 // written. Every product is the PICA's, not IEEE's: the page's "Floating-Point Behavior" table
 // gives "inf * 0" = "0", "Including inside MUL, MAD, DP4, etc.", and "NaN * 0" = "NaN"; so a
 // product of 0 and an infinity is 0 (pmul(), pdot3(), pdot4() in GLSL, pmul() in the
-// interpreter), any other is IEEE's. Round 123: the game's 2D path behind b4 multiplies 0 by
+// interpreter), any other is IEEE's. The game's 2D path behind b4 multiplies 0 by
 // rcp(0) for every vertex of the bottom screen's item icons and button labels (z = 0), and IEEE's
 // NaN dropped them. Semantics per "Instructions": DP3/DP4 write the dot product to every component, RCP
 // and RSQ use SRC1's first component, MAX is "max violates IEEE but match GLSL spec" (the
@@ -461,7 +461,7 @@ enum : int { kFail, kEnded, kOn };
 // leaves what either part leaves, a CALL's function is walked from each call's own set.
 // ASSUMPTION: the inputs v0-v15 and the uniforms c0-c95 are finite, and no sum or product of
 // finite values overflows to infinity; flips if a draw's attribute or uniform is +-inf or NaN
-// (vsh_run() then differs from the GL program), or a program scales values past 3.4e38 (the GL
+// (vsh_run() then differs from the shader), or a program scales values past 3.4e38 (the
 // float's range: an IEEE overflow to inf before a product with 0).
 uint64_t taint_after(const Ins& i, uint64_t taint) {
   if (i.dst < 0x10 || i.dst >= 0x20 || i.mask == 0) return taint;
@@ -685,13 +685,10 @@ uint32_t vsh_glsl(const Gpu& g, const VshConfig& v, char** source, uint32_t* inp
     return stop;
   }
   Text t;
-  // GLSL ES 3.10, linked as a separate program (replay/fshader.h). Mesa did not
-  // validate a pipeline of two separate 3.00 programs.
+  // play_glsl() binds the shared draw block and assigns the varying locations.
   put(t,
-      "#version 310 es\n"
+      "#version 450\n"
       "// The PICA200 vertex shader, translated by runtime/pica/vsh.cpp.\n"
-      "precision highp float;\n"
-      "precision highp int;\n"
       "uniform vec4 c[96];\n"
       "uniform int pica_b;\n"
       "uniform vec2 pica_depth;\n"
@@ -740,9 +737,9 @@ uint32_t vsh_glsl(const Gpu& g, const VshConfig& v, char** source, uint32_t* inp
   put(t, "void pica_end() {\n");
   for (uint32_t k = 0; k < v.outputs; ++k) put(t, "  pica_o%u = o[%u];\n", k, v.out_reg[k]);
   // The depth map (GPUREG_DEPTHMAP_*, 3dbrew): depth = scale * z / w + offset, where the PICA
-  // keeps -w <= z <= 0 ("Z should be -1.0..+0.0 to pass near/far clipping", gbatek). GL's depth
-  // is (z' / w + 1) / 2 with -w <= z' <= w, so z' = 2 * scale * z + (2 * offset - 1) * w gives
-  // GL the same depth, clipped where it leaves 0..1 (ledger A135).
+  // keeps -w <= z <= 0 ("Z should be -1.0..+0.0 to pass near/far clipping", gbatek).
+  // Preserve the measured order of operations. play_glsl() maps the intermediate
+  // z to (z + w) / 2, giving Vulkan scale * p.z + offset * p.w before division.
   put(t, "  vec4 p = vec4(");
   for (uint32_t c = 0; c < 4; ++c)
     put(t, "%spica_o%u.%c", c ? ", " : "", v.position[c] / 4, kXyzw[v.position[c] % 4]);

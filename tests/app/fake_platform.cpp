@@ -1,10 +1,8 @@
-// The stand-ins for EGL, GLES, the native window and the replay library under app/jni/app.cpp
-// (round 105, tests/app/fake.h): every call succeeds, nothing is drawn; windows, EGL surfaces and
-// contexts and replay sessions are counted from their creation to their release, so a test can
-// see what a run leaves behind. GLES's prototypes are the system header's (the host's Mesa
-// <GLES3/gl32.h>, D13); EGL's are tests/app/fake/EGL/egl.h.
-#include <EGL/egl.h>
-#include <GLES3/gl32.h>
+// Host stand-ins for the native windows, Vulkan compositor and replay session.
+#include "app_core.h"
+#include "app_log.h"
+#include "game.h"
+#include "vulkan_window.h"
 #include <dlfcn.h>
 #include <errno.h>
 #include <stdio.h>
@@ -25,15 +23,7 @@
 #include <vector>
 
 #include "fake.h"
-#include "fshader.h"
-#include "glcompat.h"
-#include "pairlink.h"
 #include "profile.h"
-#include "replay.h"
-#include "persist.h"
-#include "targets.h"
-#include "textures.h"
-
 struct ANativeWindow {
   int refs = 0;
 };
@@ -51,29 +41,19 @@ struct Session {
 };
 
 namespace {
-// Round 107: which windows and surfaces exist and which surface each thread has current, so a test
-// sees a misuse: a surface made on a released window, a present on a destroyed surface, a surface
-// destroyed while a thread has it current (the pause's rule, app.cpp g_present_mu).
-std::mutex g_egl_mu;
+
+std::mutex g_display_mu;
 std::set<ANativeWindow*> g_live_windows;
-std::set<EGLSurface> g_live_surfaces;
-std::map<EGLSurface, int> g_current;  // surface -> threads that have it current
-thread_local EGLSurface t_current = EGL_NO_SURFACE;
-std::atomic<int> g_misuse{0};
-std::atomic<bool> g_no_surfaceless{false};
-std::atomic<bool> g_gles_lacking{false};  // glcompat::prepare fails
-std::atomic<int> g_depth_check_ms{0};
-std::atomic<int> g_windows{0}, g_surfaces{0}, g_contexts{0}, g_sessions{0}, g_frames{0};
+std::set<void*> g_live_surfaces;
+std::atomic<int> g_misuse{0}, g_start_ms{0}, g_lost{0};
+std::atomic<bool> g_missing{false};
+std::atomic<int> g_windows{0}, g_swapchains{0}, g_devices{0}, g_sessions{0}, g_frames{0};
 std::atomic<bool> g_session_fails{false};
 // Item 131: session_save() fails (fake::renderer_save_fails), and the files it wrote; the line
 // session_line() gives after a failed save or open.
 std::atomic<bool> g_save_fails{false};
 std::atomic<int> g_renderer_saves{0};
-const char* g_session_why = "pica: fake session";
-// Round 111: GL's error flag (one context), GL_EXT_disjoint_timer_query's mode (fake::timer) and
-// how long each eglSwapBuffers takes (fake::swap_ms).
-std::atomic<GLenum> g_error{GL_NO_ERROR};
-std::atomic<int> g_timer{0}, g_swap_ms{0}, g_swaps{0};
+std::atomic<int> g_swap_ms{0}, g_swaps{0};
 // Round 111: frames replayed at the last swap, and the most replayed between two swaps that
 // followed different frames (the frames one present stands for).
 std::atomic<int> g_frames_at_swap{0}, g_most_between{0}, g_frame_ms{0}, g_stop_at{-1};
@@ -82,7 +62,7 @@ struct DrawStop {
   std::atomic<int> frame{-1}, kind{0};
 };
 DrawStop g_draw_stops[8];
-// Falsify round 149: the size eglQuerySurface gives every window surface (fake::surface_size).
+// Falsify round 149: the size android_begin gives every window surface (fake::surface_size).
 std::atomic<int> g_surface_w{640}, g_surface_h{480};
 // Round 115: which replayed frames a swap followed (by session_frame() calls at the swap).
 constexpr int kShownFrames = 4096;
@@ -91,9 +71,9 @@ std::atomic<int> g_change_every{1};
 std::atomic<int> g_pause_from{0}, g_pause_len{0};  // round 151 (fake::screen_pause)
 std::atomic<int> g_bottom_every{1};  // fake::bottom_change_every
 std::atomic<bool> g_shown[kShownFrames];
-// Round 130: a display for EGL_ANDROID_get_frame_timestamps (fake::frame_timestamps): it refreshes
+// Round 130: a display for Vulkan presentation timestamps (fake::frame_timestamps): it refreshes
 // every kRefresh ns of CLOCK_MONOTONIC from 0, and shows a swapped frame at the first refresh after
-// its swap. Per surface (under g_egl_mu): whether collection is on, and per frame id (from 1)
+// its swap. Per surface (under g_display_mu): whether collection is on, and per frame id (from 1)
 // the refresh it is shown at.
 constexpr int64_t kRefresh = 16666667;
 std::atomic<int> g_frame_timestamps{0};
@@ -102,7 +82,7 @@ std::atomic<int64_t> g_hold_until{0};
 // Falsify round 148 (fake::display_hold_screen): the Java surface whose windows the hold is for;
 // null: every surface.
 std::atomic<const void*> g_hold_surface{nullptr};
-// Falsify round 148: the Java surface each window was made from (under g_egl_mu).
+// Falsify round 148: the Java surface each window was made from (under g_display_mu).
 std::map<const void*, const void*> g_window_surface;
 // Falsify round 148 (fake::nice_default): what getpriority reads for a thread nobody set.
 std::atomic<int> g_nice_default{0};
@@ -111,79 +91,49 @@ struct FakeTimes {
   std::vector<int64_t> shown;  // [id - 1]
   std::vector<int64_t> done;   // ROADMAP item 109 (fake::render_done): completion, [id - 1]
   std::vector<int64_t> composed;  // ROADMAP item 109 (fake::compositor): latch, [id - 1]
-  int64_t requested = 0;       // round 130: eglPresentationTimeANDROID for the next swap
+  int64_t requested = 0;       // round 130: present_at for the next swap
   int given = 0;               // ROADMAP item 111 (a): the frames swapped with a presentation time
 };
-// Round 130 (fake::present_queue): EGL_ANDROID_presentation_time and the compositor's timing. A
+// Round 130 (fake::present_queue): presentation time and the compositor's timing. A
 // composition starts kLatency before each refresh; a swapped frame is shown at the first refresh
 // whose composition starts at or after the swap and that is at or after its presentation time.
-// Every presentation time given, in order (g_requested, under g_egl_mu).
+// Every presentation time given, in order (g_requested, under g_display_mu).
 constexpr int64_t kLatency = 8000000;
 std::atomic<int> g_present_queue{0};
 std::atomic<int> g_names_asked{0};  // ROADMAP item 111 (a): fake::timestamp_names_asked
 std::vector<int64_t> g_requested;
-std::vector<int64_t> g_leads;  // each swap's presentation time less the swap's time (under g_egl_mu)
+std::vector<int64_t> g_leads;  // each swap's presentation time less the swap's time (under g_display_mu)
 // ROADMAP item 109 (fake::render_done): each frame's rendering completes this many ms after its
-// swap; -1: EGL_RENDERING_COMPLETE_TIME_ANDROID not supported.
+// swap; -1: render completion not supported.
 std::atomic<int> g_render_done{-1};
 std::atomic<int> g_first_top_w{0}, g_top_textures{0};  // fake::first_top_width
 // ROADMAP item 109 (fake::compositor): the compositor's times; 0: not supported.
 std::atomic<int> g_compositor{0};
-std::map<EGLSurface, FakeTimes> g_times;
-// Falsify round 286 (fake::egl_ext_call): every call of the two extensions' entry points and of
-// eglSurfaceAttrib, in order (under g_egl_mu): "P <name>" a lookup by eglGetProcAddress; with the
-// surface's number (in the order the surfaces first appear here) "A <s> <attribute>",
-// "S <s> <name>" (supported), "C <s> <names...>" (compositor timing), "N <s>" (next frame id),
-// "F <s> <names...>" (frame timestamps), "T <s>" (presentation time); names in hex.
-std::vector<std::string> g_ext_calls;
-std::vector<EGLSurface> g_ext_surfaces;
-void ext_call(char kind, EGLSurface s, const EGLint* names, int n) {  // under g_egl_mu
-  int k = 0;
-  while (k < int(g_ext_surfaces.size()) && g_ext_surfaces[k] != s) ++k;
-  if (k == int(g_ext_surfaces.size())) g_ext_surfaces.push_back(s);
-  char line[160];
-  int at = snprintf(line, sizeof line, "%c %d", kind, k);
-  for (int i = 0; i < n && at < int(sizeof line) - 12; ++i)
-    at += snprintf(line + at, sizeof line - size_t(at), " %x", unsigned(names[i]));
-  g_ext_calls.emplace_back(line);
-}
+std::map<void*, FakeTimes> g_times;
 int64_t mono_ns() {
   struct timespec t;
   clock_gettime(CLOCK_MONOTONIC, &t);
   return int64_t(t.tv_sec) * 1000000000 + t.tv_nsec;
 }
-int g_display, g_context;
-// fake::configs: the configs eglChooseConfig returns, in its order, as R, G, B,
-// A and the native visual (an Android buffer format): the RG DS's order, the 10-bit one first.
-struct FakeConfig {
-  EGLint r, g, b, a, visual;
-};
-FakeConfig g_configs[3] = {{10, 10, 10, 2, 43}, {8, 8, 8, 8, 1}, {8, 8, 8, 0, 2}};
-std::atomic<int> g_config_count{3}, g_config_first{0};
-std::atomic<const void*> g_window_config{nullptr};
 // Round 148 (fake setpriority, getpriority): nice values per thread or process, and every call.
 std::mutex g_nice_mu;
 std::map<int, int> g_nice;
 std::vector<std::pair<int, int>> g_nice_calls;
-// Round 149: the blit's fragment shader text (render thread only; read by the test after the run).
-const char* g_fragment = nullptr;
-GLenum g_shader_kind[8];
+const char* g_session_why = "pica: fake session";
+std::atomic<int> g_counter_rects{0};
+std::vector<std::vector<int>> g_draws;
 }  // namespace
 
 namespace fake {
-void configs(int n, int first) {
-  g_config_first.store(first);
-  g_config_count.store(n);
-}
-int window_config() {
-  const void* c = g_window_config.load();
-  for (int i = 0; i < 3; ++i)
-    if (c == &g_configs[i]) return i;
-  return -1;
-}
+void missing_panel(bool on) { g_missing = on; }
+void lose_swapchains(int n) { g_lost = n; }
+void startup_ms(int ms) { g_start_ms = ms; }
+int counter_rects() { return g_counter_rects; }
+int display_misuse() { return g_misuse; }
+int timestamp_names_asked() { return g_names_asked; }
 int windows_live() { return g_windows.load(); }
-int egl_surfaces_live() { return g_surfaces.load(); }
-int egl_contexts_live() { return g_contexts.load(); }
+int swapchains_live() { return g_swapchains.load(); }
+int devices_live() { return g_devices.load(); }
 int sessions_live() { return g_sessions.load(); }
 static std::atomic<uint8_t> red_channel{40};
 void screen_red(uint8_t red) { red_channel.store(red); }
@@ -191,11 +141,6 @@ int frames_replayed() { return g_frames.load(); }
 void session_fails(bool fails) { g_session_fails.store(fails); }
 void renderer_save_fails(bool fails) { g_save_fails.store(fails); }
 int renderer_saves() { return g_renderer_saves.load(); }
-int egl_misuse() { return g_misuse.load(); }
-void no_surfaceless(bool none) { g_no_surfaceless.store(none); }
-void gles_lacking(bool lacking) { g_gles_lacking.store(lacking); }
-void depth_check_ms(int ms) { g_depth_check_ms.store(ms); }
-void timer(int mode) { g_timer.store(mode); }
 void swap_ms(int ms) { g_swap_ms.store(ms); }
 int swaps() { return g_swaps.load(); }
 int frames_at_last_swap() { return g_frames_at_swap.load(); }
@@ -229,34 +174,22 @@ void display_hold_screen(const void* surface, int ms) {
 }
 void nice_default(int value) { g_nice_default.store(value); }
 void present_queue(int mode) { g_present_queue.store(mode); }
-int timestamp_names_asked() { return g_names_asked.load(); }
-int egl_ext_calls() {
-  std::lock_guard<std::mutex> l(g_egl_mu);
-  return int(g_ext_calls.size());
-}
-bool egl_ext_call(int k, char* out, size_t n) {
-  std::lock_guard<std::mutex> l(g_egl_mu);
-  if (k < 0 || k >= int(g_ext_calls.size())) return false;
-  snprintf(out, n, "%s", g_ext_calls[size_t(k)].c_str());
-  return true;
-}
 void render_done(int ms) { g_render_done.store(ms); }
 void first_top_width(int w) { g_first_top_w.store(w), g_top_textures.store(0); }
 void compositor(int mode) { g_compositor.store(mode); }
 int presentation_times(int64_t* out, int max) {
-  std::lock_guard<std::mutex> l(g_egl_mu);
+  std::lock_guard<std::mutex> l(g_display_mu);
   const int n = int(g_requested.size());
   for (int i = 0; i < n && i < max; ++i) out[i] = g_requested[i];
   return n;
 }
 int queue_leads_below(int64_t ns) {
-  std::lock_guard<std::mutex> l(g_egl_mu);
+  std::lock_guard<std::mutex> l(g_display_mu);
   int n = 0;
   for (const int64_t lead : g_leads) n += lead < ns;
   return n;
 }
 // Round 148: the nice values app.cpp set (fake setpriority below), in order.
-const char* blit_fragment() { return g_fragment; }
 int nice_calls(int* who, int* value, int max) {
   std::lock_guard<std::mutex> l(g_nice_mu);
   const int n = int(g_nice_calls.size());
@@ -363,7 +296,7 @@ ANativeWindow* ANativeWindow_fromSurface(JNIEnv*, jobject surface) {
   ANativeWindow* w = new ANativeWindow;
   w->refs = 1;
   ++g_windows;
-  std::lock_guard<std::mutex> l(g_egl_mu);
+  std::lock_guard<std::mutex> l(g_display_mu);
   g_live_windows.insert(w);
   g_window_surface[w] = surface;  // falsify round 148
   return w;
@@ -372,78 +305,96 @@ void ANativeWindow_release(ANativeWindow* w) {
   if (w == nullptr) return;
   if (--w->refs == 0) {
     --g_windows;
-    std::lock_guard<std::mutex> l(g_egl_mu);
+    std::lock_guard<std::mutex> l(g_display_mu);
+    if (g_live_surfaces.count(w)) ++g_misuse;
+    g_window_surface.erase(w);
     g_live_windows.erase(w);
     delete w;
   }
 }
 
-// --- EGL ------------------------------------------------------------------------------------
-EGLDisplay eglGetDisplay(EGLNativeDisplayType) { return &g_display; }
-EGLBoolean eglInitialize(EGLDisplay, EGLint*, EGLint*) { return EGL_TRUE; }
-EGLBoolean eglChooseConfig(EGLDisplay, const EGLint*, EGLConfig* configs, EGLint max, EGLint* n) {
-  *n = 0;
-  for (int i = g_config_first.load(); i < g_config_count.load() && *n < max; ++i)
-    configs[(*n)++] = &g_configs[i];
-  return EGL_TRUE;
-}
-EGLBoolean eglGetConfigAttrib(EGLDisplay, EGLConfig config, EGLint attribute, EGLint* value) {
-  const FakeConfig* c = static_cast<const FakeConfig*>(config);
-  switch (attribute) {
-    case EGL_RED_SIZE: *value = c->r; return EGL_TRUE;
-    case EGL_GREEN_SIZE: *value = c->g; return EGL_TRUE;
-    case EGL_BLUE_SIZE: *value = c->b; return EGL_TRUE;
-    case EGL_ALPHA_SIZE: *value = c->a; return EGL_TRUE;
-    case EGL_NATIVE_VISUAL_ID: *value = c->visual; return EGL_TRUE;
-    default: return EGL_FALSE;
-  }
-}
-EGLContext eglCreateContext(EGLDisplay, EGLConfig, EGLContext, const EGLint*) {
-  ++g_contexts;
-  return &g_context;
-}
-EGLSurface eglCreateWindowSurface(EGLDisplay, EGLConfig config, EGLNativeWindowType win,
-                                  const EGLint*) {
-  if (win == nullptr) return EGL_NO_SURFACE;
-  g_window_config.store(config);
-  std::lock_guard<std::mutex> l(g_egl_mu);
-  if (g_live_windows.count(win) == 0) {
+
+#ifdef __ANDROID__
+PanelSizes panel_sizes{};
+static bool stale[2];
+static void* chains[2];
+void* android_clock(int i) { return g_missing && i == 1 ? nullptr : android_window(i); }
+bool android_stale(int i) { return stale[i]; }
+int android_begin(int i, int* width, int* height, bool* changed) {
+  std::lock_guard lock(g_display_mu);
+  auto* w = android_window(i);
+  if (!g_live_windows.count(w)) {
     ++g_misuse;
-    return EGL_NO_SURFACE;
+    return -1;
   }
-  ++g_surfaces;
-  g_live_surfaces.insert(win);
-  g_times[win] = FakeTimes();  // round 130: a new surface's frames start at 1
-  return win;  // a distinct, non-null handle per window
+  *changed = stale[i] || chains[i] != w;
+  if (*changed) {
+    g_times[w] = {};
+    stale[i] = false;
+    chains[i] = w;
+    if (g_live_surfaces.insert(w).second) ++g_swapchains;
+  }
+  *width = g_surface_w;
+  *height = g_surface_h;
+  return 1;
 }
-EGLBoolean eglMakeCurrent(EGLDisplay, EGLSurface draw, EGLSurface, EGLContext ctx) {
-  std::lock_guard<std::mutex> l(g_egl_mu);
-  if (draw != EGL_NO_SURFACE && g_live_surfaces.count(draw) == 0) {
+namespace boss {
+static int tex_w[2], tex_h[2];
+void android_ready() {}
+void android_game(const char*, const char*, const char*, const char*, bool) {}
+void with_game(void (*run)(void*), void* arg) {
+  ++g_devices;
+  usleep(g_start_ms * 1000);
+  run(arg);
+  --g_devices;
+}
+bool live_lists() { return false; }
+void reset_game() {}
+void wait_game() {}
+int game_frame(Session* s, const uint8_t* data, uint32_t size, uint32_t k) {
+  return session_frame(s, data, size, k, nullptr);
+}
+uint32_t game_texture(int i, uint32_t* rows, uint32_t* w, uint32_t* h) {
+  *rows = i ? 320 : 400;
+  *w = tex_w[i] = !i && g_first_top_w && !g_top_textures++ ? g_first_top_w.load()
+                   : PanelUnscaled ? 240 : PanelWidth(i);
+  *h = tex_h[i] = PanelHeight(i);
+  return 1;
+}
+bool compose(int i, const Composition& c) {
+  std::lock_guard lock(g_display_mu);
+  if (!chains[i] || !g_live_surfaces.count(chains[i])) {
     ++g_misuse;
-    return EGL_FALSE;
+    return false;
   }
-  if (draw == EGL_NO_SURFACE && ctx != EGL_NO_CONTEXT && g_no_surfaceless.load()) return EGL_FALSE;
-  if (t_current != EGL_NO_SURFACE && --g_current[t_current] == 0) g_current.erase(t_current);
-  t_current = draw;
-  if (draw != EGL_NO_SURFACE) ++g_current[draw];
-  return EGL_TRUE;
+  g_draws.push_back({tex_w[i], tex_h[i], c.w, c.h, c.filter});
+  g_counter_rects += c.rect_count;
+  if (c.grab) {
+    const auto red = fake::red_channel.load();
+    for (int j = 0; j < g_surface_w * g_surface_h; ++j) {
+      auto* p = c.grab + j * 4;
+      p[0] = red, p[1] = 80, p[2] = 120, p[3] = 255;
+    }
+  }
+  return true;
 }
-const char* eglQueryString(EGLDisplay, EGLint name) {
-  if (name != EGL_EXTENSIONS) return nullptr;
-  if (g_frame_timestamps.load() != 0 && g_present_queue.load() != 0)  // round 130
-    return "EGL_KHR_fence_sync EGL_KHR_surfaceless_context EGL_ANDROID_get_frame_timestamps "
-           "EGL_ANDROID_presentation_time";
-  if (g_frame_timestamps.load() != 0)  // round 130
-    return "EGL_KHR_fence_sync EGL_KHR_surfaceless_context EGL_ANDROID_get_frame_timestamps";
-  return g_no_surfaceless.load() ? "EGL_KHR_fence_sync" : "EGL_KHR_fence_sync EGL_KHR_surfaceless_context";
+void release_display() {
+  std::lock_guard lock(g_display_mu);
+  for (auto& s : chains) {
+    if (!s) continue;
+    if (!g_live_surfaces.erase(s)) ++g_misuse;
+    --g_swapchains;
+    g_times.erase(s);
+    s = nullptr;
+  }
 }
-EGLint eglGetError(void) { return EGL_SUCCESS; }
-EGLBoolean eglQuerySurface(EGLDisplay, EGLSurface, EGLint attribute, EGLint* value) {
-  *value = attribute == EGL_WIDTH ? g_surface_w.load() : g_surface_h.load();
-  return EGL_TRUE;
-}
-EGLBoolean eglSwapInterval(EGLDisplay, EGLint) { return EGL_TRUE; }
-EGLBoolean eglSwapBuffers(EGLDisplay, EGLSurface s) {
+bool flip(int i) {
+  auto* s = chains[i];
+  if (!i && g_lost > 0) {
+    --g_lost;
+    stale[i] = true;
+    return true;
+  }
   ++g_swaps;
   if (const int f = g_frames.load(); f >= 0 && f < kShownFrames) g_shown[f].store(true);
   if (const int f = g_frames.load(), last = g_frames_at_swap.exchange(f); f != last &&
@@ -453,10 +404,10 @@ EGLBoolean eglSwapBuffers(EGLDisplay, EGLSurface s) {
     struct timespec t = {ms / 1000, long(ms % 1000) * 1000000L};
     nanosleep(&t, nullptr);
   }
-  std::lock_guard<std::mutex> l(g_egl_mu);
-  if (g_live_surfaces.count(s) == 0 || s != t_current) {
+  std::lock_guard<std::mutex> l(g_display_mu);
+  if (g_live_surfaces.count(s) == 0) {
     ++g_misuse;
-    return EGL_FALSE;
+    return false;
   }
   // Round 130: shown at the first refresh after the swap; with fake::frame_timestamps(2) frames 3
   // and 4, 7 and 8, ... (by id) 16 refreshes later.
@@ -501,239 +452,89 @@ EGLBoolean eglSwapBuffers(EGLDisplay, EGLSurface s) {
     if (shown.size() >= 2 && shown[shown.size() - 2] == at) shown[shown.size() - 2] = INT64_MAX;
     shown.back() = std::max(shown.back(), at);
   }
-  return EGL_TRUE;
+  return true;
 }
-EGLBoolean eglSurfaceAttrib(EGLDisplay, EGLSurface s, EGLint attribute, EGLint value) {
-  std::lock_guard<std::mutex> l(g_egl_mu);
-  if (g_live_surfaces.count(s) == 0) ++g_misuse;
-  ext_call('A', s, &attribute, 1);
-  if (attribute == 0x3430) g_times[s].on = value == EGL_TRUE;  // EGL_TIMESTAMPS_ANDROID
-  return EGL_TRUE;
+
+}  // namespace boss
+
+namespace platform {
+DisplayTimes display_times() {
+  bool enabled = g_frame_timestamps != 0;
+  bool queue = g_present_queue != 0;
+  LOG("display clock: VK_GOOGLE_display_timing %s", enabled ? "yes" : "no");
+  return {enabled, queue, queue};
 }
-// Round 130: EGL_ANDROID_get_frame_timestamps over the fake display (the page's calls; only
-// EGL_DISPLAY_PRESENT_TIME_ANDROID 0x343A is supported, and EGL_RENDERING_COMPLETE_TIME_ANDROID
-// 0x3435 with fake::render_done).
-namespace {
-EGLBoolean fake_next_frame_id(EGLDisplay, EGLSurface s, uint64_t* id) {
-  std::lock_guard<std::mutex> l(g_egl_mu);
-  ext_call('N', s, nullptr, 0);
+bool frame_times_on(ClockDisplay, ClockSurface s) {
+  std::lock_guard lock(g_display_mu);
+  g_times[s].on = true;
+  return true;
+}
+bool next_frame(ClockDisplay, ClockSurface s, uint64_t* id) {
+  std::lock_guard<std::mutex> l(g_display_mu);
   if (g_live_surfaces.count(s) == 0) {
     ++g_misuse;
-    return EGL_FALSE;
+    return false;
   }
   *id = g_times[s].shown.size() + 1;
-  return EGL_TRUE;
+  return true;
 }
-EGLBoolean fake_frame_timestamps(EGLDisplay, EGLSurface s, uint64_t id, EGLint n,
-                                 const EGLint* names, int64_t* values) {
-  std::lock_guard<std::mutex> l(g_egl_mu);
-  ext_call('F', s, names, int(n));
+bool frame_times(ClockDisplay, ClockSurface s, uint64_t id, int n,
+                                 const Stamp* names, int64_t* values) {
+  std::lock_guard<std::mutex> l(g_display_mu);
   if (g_live_surfaces.count(s) == 0) {
     ++g_misuse;
-    return EGL_FALSE;
+    return false;
   }
   const FakeTimes& t = g_times[s];
-  if (!t.on || id == 0 || id > t.shown.size()) return EGL_FALSE;
-  for (EGLint i = 0; i < n; ++i) {
-    if (names[i] != 0x343A) ++g_names_asked;  // ROADMAP item 111 (a)
-    if (names[i] == 0x3435 && g_render_done.load() >= 0) {  // ROADMAP item 109
+  if (!t.on || id == 0 || id > t.shown.size()) return false;
+  for (int i = 0; i < n; ++i) {
+    if (names[i] != kDisplayPresentTime) ++g_names_asked;  // ROADMAP item 111 (a)
+    if (names[i] == kRenderingComplete && g_render_done.load() >= 0) {  // ROADMAP item 109
       values[i] = t.done[id - 1] <= mono_ns() ? t.done[id - 1] : -2;
       continue;
     }
-    if (names[i] >= 0x3436 && names[i] <= 0x3439 && g_compositor.load() != 0) {  // item 109
+    if (names[i] != kDisplayPresentTime && names[i] != kRenderingComplete && g_compositor.load() != 0) {  // item 109
       const int mode = g_compositor.load();
       int64_t v = t.composed[id - 1];
-      if (names[i] == 0x3439)
+      if (names[i] == kCompositionGpuFinished)
         v = mode == 1 ? 0 : v + (mode == 2 ? 2000000 : kLatency + 5000000);
       values[i] = v <= mono_ns() ? v : -2;
       continue;
     }
-    if (names[i] != 0x343A) return EGL_FALSE;
+    if (names[i] != kDisplayPresentTime) return false;
     values[i] = t.shown[id - 1] <= mono_ns() ? t.shown[id - 1] : -2;  // PENDING until shown
   }
-  return EGL_TRUE;
+  return true;
 }
-EGLBoolean fake_timestamp_supported(EGLDisplay, EGLSurface s, EGLint name) {
-  {
-    std::lock_guard<std::mutex> l(g_egl_mu);
-    ext_call('S', s, &name, 1);
-  }
-  if (name != 0x343A) ++g_names_asked;  // ROADMAP item 111 (a)
-  return name == 0x343A || (name == 0x3435 && g_render_done.load() >= 0) ||
-                 (name >= 0x3436 && name <= 0x3439 && g_compositor.load() != 0)
-             ? EGL_TRUE
-             : EGL_FALSE;
+
+bool frame_time_supported(ClockDisplay, ClockSurface, Stamp name) {
+  if (name != kDisplayPresentTime) ++g_names_asked;
+  return name == kDisplayPresentTime || (name == kRenderingComplete ? g_render_done >= 0 : g_compositor != 0);
 }
-// Round 130: deadline (0x3431), interval (0x3432), composite to present (0x3433).
-EGLBoolean fake_compositor_timing(EGLDisplay, EGLSurface s, EGLint n, const EGLint* names,
-                                  int64_t* values) {
-  std::lock_guard<std::mutex> l(g_egl_mu);
-  ext_call('C', s, names, int(n));
+bool compositor_timing(ClockDisplay, ClockSurface s, int64_t* values) {
+  std::lock_guard lock(g_display_mu);
+  if (!g_live_surfaces.count(s) || g_present_queue == 4) return false;
+  values[0] = ((mono_ns() + kLatency) / kRefresh + 1) * kRefresh - kLatency;
+  values[1] = kRefresh;
+  values[2] = kLatency;
+  return true;
+}
+bool present_at(ClockDisplay, ClockSurface s, int64_t t) {
+  std::lock_guard<std::mutex> l(g_display_mu);
   if (g_live_surfaces.count(s) == 0) {
     ++g_misuse;
-    return EGL_FALSE;
-  }
-  if (g_present_queue.load() == 4) return EGL_FALSE;  // falsify round 130: the query fails
-  const int64_t now = mono_ns();
-  for (EGLint i = 0; i < n; ++i) {
-    if (names[i] == 0x3431) values[i] = ((now + kLatency) / kRefresh + 1) * kRefresh - kLatency;
-    else if (names[i] == 0x3432) values[i] = kRefresh;
-    else if (names[i] == 0x3433) values[i] = kLatency;
-    else return EGL_FALSE;
-  }
-  return EGL_TRUE;
-}
-EGLBoolean fake_presentation_time(EGLDisplay, EGLSurface s, int64_t t) {
-  std::lock_guard<std::mutex> l(g_egl_mu);
-  ext_call('T', s, nullptr, 0);
-  if (g_live_surfaces.count(s) == 0) {
-    ++g_misuse;
-    return EGL_FALSE;
+    return false;
   }
   g_times[s].requested = t;
   g_requested.push_back(t);
-  return EGL_TRUE;
+  return true;
 }
-}  // namespace
-// Round 111: GL_EXT_disjoint_timer_query's entry points, with fake::timer(1) or (2): the queries
-// give no results (never available); with (2) the begin sets GL_INVALID_OPERATION, as the RG DS's
-// Mali does on a context current on no surface.
-namespace {
-void GL_APIENTRY fake_gen_queries(GLsizei n, GLuint* ids) {
-  for (GLsizei i = 0; i < n; ++i) ids[i] = GLuint(100 + i);
-}
-void GL_APIENTRY fake_begin_query(GLenum, GLuint) {
-  if (g_timer.load() == 2) g_error.store(GL_INVALID_OPERATION);
-}
-void GL_APIENTRY fake_end_query(GLenum) {}
-void GL_APIENTRY fake_query_uiv(GLuint, GLenum, GLuint* v) { *v = 0; }
-void GL_APIENTRY fake_query_u64v(GLuint, GLenum, uint64_t* v) { *v = 0; }
-}  // namespace
-__eglMustCastToProperFunctionPointerType eglGetProcAddress(const char* name) {
-  using F = __eglMustCastToProperFunctionPointerType;
-  if (strncmp(name, "egl", 3) == 0 && strstr(name, "ANDROID") != nullptr) {
-    std::lock_guard<std::mutex> l(g_egl_mu);
-    g_ext_calls.push_back(std::string("P ") + name);
-  }
-  if (g_frame_timestamps.load() != 0) {  // round 130
-    if (strcmp(name, "eglGetNextFrameIdANDROID") == 0) return reinterpret_cast<F>(fake_next_frame_id);
-    if (strcmp(name, "eglGetFrameTimestampsANDROID") == 0)
-      return reinterpret_cast<F>(fake_frame_timestamps);
-    if (strcmp(name, "eglGetFrameTimestampSupportedANDROID") == 0)
-      return reinterpret_cast<F>(fake_timestamp_supported);
-    if (g_present_queue.load() != 0 && strcmp(name, "eglGetCompositorTimingANDROID") == 0)
-      return reinterpret_cast<F>(fake_compositor_timing);
-    if (g_present_queue.load() != 0 && strcmp(name, "eglPresentationTimeANDROID") == 0)
-      return reinterpret_cast<F>(fake_presentation_time);
-  }
-  if (g_timer.load() == 0) return nullptr;
-  if (strcmp(name, "glGenQueriesEXT") == 0) return reinterpret_cast<F>(fake_gen_queries);
-  if (strcmp(name, "glBeginQueryEXT") == 0) return reinterpret_cast<F>(fake_begin_query);
-  if (strcmp(name, "glEndQueryEXT") == 0) return reinterpret_cast<F>(fake_end_query);
-  if (strcmp(name, "glGetQueryObjectuivEXT") == 0) return reinterpret_cast<F>(fake_query_uiv);
-  if (strcmp(name, "glGetQueryObjectui64vEXT") == 0) return reinterpret_cast<F>(fake_query_u64v);
-  return nullptr;
-}
-EGLBoolean eglDestroySurface(EGLDisplay, EGLSurface s) {
-  if (s == EGL_NO_SURFACE) return EGL_TRUE;
-  std::lock_guard<std::mutex> l(g_egl_mu);
-  if (g_live_surfaces.erase(s) == 0 || g_current.count(s) != 0) ++g_misuse;
-  --g_surfaces;
-  return EGL_TRUE;
-}
-EGLBoolean eglDestroyContext(EGLDisplay, EGLContext c) {
-  if (c != EGL_NO_CONTEXT) --g_contexts;
-  return EGL_TRUE;
-}
-EGLBoolean eglReleaseThread(void) { return EGL_TRUE; }
 
-// --- GLES: what app.cpp calls ------------------------------------------------------------------
-GLuint GL_APIENTRY glCreateShader(GLenum kind) {
-  static GLuint next = 0;
-  const GLuint s = 1 + next++ % 7;
-  g_shader_kind[s] = kind;
-  return s;
-}
-void GL_APIENTRY glShaderSource(GLuint s, GLsizei, const GLchar* const* text, const GLint*) {
-  if (s < 8 && g_shader_kind[s] == GL_FRAGMENT_SHADER) g_fragment = text[0];
-}
-void GL_APIENTRY glCompileShader(GLuint) {}
-void GL_APIENTRY glGetShaderiv(GLuint, GLenum, GLint* params) { *params = GL_TRUE; }
-void GL_APIENTRY glDeleteShader(GLuint) {}
-const GLubyte* GL_APIENTRY glGetString(GLenum name) {
-  if (name == GL_EXTENSIONS && g_timer.load() != 0)
-    return reinterpret_cast<const GLubyte*>("fake GL_EXT_disjoint_timer_query");
-  return reinterpret_cast<const GLubyte*>("fake");
-}
-void GL_APIENTRY glBindFramebuffer(GLenum, GLuint) {}
-// Round 150: the scissor test, for R3's counter: clears made while it is on are counted.
-std::atomic<bool> g_scissor{false};
-std::atomic<int> g_scissor_clears{0};
-void GL_APIENTRY glEnable(GLenum cap) {
-  if (cap == GL_SCISSOR_TEST) g_scissor.store(true);
-}
-void GL_APIENTRY glDisable(GLenum cap) {
-  if (cap == GL_SCISSOR_TEST) g_scissor.store(false);
-}
-void GL_APIENTRY glScissor(GLint, GLint, GLsizei, GLsizei) {}
-void GL_APIENTRY glColorMask(GLboolean, GLboolean, GLboolean, GLboolean) {}
-void GL_APIENTRY glViewport(GLint, GLint, GLsizei, GLsizei) {}
-void GL_APIENTRY glClearColor(GLfloat, GLfloat, GLfloat, GLfloat) {}
-void GL_APIENTRY glClear(GLbitfield) {
-  if (g_scissor.load()) ++g_scissor_clears;
-}
-namespace fake {
-int scissor_clears() { return g_scissor_clears.load(); }
-}  // namespace fake
-void GL_APIENTRY glActiveTexture(GLenum) {}
-void GL_APIENTRY glBindTexture(GLenum, GLuint) {}
-void GL_APIENTRY glBindSampler(GLuint, GLuint) {}
-void GL_APIENTRY glGenSamplers(GLsizei n, GLuint* out) { for (GLsizei i = 0; i < n; ++i) out[i] = 1; }
-// The in-game menu's overlay (app.cpp overlay_upload, overlay_draw): its texture and its blending.
-void GL_APIENTRY glGenTextures(GLsizei n, GLuint* out) { for (GLsizei i = 0; i < n; ++i) out[i] = 1; }
-void GL_APIENTRY glTexParameteri(GLenum, GLenum, GLint) {}
-void GL_APIENTRY glTexImage2D(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void*) {}
-void GL_APIENTRY glBindBuffer(GLenum, GLuint) {}
-void GL_APIENTRY glBlendEquation(GLenum) {}
-void GL_APIENTRY glBlendEquationSeparate(GLenum, GLenum) {}
-void GL_APIENTRY glBlendFunc(GLenum, GLenum) {}
-void GL_APIENTRY glBlendFuncSeparate(GLenum, GLenum, GLenum, GLenum) {}
-void GL_APIENTRY glSamplerParameteri(GLuint, GLenum, GLint) {}
-void GL_APIENTRY glPixelStorei(GLenum, GLint) {}
-// The menu's pictures (app.cpp grab_surface): RGBA, by default every pixel 40, 80, 120.
-void GL_APIENTRY glReadPixels(GLint, GLint, GLsizei w, GLsizei h, GLenum, GLenum, void* to) {
-  const auto red = fake::red_channel.load();
-  uint8_t* p = static_cast<uint8_t*>(to);
-  for (size_t i = 0; i < size_t(w) * size_t(h); ++i, p += 4) p[0] = red, p[1] = 80, p[2] = 120, p[3] = 255;
-}
-void GL_APIENTRY glUseProgram(GLuint) {}
-// The blit's uniforms (blit.h: size, place, reduce) at locations 1, 2, 3, the rest at 0; each
-// glDrawArrays records the values set (fake::blit_draws).
-std::mutex g_uniform_mutex;
-int g_uniform[4][2];
-std::vector<std::vector<int>> g_draws;
-void GL_APIENTRY glUniform1i(GLint at, GLint v) {
-  std::lock_guard<std::mutex> lock(g_uniform_mutex);
-  if (at > 0 && at < 4) g_uniform[at][0] = v;
-}
-void GL_APIENTRY glUniform2i(GLint at, GLint v0, GLint v1) {
-  std::lock_guard<std::mutex> lock(g_uniform_mutex);
-  if (at > 0 && at < 4) g_uniform[at][0] = v0, g_uniform[at][1] = v1;
-}
-GLint GL_APIENTRY glGetUniformLocation(GLuint, const GLchar* name) {
-  if (strcmp(name, "size") == 0) return 1;
-  if (strcmp(name, "place") == 0) return 2;
-  if (strcmp(name, "reduce") == 0) return 3;
-  return 0;
-}
-void GL_APIENTRY glBindVertexArray(GLuint) {}
-void GL_APIENTRY glDrawArrays(GLenum, GLint, GLsizei) {
-  std::lock_guard<std::mutex> lock(g_uniform_mutex);
-  g_draws.push_back({g_uniform[1][0], g_uniform[1][1], g_uniform[2][0], g_uniform[2][1], g_uniform[3][0]});
-}
+}  // namespace platform
+#endif
 namespace fake {
 int blit_draws(int sx, int sy, int pw, int ph, int reduce) {
-  std::lock_guard<std::mutex> lock(g_uniform_mutex);
+  std::lock_guard<std::mutex> lock(g_display_mu);
   const int want[5] = {sx, sy, pw, ph, reduce};
   int n = 0;
   for (const std::vector<int>& d : g_draws) {
@@ -744,25 +545,11 @@ int blit_draws(int sx, int sy, int pw, int ph, int reduce) {
   return n;
 }
 }  // namespace fake
-void GL_APIENTRY glFinish(void) {}
-GLenum GL_APIENTRY glGetError(void) { return g_error.exchange(GL_NO_ERROR); }
-void GL_APIENTRY glGetIntegerv(GLenum, GLint* data) { *data = 0; }
-GLuint GL_APIENTRY glCreateProgram(void) { return 2; }
-void GL_APIENTRY glAttachShader(GLuint, GLuint) {}
-void GL_APIENTRY glLinkProgram(GLuint) {}
-void GL_APIENTRY glDeleteProgram(GLuint) {}
-void GL_APIENTRY glGenVertexArrays(GLsizei n, GLuint* arrays) {
-  for (GLsizei i = 0; i < n; ++i) arrays[i] = 3;
-}
-void GL_APIENTRY glDeleteVertexArrays(GLsizei, const GLuint*) {}
-
-// --- the replay library (runtime/pica/replay): a session that accepts every frame --------------
 Session* session_open() {
   if (g_session_fails.load()) return nullptr;
   ++g_sessions;
   return new Session;
 }
-// The GL reader takes full lists only. A GL error also fails the frame.
 int session_frame(Session* s, const uint8_t*, uint32_t, uint32_t, const Shot*, bool live_lists) {
   if (live_lists) return 2;
   if (const int ms = g_frame_ms.load(); ms > 0) {
@@ -799,12 +586,9 @@ int session_frame(Session* s, const uint8_t*, uint32_t, uint32_t, const Shot*, b
              "pica: STOP DRAWELEMENTS (0x22F) forced by the test hook pica_stop_frame frame %u", k);
     if (draw_stops(line)) return 3;
   }
-  // Round 153: a measured frame makes one count-path query of 0.1 ms (profile.h), so the app's
-  // LATE lines have queries to sum.
-  if (profile::on) ++profile::query_count, profile::query_ns += 100000;
   ++s->frames;
   ++g_frames;
-  return glGetError() == GL_NO_ERROR ? 0 : 2;
+  return 0;
 }
 const char* session_line(const Session*) { return g_session_why; }
 void session_leave_out_draws(Session* s) { s->leave = true; }
@@ -871,21 +655,6 @@ Session* session_open_state(const char* path, uint32_t* frame) {
   s->first = *frame;
   return s;
 }
-uint32_t session_screen_texture(Session*, int screen, uint32_t* rows, uint32_t* gl_w,
-                                uint32_t* gl_h) {
-  *rows = screen == 0 ? 400 : 320;
-  if (screen == 0 && g_first_top_w.load() != 0 && g_top_textures++ == 0) {  // fake::first_top_width
-    if (gl_w != nullptr) *gl_w = uint32_t(g_first_top_w.load());
-    if (gl_h != nullptr) *gl_h = 2 * *rows;
-    return 7;
-  }
-  // At the panels' size with targets::native_screens (Targets::screen_texture), else 1x.
-  // With targets::twice_screens, at twice the screens' sizes (480x800, 480x640).
-  const bool native = targets::native_screens, twice = native && targets::twice_screens;
-  if (gl_w != nullptr) *gl_w = twice ? 480 : native ? targets::screen_size[screen][0] : 240;
-  if (gl_h != nullptr) *gl_h = twice ? 2 * *rows : native ? targets::screen_size[screen][1] : *rows;
-  return 7;
-}
 bool session_screen_loaded(const Session*, int) { return true; }
 // Round 115: frames 1, 1 + n, 1 + 2n, ... (session_frame() calls) change the screens.
 uint32_t session_screen_changes(const Session* s) {
@@ -908,112 +677,6 @@ void session_close(Session* s) {
   delete s;
 }
 
-namespace targets {
-Targets::~Targets() {}
-bool Targets::flush(const pica::Gpu&, uint32_t*) { return true; }
-bool Targets::invalidate(const pica::Gpu&, uint32_t*) { return true; }
-bool Targets::depth_check(uint32_t, uint32_t, uint32_t) {
-  // Round 107: a start-up of a given length (fake::depth_check_ms, per part).
-  const int ms = g_depth_check_ms.load();
-  if (ms > 0) {
-    struct timespec t = {ms / 1000, long(ms % 1000) * 1000000L};
-    nanosleep(&t, nullptr);
-  }
-  return true;
-}
-}  // namespace targets
-
-// Round 123: the program-binary cache's switch (fshader.h); the fake replay links no program.
-// Item 141: the log of links in play the app hands fshader (fake::link_log calls it).
-namespace fshader {
-void set_binary_dir(const char*) {}
-std::atomic<void (*)(const char*, uint64_t, uint64_t, double)> g_link_log{nullptr};
-void set_link_log(void (*log)(const char*, uint64_t, uint64_t, double)) { g_link_log.store(log); }
-// The log of binary loads in play the app hands fshader; the fake replay loads none itself.
-std::atomic<LoadLog> g_load_log{nullptr};
-void set_load_log(LoadLog log) { g_load_log.store(log); }
-// Item 147 slice 7: the keys the app preloads are kept (fake::preloaded) and all count as held;
-// at the drop, on the render thread before the app writes its list, the draws' loads set with
-// fake::preload_draws are told to the app's load log (the fake replay draws no pair itself), and
-// the held keys no told "preloaded" load took are the ones dropped.
-uint64_t g_preload_keys[16];
-uint32_t g_npreload = 0, g_preload_calls = 0, g_nheld = 0, g_room_asks = 0;
-const char* const* g_draw_stages = nullptr;
-const uint64_t* g_draw_keys = nullptr;
-uint32_t g_ndraws = 0;
-// As fshader.cpp's: `room` is asked before each key is loaded, and the first false ends it.
-uint32_t preload(const uint64_t* keys, uint32_t n, bool (*room)()) {
-  ++g_preload_calls;
-  g_npreload = 0, g_room_asks = 0;
-  for (uint32_t i = 0; i < n && g_npreload < 16; ++i) {
-    if (room != nullptr) {
-      ++g_room_asks;
-      if (!room()) break;
-    }
-    g_preload_keys[g_npreload++] = keys[i];
-  }
-  g_nheld = g_npreload;
-  return g_npreload;
-}
-uint32_t preload_drop() {
-  uint32_t taken = 0;
-  if (const LoadLog log = g_load_log.load())
-    for (uint32_t i = 0; i < g_ndraws; ++i) {
-      log(g_draw_stages[i], g_draw_keys[i], 1.0, true);
-      if (strstr(g_draw_stages[i], "preloaded") != nullptr) ++taken;
-    }
-  g_ndraws = 0;
-  const uint32_t left = g_nheld - (taken < g_nheld ? taken : g_nheld);
-  g_nheld = 0;
-  return left;
-}
-// The fragment programs held while waiting: the fake has none.
-uint32_t hold_open(const uint64_t*, uint32_t) { return 0; }
-bool hold_step(bool (*)()) { return false; }
-HoldCounts hold_counts() { return {}; }
-void hold_drop() {}
-// Item 151: the pair queue the app hands fshader unless lever bit 5 (pairlink.h).
-std::atomic<PairQueue> g_pair_queue{nullptr};
-void set_pair_queue(PairQueue queue) { g_pair_queue.store(queue); }
-}  // namespace fshader
-// The pair thread (pairlink.h): no thread here, its starts and stops counted (fake.h).
-namespace pairlink {
-std::atomic<int> g_starts{0}, g_stops{0};
-std::atomic<bool> g_running{false};
-bool start(void*, uint32_t, char*, size_t) {
-  ++g_starts;
-  g_running = true;
-  return true;
-}
-void stop() {
-  if (g_running.exchange(false)) ++g_stops;
-}
-void queue(uint64_t, const char*, const char*) {}
-void set_log(Log) {}
-Counts counts() { return {}; }
-}  // namespace pairlink
-namespace fake {
-void pair_thread(int* starts, int* stops, bool* queue_set) {
-  *starts = pairlink::g_starts.load(), *stops = pairlink::g_stops.load();
-  *queue_set = fshader::g_pair_queue.load() != nullptr;
-}
-uint32_t preload_room_asks() { return fshader::g_room_asks; }
-uint32_t preloaded(uint64_t* keys, uint32_t cap) {
-  if (fshader::g_preload_calls == 0) return 0xFFFFFFFFu;
-  const uint32_t n = fshader::g_npreload < cap ? fshader::g_npreload : cap;
-  memcpy(keys, fshader::g_preload_keys, sizeof(uint64_t) * n);
-  return n;
-}
-void preload_draws(const char* const* stages, const uint64_t* keys, uint32_t n) {
-  fshader::g_draw_stages = stages, fshader::g_draw_keys = keys, fshader::g_ndraws = n;
-}
-bool link_log(const char* stage, uint64_t glsl_hash, uint64_t key, double ms) {
-  const auto log = fshader::g_link_log.load();
-  if (log == nullptr) return false;
-  log(stage, glsl_hash, key, ms);
-  return true;
-}
-}  // namespace fake
 
 namespace pipeline {
 uint32_t levers = 0;  // the renderer's lever (pipeline.h); no pipeline here
@@ -1023,68 +686,13 @@ namespace pica {
 bool word_by_word = false;  // pica.h's switch; the app sets it
 }  // namespace pica
 
-namespace targets {
-bool native_screens = false;  // targets.h's switch; the app sets it
-bool twice_screens = false;   // the same
-uint32_t screen_size[2][2] = {{384, 640}, {480, 640}};  // the same
-}  // namespace targets
-
-namespace textures {
-Storage storage = Storage::kAuto;  // textures.h's switches; the app sets them
-bool scan_all = false;
-bool through_view() { return false; }
-}  // namespace textures
-
-namespace persist {
-Mode mode = Mode::kAuto;  // persist.h's switch; the app sets it
-}  // namespace persist
 
 namespace profile {
-bool on = false, finish = false;
+bool on = false;
 uint64_t ns[kStages];
 uint64_t count[kStages];
-uint64_t query_ns = 0, query_count = 0;  // round 153
 void reset() {
   for (uint64_t& v : ns) v = 0;
   for (uint64_t& v : count) v = 0;
-  query_ns = query_count = 0;
-}
-DrawChanges changes;  // no pipeline here: nothing counts draws
-void format_changes(char* buf, unsigned long size) {
-  if (size > 7) memcpy(buf, "0 draws", 8);
-}
-// Spike S44's slow texture misses: no textures here, so none is kept; the memory counters are
-// never readable, so a measured run says so (t_app measure-pictures).
-uint64_t tex_slow_ns = 0;
-bool tex_mem_each = false;
-TexMiss tex_slow[kTexSlowMax];
-uint32_t tex_slow_n = 0, tex_slow_lost = 0;
-TexFrame tex_frame;
-void format_tex_frame(char* buf, unsigned long size, const TexFrame& f) {
-  snprintf(buf, size, "%u textures", f.n);
-}
-void memstat_read(MemStat* m) { memset(m, 0, sizeof *m); }
-void tex_mem_mark() {}
-const MemStat& tex_mem_marked() {
-  static const MemStat none = {};
-  return none;
-}
-void format_tex_miss(char* buf, unsigned long size, const TexMiss& m) {
-  snprintf(buf, size, "TEXMISS addr 0x%08x", m.addr);
 }
 }  // namespace profile
-
-// runtime/pica/replay/glcompat.h's context: the stand-in EGL's context, called OpenGL ES 3.2 (the
-// fake has every call); the 3.1 path is runtime/pica's own tests'.
-namespace glcompat {
-EGLContext create_context(EGLDisplay display, EGLConfig config, EGLContext share) {
-  const EGLint a32[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 2, EGL_NONE};
-  return eglCreateContext(display, config, share, a32);
-}
-int minor() { return g_gles_lacking.load() ? 1 : 2; }
-bool prepare(const char** why) {
-  *why = g_gles_lacking.load() ? "an OpenGL ES 3.1 context without an extension the renderer needs"
-                               : nullptr;
-  return *why == nullptr;
-}
-}  // namespace glcompat

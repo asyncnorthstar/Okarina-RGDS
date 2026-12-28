@@ -1,5 +1,5 @@
 // The host test seam of the app's native code (round 105): app/jni/*.cpp compile unchanged
-// against the stand-in headers in tests/app/fake/ (AAudio, liblog; for app.cpp also EGL, JNI and
+// against the stand-in headers in tests/app/fake/ (AAudio, liblog; for app.cpp also Vulkan, JNI and
 // the native window) and the stubs in tests/app/fake_*.cpp, which the tests steer and inspect
 // through this header.
 #pragma once
@@ -60,11 +60,11 @@ bool pull(AAudioStream* s, int16_t* out, int32_t frames);
 // and (round 107) requestStop or close calls on a stream already closed.
 int calls_after_close();
 
-// --- EGL, the native window, the replay library (fake_platform.cpp; app.cpp only) ------------
+// --- Vulkan, the native window, the replay library (fake_platform.cpp; app.cpp only) ------------
 // Each counted from its creation to its release.
 int windows_live();
-int egl_surfaces_live();
-int egl_contexts_live();
+int swapchains_live();
+int devices_live();
 int sessions_live();
 void screen_red(uint8_t red);  // distinguish menu snapshots
 int frames_replayed();  // session_frame() calls
@@ -74,23 +74,14 @@ void session_fails(bool fails);
 // fails from now on; the files it wrote so far. session_open_state() reads that line.
 void renderer_save_fails(bool fails);
 int renderer_saves();
-// Round 107: EGL misuses so far - a window surface made on a released window, a swap or a
-// makeCurrent on a destroyed surface, a surface destroyed while a thread has it current.
-int egl_misuse();
-// EGL_KHR_surfaceless_context is missing from now on (eglMakeCurrent without a surface fails).
-void no_surfaceless(bool none);
-// From now on the OpenGL ES context lacks what the renderer needs (glcompat::prepare fails: a 3.1
-// context without GL_EXT_copy_image).
-void gles_lacking(bool lacking);
-// Each part of the depth check (--ei depthcheck 1: 16 parts) takes `ms` milliseconds from now on.
-void depth_check_ms(int ms);
-// Round 111: GL_EXT_disjoint_timer_query from now on: 0 missing (the default), 1 present, 2
-// present and its begin fails with GL_INVALID_OPERATION (the RG DS on a surfaceless context).
-// session_frame() fails (2) when GL's error flag is set, as the replay does.
-void timer(int mode);
-// Each eglSwapBuffers takes `ms` milliseconds from now on (a swap that waits for a refresh).
+int display_misuse();
+void missing_panel(bool on);
+void lose_swapchains(int n);
+void startup_ms(int ms);
+int counter_rects();
+int blit_draws(int sx, int sy, int pw, int ph, int filter);
 void swap_ms(int ms);
-int swaps();  // eglSwapBuffers calls so far
+int swaps();  // Vulkan present calls so far
 // session_frame() calls before the last swap; the most frames replayed from one present to the
 // next (1 when every frame is shown).
 int frames_at_last_swap();
@@ -99,7 +90,7 @@ int most_frames_per_present();
 bool frame_shown(int n);
 // Each session_frame() takes `ms` milliseconds from now on (a replay slower than the guest).
 void frame_ms(int ms);
-// Falsify round 149: every window surface is `w` x `h` from now on (eglQuerySurface; default
+// Falsify round 149: every window surface is `w` x `h` from now on (android_begin; default
 // 640x480, the RG DS's panels).
 void surface_size(int w, int h);
 // Round 115: from now on frames 1, 1 + n, 1 + 2n, ... change the screens (session_screen_changes;
@@ -119,9 +110,9 @@ void stop_at_frame(int n);
 // The test hook (session_force_draw_stop) stops the same way, with the replay's line.
 void draw_stop_at(int n, int kind);
 void draw_stops_clear();
-// Round 130: EGL_ANDROID_get_frame_timestamps from now on: 0 missing (the default), 1 present. The
+// Round 130: Vulkan presentation timestamps from now on: 0 missing (the default), 1 present. The
 // fake display refreshes every 16.67 ms of CLOCK_MONOTONIC from 0 and shows each swapped frame at
-// the first refresh after its swap; its present time is EGL_TIMESTAMP_PENDING_ANDROID until then.
+// the first refresh after its swap; its present time is pending until then.
 // 2: the same, but frames 3 and 4, 7 and 8, ... of a surface are shown 16 refreshes later.
 void frame_timestamps(int mode);
 // (Falsify round 148: mode 3, every frame of even id shown 16 refreshes later.)
@@ -150,14 +141,14 @@ void affinity_default(unsigned bits);
 // Falsify round 155: how many setpriority and sched_setaffinity calls app.cpp had made when it
 // last called posix_spawn (-1 each before the first spawn).
 void at_spawn(int* nice_calls, int* affinity_calls);
-// Round 130: with frame_timestamps(1), EGL_ANDROID_presentation_time and the compositor's timing
+// Round 130: with frame_timestamps(1), presentation time and the compositor's timing
 // (1) or not (0, the default): a composition starts 8 ms before each refresh, and a swapped frame
 // is shown at the first refresh whose composition starts after the swap and that is at or after
 // its presentation time. presentation_times() copies up to `max` of the times given so far, in
 // order, and returns how many were given.
 // Falsify round 130: (2) the same, but the display ignores the presentation times (each frame at
 // the first refresh it can reach); (3) each frame one refresh after the one (1) would show it at;
-// (4) as (1), but every compositor timing query fails (EGL_FALSE).
+// (4) as (1), but every compositor timing query fails (false).
 // Round 151: (5) as (1), but every 20th frame of a surface (ids 20, 40, ...) two refreshes later.
 // ROADMAP item 111 (a): (6) as (1), but of a surface's frames given a presentation time the 9th,
 // 10th and 11th of every 10 (counting from 1: 9, 10, 11, 19, 20, 21, ...) are shown a refresh
@@ -166,20 +157,10 @@ void present_queue(int mode);
 int presentation_times(int64_t* out, int max);
 // How many swaps so far were given a presentation time less than `ns` after the swap itself.
 int queue_leads_below(int64_t ns);
-// ROADMAP item 111 (a): how many times app.cpp asked the frame timestamps (eglGetFrameTimestamps
+// ROADMAP item 111 (a): how many times app.cpp asked the frame timestamps (frame_times
 // or its supported query) for a name other than the display present time (0x343A).
 int timestamp_names_asked();
-// Falsify round 286: the calls of EGL_ANDROID_get_frame_timestamps' and
-// EGL_ANDROID_presentation_time's entry points and of eglSurfaceAttrib, in order, one line each
-// (fake_platform.cpp, g_ext_calls): how many so far, and line k copied into out.
-int egl_ext_calls();
-bool egl_ext_call(int k, char* out, size_t n);
-// eglChooseConfig returns the configs `first` to `n` - 1 (n 1-3, default 3; first default 0) of
-// 10/10/10/2, 8/8/8/8, 8/8/8/0 (R/G/B/A) in that order; window_config() is the index of the one
-// the last window surface was made with (-1: none yet).
-void configs(int n, int first = 0);
-int window_config();
-// ROADMAP item 109: with frame_timestamps, EGL_RENDERING_COMPLETE_TIME_ANDROID is supported and
+// ROADMAP item 109: with frame_timestamps, render completion is supported and
 // each frame's rendering completes `ms` after its swap (pending until then), and the frame is
 // shown no earlier than that (as if swapped then); -1 (the default):
 // not supported.
@@ -195,13 +176,6 @@ void first_top_width(int w);
 // supported.
 void compositor(int mode);
 
-// Round 149: the text of the last fragment shader compiled (nullptr before): the blit's.
-const char* blit_fragment();
-// Round 150: glClear calls made with the scissor test on (R3's counter draws its digits so).
-int scissor_clears();
-// The blit's draws (app.cpp present(): one glDrawArrays each) with the uniforms set before them:
-// `size` (sx, sy), `place` (pw, ph) and `reduce`; -1 matches any value.
-int blit_draws(int sx, int sy, int pw, int ph, int reduce);
 
 // --- the sensors and their looper (fake_sensor.cpp; app.cpp's motion.cpp, ROADMAP item 128) ---
 // Whether the gyroscope and the accelerometer exist (both by default).
@@ -220,18 +194,5 @@ int sensor_queues_live();      // event queues made and not destroyed
 int sensor_misuse();
 // Falsify round 211: the next ASensorEventQueue_getEvents call takes `ms` first (a slow HAL).
 void sensor_stall(int ms);
-// Item 147 slice 7: the keys the app gave fshader::preload (its last call; held until the run's
-// end), their count, or 0xFFFFFFFF when it never called it; and the pair loads draws make (told
-// to the app's load log at the run's end, before it writes its list; the arrays must outlive it).
-uint32_t preloaded(uint64_t* keys, uint32_t cap);
-void preload_draws(const char* const* stages, const uint64_t* keys, uint32_t n);
-// How often the last fshader::preload asked the app's room function (0: it gave none).
-uint32_t preload_room_asks();
-// Item 141: a link in play as fshader::Cache::get reports one, through the log the app set
-// (fshader::set_link_log); false while none is set.
-bool link_log(const char* stage, uint64_t glsl_hash, uint64_t key, double ms);
-// Item 151: the pair thread's starts and stops so far (pairlink.h), and whether a pair queue is
-// set now (fshader::set_pair_queue).
-void pair_thread(int* starts, int* stops, bool* queue_set);
 
 }  // namespace fake

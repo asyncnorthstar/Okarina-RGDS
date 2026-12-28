@@ -10,7 +10,7 @@ there.
 Our own stack: a loader that maps the game's program where the 3DS maps it, a
 hand-written HLE layer for the 3DS kernel and services, and a PICA200 command-stream
 translator. Both players use [Vulkan](architecture/12-vulkan.md) for rendering and
-presentation. Host tests retain the GLES reference renderer.
+presentation. Host tests use the [headless Vulkan reference](architecture/06-graphics.md#development-on-the-host-first).
 The port is written from hardware documentation and from
 behaviour notes. No 3DS recompilation or decompilation project is used, and nobody who
 writes the port's code reads emulator source: a separate oracle agent may read Azahar's
@@ -35,10 +35,8 @@ and hands on only notes in its own words (`docs/architecture/10-method.md`).
   (checked on the device on 2026-12-19, `docs/savestate.md`). Its CPU has no 32-bit state: the app
   picks the 64-bit guest there (`docs/architecture/04-native-execution.md`).
 - **Linux on RG DS Plus.** One file, `Okarina.sh`, installs
-  it from BananaOS's menu. Until 2026-12-13 the app ran out of memory within minutes in heavy
-  scenes; separable shader programs fixed that (`docs/architecture/06-graphics.md`). In those GLES tests,
-  the picture rate was 26 to 28 a second in a boss fight and on Hyrule Field where it should be
-  30, and a first start with empty shader caches had not been measured.
+  it from BananaOS's menu. Vulkan composites each panel into a linear DMA-BUF for DRM/KMS.
+  See [Vulkan on Linux and Android](architecture/12-vulkan.md) for measurements.
 - **Not finished:** places and events no run has reached yet, fragment lighting beyond its first
   slices.
 
@@ -199,17 +197,17 @@ adb uninstall dev.okarina.game
 ## Target hardware
 
 Anbernic RG DS (`rk3568_u`, Android 14): RK3568 4×Cortex-A55, Mali-G52 2EE,
-GLES 3.2, 2.9 GiB RAM, and two 640×480@60 Hz panels exposed as separate Android
+2.9 GiB RAM, and two 640×480@60 Hz panels exposed as separate Android
 displays. By default the top screen is rendered at 2x with the game's view widened to
 fill its 640×480 panel (letterboxed 400×240 → 1.6×, 640×384, by a setting); the bottom
 screen is 320×240 → 2.0× (640×480, fullscreen, and it is the touch surface).
 
-Anbernic RG DDS (`pineapple`, Android 16): Snapdragon SG6275P with 8 cores, Adreno 22, GLES 3.2,
+Anbernic RG DDS (`pineapple`, Android 16): Snapdragon SG6275P with 8 cores, Adreno 22,
 7.2 GiB RAM, a 1200×720 upper and a 960×720 lower panel at 60 Hz. Both screens are drawn at 3x and
 fill their panels (`docs/architecture/03-rg-ds.md`, "The RG DDS").
 
-Anbernic RG DS Plus (BananaOS 0.7.0, kernel 7.2.7, read on 2026-12-13): the same RK3568, Mesa
-25.0.7 Panfrost with GLES 3.1, 981 MB RAM without swap, and two 1024×768@60 Hz panels. The
+Anbernic RG DS Plus (BananaOS 0.7.0, kernel 7.2.7, read on 2026-12-13): the same RK3568,
+981 MB RAM without swap, and two 1024×768@60 Hz panels. The
 game's pictures are scaled up to the panels by factors that are not whole numbers (1.28 and
 1.6). The port reads no motion sensor there yet.
 

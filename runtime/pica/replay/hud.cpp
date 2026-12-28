@@ -13,10 +13,10 @@ Stats stats = {};
 namespace {
 
 // The bytes of one component of each attribute type ("0 = Byte, 1 = Unsigned byte, 2 = Short,
-// 3 = Float", 3dbrew GPUREG_ATTRIBBUFFERS_FORMAT_LOW), read as the GL path feeds them: integers
-// converted to float, not normalized (pipeline.cpp kTypes, ledger A127).
+// 3 = Float", 3dbrew GPUREG_ATTRIBBUFFERS_FORMAT_LOW), read as the vertex shader receives them: integers
+// converted to float, not normalized (ledger A127).
 constexpr uint32_t kTypeBytes[4] = {1, 1, 2, 4};
-// The components an attribute of fewer than four leaves out, as GL fills them (0, 0, 0, 1).
+// Missing attribute components default to (0, 0, 0, 1).
 constexpr float kDefault[4] = {0.0f, 0.0f, 0.0f, 1.0f};
 // The full box: from at most -kFull to at least kFull (S24: the fades and the title logo's quad
 // reach the edges; an element near an edge does not).
@@ -39,7 +39,7 @@ uint32_t index_at(const Vertices& m, uint32_t i) {
   return x;
 }
 
-// Attribute `a` of vertex `x` into out[0-3] (the components past its size as GL fills them);
+// Attribute `a` of vertex `x` into out[0-3] (the components past its size default to their standard values);
 // false when its bytes are not all within its buffer's.
 bool fetch(const pica::Draw& d, const Vertices& m, const pica::Attribute& a, uint32_t x,
            float out[4]) {
@@ -68,7 +68,7 @@ bool fetch(const pica::Draw& d, const Vertices& m, const pica::Attribute& a, uin
   return true;
 }
 
-// The inputs with every array component 0 (those past an attribute's size as GL fills them),
+// The inputs with every array component 0 (those past an attribute's size default to their standard values),
 // the fixed attributes at their values, every register no attribute feeds 0 (the pipeline stops
 // a draw whose program reads one, 0x2BB).
 void base_input(const pica::Draw& d, float in[16][4]) {

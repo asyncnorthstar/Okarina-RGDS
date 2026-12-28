@@ -1,4 +1,4 @@
-// pica-replay: the host tool of ROADMAP D13-D16. 64-bit, headless.
+// pica-replay: the 64-bit headless Vulkan reference renderer.
 //
 //   pica-replay replay <capture-dir> [<frame> <top.png> <bottom.png>]
 //       replays a --capture recording (docs/pica-capture.md) through runtime/pica; its last line
@@ -6,21 +6,17 @@
 //       without an implementation (exit 3) — replay.h. With a frame and two paths it also writes
 //       the two screens' images at the end of that frame (replay.h, Shot).
 //   pica-replay clear <out.png> <width> <height> <RRGGBBAA> <RRGGBBAA>
-//       opens the headless GLES 3.2 context (D15), clears an image to the first colour and its
-//       top row to the second, and writes it as a PNG: the smoke test of the GL path. Prints
-//       "pica-replay: GL_RENDERER <name>" and "pica-replay: wrote <out.png> <w>x<h>".
+//       clears an offscreen Vulkan attachment and its first row and saves a PNG.
 //   pica-replay frames <capture-dir> <from> <to> [digest]
-//       round 152 (ROADMAP item 107): replays the recording as the app does (replay.h, Session)
+//       replays the recording as the app does (replay.h, Session)
 //       and times frames from..to with the replay's stage profile (profile.h), the way the app's
 //       --ei profile 1 does: "pica-replay: frames <from>-<to>: ms parse .. draw .. (<n> draws:
-//       arrays .. config .. gl .. rest ..) ...; us per draw <x>", and the CLOCK_MONOTONIC ns at the
+//       arrays .. vk .. rest ..) ...; us per draw <x>", and the CLOCK_MONOTONIC ns at the
 //       first and after the last timed frame ("monotonic <a> <b>", for `perf report --time` of a
 //       `perf record -k CLOCK_MONOTONIC`). With `digest`, each frame from..to whose two screens
 //       are loaded prints "frame <k> top <crc32> bottom <crc32>": the crc32 of each screen's RGBA
 //       pixels as replay's PNG of that frame holds them (screen_shown; each a read-back, so time
-//       runs without `digest`), so two builds' pictures are compared at every frame. Then
-//       "pica-replay: frames <from>-<to>: draws ..." (profile.h, format_changes): per draw what
-//       changed since the draw before. Its last line is the replay's (END, STOP).
+//       runs without digest). The second summary counts Vulkan draws and framebuffer operations.
 //   pica-replay digest <capture-dir> [--save <frame> <renderer.bin>] [--load <renderer.bin>]
 //       the renderer's part of a savestate (docs/savestate.md): replays the recording as the app
 //       does and prints "frame <k> top <crc32> bottom <crc32>" (as `frames ... digest`) for every
@@ -29,22 +25,9 @@
 //       when <frame> is the one after it); --load starts from such a state, and the recording
 //       must then start at its frame (one made by a guest loaded from the same savestate). Its
 //       last line is "pica: END after <n> frames", n the frame after the last, or the STOP line.
-//   Env: PICA_REPLAY_DIRECT=1 each draw's GL calls made at once (pipeline.h kLeverDirect; the default lists them); PICA_REPLAY_SINGLE=1 one held draw at a time (pipeline.h kLeverSingle; the default holds several); PICA_REPLAY_NO_KEEP=1 each draw's arrays copied anew (pipeline.h kLeverNoKeep; the default draws those the streams still hold); PICA_REPLAY_DEFER_LOG=1 a line "pica-replay: deferred ..." on stderr at the end (the lists made); PICA_REPLAY_SEPARABLE=1 each draw's
-//   shaders as two separable programs in a pipeline object (pipeline.h kLeverSeparable; the default
-//   is one linked program each); PICA_REPLAY_LINK_LOG=1 a line "pica-replay: link ..." on stderr
-//   per program linked from source; PICA_REPLAY_PAIR_LOG=<file> one line appended to <file> per
-//   linked pair the recording draws with, "pair <glsl-fnv of the vertex shader> instances <n>
-//   fragment <glsl-fnv> in <capture-dir>" (n 0: the vertex program itself, else its variant), so
-//   many replays can share one file (tools/shader-usage.py); PICA_REPLAY_BINARY_DIR=<dir> the program-binary cache
-//   in <dir> (fshader.h set_binary_dir, as the app's shader-cache), and PICA_REPLAY_PAIRS=<ms>
-//   (with the directory) the pairs linked off the render thread as the app links them
-//   (pairlink.h), <ms> waited before each (0: none), a line "pica-replay: pairs ..." on stderr at
-//   the end; PICA_REPLAY_HUD=1 the top's 2D
-//   draws squashed to 1:1 (pipeline.h kLeverHud, hud.h; for recordings made with --lever 8),
-//   with a line "pica-replay: hud ..." on stderr at the end; PICA_REPLAY_NATIVE=1 the screens
-//   rendered at the panels' size (targets.h, ROADMAP item 109): replay's PNGs are then 640x384
-//   and 640x480, the GL textures as presented; PICA_REPLAY_NATIVE=2 each screen at twice its size
-//   (800x480, 640x480; ROADMAP item 111); `frames ... digest` stays on memory (1x).
+//   PICA_REPLAY_LINK_LOG and PICA_REPLAY_PAIR_LOG trace shader compilation and usage.
+//   PICA_REPLAY_HUD=1 fits the upper HUD. PICA_REPLAY_WORDS=1 parses words individually.
+//   PICA_REPLAY_NATIVE=1 or 2 rasterizes into panel-size or double-size Vulkan attachments.
 //   pica-replay compare <a.png> <b.png> <tolerance>
 //       compares two PNGs of our own kind (png.h) pixel by pixel: a channel may differ by at
 //       most <tolerance> (D15: a host golden is compared with a tolerance stated per test).
@@ -54,21 +37,17 @@
 //
 // Exit 0 done, 1 the images differ, 2 a usage error or a named failure ("pica-replay: FAIL ..."),
 // 3 a replay stopped.
-#include <EGL/egl.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
-#include "egl.h"
-#include "fshader.h"
-#include "pairlink.h"
+#include "reference.h"
 #include "pipeline.h"
 #include "png.h"
 #include "profile.h"
 #include "replay.h"
-#include "targets.h"
 
 namespace {
 
@@ -111,13 +90,11 @@ int clear(char** argv) {
       !colour(argv[6], top))
     return usage();
   const char* why;
-  if (!headless::open(&why)) return fail("EGL", why);
-  printf("pica-replay: GL_RENDERER %s\n", headless::renderer());
   png::Image image;
   image.width = w, image.height = h;
   image.rgba = static_cast<uint8_t*>(malloc(size_t(w) * h * 4));
   if (image.rgba == nullptr) return fail("clear", "out of memory");
-  const bool ok = headless::clear(w, h, rgba, top, image.rgba, &why) && png::write(argv[2], image, &why);
+  const bool ok = reference::clear(w, h, rgba, top, image.rgba, &why) && png::write(argv[2], image, &why);
   png::release(&image);
   if (!ok) return fail(argv[2], why);
   printf("pica-replay: wrote %s %ux%u\n", argv[2], w, h);
@@ -184,8 +161,6 @@ int frames(char** argv, int argc) {
     if (index != nullptr) fclose(index);
     return fail(argv[2], "cannot open capture.bin and index.bin");
   }
-  const char* why;
-  if (!headless::open(&why)) return fail("EGL", why);
   Session* session = session_open();
   if (session == nullptr) return fail("session", "out of memory");
   uint8_t entry[16];
@@ -236,21 +211,21 @@ int frames(char** argv, int argc) {
   fclose(index);
   if (code == 0) {
     using namespace profile;
-    const double ms_draw = double(ns[kDraw] + ns[kDrawArrays] + ns[kDrawConfig] + ns[kDrawGl]) / 1e6;
+    const double ms_draw = double(ns[kDraw] + ns[kDrawArrays] + ns[kDrawVk]) / 1e6;
     const uint64_t draws = count[kDraw];
-    printf("pica-replay: frames %u-%u: ms parse %.1f draw %.1f (%llu draws: arrays %.1f config %.1f "
-           "gl %.1f rest %.1f) flush %.1f load %.1f transfer %.1f shader %.1f (%llu) texture %.1f "
+    printf("pica-replay: frames %u-%u: ms parse %.1f draw %.1f (%llu draws: arrays %.1f "
+           "vk %.1f rest %.1f) flush %.1f load %.1f transfer %.1f shader %.1f (%llu) texture %.1f "
            "(%llu); us per draw %.3f; monotonic %llu %llu\n",
            from, to, double(ns[kParse]) / 1e6, ms_draw, (unsigned long long)draws,
-           double(ns[kDrawArrays]) / 1e6, double(ns[kDrawConfig]) / 1e6, double(ns[kDrawGl]) / 1e6,
+           double(ns[kDrawArrays]) / 1e6, double(ns[kDrawVk]) / 1e6,
            double(ns[kDraw]) / 1e6, double(ns[kFlush]) / 1e6, double(ns[kLoad]) / 1e6,
            double(ns[kTransfer]) / 1e6, double(ns[kShader]) / 1e6, (unsigned long long)count[kShader],
            double(ns[kTexUpload]) / 1e6, (unsigned long long)count[kTexUpload],
            draws ? 1000.0 * ms_draw / double(draws) : 0.0, (unsigned long long)t0,
            (unsigned long long)t1);
-    char changed[1024];
-    format_changes(changed, sizeof changed);
-    printf("pica-replay: frames %u-%u: draws %s\n", from, to, changed);
+    printf("pica-replay: frames %u-%u: draws %llu Vulkan draws, %llu loads, %llu flushes\n",
+           from, to, (unsigned long long)count[kDrawVk], (unsigned long long)count[kLoad],
+           (unsigned long long)count[kFlush]);
     if (k <= to) printf("pica-replay: FAIL the recording has %u frames\n", k), code = 2;
     else printf("pica: END after %u frames\n", k);
   }
@@ -287,8 +262,6 @@ int digest(int argc, char** argv) {
     if (index != nullptr) fclose(index);
     return fail(dir, "cannot open capture.bin and index.bin");
   }
-  const char* why;
-  if (!headless::open(&why)) return fail("EGL", why);
   uint32_t first = 0;
   Session* session = load != nullptr ? session_open_state(load, &first) : session_open();
   if (session == nullptr) return fail("session", load != nullptr ? session_line(nullptr) : "out of memory");
@@ -380,28 +353,19 @@ int command(int argc, char** argv) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  // The direct path (pipeline.h kLeverDirect), as the app's --ei lever bit 0; the default is the
-  // deferral.
-  if (const char* d = getenv("PICA_REPLAY_DIRECT"); d != nullptr && strcmp(d, "1") == 0)
-    pipeline::levers = pipeline::kLeverDirect;
   // The top's 2D draws squashed (pipeline.h kLeverHud, hud.h), for recordings made with the
   // guest's --lever 8; with it a last line on stderr gives what the classification did and cost.
   const char* hud_env = getenv("PICA_REPLAY_HUD");
   const bool hud_on = hud_env != nullptr && strcmp(hud_env, "1") == 0;
   if (hud_on) pipeline::levers |= pipeline::kLeverHud;
-  // The separable programs (pipeline.h kLeverSeparable), as the app's --ei lever bit 5. Without
-  // it, PICA_REPLAY_LINK_LOG=1 names each pair linked from source on stderr (fshader.h
-  // set_link_log), as the app logs it; off by default, the tests read the stderr.
   const char* link_log = getenv("PICA_REPLAY_LINK_LOG");
-  if (const char* l = getenv("PICA_REPLAY_SEPARABLE"); l != nullptr && strcmp(l, "1") == 0) {
-    pipeline::levers |= pipeline::kLeverSeparable;
-  } else if (link_log != nullptr && strcmp(link_log, "1") == 0) {
-    fshader::set_link_log([](const char* stage, uint64_t hash, uint64_t key, double ms) {
+  if (link_log && !strcmp(link_log, "1")) {
+    reference::link_log = [](const char* stage, uint64_t hash, uint64_t key, double ms) {
       fprintf(stderr, "pica-replay: link %s %016llx key %016llx %.1f ms\n", stage,
               (unsigned long long)hash, (unsigned long long)key, ms);
-    });
+    };
   }
-  // The pairs drawn with (fshader.h set_pair_log), one write(2) a line on an O_APPEND file: replays
+  // One write per pair on an O_APPEND file so parallel replays
   // that run at once do not cut each other's lines.
   static int pair_log = -1;
   static const char* pair_log_of = "";
@@ -409,7 +373,7 @@ int main(int argc, char** argv) {
     pair_log = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
     if (pair_log < 0) return fail(path, "cannot open the pair log");
     if (argc > 2) pair_log_of = argv[2];
-    fshader::set_pair_log([](uint64_t vertex, uint32_t instances, uint64_t fragment) {
+    reference::pair_log = [](uint64_t vertex, uint32_t instances, uint64_t fragment) {
       char line[4400];
       const int n = snprintf(line, sizeof line, "pair %016llx instances %u fragment %016llx in %s\n",
                              (unsigned long long)vertex, instances, (unsigned long long)fragment,
@@ -418,64 +382,19 @@ int main(int argc, char** argv) {
         fprintf(stderr, "pica-replay: FAIL the pair log: a line was not written\n");
         _exit(2);
       }
-    });
+    };
   }
-  // One held draw at a time (pipeline.h kLeverSingle), as the app's --ei lever bit 6; the default
-  // holds several.
-  if (const char* l = getenv("PICA_REPLAY_SINGLE"); l != nullptr && strcmp(l, "1") == 0)
-    pipeline::levers |= pipeline::kLeverSingle;
-  // The command lists word by word and every texture compared (pipeline.h kLeverWords), as the app's
-  // --ei lever bit 11.
-  if (const char* l = getenv("PICA_REPLAY_WORDS"); l != nullptr && strcmp(l, "1") == 0)
-    pica::word_by_word = textures::scan_all = true;
-  // Each draw's arrays copied anew (pipeline.h kLeverNoKeep), as the app's --ei lever bit 12.
-  if (const char* l = getenv("PICA_REPLAY_NO_KEEP"); l != nullptr && strcmp(l, "1") == 0)
-    pipeline::levers |= pipeline::kLeverNoKeep;
-  // The streams as persistent rings (persist.h), as on the RG DDS.
-  if (const char* r = getenv("PICA_REPLAY_RING"); r != nullptr && strcmp(r, "1") == 0)
-    persist::mode = persist::Mode::kOn;
-  // The textures through a view (textures.h Storage), as on the RG DS Plus.
-  if (const char* v = getenv("PICA_REPLAY_TEXVIEW"); v != nullptr && strcmp(v, "1") == 0)
-    textures::storage = textures::Storage::kView;
-  if (const char* dir = getenv("PICA_REPLAY_BINARY_DIR"); dir != nullptr && *dir != '\0')
-    fshader::set_binary_dir(dir);
-  // The pair thread starts with the first pair queued, on the display of the replay's context
-  // (current on this thread then: Cache::get).
-  static uint32_t pairs_delay = 0;
-  static bool pairs_on = false, pairs_started = false;
-  if (const char* d = getenv("PICA_REPLAY_PAIRS"); d != nullptr && fshader::binary_dir_set()) {
-    pairs_on = true;
-    pairs_delay = uint32_t(strtoul(d, nullptr, 10));
-    fshader::set_pair_queue([](uint64_t key, const char* vertex, const char* fragment) {
-      if (!pairs_started) {
-        char why[128];
-        pairs_started = true;
-        if (!pairlink::start(eglGetCurrentDisplay(), pairs_delay, why, sizeof why))
-          fprintf(stderr, "pica-replay: pairs: no thread: %s\n", why);
-      }
-      pairlink::queue(key, vertex, fragment);
-    });
-    pairlink::set_log([](uint64_t key, double ms, bool ok) {
-      if (!ok) fprintf(stderr, "pica-replay: pairs: %016llx not linked (%.1f ms)\n",
-                       (unsigned long long)key, ms);
-    });
-  }
-  // As the app's --ei native 1: the screens rendered at the panels' size (targets.h); replay's
-  // PNGs are then the screens as presented, 640x384 and 640x480.
-  // PICA_REPLAY_NATIVE=2 as --ei native 2 (ROADMAP item 111): each screen at twice its size, the
-  // PNGs 800x480 and 640x480 as held in GL (the app reduces the top to its place, blit.h).
-  if (const char* native = getenv("PICA_REPLAY_NATIVE"); native != nullptr) {
-    targets::native_screens = strcmp(native, "1") == 0 || strcmp(native, "2") == 0;
-    targets::twice_screens = strcmp(native, "2") == 0;
-  }
+  if (const char* words = getenv("PICA_REPLAY_WORDS"); words && !strcmp(words, "1"))
+    pica::word_by_word = true;
+
+  // These experiments depended on the removed program binary and stream APIs.
+  const char* retired[] = {"PICA_REPLAY_SEPARABLE", "PICA_REPLAY_RING", "PICA_REPLAY_TEXVIEW",
+                           "PICA_REPLAY_PAIRS", "PICA_REPLAY_BINARY_DIR", "PICA_REPLAY_DEFER_LOG"};
+  for (auto option : retired)
+    if (const char* value = getenv(option); value && *value && strcmp(value, "0"))
+      return fail(option, "unsupported by Vulkan replay");
   const int code = command(argc, argv);
-  if (pairs_on) {
-    pairlink::stop();
-    const pairlink::Counts n = pairlink::counts();
-    fprintf(stderr, "pica-replay: pairs %u queued, %u linked off the render thread (%.0f ms, max "
-            "%.0f ms), %u failed, %u dropped\n", n.queued, n.linked, n.ms_sum, n.ms_max, n.failed,
-            n.dropped);
-  }
+  if (pair_log >= 0) close(pair_log);
   if (hud_on) {
     const hud::Stats& h = hud::stats;
     fprintf(stderr,

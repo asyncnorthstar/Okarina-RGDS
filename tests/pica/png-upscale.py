@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Is <big.png> <small.png> taken up nearest? Pixel (X, Y) of a W x H big image must be pixel
 (floor((X + 0.5) w / W), floor((Y + 0.5) h / H)) of the w x h small one - the rule of the load into
-a scaled buffer (runtime/pica/replay/targets.cpp, upscale()) and of the app's blit (app/jni/blit.h),
+a scaled attachment (runtime/pica/replay/reference.cpp, scaled_tile()),
 in integers (2X + 1) w / (2W). Reads the PNGs of our own kind (8-bit RGBA, filter 0 on every row;
 png.h) on its own, as tests/pica/png-crc.py does.
 

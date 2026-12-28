@@ -27,8 +27,7 @@ the cache. A new effect can still cause a short pause.
 
 Open the menu with the Anbernic button to save or load a slot. Press
 both sticks to quick-save. Hold SELECT and press both sticks to load.
-Wait for the Saved message before turning off the device. Vulkan loads
-GLES states. A state saved with Vulkan needs Vulkan to load again.
+Wait for the Saved message before turning off the device.
 Keep using the game's own save function as well.
 
 If no game appears, check the folder, file format and region. Encrypted

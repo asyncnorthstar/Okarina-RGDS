@@ -48,7 +48,7 @@ constexpr int kDigitW = 14, kDigitH = 26, kStroke = 3, kGap = 6;
 
 // The rectangles of `value` (0-999, a larger one shows 999) as digits whose boxes' top-left
 // corner is (x, top), counted from the surface's top left, on a surface `surface_h` high: each
-// {x, y, w, h} with y from the bottom, as glScissor takes it. Returns how many (at most 21).
+// {x, y, w, h} with y from the bottom, in panel coordinates. Returns how many (at most 21).
 inline int rects(uint32_t value, int x, int top, int surface_h, int out[][4]) {
   if (value > 999) value = 999;
   char digits[4];

@@ -1,5 +1,5 @@
 // The transfer engine's DisplayTransfer (card 067-b): the copy that turns the GPU's tiled colour
-// buffer into the linear framebuffer the screens show. Memory to memory, no GL. Pages:
+// buffer into the linear framebuffer the screens show. Memory to memory. Pages:
 // docs/reference/GPU_External Registers - 3dbrew.html ("Transfer Engine", "Tiled to linear"),
 // 3DS GPU - gbatek.html (GPU_MEMCOPY_*), GSP Shared Memory - 3dbrew.html ("DisplayTransfer").
 #pragma once

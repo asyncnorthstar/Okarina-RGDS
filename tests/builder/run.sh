@@ -132,7 +132,6 @@ refuse "a template with game data is refused" "already holds assets/game/romfs.b
 for gone in --no-sound --sound --hud --no-hud --panel --no-panel; do
   expect 2 "the removed switch $gone is refused" bld "$B/out/keep.apk" "$B/aqee.cci" $gone
 done
-refuse "legacy GLES caches are refused" "remove --shader-cache: Vulkan" "$B/aqee.cci" --shader-cache "$B"
 refuse "a gyro sensitivity out of range is refused" "1-1000" "$B/aqee.cci" --gyro-sens 0
 # The output never replaces an input: the dump, the template; a directory is not an output.
 cp "$B/aqee.cci" "$B/out/dump.cci"; cp "$B/template.apk" "$B/out/tpl.apk"

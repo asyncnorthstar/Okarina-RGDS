@@ -56,7 +56,7 @@ void scale(int sw, int sh, int dw, int dh, From from, To to) {
   }
 }
 
-// The picture of the part x, y, w x h of a surface read with glReadPixels: RGBA, `stride` pixels a
+// The picture of the part x, y, w x h of a Vulkan panel readback: RGBA, `stride` pixels a
 // row, the bottom row first, and (x, y) the part's bottom left corner (blit.h Place).
 inline void make(const uint8_t* rgba, int stride, int x, int y, int w, int h, Picture* out) {
   out->clear();

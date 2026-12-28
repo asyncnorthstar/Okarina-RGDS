@@ -17,8 +17,8 @@ addresses the 3DS uses and the CPU executes it directly.
 ```
   64-bit app process (Kotlin + C++)            32-bit guest process  (this document)
   ---------------------------------            ----------------------------------------
-  two displays, GLES, audio out, input         build/guest/guest  (static, built by NDK)
-  PICA200 command lists -> GLES                  loader    map the image at 0x00100000
+  two displays, Vulkan, audio out, input       build/guest/guest  (static, built by NDK)
+  PICA200 command lists -> Vulkan                loader    map the image at 0x00100000
         ^                                        patcher   rewrite 3 instruction kinds
         |  shared memory, one hand-over          HLE       answer the game's service calls
         +---- per frame ------------------------ the game's own code, executing natively

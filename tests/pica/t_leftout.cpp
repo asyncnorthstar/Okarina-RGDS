@@ -3,7 +3,7 @@
 // named - is left out when the renderer says so, and the list goes on with the next command;
 // the register file keeps what was written. Without that answer (the default, every host tool)
 // the same draw stops as before. A DRAWELEMENTS write of another form, and any stop that is not a
-// draw (a trigger register), stop whatever the renderer says. No GL, no memory.
+// draw (a trigger register), stop whatever the renderer says. No renderer or memory required.
 #include <vector>
 
 #include "pica_test.h"

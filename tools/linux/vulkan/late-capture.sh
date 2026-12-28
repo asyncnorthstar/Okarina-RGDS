@@ -18,6 +18,6 @@ test "$rc" = 4 && grep -q '^frame 15301$' "$d/late/meta.txt" || {
   tail -n 10 "$d/late.log" >&2
   exit 1
 }
-LIBGL_ALWAYS_SOFTWARE=1 build/pica-replay digest "$d/cap" \
+build/pica-replay digest "$d/cap" \
   --load "$src/renderer.bin" --save 15301 "$d/late/renderer.bin" >"$d/late-renderer.log"
 test -s "$d/late/renderer.bin"

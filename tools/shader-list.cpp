@@ -28,7 +28,7 @@
 //       met that the list does not hold, with the registers it came from:
 //         miss <glsl-fnv> frame <f> draw <d> fog<0|1> count<0|2> lit <0x08F>/<0x1C6> units <0x080>
 //         buf <0x0E0> alpha <0x104> stages <SOURCE>.<OPERAND>.<COMBINER>.<SCALE> x6
-//       No GL, no memory: only registers.
+//       Only registers, no rendering or memory reads.
 //
 // Exit 0, 1 when --capture meets a draw whose output map or vertex GLSL is not the list's, 2 on a
 // usage error or a RomFS or recording that cannot be read.

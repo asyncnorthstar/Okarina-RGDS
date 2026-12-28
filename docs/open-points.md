@@ -137,7 +137,7 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
 
 - **RG DS Vulkan at 2×.** Extend the [78-second sword test](open-points-history.md#26-android-vulkan)
   to longer gameplay. Investigate the audio underrun, compare upper-screen
-  differences with the earlier GLES captures and test Vulkan savestates.
+  differences with the earlier title captures and test Vulkan savestates.
 - **RG DS Vulkan at 60 FPS.** The maintainer confirmed the [lightning audio fix](architecture/07-audio.md#lightning-on-the-rg-ds).
   Check sound timing against button presses and switching back to 30 FPS
   in the menu on the handheld.
@@ -162,7 +162,7 @@ as USA Rev 1. Only USA has been checked on the Plus with Vulkan-only presentatio
 - Verify preparation, first play and warm restart for both regions.
 - Test interpolation during gameplay on both Linux and both Android configurations.
   The [Plus measurements](open-points-history.md#19-interpolation-and-vulkan)
-  used GLES without input. Investigate why the Japanese version skipped so many
+  used the earlier renderer without input. Investigate why the Japanese version skipped so many
   extra pictures. Compare the same route at 30 and 60 FPS.
 - Locate and verify the [boots hook](open-points-history.md#21-button-mappings)
   for each version. L2 and R2 already work.

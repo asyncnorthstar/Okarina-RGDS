@@ -11,7 +11,7 @@ namespace pica {
 // GPUREG_TEXUNIT_CONFIG (0x080): bits 0-2 "Texture 0/1/2 enabled", 3 "0x0", 8-9 "Texture 3
 // coordinates", 10 "Texture 3 enabled", 12 "0x1", 13 "Texture 2 coordinates" (0 texture 2,
 // 1 texture 1), 16 "Clear texture cache", 17-31 "0x0" (3dbrew; gbatek marks bit 16 "(W)" and
-// 24-25 "UNKNOWN"). Bit 16 is a trigger, not state: hardware does not keep it (round 063), and the
+// 24-25 "UNKNOWN"). Bit 16 is a trigger, not state: hardware does not keep it, and the
 // register file keeps whatever the last write's mask let through, so it is not read here; the
 // replay's texture cache follows memory writes instead (A153). Bits 8-9 only matter with texture
 // 3, which stops. The game writes 0x00011000, 0x00011001, 0x00011003, 0x00011007 (A149).
@@ -101,8 +101,7 @@ bool texunit_glsl(const Combiner& c, const VshConfig& v, uint32_t units, char* o
   if (size == 0) return false;
   out[0] = '\0';
   size_t at = 0;
-  // The outputs combiner_glsl() declares already: since round 126 every one of the vertex
-  // shader's (a separate program's interface, combiner_glsl()).
+  // combiner_glsl() declares all vertex outputs as fragment inputs.
   (void)c;
   const uint32_t declared = (1u << v.outputs) - 1;
   if (!add(out, size, &at, "uniform float pica_bias[3];\n")) return false;

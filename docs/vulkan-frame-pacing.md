@@ -1,8 +1,8 @@
 # How a Vulkan renderer got close to 60 FPS on a small Linux handheld
 
 In an early live comparison the display showed **38.95 pictures/s with
-OpenGL ES and 37.99 with Vulkan**. We already had a faster Vulkan renderer
-in a simpler test. Where had the time gone?
+the previous renderer and 37.99 with Vulkan**. We already had a faster
+Vulkan renderer in a simpler test. Where had the time gone?
 
 We found the answer by following a single missing picture backwards from the
 display. Sometimes the GPU had finished drawing it and the presenter discarded
@@ -54,9 +54,9 @@ The test system ran Linux on a Rockchip RK3568 with a Mali-G52, about
 981 MiB RAM without swap and two 1024 × 768 panels. The scene targets
 were 480 × 800 and 480 × 640
 in rotated coordinates. The Vulkan graphics queue rendered both views.
-OpenGL ES (GLES) still rotated and scaled the shared images, added overlays
-and passed the result to the display system. This distinction matters for
-both timing and synchronization.
+The prototype used a separate compositor for rotation, scaling and overlays.
+The [current player](architecture/12-vulkan.md#follow-one-submission)
+composes both panels in Vulkan and sends linear DMA-BUFs directly to DRM/KMS.
 
 ## One simulation, two opportunities to show motion
 
@@ -123,7 +123,7 @@ completed display update. Their counts need not agree.
                                                 ↓
                          shared colour images, selected by address
                                                 ↓
-                         GLES composition ── KMS flips per output
+                         panel composition ── KMS flips per output
 ```
 
 Look at the first event that differs from a good run.
@@ -143,7 +143,7 @@ showed only 15.47 pictures/s on the main panel. Preserving the changes
 raised this to 30.41. Some intervals were now too short. Enforcing the
 intended two-refresh spacing delivered 30.00 on both panels, with all 220
 measured intervals per panel correct. Render processing averaged 10.65 ms
-per step versus 15.94 for GLES, excluding presentation waits. The saved
+per step versus 15.94 for the previous renderer, excluding presentation waits. The saved
 5.29 ms gave headroom. It did not guarantee that the producer would make
 every extra pose.
 
@@ -151,17 +151,15 @@ every extra pose.
 
 ### Check the real device and the actual operation
 
-On this system a private Vulkan loader and PanVK 26.1.6 ran alongside the
-system Panfrost GLES driver. PanVK reported a non-conformance warning.
-Launches from a shell could run the GPU at 200 MHz while the normal launcher
-used 800 MHz. A translation-layer experiment even selected software
-rendering. Log both renderer names, the active device and clock limits
-inside the tested process. Use the normal launch path for comparisons.
+A private Vulkan loader and PanVK 26.1.6 ran on this system. PanVK reported
+a non-conformance warning. Shell launches could run the GPU at 200 MHz
+while the normal launcher used 800 MHz. Log the active Vulkan device and
+clock limits inside the tested process. Use the normal launch path for comparisons.
 
 Start with an asymmetric image, known corners, distinct red and blue
 channels and nontrivial alpha. Rotate and scale it exactly as production
 will. Compare every output pixel with a CPU reference. In the two-panel
-test GLES took 2.216 ms and a Vulkan graphics pass took 1.776 ms through
+test the previous renderer took 2.216 ms and a Vulkan graphics pass took 1.776 ms through
 completion. A storage-buffer compute version took 4.791 ms in a separate
 series. This justified trying a graphics pass. It said little about a
 scene with hundreds of draws, uploads or an audio deadline.
@@ -174,7 +172,7 @@ and 100 timed frames. Repeated entries below average the run medians.
 
 | Representation on the same frame | Time through completion |
 | --- | ---: |
-| GLES reference | 26.039 ms |
+| Previous renderer | 26.039 ms |
 | Vulkan with original indices | 58.954 ms |
 | Vulkan with vertices expanded once in index order, non-indexed draw | 25.932 ms |
 | Same expanded vertices with linear indices 0, 1, 2, … | 60.568 ms |
@@ -221,7 +219,7 @@ Keep a validated full-precision path for layouts that cannot be packed.
 The graphics queue exposed no usable timestamp bits. We sampled Linux
 DRM engine counters per client, identified the two APIs separately and
 counted duplicate file descriptors only once. On the main pass, mean
-fragment time was 7.076 ms for GLES and 7.074 ms for the Vulkan path.
+fragment time was 7.076 ms for the previous renderer and 7.074 ms for the Vulkan path.
 Vertex plus tiler time rose from 5.020 to 6.392 ms. That counter combines
 two stages. It was sufficient to choose an experiment.
 
@@ -241,11 +239,8 @@ whole-frame time, CPU time and display intervals separately.
 
 ### Share storage, then remove the intermediate pass
 
-The first interop experiment replaced a CPU readback with a DMA-BUF shared
-between Vulkan and EGL. Elapsed time dropped from 31.087 to 29.134 ms.
-In a separate pair, exporting a semaphore as a sync file and queuing an
-EGL wait reduced 29.327 to 28.227 ms. The GLES control took 26.200 ms.
-Sharing alone still left a transfer pass and synchronization costs.
+Replacing CPU readback with shared memory reduced elapsed time from
+31.087 to 29.134 ms. That still left a transfer pass and synchronization costs.
 
 The next opportunity was in the transfer itself. For the approved formats
 and scale, the transfer selected a destination, reversed rows and made
@@ -281,15 +276,11 @@ panels matched byte for byte between the two Vulkan paths.
    contents per address. The display can select an older address. Track
    both outputs even on records without draws.
 3. Verify external image support for the exact usage, format and modifier.
-   Query plane offsets and row pitches. This device accepted linear RGBA8
-   exported to EGL as DRM ABGR8888 with a 1,920-byte pitch for width 480.
-   Repeat with a padded width and an asymmetric pattern on another device.
-4. Define ownership in both directions. Here Vulkan releases to the foreign
-   queue family in GENERAL layout. Before GLES samples a pending destination,
-   the live path checks Vulkan fence completion. Before Vulkan submits work
-   that reuses the image it waits for GLES with `glFinish` and records an
-   ownership acquire for the GPU. The queued EGL wait above was a separate
-   test. An image layout transition by itself does not retire CPU buffers.
+   Query plane offsets and row pitches. Repeat with a padded width and an
+   asymmetric pattern on another device.
+4. Define ownership in both directions. The current Linux player waits on
+   the Vulkan release sync FD before flipping. Only the flip that replaces
+   that image frees its slot for reuse.
 5. Check the result **after** the consumer. Reading it back just before
    handoff may force completion and hide a synchronization bug.
 
@@ -488,8 +479,8 @@ one part of that package.
 
 | Renderer | Main FPS | Heavy section | Recovery | Slowest second | Delivered / expected | Mean inserted silence per complete run |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| GLES | 45.07 | 41.77 | 53.28 | 39 | 655/880 | 184.27 ms |
-| GLES with pacing | 41.79 | 37.94 | 51.50 | 35 | 606/880 | 48.47 ms |
+| Previous renderer | 45.07 | 41.77 | 53.28 | 39 | 655/880 | 184.27 ms |
+| Previous renderer with pacing | 41.79 | 37.94 | 51.50 | 35 | 606/880 | 48.47 ms |
 | Vulkan with fast stores and state reuse | 57.74 | 56.92 | 59.76 | 53 | 844/880 | 15.33 ms |
 | Same Vulkan path with pacing | 60.00 | 60.00 | 60.00 | 60 | 880/880 | 0.00 ms |
 
@@ -500,7 +491,7 @@ Before the measured window, ten of 446 main intervals still spanned two
 refreshes. Every arm had zero silence *inside* the warm window. Measuring
 through shutdown exposed the difference.
 
-The GLES arm hit the 200 ms prefill limit in all eight attempts with only
+The earlier renderer hit the 200 ms prefill limit in all eight attempts with only
 13 of 22 blocks ready. The same pacing package cost it pictures. This is
 why the queue policy must be tuned with the actual renderer running.
 
@@ -715,7 +706,7 @@ counters do not measure speaker delay.
    command bytes, audio before resampling, selected images including held
    frames, and both final outputs. Exercise cuts, transparent edges, depth,
    changing destinations and read-after-write. In one 180-record comparison
-   against GLES, 298 of 69,120,000 main pixel positions differed by more
+   against the previous renderer, 298 of 69,120,000 main pixel positions differed by more
    than two RGB levels, with a maximum difference of 246. Inspect such
    outliers. Matching two Vulkan variants alone cannot establish reference
    accuracy. The full eight inputs did not receive an equivalent pixel check.

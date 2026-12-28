@@ -216,13 +216,9 @@ linear heap as the replay has them (with what it rendered: colour buffers writte
 outputs), and which framebuffers the screens show. The guest cannot rebuild these (it does not
 parse the command lists), so the design with the least state is: the guest's part stays as it
 is plus the shadow, and the renderer stores its own (`replay.h` `session_save`,
-`session_open_state`). Its GL objects are not stored: before writing, everything GL holds of
-memory is written back (`Targets::finish`), and a loaded session binds its buffers from memory.
-A save is refused by name while GL holds what memory does not (a buffer drawn into since the
-last FRAMEBUFFER_FLUSH, a colour buffer whose alpha was left unknown, `pipeline.h`); at 1x the
-round trip is exact (the pictures of the checks below are equal); with native resolution
-(`targets::native_screens`) a buffer loaded from memory is the 1x one scaled up, until the game
-draws it again.
+`session_open_state`). The headless Vulkan reference writes the GPU registers and memory
+needed to resume the recording. Device handles and compiled pipelines are local to the
+process. Players also preserve panel contents in version 2 as described below.
 
 `renderer.bin`, every number little-endian: `"OOT3DSRN"`, u32 version `1`, u32 the frame the
 session takes next (the state's), then records u32 type, u32 payload size, the payload: 1 GPU
@@ -236,7 +232,7 @@ a recording, `--load <file>` replays a recording made after a load from it.
 ### Vulkan panels on Linux
 
 The Linux and Android Vulkan players read version 1 and write renderer version 2. The
-guest format is unchanged. GLES refuses version 2 at the version check.
+guest format is unchanged. The headless reference uses version 1.
 The current Vulkan passes clear depth on entry. Only the direct colour
 attachments persist between records. Changing the load operations or
 allowing a depth read across records would require another format review.

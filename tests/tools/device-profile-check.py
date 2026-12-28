@@ -503,7 +503,7 @@ def case_flow():
 
 # --- the app's render thread (round 166) ------------------------------------------------------------
 LIBA = "/data/app/x/lib/arm64/liboot3d.so"
-MALI = "/vendor/lib64/egl/libGLES_mali.so"
+MALI = "/vendor/lib64/hw/vulkan.mali.so"
 LIBCS = "/apex/com.android.runtime/lib64/bionic/libc.so"
 K = "[kernel.kallsyms]"
 FAKE_NM_APP = r'''#!/bin/sh
@@ -540,7 +540,7 @@ def make_app_dir(d, profile="p5-scene1"):
     write(os.path.join(d, f"{profile}-1.log"),
           "I OOT3D   : MEASURE interval 1: 100 frames in 4 s after 1 s warm-up; ...\n"
           "I OOT3D   : MEASURE stages, profile 1, mean ms per frame over 100 frames: wait 1.000 | "
-          "replay: parse 1.000 draw 4.000 (arrays 0.500 config 0.500 gl 2.000 rest 1.000, 50.0 draws) "
+          "replay: parse 1.000 draw 4.000 (arrays 0.500 vk 2.000 rest 1.500, 50.0 draws) "
           "flush 0.100 load 0.000\n")
     write(os.path.join(d, "stat.txt"), "Performance counter statistics:\n\n"
           "  2,000.000000(ms)  task-clock   # 0.5 cpus used\n\nTotal test time: 4.000000 seconds.\n")
@@ -555,9 +555,9 @@ def make_app_dir(d, profile="p5-scene1"):
     add(20, 5000, 0x7000010010, 0, LIBA, "replay_draw(int)", 0x10000)
     add(10, 5000, 0x7000010410, 0, LIBA, "upload_uniforms()", 0x10400)
     add(5, 5000, 0x7000010810, 0, LIBA, "std::something()", 0x10800)
-    add(25, 5000, 0x7100001000, 0, MALI, "glDrawElements_impl", 0x1000,
+    add(25, 5000, 0x7100001000, 0, MALI, "vkCmdDrawIndexed_impl", 0x1000,
         [fr(0x7000010020, 0, LIBA, "replay_draw(int)", 0x10000)])
-    add(10, 5000, 0x7100002000, 0, MALI, "glUniform4fv_impl", 0x2000,
+    add(10, 5000, 0x7100002000, 0, MALI, "vkCmdPushConstants_impl", 0x2000,
         [fr(0x7000010420, 0, LIBA, "upload_uniforms()", 0x10400),
          fr(0x7000011010, 0, LIBA, "run(void*)", 0x11000)])
     add(8, 5000, 0x7200000100, 0, LIBCS, "memcpy", 0x100,
@@ -574,7 +574,7 @@ def make_app_dir(d, profile="p5-scene1"):
 APP_LAST = 'profile: p5-scene1 app ours 36.8% driver 36.8% libc 8.4% kernel 12.6% other 5.3% samples 95'
 APP_WANT = (
     'profile: 95 samples on the render thread (tid 5000), 5 of other threads left out, 50 with a call chain',
-    "profile: task-clock 2000 ms over a 4 s window, 100 frames shown: 20.00 ms CPU a frame; draws a frame 50.0, 5000 in the window (the app's stages: draw 4.000 ms, of it gl 2.000 ms a frame)",
+    "profile: task-clock 2000 ms over a 4 s window, 100 frames shown: 20.00 ms CPU a frame; draws a frame 50.0, 5000 in the window (the app's stages: draw 4.000 ms, of it vk 2.000 ms a frame)",
     "profile: the thread's clock and IPC unknown (no cpu-cycles and instructions in stat.txt)",
     'profile: ours    36.8%       35 samples   7.368 ms a frame   147.4 us a draw',
     'profile: driver  36.8%       35 samples   7.368 ms a frame   147.4 us a draw',
@@ -582,9 +582,9 @@ APP_WANT = (
     'profile: kernel  12.6%       12 samples   2.526 ms a frame    50.5 us a draw',
     'profile: other    5.3%        5 samples   1.053 ms a frame    21.1 us a draw',
     'profile: top 10 leaf functions (share of all samples, ms a frame, us a draw)',
-    'profile:    26.3%   5.263 ms   105.3 us  driver libGLES_mali.so:glDrawElements_impl',
+    'profile:    26.3%   5.263 ms   105.3 us  driver vulkan.mali.so:vkCmdDrawIndexed_impl',
     'profile:    21.1%   4.211 ms    84.2 us  ours   liboot3d.so:replay_draw(int)',
-    'profile:    10.5%   2.105 ms    42.1 us  driver libGLES_mali.so:glUniform4fv_impl',
+    'profile:    10.5%   2.105 ms    42.1 us  driver vulkan.mali.so:vkCmdPushConstants_impl',
     'profile:    10.5%   2.105 ms    42.1 us  ours   liboot3d.so:upload_uniforms()',
     'profile:     8.4%   1.684 ms    33.7 us  libc   libc.so:memcpy',
     'profile:     7.4%   1.474 ms    29.5 us  kernel [kernel.kallsyms]:futex_wait',
@@ -609,15 +609,15 @@ APP_WANT = (
     'profile:     8.4%   1.684 ms    33.7 us  site_1002f.cpp:7  [driver 0.0 libc 8.4 kernel 0.0 other 0.0]',
     'profile:     7.4%   1.474 ms    29.5 us  site_1003f.cpp:7  [driver 0.0 libc 0.0 kernel 7.4 other 0.0]',
     'profile: time below each call out of liboot3d.so (inclusive; the callee our function called, top 10)',
-    'profile:    26.3%   5.263 ms   105.3 us  libGLES_mali.so:glDrawElements_impl',
-    'profile:    10.5%   2.105 ms    42.1 us  libGLES_mali.so:glUniform4fv_impl',
+    'profile:    26.3%   5.263 ms   105.3 us  vulkan.mali.so:vkCmdDrawIndexed_impl',
+    'profile:    10.5%   2.105 ms    42.1 us  vulkan.mali.so:vkCmdPushConstants_impl',
     'profile:     8.4%   1.684 ms    33.7 us  libc.so:memcpy',
-    'profile:     7.4%   1.474 ms    29.5 us  libGLES_mali.so:ioctl_wrap',
+    'profile:     7.4%   1.474 ms    29.5 us  vulkan.mali.so:ioctl_wrap',
     'profile: driver, top 10 leaf functions',
-    'profile:    26.3%  glDrawElements_impl',
-    'profile:    10.5%  glUniform4fv_impl',
+    'profile:    26.3%  vkCmdDrawIndexed_impl',
+    'profile:    10.5%  vkCmdPushConstants_impl',
     'profile: kernel samples by the user function that entered the kernel (5 with no user frame)',
-    'profile:     7.4%  driver: libGLES_mali.so:ioctl_wrap',
+    'profile:     7.4%  driver: vulkan.mali.so:ioctl_wrap',
     'profile:     5.3%  (no user frame)',
     'profile: p5-scene1 app ours 36.8% driver 36.8% libc 8.4% kernel 12.6% other 5.3% samples 95',
 )
@@ -831,10 +831,10 @@ X
 '''
 FAKE_DNM = r'''#!/bin/sh
 [ "$1 $2" = "-D --defined-only" ] || exit 1
-printf '%s\n' '0000000000001000 T glDrawElements' '0000000000001040 T glDrawElementsAlias' \
+printf '%s\n' '0000000000001000 T vkCmdDrawIndexed' '0000000000001040 T vkCmdDrawIndexedAlias' \
   '0000000000005000 T outside' '0000000000002000 D data_in_fn' '                 U memcpy'
 '''
-TREE_FUNCS = "# libGLES_mali.so\n0x1000 0x100\tglDrawElements\n0x2000 0x100\tfn_2000\n0x3000 0x10\tfn_3000\n"
+TREE_FUNCS = "# vulkan.mali.so\n0x1000 0x100\tvkCmdDrawIndexed\n0x2000 0x100\tfn_2000\n0x3000 0x10\tfn_3000\n"
 
 
 def case_dfuncs():
@@ -842,15 +842,15 @@ def case_dfuncs():
     os.makedirs(d)
     write(os.path.join(d, "dd"), FAKE_DWARFDUMP, 0o755)
     write(os.path.join(d, "nm"), FAKE_DNM, 0o755)
-    write(os.path.join(d, "libGLES_mali.so"), "x")
+    write(os.path.join(d, "vulkan.mali.so"), "x")
     out = os.path.join(d, "f.txt")
     env = dict(os.environ, DP_DWARFDUMP=os.path.join(d, "dd"), DP_NM=os.path.join(d, "nm"))
-    rc, o, e = run([sys.executable, TOOL_PY, "dfuncs", os.path.join(d, "libGLES_mali.so"), out], env=env)
+    rc, o, e = run([sys.executable, TOOL_PY, "dfuncs", os.path.join(d, "vulkan.mali.so"), out], env=env)
     got = open(out).read() if os.path.exists(out) else ""
-    want = "# libGLES_mali.so\n0x1000 0x100\tglDrawElements/glDrawElementsAlias\n0x2000 0x100\tfn_2000\n"
+    want = "# vulkan.mali.so\n0x1000 0x100\tvkCmdDrawIndexed/vkCmdDrawIndexedAlias\n0x2000 0x100\tfn_2000\n"
     check("dfuncs", rc == 0 and got == want, f"rc {rc} {e} {got!r}")
     write(os.path.join(d, "dd"), "#!/bin/sh\necho nothing\n", 0o755)
-    rc, o, e = run([sys.executable, TOOL_PY, "dfuncs", os.path.join(d, "libGLES_mali.so"), out], env=env)
+    rc, o, e = run([sys.executable, TOOL_PY, "dfuncs", os.path.join(d, "vulkan.mali.so"), out], env=env)
     check("dfuncs-no-fde", rc == 1 and "no FDE" in e, f"rc {rc} {e}")
 
 
@@ -862,7 +862,7 @@ def tree_run(d, *extra):
 def make_tree_dir(d):
     make_app_dir(d)
     write(os.path.join(d, "funcs.txt"), TREE_FUNCS)
-    # 4 samples three driver levels deep, glDrawElements twice (recursion: once in the flat list); the
+    # 4 samples three driver levels deep, vkCmdDrawIndexed twice (recursion: once in the flat list); the
     # leaf's file address comes from the library's load bias
     row = "\t".join(("4999", "5000", "7100001050", "0", MALI, "unknown",
                      "\x1e".join((fr(0x7100002010, 0, MALI, "unknown"), fr(0x7100001010, 0, MALI, "unknown"),
@@ -874,9 +874,9 @@ def make_tree_dir(d):
 TREE_WANT = (
     "tree: 54 of 99 samples below a call out of liboot3d.so; per node: share of all samples, us a draw (5000 draws in the window, 100 frames shown), self share; children under 3 us a draw left out",
     "tree:  29.3%   117.2 us  self  0.0%  call site site_1001f.cpp:7",
-    "tree:    29.3%   117.2 us  self 25.3%  glDrawElements",
+    "tree:    29.3%   117.2 us  self 25.3%  vkCmdDrawIndexed",
     "tree:       4.0%    16.2 us  self  0.0%  fn_2000",
-    "tree:         4.0%    16.2 us  self  4.0%  glDrawElements",
+    "tree:         4.0%    16.2 us  self  4.0%  vkCmdDrawIndexed",
     "tree:  10.1%    40.4 us  self  0.0%  call site site_1041f.cpp:7",
     "tree:    10.1%    40.4 us  self 10.1%  fn_2000",
     "tree:   8.1%    32.3 us  self  0.0%  call site site_1002f.cpp:7",
@@ -894,7 +894,7 @@ def case_tree():
     rc, o, e = tree_run(d)
     lines = o.strip().split("\n")
     check("tree", rc == 0 and tuple(lines[:len(TREE_WANT)]) == TREE_WANT
-          and "tree:     4.0%    16.2 us  fn_2000" in lines and "tree:    29.3%   117.2 us  glDrawElements" in lines
+          and "tree:     4.0%    16.2 us  fn_2000" in lines and "tree:    29.3%   117.2 us  vkCmdDrawIndexed" in lines
           and lines[-1] == "tree: p5-scene1 roots 4 of 4 below 54 samples 99", f"rc {rc} {e}\n" + o)
     rc, o, e = tree_run(d, "30")
     lines = o.strip().split("\n")
@@ -907,7 +907,7 @@ def case_tree():
     rc, o, e = tree_run(d)
     lines = o.strip().split("\n")
     check("tree-read-frames", rc == 0 and len(lines) > 2
-          and lines[2] == "tree:    29.3%    58.6 us  self 25.3%  glDrawElements", f"rc {rc} {e}\n" + o)
+          and lines[2] == "tree:    29.3%    58.6 us  self 25.3%  vkCmdDrawIndexed", f"rc {rc} {e}\n" + o)
     rc, o, e = app_summary(d)
     check("app-summary-read-frames", rc == 0
           and "profile: driver  39.4%       39 samples   7.879 ms a frame    78.8 us a draw" in o.split("\n"),
@@ -942,7 +942,7 @@ def make_ev_dir(d, extra=True):
     rows = [r + "\tcpu-cycles\t100" for r in open(p).read().split("\n") if r]
     if extra:
         ours = f"4999\t5000\t7000010010\t0\t{LIBA}\treplay_draw(int)\t\t10000"
-        drv = f"4999\t5000\t7100001000\t0\t{MALI}\tglDrawElements_impl\t\t1000"
+        drv = f"4999\t5000\t7100001000\t0\t{MALI}\tvkCmdDrawIndexed_impl\t\t1000"
         rows += [ours + "\tinstructions\t1000", ours + "\tinstructions\t1000", drv + "\tinstructions\t700",
                  ours + "\traw-l2d-cache-refill\t10", drv + "\traw-l2d-cache-refill\t35",
                  ours.replace("\t5000\t", "\t5001\t", 1) + "\tinstructions\t99999"]

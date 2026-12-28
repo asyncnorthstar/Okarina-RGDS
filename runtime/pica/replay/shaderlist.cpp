@@ -264,7 +264,7 @@ struct Model {
 };
 
 // SOURCE, OPERAND, COMBINER, SCALE of one combiner record (sub_003146E4). A record holds u16
-// GL-style enums: +0x0/+0x2 the combine modes (sub_00409640, sub_004096C0), +0x4/+0x6 the scales
+// Material enums: +0x0/+0x2 the combine modes (sub_00409640, sub_004096C0), +0x4/+0x6 the scales
 // (sub_00307B20: 1, 2, 4 -> 0, 1, 2, else 0), +0x8/+0xA the buffer inputs, +0xC the three RGB
 // sources and +0x18 the alpha ones (sub_00307B50), +0x12/+0x1E the operands (sub_00409740,
 // sub_004097C8). A value in no entry makes the game read past the table (undefined): UNDECODED.
@@ -292,7 +292,7 @@ bool stage_words(const uint8_t* rec, uint32_t out[4], Why* why) {
 // What a lit material (byte +0x0 not 0) itself says of its lighting, of which its program's text
 // depends: LIGHTING_CONFIG0 (0x1C3), CONFIG1 (0x1C4), LUTINPUT_SELECT (0x1D1) and
 // LUTINPUT_SCALE (0x1D2), the rest of them as every lit draw seen has it (CONFIG0 bits 8-11 4
-// and bit 31, CONFIG1 0xFF7FFFFF). The fields, GL-style enums: +0xDC the normal map's texture
+// and bit 31, CONFIG1 0xFF7FFFFF). The fields, Material enums: +0xDC the normal map's texture
 // unit (0x84C0 + n: CONFIG0 bits 22-23), +0xDE the bump mode (0x62C8 none, 0x62C9 a normal map:
 // bits 28-29 1), +0xE0 not 0: the normal is renormalized (bit 30 0), +0xEB not 0: the table D0 is
 // on (CONFIG1 bit 16 0), +0xF2 its input (0x62A0 the normal and the half vector: 0; 0x62A2 the
@@ -897,7 +897,7 @@ bool List::glsl(uint32_t i, char** source) const {
          pica::kNumRegs;
 }
 
-// The program of these inputs, translated as fshader::Cache::get translates them; listed when
+// The program of these inputs, translated by the shared combiner; listed when
 // its text is new. False when combiner_glsl() stops.
 bool List::add_program(const pica::Combiner& c, const char* text, uint8_t alpha_func,
                        uint8_t count) {

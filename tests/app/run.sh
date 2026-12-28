@@ -47,14 +47,6 @@ fi
 if ! sh tests/app/check-android-redraw.sh "$FIX/app-android-redraw"; then
   echo "FAIL: Android Vulkan panel retries and menu resize"; fail=1
 fi
-# --- item 168: the links before play without Android (app/jni/shader_link.cpp, shared by
-# shaders.cpp's JNI and okarina-linux's shaders_linux.cpp), the same check.
-if sh tests/app/check-core-portable.sh "$FIX/app-shader-link-portable" app/jni/shader_link.cpp >"$FIX/app-shader-link-portable.txt" 2>&1 &&
-   grep -q '^CORE PORTABLE CHECK: PASS' "$FIX/app-shader-link-portable.txt"; then
-  echo "ok:   the links before play without Android: shader_link.cpp compiles on the host with only the core's include paths, no Android header"
-else
-  echo "FAIL: the links before play without Android:"; sed 's/^/      /' "$FIX/app-shader-link-portable.txt"; fail=1
-fi
 # Build with the cached Debian sysroot or extract it from the arm64 image.
 # QEMU runs the Vulkan player with the packaged loader and a non-KMS device.
 if ! sh tools/linux/build.sh --check >/dev/null 2>&1; then
@@ -110,7 +102,7 @@ set +e
 timeout -s KILL 60 "$BUILD/app/t_private_dir" "$FIX" >"$FIX/t_private_dir.txt" 2>&1; tpd=$?
 set -e
 if [ "$tpd" -eq 0 ] && [ "$(tail -n 1 "$FIX/t_private_dir.txt")" = "PASS private_dir" ]; then
-  echo "ok:   the app's private directories: made 0700, six wider modes repaired to 0700, a symlink / dangling link / file / foreign uid / missing parent refused (t_private_dir); in the app's run: a 0777 save dir or shader cache repaired with one log line, a symlinked save dir stops the start by name, a symlinked shader cache runs uncached; item 140: the shared save folder only in the shape Main.java makes (2 taken, 14 refused), made when missing, any mode taken, a symlink / file / missing parent refused; the states folder Okarina-RGDS/states beside it, a path too long refused; item 126: the logs folder Okarina-RGDS/logs beside it, the end log's name, the guest log's last 64 KiB and the END line, a second log in a second past a planted symlink, the ten newest kept (a clock set back too), a symlinked or missing logs folder refused"
+  echo "ok:   the app's private directories: made 0700, six wider modes repaired to 0700, a symlink / dangling link / file / foreign uid / missing parent refused (t_private_dir); in the app's run: a 0777 save dir repaired with one log line, a symlinked save dir stops the start by name; item 140: the shared save folder only in the shape Main.java makes (2 taken, 14 refused), made when missing, any mode taken, a symlink / file / missing parent refused; the states folder Okarina-RGDS/states beside it, a path too long refused; item 126: the logs folder Okarina-RGDS/logs beside it, the end log's name, the guest log's last 64 KiB and the END line, a second log in a second past a planted symlink, the ten newest kept (a clock set back too), a symlinked or missing logs folder refused"
 else
   echo "FAIL: t_private_dir (exit $tpd):"; sed 's/^/      /' "$FIX/t_private_dir.txt"; fail=1
 fi
@@ -176,19 +168,12 @@ else
   echo "FAIL: t_ontime (exit $tot):"; sed 's/^/      /' "$FIX/t_ontime.txt" | tail -n 12; fail=1
 fi
 
-# --- ROADMAP item 141 slice 2: the program list linked before play (tests/app/t_shader_prep.cpp
-# over app/jni/shader_prep.h, stand-in driver, list and links)
-SP=$FIX/shader-prep; rm -rf "$SP"; mkdir -p "$SP"
-set +e
-timeout -s KILL 60 "$BUILD/app/t_shader_prep" "$SP" >"$FIX/t_shader_prep.txt" 2>&1; tsp=$?
-set -e
-if [ "$tsp" -eq 0 ] && [ "$(tail -n 1 "$FIX/t_shader_prep.txt")" = "PASS shader_prep" ]; then
-  echo "ok:   the links before play: the stamp names the build, GL_RENDERER and GL_VERSION (any change relinks, a match makes no list and shows no screen), written only for a whole list whose every program linked (undecoded materials, a failed link, a stop, no driver or no list: none); a stop ends its prepare and earlier ones only, also when it arrives late, during the next one (item 124); 4 threads take each job once, job 0 first (t_shader_prep)"
-else
-  echo "FAIL: t_shader_prep (exit $tsp):"; sed 's/^/      /' "$FIX/t_shader_prep.txt" | tail -n 12; fail=1
+mkdir -p "$FIX/vulkan-android"
+if ! "$BUILD/app/t_vulkan_android" "$FIX/vulkan-android"; then
+  echo "FAIL: Android Vulkan cache, progress and presentation clock"; fail=1
 fi
 
-# --- round 149 (ROADMAP item 103): the app's blit on the host's GLES 3.2 (tests/app/g_blit.cpp
+# The app's blit on software Vulkan (tests/app/g_blit.cpp
 # over app/jni/blit.h): the placement, and every pixel at 1.6x and 2.0x (sharp, ROADMAP H10).
 set +e
 timeout -s KILL 60 "$BUILD/app/g_blit" >"$FIX/g_blit.txt" 2>&1; tgb=$?
@@ -227,10 +212,6 @@ set +e
 timeout -s KILL 60 "$BUILD/app/t_linux_kms" >"$FIX/t_linux_kms.txt" 2>&1; tlk=$?
 timeout -s KILL 60 "$BUILD/app/t_linux_cli" >"$FIX/t_linux_cli.txt" 2>&1; tlc=$?
 timeout -s KILL 60 "$BUILD/app/t_linux_text" >"$FIX/t_linux_text.txt" 2>&1; tlt=$?
-mkdir -p "$FIX/linux-prelink"
-timeout -s KILL 60 "$BUILD/app/t_linux_prelink" "$FIX/linux-prelink" >"$FIX/t_linux_prelink.txt" 2>&1; tlpl=$?
-mkdir -p "$FIX/shader-link"; rm -rf "$FIX/shader-link/files"
-timeout -s KILL 60 "$BUILD/app/t_shader_link" "$FIX/shader-link" >"$FIX/t_shader_link.txt" 2>&1; tshl=$?
 timeout -s KILL 60 "$BUILD/app/t_linux_evdev" >"$FIX/t_linux_evdev.txt" 2>&1; tle=$?
 timeout -s KILL 60 "$BUILD/app/t_linux_evdev_edges" >"$FIX/t_linux_evdev_edges.txt" 2>&1; tlee=$?
 timeout -s KILL 60 "$BUILD/app/t_linux_clock" >"$FIX/t_linux_clock.txt" 2>&1; tlx=$?
@@ -239,14 +220,6 @@ mkdir -p "$FIX/guest-file"
 timeout -s KILL 60 "$BUILD/app/t_guest_file" "$FIX/guest-file" >"$FIX/t_guest_file.txt" 2>&1; tgf=$?
 mkdir -p "$FIX/linux-audio"
 timeout -s KILL 60 "$BUILD/app/t_linux_audio" "$FIX/linux-audio" >"$FIX/t_linux_audio.txt" 2>&1; tla=$?
-mkdir -p "$FIX/vulkan-display"
-if timeout -s KILL 30 "$BUILD/app/t_vulkan_display" "$FIX/vulkan-display" "$BUILD/app/fake_guest" \
-    >"$FIX/t_vulkan_display.txt" 2>&1; then
-  echo "ok:   Vulkan panel placement, flips, menu, lid, screenshots and counter over fake DRM"
-else
-  echo "FAIL: t_vulkan_display:"; tail -n 20 "$FIX/t_vulkan_display.txt"; fail=1
-fi
-
 # t_linux_core measures time on the host's clock beside the other areas, so a run that fails is run
 # once more, as t_app's timing cases below: a host that stops the test for 30 ms breaks its cadence
 # (measured 2026-12-19). A run that fails twice is a failure, and the retry is named in the output.
@@ -267,8 +240,6 @@ linux_core linux-core-pair "$FIX/t_linux_core_pair.txt" 2 1 3900000 6; tlp=$lcr
 # Falsify round 299 (core::Start::pace 1, okarina-linux's): the same, the game drawing every third
 # guest VBlank with one load pause.
 linux_core linux-core-pace3 "$FIX/t_linux_core_pace3.txt" 2 1 3900000 6 3; tl3=$lcr
-# Falsify round 318: the base run with core::Start::preload_reserve_mb 0 (no bound on the preload).
-linux_core linux-core-unbounded "$FIX/t_linux_core_unbounded.txt" unbounded; tlu=$lcr
 set -e
 if [ "$tlk" -eq 0 ] && [ "$(tail -n 1 "$FIX/t_linux_kms.txt")" = "PASS linux_kms" ]; then
   echo "ok:   okarina-linux's panels: top DSI-2 and bottom DSI-1 (or the connectors named, card0- names too), each in its preferred mode on a CRTC of its own (the one driving it now first); a missing, unconnected or doubly named connector, no mode and no free CRTC refused by name; the mode set on a panel's first present, a page flip after, the last flip waited for and its buffer given back (two held), both panels' flips interleaved, a flip that never completes, a refused mode set (DRM master), flip and framebuffer named, the release clean; with --flip 2 the held flips submitted by a thread of their own, a refused one named and failing the next present, one answered with EBUSY tried again for a bounded time without keeping the other panel's back, a release taking one back before its time (t_linux_kms)"
@@ -306,7 +277,7 @@ else
   echo "FAIL: t_guest_file (exit $tgf):"; sed 's/^/      /' "$FIX/t_guest_file.txt" | tail -n 12; fail=1
 fi
 if [ "$tlr" -eq 0 ] && [ "$(tail -n 1 "$FIX/t_linux_core.txt")" = "PASS linux_core" ]; then
-  echo "ok:   the core on okarina-linux's platform over a fake DRM device at 60 Hz: its MEASURE pictures on the display lines from the flips' event times, every present time known, on the grid, the queued pictures at their refresh and none earlier, on time; GPU completion and compositor times named missing (t_linux_core)"
+  echo "ok:   the core on okarina-linux's platform over a fake DRM device at 60 Hz: its MEASURE pictures on the display lines from the flips' event times, every present time known, on the grid, the queued pictures at their refresh and none earlier, on time; GPU completion and compositor times named missing, menu, lid, screenshots and counter (t_linux_core)"
 else
   echo "FAIL: t_linux_core (exit $tlr):"; sed 's/^/      /' "$FIX/t_linux_core.txt" | grep -v '^      log: ' | tail -n 12; fail=1
 fi
@@ -320,11 +291,6 @@ if [ "$tl3" -eq 0 ] && [ "$(tail -n 1 "$FIX/t_linux_core_pace3.txt")" = "PASS li
 else
   echo "FAIL: t_linux_core 2 1 3900000 6 3 (exit $tl3):"; sed 's/^/      /' "$FIX/t_linux_core_pace3.txt" | grep -v '^      log: ' | tail -n 12; fail=1
 fi
-if [ "$tlu" -eq 0 ] && [ "$(tail -n 1 "$FIX/t_linux_core_unbounded.txt")" = "PASS linux_core" ]; then
-  echo "ok:   falsify round 318: a preload with a reserve of 0 asks no room, logs no reserve and loads every listed pair (t_linux_core unbounded)"
-else
-  echo "FAIL: t_linux_core unbounded (exit $tlu):"; sed 's/^/      /' "$FIX/t_linux_core_unbounded.txt" | grep -v '^      log: ' | tail -n 12; fail=1
-fi
 [ -z "$LC_RETRIED" ] || echo "note: t_linux_core run a second time after a first failure (host load?):$LC_RETRIED"
 if [ "$tlc" -eq 0 ] && [ "$(tail -n 1 "$FIX/t_linux_cli.txt")" = "PASS linux_cli" ]; then
   echo "ok:   okarina-linux's command line: the defaults (card0, DSI-2 top, DSI-1 bottom, the ship layout), every option, each refusal by name; the core's Start a player's run with sound (--audio, --audio-device) and live motion input, an absolute RomFS as the packaged one with its file as the source, a name as a file in --files (t_linux_cli)"
@@ -336,17 +302,6 @@ if [ "$tlt" -eq 0 ] && [ "$(tail -n 1 "$FIX/t_linux_text.txt")" = "PASS linux_te
 else
   echo "FAIL: t_linux_text (exit $tlt):"; sed 's/^/      /' "$FIX/t_linux_text.txt" | tail -n 12; fail=1
 fi
-if [ "$tlpl" -eq 0 ] && [ "$(tail -n 1 "$FIX/t_linux_prelink.txt")" = "PASS linux_prelink" ]; then
-  echo "ok:   okarina-linux's first-start links without a device: the RomFS spec (an absolute file as given, a name in the files directory, too long refused), the stamp's build identity (FNV-1a 64 of its own file: another build relinks, the same skips, none or empty 0), the panels' progress and the reason of a list not whole (t_linux_prelink)"
-else
-  echo "FAIL: t_linux_prelink (exit $tlpl):"; sed 's/^/      /' "$FIX/t_linux_prelink.txt" | tail -n 12; fail=1
-fi
-if [ "$tshl" -eq 0 ] && [ "$(tail -n 1 "$FIX/t_shader_link.txt")" = "PASS shader_link" ]; then
-  echo "ok:   the links before play on a stand-in EGL (falsify round 320): Android's EGL needs a pbuffer config and 16x16 pbuffers, okarina-linux's goes surfaceless without one; every context and surface destroyed; stamp only for a whole list that all linked; the APK's shader pack: what it has is copied and not linked, another driver's or a damaged one changes nothing (t_shader_link)"
-else
-  echo "FAIL: t_shader_link (exit $tshl):"; sed 's/^/      /' "$FIX/t_shader_link.txt" | tail -n 12; fail=1
-fi
-
 # --- ROADMAP item 138 (docs/builder.md): the settings file's precedence and refusals (Settings.java,
 # run on the host JVM), the template APK and the hand-built player's APK.
 SJ=$FIX/app-settings; rm -rf "$SJ"; mkdir -p "$SJ"
@@ -439,12 +394,11 @@ fi
 # stand-ins of tests/app/fake.h; the guest is build/app/fake_guest): one process per case.
 TA=$FIX/app-run; rm -rf "$TA"; mkdir -p "$TA"
 nta=0; bta=""
-# Round 164: the cases that measure time (the display's pictures, the on-time and late counts, the
-# refresh periods, the queue run) run with nothing else of this area beside
-# them (round 291: four at a time, the three display-picture cases alone); the rest run in parallel, 2 a core, they mostly wait (each case has its own directory under $TA). Run in parallel,
-# measure-display failed 1 run in 6 (item 120).
-TA_SERIAL="state-behind state-behind-menu state-behind-quit measure-pictures measure-display measure-ontime measure-late measure-refresh measure-partial late-unmeasured present-queue present-queue-run present-queue-run-60 measure-gpu-done measure-gpu-margin measure-gpu-margin-1x measure-compositor measure-compositor-gpu measure-compositor-display measure-phase measure-phase-off"
-TA_ALL="normal timing-first timing-second timing-grow timing-grow-fails lever exit session-fails session-fault spawn-fails guest64 guest64-foreign guest64-missing spawn-fault boundary-fails quiet quiet-stubborn slow restart activity-end pause pause-quiet pause-stop pause-early takeover takeover-paused no-surfaceless gles-lacking window-config-pick window-config-run window-config-rgba window-config-none window-config-first stop-in-startup timer-fails present-newest present-cap present-all skip-rules present-changed present-changed-behind pause-changed wake-audio wake-ring wake-held wake-nice wake-held-screen wake-held-late wake-nice-values place-nice place-cores place-both place-order place-mask skip-low skip-high skip-1 skip-2 skip-3 measure-pictures measure-display present-queue present-queue-run present-queue-run-60 measure-gpu-done measure-gpu-margin measure-gpu-margin-1x late-cause measure-compositor measure-compositor-gpu measure-compositor-display measure-compositor-off queue-phase measure-phase measure-phase-off egl-ext-order refused-extra resume-unpaused present-queue-early present-queue-late present-queue-no-timing present-queue-interval0 measure-ontime measure-late measure-refresh late-unmeasured measure-partial ship-layout defaults native-layout native-twice native-first-small native-small native-off panel-layout touch-placed-panel touch-scaled touch-lift touch-placed end-text guest-stop end-log-text stop-frame language left-out pica-stop-frame end-log-refused end-log-file save-repair save-symlink shader-repair shader-symlink record record-prune record-scripted record-nolink mark focus-lost counter counter-measure counter-scripted counter-restart counter-forced measure-present state-save menu-save menu-quit state-load state-load-clock state-refused state-renderer state-unasked state-path state-behind state-behind-menu state-behind-quit state-start state-start-bad state-load-busy state-load-input state-stale-chord state-load-exit3 state-load-bad-renderer state-load-after-stop state-load-after-end-none gyro gyro-none gyro-options gyro-bounds gyro-stop-busy gyro-race packaged shared-save imported import-stop"
+# Run timing cases separately from the main batch. The timing-grow cases must
+# outgrow the sample buffer within one second, and the success case must also
+# read the last guest frame in that window.
+TA_SERIAL="state-behind state-behind-menu state-behind-quit measure-pictures measure-display measure-ontime measure-late measure-refresh measure-partial late-unmeasured present-queue present-queue-run present-queue-run-60 measure-gpu-done measure-gpu-margin measure-gpu-margin-1x measure-compositor measure-compositor-gpu measure-compositor-display measure-phase measure-phase-off timing-grow timing-grow-fails"
+TA_ALL="normal timing-first timing-second timing-grow timing-grow-fails lever exit session-fails session-fault spawn-fails guest64 guest64-foreign guest64-missing spawn-fault boundary-fails quiet quiet-stubborn slow restart activity-end pause pause-quiet pause-stop pause-early takeover takeover-paused missing-panel swapchain-retry swapchain-lost stop-in-startup present-newest present-cap present-all skip-rules present-changed present-changed-behind pause-changed wake-audio wake-ring wake-held wake-nice wake-held-screen wake-held-late wake-nice-values place-nice place-cores place-both place-order place-mask skip-low skip-high skip-1 skip-2 skip-3 measure-pictures measure-display present-queue present-queue-run present-queue-run-60 measure-gpu-done measure-gpu-margin measure-gpu-margin-1x late-cause measure-compositor measure-compositor-gpu measure-compositor-display measure-compositor-off queue-phase measure-phase measure-phase-off refused-extra resume-unpaused present-queue-early present-queue-late present-queue-no-timing present-queue-interval0 measure-ontime measure-late measure-refresh late-unmeasured measure-partial ship-layout defaults native-layout native-twice native-first-small native-small native-off panel-layout touch-placed-panel touch-scaled touch-lift touch-placed end-text guest-stop end-log-text stop-frame language left-out pica-stop-frame end-log-refused end-log-file save-repair save-symlink record record-prune record-scripted record-nolink mark focus-lost counter counter-measure counter-scripted counter-restart counter-forced measure-present state-save menu-save menu-quit state-load state-load-clock state-refused state-renderer state-unasked state-path state-behind state-behind-menu state-behind-quit state-start state-start-bad state-load-busy state-load-input state-stale-chord state-load-exit3 state-load-bad-renderer state-load-after-stop state-load-after-end-none gyro gyro-none gyro-options gyro-bounds gyro-stop-busy gyro-race packaged shared-save imported import-stop"
 TA_ALL="$TA_ALL menu-save-audio menu-save-audio-guest menu-save-audio-packed menu-save-audio-full menu-save-audio-refuse menu-save-audio-fail menu-save-audio-timeout menu-save-audio-stop"
 TA_PAR=""
 for c in $TA_ALL; do case " $TA_SERIAL " in *" $c "*) ;; *) TA_PAR="$TA_PAR $c" ;; esac; done
@@ -482,7 +436,7 @@ for c in $TA_ALL; do
   if [ "$(cat "$TA/$c.rc" 2>/dev/null)" = 0 ] && [ "$(tail -n 1 "$TA/$c.txt")" = "PASS $c" ]; then nta=$((nta + 1)); else bta="$bta $c"; fi
 done
 if [ -z "$bta" ]; then
-  echo "ok:   the app's run on the host: a normal run, --ei lever's bits above 0 but 4 passed on as the guest's --lever, bit 0 the renderer's and bit 4 too with bit 3 (0: not at all), a guest that exits at once, the 64-bit guest started only where the kernel does not know the 32-bit one's format (guest_pick.h), five start-up failures that stop the sink, a guest gone quiet ended by SIGTERM (SIGKILL 500 ms later when it ignores that), a slow one not, a second run, the activity's end, a pause and resume (also during the wait, the stop, the start), a newer activity's run taking over, no surfaceless EGL, a GL context lacking what the renderer needs (glcompat::prepare), the window surfaces' 8-bit EGL config (8/8/8/0, also as the list's first, else 8/8/8/8, else the run ends at its start), no guest for a run ended in its start, a refused GPU timer query turned off, only the newest ready frame shown when behind (at least every 4th) and every frame when ahead, the skip rules 0 and 4 case by case and rule 4 in a run (only a changed picture, also behind and after a pause; a rule out of range or removed refused; the intervals between new pictures counted, also by the display's present times; the sound after a resume step by step and in a run with a sounding guest (the mark back, a second pause in the fill); after a resume no present into a display holding its last two pictures, and the render thread and the guest at nice -16 until the wake ends, or for the whole run with --ei place 1, and with --ei place 2 the render thread alone on core 3 and the guest on cores 0-2, both set on the render thread before the spawn, nothing pinned on a device without cores 0-3 (round 155); new pictures queued two refreshes apart on the display's clock, case by case and in a run, early and late pictures counted, nothing queued without compositor timing or with swap interval 0; the queue margin 4 ms, 11 ms at --ei native 2, case by case and in a run), each screen's new pictures on time against the guest's VBlanks in the MEASURE and every WINDOW line (late, 2+, early, load pauses apart), one LATE line per late picture of a measured run with its receive, publish, due and shown times, the interval's work, queries and run-queue waits, none without --ei profile, each WINDOW line's measured refresh periods and the guest's VBlanks a second (round 153), a route that ends inside the window still printing its numbers, how a run ended told to the player (a guest's STOP FAIL by name, its line in logcat, the save kept; item 126), a log of each run that did not end ok (a STOP, a renderer's stop, a guest gone without a word or quiet) in <files>/logs and named to the player (by its file name when the path does not fit the line), none for an ok run, --ei stop_frame passed on as the guest's --stop-at-frame (0, -1: nothing), a symlinked or file logs folder refused with the end as before, the ship layout (top 640x384 at y=48, bottom 640x480; round 149), with --ei lever 8 (the panel lever, S23) the top on its whole 640x480, and with --ei native 1 the screens at the panels' size drawn 1:1 there, with --ei native 2 the top's 800x480 at the top's place (a first image of another size placed again for the later size) and the bottom 1:1 (any other value: off), without the extras (Main.java: -1) 2x with the top on the whole panel, the top's 2D draws 1:1 and --lever 8 (mask 24, D47), an explicit lever 0 the letterboxed top and native 0 1x (D46), a tap on the 2.0x bottom screen at its pixel and off it no touch, a lifted finger no touch, a tap mapped by present()'s placement on a surface it does not fill, an owner's play recorded (the save before the run, the guest's record and log, guest.log linked to it; the oldest beyond 5 deleted; nothing for a scripted run), L3's marks in app_mark, a focus loss releasing every button, the stick and the clicks (item 146), R3's counter hidden at the start, shown and hidden, about 30 new pictures a second on the fake display, refused in a measurement run, hidden again at the next run's start, shown from the start in a measured run only with --ei counter 1, the present's parts and each screen's repeats of its last picture in the MEASURE present line; per queued picture its GPU completion and compositor times sorted into the first cause of a late one (MEASURE gpu done, compositor; item 109) and where it landed against its refresh, the phase of its presentation time on the display's grid, early ones after late ones and late-early pairs (MEASURE phase, item 111 (a)), none of it without --ei profile; the in-game menu's save, by A and by a second tap, with the top screen's picture in the slot, a chord's without one, its "Quit game" by two taps told to the activity as the player's end, no other end; savestates (item 131): L3+R3 saves both parts into states/quick once per chord, SELECT+L3+R3 ends the guest and starts a new guest, boundary and session from the state with the player's --save-dir (--state-saves live), unrecorded, SELECT kept from the game, input on the new boundary; a save written behind the game: frames go on, a load meanwhile waits for it, a game ended meanwhile finishes it, a guest without the shared memory gets the part as a file; a guest's, the renderer's and a missing state's refusal named and the run going on; --es state starting from a state's frame, a missing or path-named state refused; falsify round 186: a save and a second load during an open load refused by name, input written across the restart, a chord after a run's end not taken by the next, no restart after a taken load ended other than 7, damaged guest and renderer records and mismatched frames refused with play continuing and a later load working; after a player's run has ended (a stop) SELECT+L3+R3 starts a run from the state, a save refused, no state refused, a measured run not waiting; the gyroscope's thread (item 128): both sensors on at their minimum delays with no call failed (a looper that takes fds without a callback only when prepared for it),a turn and the gravity in the boundary's sample with the pad, off while paused, a resume only re-anchoring, nothing left after stop, without a gyroscope a line and the run going on, --ei gyro 0 and a gyrosens out of 1-1000 no sensor (named), gyrosens 50 with gyroinvert half the turn and yaw inverted; falsify round 211: gyrosens 1001 and -1 refused, 1000 taken, stop() joining a sensor thread inside a slow getEvents, the sample's two writers raced (no yaw going back, no press lost, the whole turn last); a packaged game (item 138): no frame limit without --frames, the guest's --romfs the APK spec of sourceDir, a spec of another path or beside a romfs extra refused by name with no guest started; a shared save folder (item 140) of another shape or without the packaged RomFS refused by name, an unusable one ending the start by name, no guest started; an imported game (item 144): the guest's --romfs exactly <files>/game/romfs.bin:0:<size> and its image <files>/game/code.elf, as a game (lever 8), another path, offset, size 0, a .part name, or one beside an image, romfs or packaged RomFS refused by name with no guest, its shared save folder taking the shape check; the player's language passed as the guest's --language, an empty or malformed one not (item 145); the import's stop for its id and earlier ones only ($nta cases, t_app)"
+  echo "ok:   Vulkan app with the fake guest: window lifecycle and recovery, guest startup, pacing, input, audio, saves, screenshots, settings, imports and shutdown ($nta cases, t_app)"
 else
   echo "FAIL: t_app:$bta"; for c in $bta; do sed 's/^/      /' "$TA/$c.txt" | tail -n 8; done; fail=1
 fi

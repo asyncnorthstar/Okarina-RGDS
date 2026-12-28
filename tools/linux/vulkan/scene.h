@@ -43,13 +43,13 @@ enum {
 #else
   Block = 3072,
 #endif
-#ifndef OKARINA_VK_DISPLAY
+#ifndef PLUS_VULKAN
   Width = 480,
   Height = 800,
   BottomHeight = 640
 #endif
 };
-#ifdef OKARINA_VK_DISPLAY
+#ifdef PLUS_VULKAN
 #define Width PanelWidth(0)
 #define Height PanelHeight(0)
 #define BottomHeight PanelHeight(1)

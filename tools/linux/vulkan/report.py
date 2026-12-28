@@ -9,7 +9,7 @@ root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path.cwd()
 
 instanced = (root / "inst-progress.log").exists()
 stem = "inst-" if instanced else ""
-paths = ("gl", "cache", "vk-inst", "gl-inst") if instanced else ("gl", "stream", "cache")
+paths = ("cache", "vk-inst") if instanced else ("stream", "cache")
 
 
 def read(name, prefix):
@@ -25,7 +25,7 @@ if not (root / f"{stem}progress.log").read_text().endswith("finished\n"):
     raise ValueError("device run incomplete")
 runs = {path: [read(path + str(n), "frame") for n in (1, 2)]
         for path in paths}
-draws = [r[3] for r in runs["gl"][0]]
+draws = [r[3] for r in runs["cache"][0]]
 for path, pair in runs.items():
     for rows in [*pair, read("verify-" + path, "frame")]:
         if [r[3] for r in rows] != draws or any(r[1] != path for r in rows):
@@ -69,5 +69,3 @@ a, b = runs["cache"]
 if [r[7:] for r in a] != [r[7:] for r in b]:
     raise ValueError("inconsistent cache decisions")
 print("Resets", sum(int(r[11]) for r in a), "peak expanded bytes", max(int(r[12]) for r in a))
-rgb = read("verify-gl", "rgb")
-print("RGB pixels over 2", sum(int(r[3]) for r in rgb), "max delta", max(int(r[5]) for r in rgb))

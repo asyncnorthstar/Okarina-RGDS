@@ -36,7 +36,6 @@ int main() {
   std::vector<uint8_t> mapped(2 * MaxDraws * Block + b.capacity);
   b.mapped = mapped.data();
   state_table = reuse_state = dual = overlap = true;
-  setenv("NATIVE_KEYS", "1", 1);
   setenv("KEEP_COMMANDS", "1", 1);
   setenv("SECOND_COMMAND", "1", 1);
   configure(&b);
@@ -80,13 +79,6 @@ int main() {
     uniform(gpu, 93, i == 6 ? i + 1 : 0, i == 5 ? i + 1 : 0, 0, 0);
     uniform(gpu, 95, 0, 0, 0, i);
     TEST(pica::vsh_config(gpu, &expected[i]) == pica::kNumRegs);
-    if (i >= 4) {
-      // Exercise the fixed benchmark's specialization checks on non-HUD hits.
-      variant = "both";
-      guards[1] = {2047, i == 4 ? 2u : 3u, true};
-      constants[1] = {{95, {}}};
-      memcpy(constants[1][0].words, expected[i].c[95], 16);
-    }
     draw(gpu, d, fb, bytes, nullptr, hud, scene_format::kDepthFuncs,
          scene_format::kBlendFactors, scene_format::kBlendEquations);
     if (i == 1) {

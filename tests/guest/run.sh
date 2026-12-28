@@ -2129,7 +2129,9 @@ if [ -x "$GCXX" ] && command -v cmake >/dev/null 2>&1; then
   else
     tar --exclude=./build --exclude=./.git -cf - . | tar -xf - -C "$GSRC" || gr_ok=0
   fi
-  cmake -S "$GSRC" -B "$GBLD" >"$FIX/guest-target-cfg.txt" 2>&1 || gr_ok=0
+  # The source copy excludes build/, which may hold the host Vulkan headers.
+  vk_include=$(sed -n 's/^VULKAN_INCLUDE_DIR:PATH=//p' "$BUILD/CMakeCache.txt" 2>/dev/null)
+  cmake -S "$GSRC" -B "$GBLD" -DCMAKE_INCLUDE_PATH="${vk_include:-$PWD/build/linux-vulkan/usr/include}" >"$FIX/guest-target-cfg.txt" 2>&1 || gr_ok=0
   GB=$GBLD/guest/guest
   cmake --build "$GBLD" --target guest >"$FIX/guest-target-0.txt" 2>&1 || gr_ok=0
   [ -x "$GB" ] || gr_ok=0

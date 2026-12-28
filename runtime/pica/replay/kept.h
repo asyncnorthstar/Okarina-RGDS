@@ -1,4 +1,4 @@
-// The indices and vertex arrays the streams still hold (pipeline.h, "Kept arrays").
+// The indices and vertex arrays the streams still hold.
 //
 // Most of the game's meshes stay as they are from picture to picture, yet each draw copied its
 // indices and arrays into the streams anew. Counted on the host over three played recordings
@@ -9,7 +9,7 @@
 //
 // An entry is good while the streams have the stores it was copied to (new_store()) and nothing was
 // written since to a page of 4 KiB that it was copied from (written()). Every writer of the
-// renderer's memory tells that, as it tells the texture cache (textures.h). No GL here, and no
+// renderer memory reports those writes. No
 // memory of the game's is read.
 #pragma once
 
@@ -62,7 +62,7 @@ class Cache {
  private:
   bool unwritten(uint32_t addr, uint32_t size, uint64_t made) const;
   // Of each page of physical memory the clock's value that follows its last write, by the page
-  // number's low 16 bits: VRAM and the linear heap do not meet there (textures.h, Cache::kPages).
+  // number's low 16 bits: VRAM and the linear heap do not meet there.
   static constexpr uint32_t kPageBits = 12, kPages = 1u << 16;
   uint64_t* pages_ = nullptr;  // made with the first entry: a write before it concerns none
   Arrays* entries_ = nullptr;  // kSets * kWays, a set's ways side by side; made 0: empty

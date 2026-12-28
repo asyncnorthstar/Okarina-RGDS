@@ -88,7 +88,7 @@ python3 "$here/tools/linux-state.py" "$S/st0" "$S/none" >/dev/null 2>&1; [ $? -e
 n=$((n + 1))
 run=$(printf '%s\n' "$out" | grep '^PLAN: ssh .*okarina-linux')
 case "$run" in
-  *"MESA_SHADER_CACHE_DIR=/data/okarina/mesa-cache timeout 240 ./okarina-linux --files /data/okarina/run/files --libs /data/okarina/run/libs --image code.elf --romfs $R --save lm-"*" --input p5-scene1.input --frames 3100 --profile 1 --profile-off 1 --warmup 13 --measure 38 2>/data/okarina/run/p5-scene1-1.log"*) ;;
+  *"MESA_SHADER_CACHE_DIR=/data/okarina/mesa-cache timeout 240 ./okarina-linux --files /data/okarina/run/files --libs /data/okarina/run/libs --image code.elf --romfs $R --save lm-"*" --input p5-scene1.input --frames 3100 --profile 1 --profile-off 0 --warmup 13 --measure 38 2>/data/okarina/run/p5-scene1-1.log"*) ;;
   *) echo "FAIL the run's command line (p5-scene1's frames, warm-up and window; got: $run)"; fail=1 ;;
 esac
 n=$((n + 1))
@@ -98,7 +98,7 @@ if ! printf '%s\n' "$out" | grep -qF "PLAN: scp -o BatchMode=yes -P 22 $S/scenes
   echo "FAIL the scene's input and a fresh save copied, guest.log pulled"; fail=1
 fi
 n=$((n + 1))
-if printf '%s\n' "$out" | grep -qE 'rm -r|files/shader-cache|cp -R' ||
+if printf '%s\n' "$out" | grep -qE 'rm -r|files/vulkan|cp -R' ||
    ! printf '%s\n' "$out" | grep -qF 'Vulkan cache state unknown'; then
   echo "FAIL the dry run touches a legacy cache or assumes Vulkan cache state"; fail=1; fi
 if [ -d "$S/out" ] && [ -n "$(ls -A "$S/out")" ]; then echo "FAIL the dry run wrote into --out"; fail=1; fi
@@ -149,16 +149,12 @@ n=$((n + 1))
 printf '%s\n' "$out2" | grep -qF "MESA_SHADER_CACHE_DIR=/data/mc timeout" || { echo "FAIL LM_MESA_CACHE is not used"; fail=1; }
 expect 2 "--mesa-cache must be an absolute path" "a relative Mesa cache" -- p5-scene1 --host h --romfs $R --mesa-cache mc
 expect 2 "take only letters, digits" "a Mesa cache with a shell character" -- p5-scene1 --host h --romfs $R --mesa-cache '/x;reboot'
-# Legacy GLES cache options must fail before SSH, even outside a dry run.
-expect 2 "cannot isolate Vulkan caches" "cold GLES cache" -- p5-scene1 --host h --romfs $R --cold-shaders
-expect 2 "cannot isolate Vulkan caches" "shared GLES cache" -- p5-scene1 --host h --romfs $R --app-cache /data/ac
-LM_APP_CACHE=/data/ac expect 2 "cannot isolate Vulkan caches" "GLES cache from environment" -- p5-scene1 --host h --romfs $R
 # The options and the environment: user, key, port, directory; LM_HOST and LM_ROMFS.
 out=$(LM_HOST=10.0.0.5 LM_ROMFS=$R LM_USER=ben LM_KEY=/k/id LM_PORT=2222 LM_DIR=/data/ok lm p5-scene3 --dry-run 2>&1)
 n=$((n + 1))
 if ! printf '%s\n' "$out" | grep -qF "PLAN: ssh -o BatchMode=yes -p 2222 -i /k/id ben@10.0.0.5 mkdir -p /data/ok/files /data/ok/libs" ||
    ! printf '%s\n' "$out" | grep -qF "PLAN: scp -o BatchMode=yes -P 2222 -i /k/id $S/kit/okarina-linux ben@10.0.0.5:/data/ok/okarina-linux" ||
-   ! printf '%s\n' "$out" | grep -qF -- "--frames 6298 --profile 1 --profile-off 1 --warmup 25 --measure 79"; then
+   ! printf '%s\n' "$out" | grep -qF -- "--frames 6298 --profile 1 --profile-off 0 --warmup 25 --measure 79"; then
   echo "FAIL the environment's user, key, port, directory and p5-scene3's numbers"; printf '%s\n' "$out" | head -3; fail=1
 fi
 n=$((n + 1))

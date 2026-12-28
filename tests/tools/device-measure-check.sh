@@ -166,7 +166,7 @@ ck "restore hangs: script still ends within the timeout, run ok" $([ $rc -eq 0 ]
 ck "restore hangs: stderr names the unrestored setting" $(has "$W/o10b" 'stay_on_while_plugged_in left unrestored'; echo $?)
 
 # 9. the game, not the triangle: image/romfs extras on every profile; a small image makes the run failed.
-ck "every profile's am start carries the game image and romfs" $(for pr in title-10min-audio sword-route-audio village-cold-shaders title-power-wake; do setup "$ONE" 40000; run "$W/og" $pr 1 --out "$W/outg" ; grep -q 'am start .*--es image code.elf --es romfs oot3d.cci:0x2fd800:0x1c00c3f0' $C || echo 1; done | grep -q 1; echo $((1 - $?)))
+ck "every profile's am start carries the game image and romfs" $(for pr in title-10min-audio sword-route-audio village title-power-wake; do setup "$ONE" 40000; run "$W/og" $pr 1 --out "$W/outg" ; grep -q 'am start .*--es image code.elf --es romfs oot3d.cci:0x2fd800:0x1c00c3f0' $C || echo 1; done | grep -q 1; echo $((1 - $?)))
 setup "$ONE" 40000
 printf 'guest: image exec 0x00100000+0x278 end 0x00101000 entry 0x00100000 stack 0x4000\nguest: end\n' >"$FAKE/guest.txt"
 run "$W/o12" sword-route-audio 1 --out "$W/out12"; rc=$?
@@ -178,12 +178,12 @@ ck "empty guest.log: failed: not the game" $([ $rc -eq 1 ]; echo $?)
 
 # 10. village: measure 265, interval 1, leave caches alone and reject --cold before any device access.
 setup "$ONE" 40000
-run "$W/o14" village-cold-shaders 1 --out "$W/out14"
-ck "village: extras, no cache temperature assumed" $(grep -q -- '--ei interval 1 --ei profile 1 --ei warmup 0 --ei measure 265' $C && has "$W/o14" 'Vulkan cache state unknown' && ! grep -q 'shader-cache' $C; echo $?)
+run "$W/o14" village 1 --out "$W/out14"
+ck "village: extras, no cache temperature assumed" $(grep -q -- '--ei interval 1 --ei profile 1 --ei warmup 0 --ei measure 265' $C && has "$W/o14" 'Vulkan cache state unknown' && ! grep -q 'rm .*vulkan' $C; echo $?)
 setup "$ONE" 40000
-run "$W/o15" village-cold-shaders 1 --cold --out "$W/out15"
+run "$W/o15" village 1 --cold --out "$W/out15"
 rc=$?
-ck "village --cold: refused before adb" $([ "$rc" -eq 2 ] && has "$W/o15" '--cold cannot isolate Vulkan caches' && [ ! -s "$C" ]; echo $?)
+ck "village --cold: refused before adb" $([ "$rc" -eq 2 ] && has "$W/o15" 'usage: sh tools/device-measure.sh' && [ ! -s "$C" ]; echo $?)
 
 # 11. usage
 sh "$SCRIPT" nonsense 1 >"$W/o11" 2>&1; ck "unknown profile: exit 2" $([ $? -eq 2 ]; echo $?)
@@ -330,14 +330,14 @@ ck "--ab run: one install, before the first am start" $([ "$(grep -c '^install' 
 ck "--ab run: the summary is at most 10 lines, before the MEASURE-RUN line, both sides side by side" $([ "$(sed -n '/^AB /,/^MEASURE-RUN/p' "$W/o45" | grep -vc '^MEASURE-RUN')" -le 10 ] && grep -q '^on time % top  *| 98.40 98.40  *| 98.80 98.80$' "$W/o45" && grep -q '^LOAD guest ms  *| 9.5 9.5  *| 9.1 9.1$' "$W/o45" && grep -q '^late 2+ top/bottom  *| 3/3 3/3  *| 0/0 0/0$' "$W/o45" && grep -q '^silence % (counted)  *| 0.012 0.012  *| 0.012 0.012$' "$W/o45" && grep -q '^runs ok  *| 2 of 2  *| 2 of 2$' "$W/o45"; echo $?)
 ck "--ab run: per-run logs under the side's tag" $([ -e "$W/out45/sword-route-audio-A-2.attr" ] && [ -e "$W/out45/sword-route-audio-B-1.log" ] && [ -e "$W/out45/sword-route-audio-discard.log" ]; echo $?)
 
-# 16. the benign `FAILED in` line of the shader pair is not a failed run; a
+# 16. a diagnostic containing `FAILED in` is not a failed run; a
 # real `FAIL ...` line still is; DM_ATTR / DM_CHECK naming an executable whose path has a space run.
 setup "$ONE" 40000
-printf 'shader pair linked off the render thread: file 0123abcd.bin FAILED in 3.2 ms\nEND ok\n' >"$FAKE/logcat.txt"
+printf 'cache write FAILED in 3.2 ms\nEND ok\n' >"$FAKE/logcat.txt"
 run "$W/o16" sword-route-audio 1 --out "$W/out16"; rc=$?
 ck "FAILED in + END ok: the run is ok" $([ $rc -eq 0 ] && has "$W/out16/sword-route-audio-1.meta" 'state=ok'; echo $?)
 setup "$ONE" 40000
-printf 'shader pair linked off the render thread: file 0123abcd.bin FAILED in 3.2 ms\nFAIL EGL: no window surface\n' >"$FAKE/logcat.txt"
+printf 'cache write FAILED in 3.2 ms\nFAIL Vulkan: no window surface\n' >"$FAKE/logcat.txt"
 run "$W/o16b" sword-route-audio 1 --out "$W/out16b"; rc=$?
 ck "FAILED in + a real FAIL line: the run is fail" $([ $rc -eq 1 ] && has "$W/out16b/sword-route-audio-1.meta" 'state=fail'; echo $?)
 setup "$ONE" 40000

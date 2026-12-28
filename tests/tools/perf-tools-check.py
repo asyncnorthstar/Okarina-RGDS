@@ -121,8 +121,8 @@ def window(label, a, b, underruns=0, wait=500.0, draw=200.0, shader=0.0, texture
            present=60.0, swap=90.0, longest=40.0, top=(30, 0, 0, 0, 0), bottom=(30, 0, 0, 0, 0),
            new=True, refresh=None, silent=None, nosilence=False):
     t = ("WINDOW %d s: guest frames %d-%d; audio read 205, underruns %d, silence %d; ms wait %.1f "
-         "parse 40.0 draw %.1f (2000 draws: arrays 30.0 config 40.0 gl 130.0 rest 2.0) flush 0.8 "
-         "load 0.0 read-back 0.0 transfer 40.0 shader %.1f (0) texture %.1f (0) present %.1f swap "
+         "parse 40.0 draw %.1f (2000 draws: arrays 30.0 vk 130.0 rest 42.0) flush 0.8 "
+         "load 0.0 transfer 40.0 shader %.1f (0) texture %.1f (0) present %.1f swap "
          "%.1f; longest interval %.1f ms" % (label, a, b, underruns,
                                              underruns * 300 if silent is None else silent, wait,
                                              draw, shader, texture, present, swap, longest))
@@ -138,14 +138,15 @@ def window(label, a, b, underruns=0, wait=500.0, draw=200.0, shader=0.0, texture
 
 
 def late(screen, at, parse=3.0, draw=9.0, present=1.0, swap=1.5, publish=-2.0, due=40.0,
-         latency=16.7, render=0.5, main=0.5, query=0.2, cause=None):
+         latency=16.7, render=0.5, main=0.5, query=None, cause=None):
     """A LATE line of the app (round 153; with `cause` the tail of ROADMAP item 147)."""
     return ("LATE %s frame 900 at %.3f s: 1 refreshes late; ms from the app's receive: publish "
             "%.3f, due %.3f, composite-to-present %.3f, shown 57.000; in the interval: parse %.3f "
-            "draw %.3f replay rest 0.900 present %.3f swap %.3f buffer wait 0.100 ms; count-path "
-            "queries 2 wait %.3f ms; runnable-waiting render %.3f guest main %.3f guest all %.3f "
+            "draw %.3f replay rest 0.900 present %.3f swap %.3f buffer wait 0.100 ms; %s"
+            "runnable-waiting render %.3f guest main %.3f guest all %.3f "
             "ms (9 threads)" % (screen, at, publish, due, latency, parse, draw, present, swap,
-                                query, render, main, main if main < 0 else main + 1.0) +
+                                "count-path queries 2 wait %.3f ms; " % query if query is not None else "",
+                                render, main, main if main < 0 else main + 1.0) +
             ("; queued 31.000 ms, margin 11.000 ms, queued for due +1.00 refreshes; cause %s" %
              cause if cause else ""))
 
@@ -179,7 +180,7 @@ def tail(top, bottom, silence, underruns, stages=(8.0, 4.27, 1.23, 1.59), fps=29
         "p95 44.398 ms max 1006.687 ms; fps p50 28.93 p95 22.52 mean %.2f; RSS app 240424 kB "
         "guest 91596 kB" % fps,
         "MEASURE stages, profile 1, mean ms per frame over 20953 frames: wait %.3f | replay: parse "
-        "0.765 draw %.3f (arrays 0.507 config 0.781 gl 2.935 rest 0.048, 38.0 draws) flush 0.018 "
+        "0.765 draw %.3f (arrays 0.507 config 0.781 vk 2.935 rest 0.048, 38.0 draws) flush 0.018 "
         "load 0.000 gpu-wait 0.000 read-colour 0.000 detile-colour 0.000 depth-pass 0.000 "
         "detile-depth 0.000 transfer 0.821 | screens 0.003 present %.3f swap %.3f" % stages,
         top, bottom, audio(silence, underruns)]

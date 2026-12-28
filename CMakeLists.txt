@@ -32,7 +32,7 @@ set_target_properties(romtool_t_romcore PROPERTIES OUTPUT_NAME t_romcore
                       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/romcore")
 
 # runtime/pica: the PICA200 command processor. Host code, 64-bit here and
-# later Android arm64: no exceptions, no RTTI, no GL in it yet.
+# later Android arm64: no exceptions or RTTI.
 add_library(pica STATIC runtime/pica/pica.cpp runtime/pica/draw.cpp runtime/pica/transfer.cpp
             runtime/pica/vsh.cpp runtime/pica/combiner.cpp)
 target_sources(pica PRIVATE runtime/pica/texture.cpp)  # card 073, texture decoders
@@ -54,8 +54,7 @@ foreach(src ${PICA_TESTS})
                         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/pica")
 endforeach()
 
-# The program list (runtime/pica/replay/shaderlist.h): no GL, so it is its own
-# library beside pica_gl; the app compiles it with the rest of runtime/pica/replay (app/build.sh).
+# Program list shared by the host and players.
 add_library(pica_list STATIC runtime/pica/replay/shaderlist.cpp)
 target_include_directories(pica_list PUBLIC runtime/pica/replay)
 target_link_libraries(pica_list PUBLIC pica)
@@ -68,64 +67,60 @@ target_link_libraries(shader-list PRIVATE pica_list)
 target_compile_options(shader-list PRIVATE -Wall -Wextra -Werror -fno-exceptions -fno-rtti)
 set_target_properties(shader-list PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 
-# pica-replay (cards 060-a, 060-b): the host tool that replays a --capture recording through
-# runtime/pica headless and writes and compares PNGs. Host only, 64-bit. Its one
-# outside dependency is the system's Mesa EGL and GLES 3.2 (D15), found through pkg-config: a host
-# without them fails here, by name, not in a test.
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(MESA_GLES REQUIRED IMPORTED_TARGET egl glesv2)
-# Its GL half (card 067-a) is a library, so that tests/pica/g_<name>.cpp, the tests that need a
-# GL context, link it too; they are built as build/pica/g_<name> and run like the t_ tests.
-add_library(pica_gl STATIC runtime/pica/replay/png.cpp runtime/pica/replay/egl.cpp
-            runtime/pica/replay/targets.cpp runtime/pica/replay/pipeline.cpp
-            runtime/pica/replay/vshader.cpp runtime/pica/replay/fshader.cpp
-            runtime/pica/replay/textures.cpp runtime/pica/replay/profile.cpp
-            runtime/pica/replay/hud.cpp runtime/pica/replay/pairlink.cpp
-            runtime/pica/replay/calls.cpp runtime/pica/replay/glcompat.cpp
-            runtime/pica/replay/persist.cpp runtime/pica/replay/kept.cpp)
-target_include_directories(pica_gl PUBLIC runtime/pica/replay)
-target_link_libraries(pica_gl PUBLIC pica PkgConfig::MESA_GLES)
-target_compile_options(pica_gl PRIVATE -Wall -Wextra -Werror -fno-exceptions -fno-rtti)
-add_executable(pica-replay runtime/pica/replay/main.cpp runtime/pica/replay/replay.cpp)
-target_link_libraries(pica-replay PRIVATE pica_gl)
+# Headless replay uses the host loader and system or unpacked Vulkan headers.
+find_path(VULKAN_INCLUDE_DIR vulkan/vulkan.hpp HINTS "${CMAKE_SOURCE_DIR}/build/linux-vulkan/usr/include" REQUIRED)
+find_library(VULKAN_LOADER NAMES vulkan libvulkan.so.1 REQUIRED)
+find_program(GLSLANG_VALIDATOR glslangValidator REQUIRED)
+add_library(pica_vk STATIC runtime/pica/replay/png.cpp runtime/pica/replay/replay.cpp
+            runtime/pica/replay/reference.cpp runtime/pica/replay/pipeline.cpp
+            runtime/pica/replay/profile.cpp runtime/pica/replay/hud.cpp runtime/pica/replay/kept.cpp)
+target_include_directories(pica_vk PUBLIC runtime/pica/replay ${VULKAN_INCLUDE_DIR} PRIVATE tools/linux/vulkan)
+# Vulkan-Hpp reports driver failures via exceptions, caught in this host file.
+set_source_files_properties(runtime/pica/replay/reference.cpp PROPERTIES COMPILE_OPTIONS -fexceptions)
+target_compile_definitions(pica_vk PRIVATE GLSLANG_VALIDATOR="${GLSLANG_VALIDATOR}")
+target_link_libraries(pica_vk PUBLIC pica ${VULKAN_LOADER})
+target_compile_options(pica_vk PRIVATE -Wall -Wextra -Werror -fno-exceptions -fno-rtti)
+add_executable(pica-replay runtime/pica/replay/main.cpp)
+target_link_libraries(pica-replay PRIVATE pica_vk)
 target_compile_options(pica-replay PRIVATE -Wall -Wextra -Werror -fno-exceptions -fno-rtti)
 set_target_properties(pica-replay PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 # material-judge (sweep c): the renderer's combiner and fragment checks on the
-# register words tools/material-sweep.py decodes from the RomFS's materials. No GL.
+# register words tools/material-sweep.py decodes from the RomFS's materials.
 add_executable(material-judge tools/material-judge.cpp)
 target_link_libraries(material-judge PRIVATE pica)
 target_compile_options(material-judge PRIVATE -Wall -Wextra -Werror -fno-exceptions -fno-rtti)
 set_target_properties(material-judge PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 # ctxb-decode: one RomFS .ctxb texture to raw RGBA through runtime/pica's decoder, for
-# tools/extract-ui-assets.py (HUD and menu textures for upscaling). No GL.
+# tools/extract-ui-assets.py (HUD and menu textures for upscaling).
 add_executable(ctxb-decode tools/ctxb-decode.cpp)
 target_link_libraries(ctxb-decode PRIVATE pica)
 target_compile_options(ctxb-decode PRIVATE -Wall -Wextra -Werror -fno-exceptions -fno-rtti)
 set_target_properties(ctxb-decode PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 # pica-live: the boundary's reader on the host, the app's loop without a window.
-add_executable(pica-live runtime/pica/replay/live.cpp runtime/pica/replay/replay.cpp)
-target_link_libraries(pica-live PRIVATE pica_gl)
+add_executable(pica-live runtime/pica/replay/live.cpp)
+target_link_libraries(pica-live PRIVATE pica_vk)
 target_compile_options(pica-live PRIVATE -Wall -Wextra -Werror -fno-exceptions -fno-rtti)
 set_target_properties(pica-live PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
-file(GLOB PICA_GL_TESTS CONFIGURE_DEPENDS tests/pica/g_*.cpp)
-foreach(src ${PICA_GL_TESTS})
+# Instrument the translated vertex shader for comparisons against the interpreter.
+add_library(pica_shader_probe STATIC tests/pica/shader_probe.cpp)
+target_include_directories(pica_shader_probe PRIVATE tools/linux/vulkan)
+target_link_libraries(pica_shader_probe PUBLIC pica_vk)
+target_compile_options(pica_shader_probe PRIVATE -Wall -Wextra -Werror -fexceptions)
+file(GLOB PICA_VK_TESTS CONFIGURE_DEPENDS tests/pica/v_*.cpp)
+foreach(src ${PICA_VK_TESTS})
   get_filename_component(name ${src} NAME_WE)
   add_executable(pica_${name} ${src})
-  # g_session drives the replay's session (replay.h), which lives in replay.cpp; so
-  # does g_leftout (item 158, the player's mode).
-  if(name STREQUAL "g_session" OR name STREQUAL "g_leftout")
-    target_sources(pica_${name} PRIVATE runtime/pica/replay/replay.cpp)
+  if(name MATCHES "^v_(branch|glsl|infzero)$")
+    target_link_libraries(pica_${name} PRIVATE pica_shader_probe)
+  else()
+    target_link_libraries(pica_${name} PRIVATE pica_vk)
   endif()
-  if(name STREQUAL "g_textures")
-    target_link_options(pica_${name} PRIVATE -Wl,--wrap=realloc)
-  elseif(name STREQUAL "g_cache_alloc")
-    target_link_options(pica_${name} PRIVATE -Wl,--wrap=calloc,--wrap=realloc,--wrap=free)
-  endif()
-  target_link_libraries(pica_${name} PRIVATE pica_gl)
   target_compile_options(pica_${name} PRIVATE -Wall -Wextra -Werror -fno-exceptions -fno-rtti)
   set_target_properties(pica_${name} PROPERTIES OUTPUT_NAME ${name}
                         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/pica")
 endforeach()
+# Exercise partial allocation failures only in the Vulkan player mesh cache test.
+target_link_options(pica_v_kept PRIVATE -Wl,--wrap=calloc -Wl,--wrap=free)
 
 # The boundary between the guest and the app (runtime/shared/boundary.h):
 # one host program per tests/boundary/t_<name>.cpp, built as build/boundary/t_<name> and run by
@@ -210,21 +205,24 @@ target_link_libraries(app_t_motion PRIVATE m)
 set_target_properties(app_t_motion PROPERTIES OUTPUT_NAME t_motion
                       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/app")
 
-# The app's blit (app/jni/blit.h): its placement and its shaders run on the host's GLES
-# 3.2 and read back, as build/app/g_blit.
-add_executable(app_g_blit tests/app/g_blit.cpp)
-target_include_directories(app_g_blit PRIVATE app/jni)
-target_link_libraries(app_g_blit PRIVATE pica_gl)
-target_compile_options(app_g_blit PRIVATE -Wall -Wextra -Werror -fno-exceptions -fno-rtti)
+# Compile the production Vulkan compositor against the offscreen test target.
+enable_language(C)
+foreach(stage vert frag)
+  add_custom_command(OUTPUT "compose.${stage}.inc"
+    COMMAND "${GLSLANG_VALIDATOR}" --quiet -V "${CMAKE_SOURCE_DIR}/tools/linux/vulkan/compose.${stage}"
+            --vn "compose_${stage}" -o "compose.${stage}.inc"
+    DEPENDS "tools/linux/vulkan/compose.${stage}" VERBATIM)
+endforeach()
+add_executable(app_g_blit tests/app/g_blit.cpp tests/app/vulkan_blit.c runtime/pica/replay/png.cpp
+               compose.vert.inc compose.frag.inc)
+target_include_directories(app_g_blit PRIVATE app/jni runtime/pica/replay tools/linux/vulkan tests/tools
+                           "${CMAKE_CURRENT_BINARY_DIR}" "${VULKAN_INCLUDE_DIR}")
+target_compile_definitions(app_g_blit PRIVATE BOSS_GAME BOSS_REPLAY PLUS_VULKAN LIVE_CATALOG)
+target_link_libraries(app_g_blit PRIVATE ${VULKAN_LOADER})
+target_compile_options(app_g_blit PRIVATE -Wall -Wextra -Werror -ffunction-sections -fdata-sections
+                       $<$<COMPILE_LANGUAGE:C>:-Wno-unused-function>)
+target_link_options(app_g_blit PRIVATE -Wl,--gc-sections)
 set_target_properties(app_g_blit PROPERTIES OUTPUT_NAME g_blit
-                      RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/app")
-
-# Item 141 slice 2: the stamp, the link pool and the first start's order (app/jni/shader_prep.h).
-add_executable(app_t_shader_prep tests/app/t_shader_prep.cpp)
-target_include_directories(app_t_shader_prep PRIVATE app/jni)
-target_compile_options(app_t_shader_prep PRIVATE -Wall -Wextra -Werror -fno-exceptions -fno-rtti)
-target_link_libraries(app_t_shader_prep PRIVATE pthread)
-set_target_properties(app_t_shader_prep PROPERTIES OUTPUT_NAME t_shader_prep
                       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/app")
 
 # The touch mapping (app/jni/input.h touch_pixel), as build/app/t_touch.
@@ -265,7 +263,7 @@ target_link_libraries(app_t_guest_file PRIVATE pthread)
 set_target_properties(app_t_guest_file PROPERTIES OUTPUT_NAME t_guest_file
                       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/app")
 # The core on okarina-linux's platform over a fake DRM device (tests/app/t_linux_core.cpp): app.cpp
-# with platform_linux.cpp, kms.cpp and the Linux sensor thread, EGL and the replay the fakes' as t_app's.
+# with platform_linux.cpp, kms.cpp and the Linux sensor thread, using a stand-in Vulkan compositor.
 add_executable(app_t_linux_core tests/app/t_linux_core.cpp tests/app/fake_platform.cpp
                tests/app/fake_audio.cpp app/jni/app.cpp app/jni/motion_core.cpp
                app/linux/platform_linux.cpp app/linux/kms.cpp app/linux/motion_iio.cpp
@@ -276,16 +274,8 @@ target_compile_options(app_t_linux_core PRIVATE -Wall -Wextra -Werror -fno-excep
 target_link_libraries(app_t_linux_core PRIVATE pthread)
 set_target_properties(app_t_linux_core PROPERTIES OUTPUT_NAME t_linux_core
                       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/app")
-# Use the same guest and KMS clock with a stand-in for Vulkan composition.
-get_target_property(linux_core_sources app_t_linux_core SOURCES)
-add_executable(app_t_vulkan_display ${linux_core_sources})
-target_include_directories(app_t_vulkan_display PRIVATE tests/app/fake tests/app app/jni app/linux
-                           runtime/pica runtime/pica/replay tools/linux/vulkan)
-target_compile_definitions(app_t_vulkan_display PRIVATE BOSS_GAME BOSS_REPLAY PLUS_VULKAN OKARINA_VK_DISPLAY)
-target_compile_options(app_t_vulkan_display PRIVATE -Wall -Wextra -Werror -fno-exceptions -fno-rtti)
-target_link_libraries(app_t_vulkan_display PRIVATE pthread)
-set_target_properties(app_t_vulkan_display PROPERTIES OUTPUT_NAME t_vulkan_display
-                      RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/app")
+target_include_directories(app_t_linux_core PRIVATE tools/linux/vulkan)
+target_compile_definitions(app_t_linux_core PRIVATE BOSS_GAME BOSS_REPLAY PLUS_VULKAN)
 # okarina-linux's audio sink over a fake ALSA PCM (tests/app/t_linux_audio.cpp, item 147 slice 4).
 add_executable(app_t_linux_audio tests/app/t_linux_audio.cpp app/linux/audio_alsa.cpp)
 target_include_directories(app_t_linux_audio PRIVATE app/linux app/jni)
@@ -319,22 +309,13 @@ target_include_directories(app_t_linux_text PRIVATE app/linux)
 target_compile_options(app_t_linux_text PRIVATE -Wall -Wextra -Werror -fno-exceptions -fno-rtti)
 set_target_properties(app_t_linux_text PROPERTIES OUTPUT_NAME t_linux_text
                       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/app")
-# okarina-linux's first-start links, the parts without a device (tests/app/t_linux_prelink.cpp,
-# item 168): the RomFS spec, the build's identity, the panels' texts.
-add_executable(app_t_linux_prelink tests/app/t_linux_prelink.cpp app/linux/prelink.cpp)
-target_include_directories(app_t_linux_prelink PRIVATE app/linux app/jni)
-target_compile_options(app_t_linux_prelink PRIVATE -Wall -Wextra -Werror -fno-exceptions -fno-rtti)
-set_target_properties(app_t_linux_prelink PROPERTIES OUTPUT_NAME t_linux_prelink
-                      RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/app")
-# The links before play (app/jni/shader_link.cpp) on a stand-in EGL, GL,
-# fshader and vshader, with the real program list over a synthetic RomFS (tests/app/t_shader_link.cpp).
-add_executable(app_t_shader_link tests/app/t_shader_link.cpp app/jni/shader_link.cpp)
-target_include_directories(app_t_shader_link PRIVATE app/jni runtime/pica/replay tests/pica)
-# shader_link.cpp: o.why (256) takes the 1200-byte cache path; host GCC at -O2 warns of the cut.
-target_compile_options(app_t_shader_link PRIVATE -Wall -Wextra -Werror -Wno-format-truncation
-                       -fno-exceptions -fno-rtti)
-target_link_libraries(app_t_shader_link PRIVATE pica_list pthread)
-set_target_properties(app_t_shader_link PROPERTIES OUTPUT_NAME t_shader_link
+# Android cache identity, preparation and VK_GOOGLE_display_timing adapter.
+add_executable(app_t_vulkan_android tests/app/t_vulkan_android.cpp app/jni/vulkan_android.cpp)
+target_include_directories(app_t_vulkan_android PRIVATE tests/app/fake app/jni runtime/pica
+                           runtime/pica/replay tools/linux/vulkan)
+target_compile_definitions(app_t_vulkan_android PRIVATE __ANDROID__ PLUS_VULKAN BOSS_REPLAY)
+target_compile_options(app_t_vulkan_android PRIVATE -Wall -Wextra -Werror -fno-exceptions -fno-rtti)
+set_target_properties(app_t_vulkan_android PROPERTIES OUTPUT_NAME t_vulkan_android
                       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/app")
 add_executable(app_t_linux_cli tests/app/t_linux_cli.cpp app/linux/cli.cpp app/linux/message.cpp)
 target_include_directories(app_t_linux_cli PRIVATE app/linux app/jni)
@@ -353,20 +334,19 @@ set_target_properties(app_okarina_import PROPERTIES OUTPUT_NAME okarina-import
                       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/app")
 
 # The app's run (app/jni/app.cpp with audio.cpp and input.cpp): compiled against the
-# stand-ins in tests/app/fake/ (EGL, JNI, the native window, AAudio, liblog, the sensors and their
-# looper; GLES is the host's header with stub definitions), as build/app/t_app; the guest it starts is build/app/fake_guest.
+# fake platform services and Vulkan compositor. Each run starts a fake guest.
 add_executable(app_fake_guest tests/app/fake_guest.cpp)
 target_compile_options(app_fake_guest PRIVATE -Wall -Wextra -Werror -fno-exceptions -fno-rtti)
 set_target_properties(app_fake_guest PROPERTIES OUTPUT_NAME fake_guest
                       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/app")
-add_executable(app_t_app tests/app/t_app.cpp tests/app/fake_android_clock.cpp tests/app/fake_audio.cpp tests/app/fake_platform.cpp
+add_executable(app_t_app tests/app/t_app.cpp tests/app/fake_audio.cpp tests/app/fake_platform.cpp
                tests/app/fake_sensor.cpp app/jni/app.cpp app/jni/app_android.cpp app/jni/audio.cpp
                app/jni/input.cpp app/jni/input_core.cpp
                app/jni/motion.cpp app/jni/motion_core.cpp app/jni/import.cpp
                romtool/src/romtool.cpp app/linux/text.cpp)
 target_include_directories(app_t_app PRIVATE tests/app/fake tests/app app/jni runtime/pica
-                           runtime/pica/replay romtool/src)
-target_compile_definitions(app_t_app PRIVATE ROMTOOL_NO_MAIN)  # romtool's core, as the APK has it
+                           runtime/pica/replay tools/linux/vulkan romtool/src)
+target_compile_definitions(app_t_app PRIVATE __ANDROID__ BOSS_GAME BOSS_REPLAY PLUS_VULKAN ROMTOOL_NO_MAIN)  # romtool's core, as the APK has it
 target_compile_options(app_t_app PRIVATE -Wall -Wextra -Werror -fno-exceptions -fno-rtti)
 target_link_libraries(app_t_app PRIVATE pthread)
 target_link_options(app_t_app PRIVATE -Wl,--wrap=malloc,--wrap=realloc,--wrap=free)
@@ -374,14 +354,14 @@ set_target_properties(app_t_app PROPERTIES OUTPUT_NAME t_app
                       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/app")
 # The same, built as the release build is (app/build.sh --template sets
 # OOT3D_PLAYER_MODE): the player's mode, as build/app/t_app_player.
-add_executable(app_t_app_player tests/app/t_app.cpp tests/app/fake_android_clock.cpp tests/app/fake_audio.cpp
+add_executable(app_t_app_player tests/app/t_app.cpp tests/app/fake_audio.cpp
                tests/app/fake_platform.cpp tests/app/fake_sensor.cpp app/jni/app.cpp
                app/jni/app_android.cpp
                app/jni/audio.cpp app/jni/input.cpp app/jni/input_core.cpp app/jni/motion.cpp app/jni/motion_core.cpp
                app/jni/import.cpp romtool/src/romtool.cpp app/linux/text.cpp)
 target_include_directories(app_t_app_player PRIVATE tests/app/fake tests/app app/jni runtime/pica
-                           runtime/pica/replay romtool/src)
-target_compile_definitions(app_t_app_player PRIVATE ROMTOOL_NO_MAIN OOT3D_PLAYER_MODE=1)
+                           runtime/pica/replay tools/linux/vulkan romtool/src)
+target_compile_definitions(app_t_app_player PRIVATE __ANDROID__ BOSS_GAME BOSS_REPLAY PLUS_VULKAN ROMTOOL_NO_MAIN OOT3D_PLAYER_MODE=1)
 target_compile_options(app_t_app_player PRIVATE -Wall -Wextra -Werror -fno-exceptions -fno-rtti)
 target_link_libraries(app_t_app_player PRIVATE pthread)
 target_link_options(app_t_app_player PRIVATE -Wl,--wrap=malloc,--wrap=realloc,--wrap=free)

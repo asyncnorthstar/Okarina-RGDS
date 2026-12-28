@@ -188,7 +188,20 @@ moment in both programs with a save, an input script and, where needed, the GDB 
 picture differs from the reference. A picture is accepted only by a comparison against a
 reference or by the maintainer's eye. Once accepted, our own picture of that moment becomes a
 regression golden under `build/golden/`, and `tools/golden-check.sh` compares later runs with
-it.
+it. Generate a fresh set after switching to Vulkan. Never relabel old images.
+
+```sh
+sh tools/golden-check.sh --make build/golden/title-vulkan
+sh tools/golden-check.sh build/golden/title-vulkan
+```
+
+Inspect both screens before accepting the new set. To use it in the ROM tests,
+set `HOST_SET=build/golden/title-vulkan`. The host check matches the line
+`Vulkan device <name>` in `renderer.txt` against the replay probe.
+For `sh tools/golden-check.sh --device FRAMES SET`, put the same line from the
+device log in **both** directories. Supply `136`, `266` and `616` as
+`<frame>-top-device.png` and `<frame>-bottom-device.png` in each, with
+`shift 16` in `SET/frames.txt`. A device comparison needs no host replay.
 
 ## The STOP line
 
@@ -248,7 +261,7 @@ counts only once it shows on the device.
 | Stage | Where | What runs |
 | --- | --- | --- |
 | guest | host, under `qemu-arm` | the guest process with the real game image, through `tools/run-guest.sh` |
-| renderer | host, headless on Mesa's llvmpipe (EGL, GLES 3.2) | `pica-replay` draws a frame recording into PNG files |
+| renderer | host, headless on Vulkan (Mesa Lavapipe in CI) | `pica-replay` draws a frame recording into PNG files |
 | app | host | the app's native code against stand-in platform libraries (`tests/app/`) |
 | everything | the device | the app, the guest process and the renderer on the Mali GPU |
 
@@ -260,7 +273,7 @@ The host cannot show everything:
 
 - `qemu-arm` does not implement the seccomp filter, so the safety net runs only on the device.
 - Timing, the GPU driver and the display are the device's.
-- llvmpipe and the Mali GPU differ, so each host golden states its tolerance.
+- Lavapipe and the Mali GPU can produce different pixels. Compare only on the same Vulkan device.
 
 We learned the order "device early" the hard way. For the first renderer phase, all frames were
 drawn on the host only. The first device frames then ran at about 5.6 fps, showed the two
@@ -339,7 +352,6 @@ Some spikes that changed the project:
 | What does the rest of boot need, with guessed replies? | keep: a throwaway run listed the rest of the phase; an estimate of 15-30 steps became 8 |
 | Does a frame cross between the processes with a blocking wake-up? | keep: about 65 µs one way |
 | Can the game draw every VBlank? | needs-more: yes, but it then runs at double speed; the maintainer chose 30 fps |
-| Which GL use removes the driver's floor per draw? | keep: linked programs |
 | Does a performance hint let the device lower its clocks? | kill: the clocks never moved |
 
 The private working repository keeps all of them.

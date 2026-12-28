@@ -19,7 +19,7 @@ typedef struct {
   int *slots;
   Scene *frame;
   int capacity;
-  int fd, pitch, offset; // EGL imports a duplicate of the Vulkan allocation.
+  int fd, pitch, offset; // Linux scanout imports the Vulkan allocation.
   uint32_t packed_stride;
   uint8_t packed[MaxDraws];
 #ifdef BOSS_GAME
@@ -27,8 +27,8 @@ typedef struct {
 #endif
 } ReplayBuffers;
 typedef struct {
-  double render, copy;
-  int calls, sync_fd, reused;
+  double render;
+  int calls, reused;
 } ReplayTimes;
 
 #ifdef PLUS_VULKAN
@@ -102,7 +102,6 @@ int run_native(void);
 #ifdef BOSS_GAME
 enum { MaxPanelImages = 12 };
 int panel_images(int screen);
-void export_screen(int i, int slot, ReplayBuffers *out);
 #endif
 #ifdef PLUS_VULKAN
 const uint32_t *read_prefix(int screen, int first);
@@ -114,7 +113,6 @@ const uint8_t *read_screen(int screen, int slot);
 void wait_top(void);
 void finish_top(void);
 void replay_boss(ReplayBuffers *buffers);
-const void *render_top(ReplayTimes *times);
 #ifdef __cplusplus
 }
 #endif

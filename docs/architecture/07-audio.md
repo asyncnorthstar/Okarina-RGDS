@@ -321,8 +321,7 @@ At ten blocks or fewer the guest skips the extra picture. The game's own
 steps and the sample rate stay the same.
 
 Selecting 30 FPS restores the eight-block target after the menu refill.
-An explicit `--ei audiohw` fixes the target across menu changes. GLES and
-the RG DDS keep their existing defaults.
+An explicit `--ei audiohw` fixes the target across menu changes. The RG DDS retains its own defaults.
 
 On 2026-12-25 the RG DS replayed `20261221-014917-dev60-played` from boot
 once per target with fresh copies of the same save, Vulkan 2× and
@@ -421,7 +420,7 @@ was not the picture's.
    A picture whose GPU work missed its refresh came one refresh later, and the render thread,
    which needs 22-34 ms of CPU a picture, lost that time. Now one flip may be in flight and one
    held behind it; the flip thread submits the held one and reads the events.
-2. **The DisplayTransfer's copy costs one read per pixel** (`runtime/pica/replay/targets.cpp`).
+2. **The earlier DisplayTransfer copy used one read per pixel.**
    Without the 2x1 downscale the pass copies a texel; it now does only that, into a texture
    cleared first so that the GPU does not load the old picture before it overwrites it.
 3. **The sharp present costs one read per panel pixel** (`app/jni/blit.h`). The fragment
@@ -432,7 +431,7 @@ was not the picture's.
 
 With all three the lightning's seconds (271-275) held at least 57.9 guest VBlanks a second in
 the four runs, against as few as 54.8 before the third. The render thread still waits 248-361 ms
-a second in `eglSwapBuffers` in seconds 272-274, and 348-430 ms in second 113. We took that for the
+a second waiting for presentation in seconds 272-274, and 348-430 ms in second 113. We took that for the
 GPU's limit; measured on 2026-12-18 it is not ([Performance](09-performance.md), "The lightning on
 the RG DS Plus"): the GPU's jobs take under half of such a second, and the render thread's own work
 was the limit in the seconds with the most draws. The slow seconds left are those: the guest made
@@ -453,7 +452,7 @@ the start and 65 °C at the end, never throttled): no crackle, and the game ran 
 run's log counts 25 ms of silence after the first 10 seconds, in four underruns between seconds
 110 and 120, and none in the 190 seconds after. A replay of that run (`--profile 1`, one run)
 counted 24 ms, in seconds 187 and 188 of the lightning, where the guest made 57.2 VBlanks and
-the render thread waited 351 ms in `eglSwapBuffers`. So the heaviest second can still cost
+the render thread waited 351 ms waiting for presentation. So the heaviest second can still cost
 about 25 ms of sound; nobody heard it.
 
 What we tried on the device and dropped, each with the same replay: Bifrost without IDVS

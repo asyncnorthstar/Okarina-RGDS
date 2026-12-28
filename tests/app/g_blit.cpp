@@ -1,13 +1,11 @@
-// The app's blit on the host's GLES 3.2 (round 149, ROADMAP item 103; app/jni/blit.h, the text
-// app.cpp's present() compiles): blit::place on the RG DS's 640x480 surfaces and on others, and
-// each destination pixel of the drawn image against the source pixel it must show, at 1.6x (the
+// Offscreen Vulkan composition, checked against an independent pixel reference.
+// Each destination pixel of the drawn image against the source pixel it must show, at 1.6x (the
 // top screen, 400x240 -> 640x384) and 2.0x (the bottom, 320x240 -> 640x480), on an image of
 // random pixels, so that any pixel taken from the wrong place shows. The rule tested is the
 // sharp (nearest) upscale the owner decided (ROADMAP H10, 2026-11-30): destination pixel (dx, dy)
 // of a w x h placement shows image pixel (floor((dx + 0.5) * rows / w), floor((dy + 0.5) * 240 /
 // h)), exactly; at 2.0x that is exact pixel doubling, pixel (dx / 2, dy / 2), checked as such too.
-// Outside the placement nothing is drawn. The texture is laid out as session_screen_texture's
-// (texel (p, r) pixel p of the framebuffer's row r: image pixel (r, 239 - p)), nearest, no sampler.
+// The guest framebuffer is rotated. Vulkan reads it in reversed row order.
 // With a directory argument it also writes there, for app/screen-check.py's scaled compare
 // (tests/app/check-screen.sh), host-<rows>.png (the image, rows x 240) and sharp-<rows>.png (the
 // 640x480 buffer drawn). Prints "PASS blit" at the end.
@@ -15,7 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <GLES3/gl32.h>
+#include "composition.h"
 
 #include <algorithm>
 #include <cmath>
@@ -23,8 +21,9 @@
 #include <vector>
 
 #include "blit.h"
-#include "egl.h"
 #include "png.h"
+
+extern "C" bool render_test_panel(int stride, int rows, const uint8_t* src, PanelComposition* c);
 
 namespace {
 
@@ -40,21 +39,6 @@ uint32_t g_seed = 0x14900001;
 uint8_t rnd() {
   g_seed = g_seed * 1664525u + 1013904223u;
   return uint8_t(g_seed >> 24);
-}
-
-GLuint compile(GLenum kind, const char* text) {
-  const GLuint s = glCreateShader(kind);
-  glShaderSource(s, 1, &text, nullptr);
-  glCompileShader(s);
-  GLint ok = 0;
-  glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
-  if (!ok) {
-    char log[1024] = "";
-    glGetShaderInfoLog(s, sizeof log, nullptr, log);
-    printf("compile: %s\n", log);
-  }
-  check(ok == GL_TRUE, "a blit shader does not compile");
-  return s;
 }
 
 bool same_place(const blit::Place& p, int x, int y, int w, int h) {
@@ -83,69 +67,26 @@ int run(int rows, int cols = 240, bool fill = false, bool smooth = false) {
   std::vector<uint8_t> img(size_t(rows) * cols * 4);  // image pixel (x, y) at (y * rows + x) * 4
   for (uint8_t& b : img) b = rnd();
   for (int i = 3; i < int(img.size()); i += 4) img[size_t(i)] = 255;
-  // texel (p, r) at (r * cols + p) * 4 = image (r, cols - 1 - p)
+  // texel (p, r) at (r * cols + p) * 4 = image (rows - 1 - r, cols - 1 - p)
   std::vector<uint8_t> tex(img.size());
   for (int r = 0; r < rows; ++r)
     for (int p = 0; p < cols; ++p)
       memcpy(&tex[(size_t(r) * cols + size_t(p)) * 4],
-             &img[(size_t(cols - 1 - p) * rows + size_t(r)) * 4], 4);
-  GLuint t;
-  glGenTextures(1, &t);
-  glBindTexture(GL_TEXTURE_2D, t);
-  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, cols, rows, 0, GL_RGBA, GL_UNSIGNED_BYTE, tex.data());
-  // As the replay leaves its screen textures (targets.cpp): nearest.
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-  GLuint rb, fb;
-  glGenRenderbuffers(1, &rb);
-  glBindRenderbuffer(GL_RENDERBUFFER, rb);
-  glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, kW, kH);
-  glGenFramebuffers(1, &fb);
-  glBindFramebuffer(GL_FRAMEBUFFER, fb);
-  glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, rb);
-  check(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE, "no framebuffer");
-
-  const GLuint program = glCreateProgram();
-  glAttachShader(program, compile(GL_VERTEX_SHADER, blit::kVertex));
-  glAttachShader(program, compile(GL_FRAGMENT_SHADER, blit::kFragment));
-  glLinkProgram(program);
-  GLint linked = 0;
-  glGetProgramiv(program, GL_LINK_STATUS, &linked);
-  check(linked == GL_TRUE, "the blit program does not link");
-  glUseProgram(program);
-  glUniform1i(glGetUniformLocation(program, "image"), 0);
-  glUniform2i(glGetUniformLocation(program, "size"), cols, rows);  // the texture's (app.cpp)
-  GLuint vao;
-  glGenVertexArrays(1, &vao);
+             &img[(size_t(cols - 1 - p) * rows + size_t(rows - 1 - r)) * 4], 4);
   const blit::Place p = fill ? blit::fill(kW, kH) : blit::place(kW, kH, rows, cols);
   // As app.cpp's present(): reduced when larger than the place (ROADMAP item 111).
   const int mode = blit::filter(p, rows, cols, true, smooth);
   const bool reduce = mode != 0;  // either area filter: the check below is the same mean
-  glUniform2i(glGetUniformLocation(program, "place"), p.w, p.h);
-  glUniform1i(glGetUniformLocation(program, "reduce"), mode);
-  glViewport(0, 0, kW, kH);
-  glClearColor(1, 0, 1, 1);  // a colour no blit pixel has (alpha 255, the image's random)
-  glClear(GL_COLOR_BUFFER_BIT);
-  glActiveTexture(GL_TEXTURE0);
-  glBindTexture(GL_TEXTURE_2D, t);
-  // As app.cpp: the smoothed upscale reads through a linear sampler, the sharp picture (mode 0)
-  // through a nearest one; the box filter (mode 1) fetches texels and needs none.
-  GLuint linear = 0;
-  if (mode == 2 || mode == 0) {
-    const GLint f = mode == 2 ? GL_LINEAR : GL_NEAREST;
-    glGenSamplers(1, &linear);
-    glSamplerParameteri(linear, GL_TEXTURE_MIN_FILTER, f);
-    glSamplerParameteri(linear, GL_TEXTURE_MAG_FILTER, f);
-    glSamplerParameteri(linear, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glSamplerParameteri(linear, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-  }
-  glBindSampler(0, linear);
-  glViewport(p.x, p.y, p.w, p.h);
-  glBindVertexArray(vao);
-  glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-  std::vector<uint8_t> got(size_t(kW) * kH * 4);  // rows bottom first (GL)
-  glReadPixels(0, 0, kW, kH, GL_RGBA, GL_UNSIGNED_BYTE, got.data());
-  check(glGetError() == GL_NO_ERROR, "GL failed");
+  // The shared offscreen backend provides a 1024x768 image. Use its
+  // bottom-left 640x480 for the two RG DS panel layouts.
+  std::vector<uint8_t> panel(1024 * 768 * 4);
+  PanelComposition c{};
+  c.x = p.x, c.y = p.y, c.w = p.w, c.h = p.h, c.filter = mode;
+  c.grab = panel.data();
+  if (!render_test_panel(cols, rows, tex.data(), &c)) return -1;
+  std::vector<uint8_t> got(size_t(kW) * kH * 4);
+  for (int y = 0; y < kH; ++y)
+    memcpy(&got[size_t(y) * kW * 4], &panel[size_t(y) * 1024 * 4], kW * 4);
 
   if (g_out != nullptr && cols == 240 && !fill && !smooth) {  // the ship layout's pictures only
     std::vector<uint8_t> flip(got.size());
@@ -159,7 +100,7 @@ int run(int rows, int cols = 240, bool fill = false, bool smooth = false) {
   for (int dy = 0; dy < kH; ++dy) {
     for (int dx = 0; dx < kW; ++dx) {
       const uint8_t* g = &got[(size_t(kH - 1 - dy) * kW + size_t(dx)) * 4];
-      uint8_t want[3] = {255, 0, 255}, alt[3] = {255, 0, 255};
+      uint8_t want[3] = {0, 0, 0}, alt[3] = {0, 0, 0};
       if (reduce && dx >= p.x && dx < p.x + p.w && dy >= top && dy < top + p.h) {
         // The box filter (blit.h): place pixel (ox, oy) covers image [ox, ox + 1) rx by
         // [oy, oy + 1) ry; each image pixel weighted by the area of it covered, within 1 level.
@@ -173,8 +114,6 @@ int run(int rows, int cols = 240, bool fill = false, bool smooth = false) {
             for (int c = 0; c < 3; ++c) sum[c] += wx * wy * img[(size_t(y) * rows + size_t(x)) * 4 + size_t(c)];
           }
         bool near = true;
-        // The smoothed upscale's mean is GL_LINEAR's, whose weight has 8 bits ("subtexel
-        // precision", GLES 3.0 at least 4): a 1/256 step of 255 levels is one more level.
         const double within = mode == 2 ? 2.0 : 1.0;
         for (int c = 0; c < 3; ++c) near &= std::abs(sum[c] / (rx * ry) - g[c]) <= within;
         if (!near) {
@@ -192,7 +131,7 @@ int run(int rows, int cols = 240, bool fill = false, bool smooth = false) {
         memcpy(want, &img[(size_t(ny) * rows + size_t(nx)) * 4], 3);
         memcpy(alt, want, 3);
         // A fill whose factor is not a whole number or 1.6 (the native 640x384 at y 1.25) puts some
-        // surface pixels' centres exactly on an edge between two image rows; GL may take either
+        // surface pixels' centres exactly on an edge between two image rows; a nearest sampler may take either
         // (its interpolation rounds), so there the row before is accepted too.
         if (fill && (2 * (dy - top) + 1) * cols % (2 * p.h) == 0 && ny > 0)
           memcpy(alt, &img[(size_t(ny - 1) * rows + size_t(nx)) * 4], 3);
@@ -218,11 +157,6 @@ int run(int rows, int cols = 240, bool fill = false, bool smooth = false) {
       }
     }
   }
-  glDeleteVertexArrays(1, &vao);
-  glDeleteProgram(program);
-  glDeleteFramebuffers(1, &fb);
-  glDeleteRenderbuffers(1, &rb);
-  glDeleteTextures(1, &t);
   return bad;
 }
 
@@ -248,11 +182,6 @@ int main(int argc, char** argv) {
   check(same_place(blit::fill(800, 600), 0, 0, 800, 600), "fill on 800x600 is not the whole surface");
   check(same_place(blit::fill(0, 480), 0, 0, 0, 0), "fill on a surface of width 0 gets a place");
 
-  const char* why = nullptr;
-  if (!headless::open(&why)) {
-    printf("FAIL no GL context: %s\n", why);
-    return 1;
-  }
   for (int w : {400, 320}) {
     const int bad = run(w);
     if (bad != 0) {

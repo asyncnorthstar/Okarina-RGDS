@@ -23,12 +23,12 @@
 #   sh tools/linux/play.sh replay <run> <name> [options]
 #                                              <run>'s recording (a folder fetch made) played
 #                                              again by the game itself, with okarina-linux's
-#                                              [options] added (an A/B: --lever 56); the log, the
+#                                              [options] added (an A/B: --lever 24); the log, the
 #                                              memory lines and a summary into
 #                                              <out>/replays/<time>-<name>/. It runs in a folder of
 #                                              its own, /data/okarina/replay/<tag> (REPLAY_TAG,
 #                                              default base), seeded once with the game's code.elf
-#                                              and shader caches: the player's folder is not
+#                                              and Vulkan and Mesa caches: the player's folder is not
 #                                              touched. The options go to the game through
 #                                              /data/okarina/next-run.txt, which run.sh reads for
 #                                              one start.
@@ -103,17 +103,23 @@ while kill -0 "$G" 2>/dev/null; do
 done
 '
 # A replay's or a state's folder on the device, $1: no game may run; made once with the game's
-# code.elf and shader caches. $B is the player's folder, only read.
+# code.elf and Vulkan and Mesa caches. $B is the player's folder, only read.
 PREPARE='
 g=$(game); [ -z "$g" ] || { echo "play: a game is running (pid $g); end it first" >&2; exit 1; }
 [ -x "$O/okarina-linux" ] || { echo "play: Okarina is not installed (play.sh install)" >&2; exit 1; }
 B=$(build); [ -n "$B" ] || { echo "play: no game folder under $O yet" >&2; exit 1; }
-R=$1; mkdir -p "$R"
+R=$1; mkdir -p "$R" || exit 1
 if [ ! -f "$R/code.elf" ]; then
-  cp "$B/code.elf" "$R/code.elf.part" && mv "$R/code.elf.part" "$R/code.elf"
-  for c in shader-cache mesa-cache; do [ -d "$B/$c" ] && cp -r "$B/$c" "$R/$c"; done
-  chmod 700 "$R/shader-cache" 2>/dev/null
-  sync; echo "play: $R seeded from $B ($(ls "$R/shader-cache" 2>/dev/null | wc -l) shader files)"
+  # Publish code.elf last. A retry leaves existing replay caches alone.
+  for c in vulkan.bin mesa-cache; do
+    if [ -e "$B/$c" ] && [ ! -e "$R/$c" ]; then
+      cp -r "$B/$c" "$R/$c" || exit 1
+    fi
+  done
+  cp "$B/code.elf" "$R/code.elf.part" && mv "$R/code.elf.part" "$R/code.elf" || exit 1
+  sync; echo "play: $R seeded from $B"
+  [ ! -f "$R/vulkan.bin" ] || echo "  Vulkan snapshot: $(wc -c <"$R/vulkan.bin") bytes"
+  [ ! -d "$R/mesa-cache" ] || echo "  Mesa cache: $R/mesa-cache"
 fi
 '
 # wait_game: waits up to 2 minutes for a game on the device; g is its pid, or empty.
@@ -127,8 +133,7 @@ wait_game() {
 }
 # summary <dir>: the run's verdict lines, its speed and its memory from <dir>/okarina.log and mem.txt.
 summary() {
-  grep -E '^(END |pica: STOP|MESA: error|okarina: exit|okarina-linux: |Killed)' "$1/okarina.log" | cut -c1-260 | sed 's/^/  /'
-  echo "  shader pairs loaded before play: $(sed -n 's/^shader preload: \([0-9]* of [0-9]*\) listed.*/\1/p' "$1/okarina.log" | tail -n 1); loaded in play $(grep -c '^shader binary load in play' "$1/okarina.log" || true), linked in play $(grep -c '^shader pair linked' "$1/okarina.log" || true)"
+  grep -E '^(END |pica: STOP|Vulkan: (restored |ignoring |shader snapshot |[0-9]+ states prepared )|MESA: error|okarina: exit|okarina-linux: |Killed)' "$1/okarina.log" | cut -c1-260 | sed 's/^/  /'
   # the game's speed: audio frames a second per 10 s, 200 is real time
   sed -n 's/^AUDIO at \([0-9]*\) s: read [0-9]* (\([0-9.]*\) a second.*underruns \([0-9]*\).*/\1 \2 \3/p' "$1/okarina.log" |
     awk 'NR > 1 { n++; if ($2 < 190) slow++; if (min == 0 || $2 < min) min = $2; sum += $2 } { u = $3 }
@@ -284,7 +289,7 @@ replay)
   case "$name" in *[!A-Za-z0-9._-]*) err "the name takes letters, digits, . _ - only" 2 ;; esac
   case "$args" in *[!A-Za-z0-9\ ._:-]*) err "the options take letters, digits, space . _ : - only" 2 ;; esac
   tag=${REPLAY_TAG:-base}
-  case "$tag" in *[!A-Za-z0-9._-]*) err "REPLAY_TAG takes letters, digits, . _ - only" 2 ;; esac
+  case "$tag" in .|..|*[!A-Za-z0-9._-]*) err "REPLAY_TAG takes letters, digits, . _ - only" 2 ;; esac
   in=$run/recording/play.input
   [ -f "$in" ] && [ -d "$run/recording/save" ] || err "no recording/play.input and recording/save in $run" 2
   frames=$(sed -n 's/^# end at frame \([0-9]*\)$/\1/p' "$in" | tail -n 1)
@@ -327,7 +332,7 @@ state)
   case "$name" in *[!A-Za-z0-9._-]*) err "the name takes letters, digits, . _ - only" 2 ;; esac
   case "$args" in *[!A-Za-z0-9\ ._:-]*) err "the options take letters, digits, space . _ : - only" 2 ;; esac
   tag=${REPLAY_TAG:-boss}
-  case "$tag" in *[!A-Za-z0-9._-]*) err "REPLAY_TAG takes letters, digits, . _ - only" 2 ;; esac
+  case "$tag" in .|..|*[!A-Za-z0-9._-]*) err "REPLAY_TAG takes letters, digits, . _ - only" 2 ;; esac
   [ -f "$state/guest.bin" ] && [ -f "$state/renderer.bin" ] || err "$state holds no guest.bin and renderer.bin" 2
   ls "$save"/save0?.bin >/dev/null 2>&1 || err "$save holds no save0N.bin" 2
   R=$O/replay/$tag

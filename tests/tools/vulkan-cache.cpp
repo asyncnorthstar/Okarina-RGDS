@@ -2,8 +2,8 @@
 #include "play-cache.h"
 #include <limits.h>
 
-static const Stage vertex{"#version 310 es\nvoid main() {}", {0x07230203, 0x10000, 0, 1, 0}};
-static const Stage fragment{"#version 310 es\nuniform sampler2D pica_sampler0;",
+static const Stage vertex{"#version 450\nvoid main() {}", {0x07230203, 0x10000, 0, 1, 0}};
+static const Stage fragment{"#version 450\nuniform sampler2D pica_sampler0;",
                             {0x07230203, 0x10000, 0, 2, 0}};
 int play_sampler_bias;
 unsigned build_catalog(const BootRecipe **, int packed) {
@@ -54,6 +54,15 @@ int main() {
     State loaded = learned_state(0, &packed);
     TEST(packed == 1 && loaded.mode == 4 && loaded.program == 7);
   }
+
+  // Reject obsolete sources even when the file has a matching build key and CRC.
+  stages[0].push_back({"#version 400\nvoid main() {}", vertex.words});
+  start_learning();
+  store_shaders();
+  TEST(load() == 0 && stages[0].empty() && stages[1].empty() && learned.empty());
+  stages[0].push_back(vertex);
+  stages[1].push_back(fragment);
+  learned.push_back({state, 1, 0, 0});
 
   // A bad reference at the very end passes the CRC. Nothing may be published.
   learned.push_back(learned.front());

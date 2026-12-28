@@ -2,7 +2,7 @@
 // CALL in the reference interpreter vsh_run(), each result worked out by hand from GPU_Shader
 // Instruction Set - 3dbrew.html ("Comparison operator", "Conditions", "Control Flow"); the
 // programs whose flow the GLSL translation cannot express, where vsh_glsl() stops and the
-// interpreter does what the page's stacks do; and what stops both. The GLSL runs in g_branch.
+// interpreter does what the page's stacks do; and what stops both. The GLSL runs in v_branch.
 #include "vsh_test.h"
 
 using namespace vt;

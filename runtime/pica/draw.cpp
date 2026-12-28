@@ -1,4 +1,4 @@
-// The registers a draw reads, decoded (card 068-b; pica.h, draw_config). No GL, no memory: the
+// The registers a draw reads, decoded (card 068-b; pica.h, draw_config). No memory access: the
 // addresses stay physical, and the renderer fetches what they name.
 #include <math.h>
 #include <string.h>

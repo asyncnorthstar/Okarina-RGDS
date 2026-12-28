@@ -1,6 +1,6 @@
 // The replay session's test helpers (runtime/pica/replay/replay.h): frame records we wrote
-// (docs/pica-capture.md) and command lists of register writes, as tests/pica/g_session.cpp and
-// g_leftout.cpp feed them to session_frame().
+// (docs/pica-capture.md) and command lists of register writes, as tests/pica/v_session.cpp and
+// v_leftout.cpp feed them to session_frame().
 #pragma once
 
 #include <stdint.h>
@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "pica_test.h"
+#include "replay.h"
 #include "vsh_test.h"
 
 namespace st {
@@ -113,7 +114,7 @@ uint32_t f24(float f) {
 
 constexpr uint32_t kDrawW = 240, kDrawH = 320, kColourPhys = 0x18020000, kDepthPhys = 0x18100000;
 
-// g_repeats' setup as a command list: the vertex program ADD o0, c20, v0; MOV o1, v1; END, one
+// The setup as a command list: the vertex program ADD o0, c20, v0; MOV o1, v1; END, one
 // quad (6 indices at VRAM 0x18010100, 4 vertices at 0x18010200) moved by c20, a 240x320 RGBA8
 // colour buffer, blend One, Zero, no depth test.
 std::vector<uint32_t> draw_setup() {
@@ -142,6 +143,24 @@ std::vector<uint32_t> draw_setup() {
   l.put(0x2BD, 3);
   for (uint32_t k = 0; k < 2; ++k) l.put(0x050 + k, vt::kMap[k]);
   return l.w;
+}
+
+// Expose the result through the same screen transfer as the guest.
+inline void display_quad(Frame& f) {
+  constexpr uint32_t dim = (kDrawH << 16) | kDrawW;
+  f.gx({3, kVram + (kColourPhys - pica::kVramPhysical), kBottomOut, dim, dim, 0x1000});
+  f.fbinfo(true);
+  f.fbinfo(true);
+}
+
+inline std::vector<uint8_t> quad_pixels(Session* s) {
+  uint32_t rows;
+  const auto* bgr = session_screen(s, 1, &rows);
+  CHECK(bgr && rows == kDrawH);
+  std::vector<uint8_t> rgba(kDrawW * rows * 4, 255);
+  for (size_t i = 0; i < kDrawW * rows; ++i)
+    for (size_t c = 0; c < 3; ++c) rgba[4 * i + c] = bgr[3 * i + 2 - c];
+  return rgba;
 }
 
 }  // namespace st

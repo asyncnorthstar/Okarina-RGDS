@@ -46,7 +46,7 @@ def read(path):
     require(("pin" in path.name) == ("guest: cpu 2" in guest) == ("render: cpu 3" in app), path)
     if "light" in path.name or "std" in path.name or app.startswith("PLAYER "):
         player = "base-linux" if "std" in path.name else "okarina-linux"
-        require(app.startswith(f"PLAYER {player} {15 if 'light' in path.name else 5}\n") or
+        require(app.startswith(f"PLAYER {player} {14 if 'light' in path.name else 4}\n") or
                 ("light" not in path.name and app.startswith(f"PLAYER {player}\n")), path)
     require("STATE loaded" in guest and "frame 9901," in guest and
             f"guest: interp 90 steps, {90 if base else 0} switched off," in guest and
@@ -67,14 +67,8 @@ def read(path):
         require("prime" in path.name and prefill and
                 0 < int(prefill[2]) <= int(prefill[1]) == high_water and
                 (prefill[1] == prefill[2] or float(prefill[3]) >= 200), path)
-    if path.name.startswith("gl"):
-        require("renderer: GLES" in app, path)
-    else:
-        require("renderer: Vulkan" in app and "renderer: frames 179 transfers " in app, path)
-        if "overlap " in app:
-            require(f"player blit, overlap {int(path.name.startswith('ov'))}" in app, path)
-        if base and "retain" not in path.name:
-            require("transfers 90 90 calls 18564 810" in app, path)
+    require(f"renderer: Vulkan dual display, overlap {int(path.name.startswith('ov'))}" in app
+            and "renderer: frames 179 transfers " in app, path)
     for flag, marker in (("RELEASE_EARLY", "copy"), ("DEFER_IDLE", "idle")):
         if marker in path.name or flag in app:
             require(f"{flag} {int(marker in path.name)}" in app, path)
@@ -84,8 +78,6 @@ def read(path):
         ms = next((v for marker, v in (("near", 2), ("margin", 4), ("medium", 6), ("wide", 8))
                    if marker in path.name), 11)
         require(f"MARGIN_NS {ms * 1000000}\n" in app, path)
-    if "direct" in path.name or "DIRECT_PANEL" in app:
-        require(f"DIRECT_PANEL {int('direct' in path.name)}\n" in app, path)
     panels = [[], []]
     samples = {}
     for line in app.splitlines():
@@ -315,7 +307,7 @@ def decisions(paths, rows):
         if "timed" in path.name:
             sample = [line.split()[1:] for line in app.splitlines() if line.startswith("PASSES ")]
             require([int(s[0]) for s in sample] == list(range(9901, 10080)) and
-                    all(len(s) == 11 for s in sample), path)
+                    all(len(s) == 9 for s in sample), path)
             passes.extend(list(map(float, s[1:])) for s in sample if 9960 <= int(s[0]) < 10038)
         pub = {int(k): int(t) for k, t in re.findall(r"^PUBLISHED (\d+) (\d+)$", app, re.M)}
         if "RELEASE_EARLY " in app:
@@ -348,7 +340,7 @@ def decisions(paths, rows):
         print(f"  secondary buffers reused {groups_hit}/{groups_total}")
     if passes:
         print("  flash wall/cpu ms per record", end="")
-        for i, stage in enumerate(("fence", "glFinish", "record", "queue", "key")):
+        for i, stage in enumerate(("fence", "record", "queue", "key")):
             print(f"  {stage} {mean(s[2*i] for s in passes):.3f}/"
                   f"{mean(s[2*i+1] for s in passes):.3f}", end="")
         print()
@@ -408,8 +400,6 @@ def compare_images(root, names):
         app = (folder / "app.log").read_text()
         require(actual == pattern and "END ok:" in app and "renderer: frames 179 " in app and
                 f"DEFER_IDLE {int('idle' in name)}" in app, folder)
-        if "direct" in name or "DIRECT_PANEL" in app:
-            require(f"DIRECT_PANEL {int('direct' in name)}" in app, folder)
         cache_hits(folder, app)
         check_capture(folder, guest)
         if "guest: inplace " in guest or "STREAMS " in guest:

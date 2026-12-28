@@ -11,7 +11,7 @@ int play_cancelled(void);
 #define play_cancelled() 0
 #endif
 
-#ifdef OKARINA_VK_DISPLAY
+#ifdef PLUS_VULKAN
 typedef struct {
   int width[2], height[2];
   int unscaled;
@@ -52,7 +52,7 @@ inline void panel_viewport(int vp[4], int i, int width, int x, int y, int w, int
   vp[2] = scale(x + w, cols, width) - vp[0];
   vp[3] = scale(y + h, PanelHeight(i), rows) - vp[1];
 }
-#ifdef OKARINA_VK_DISPLAY
+#ifdef PLUS_VULKAN
 inline void configure_panels(int native, const int w[2], const int h[2]) {
   panel_sizes = DEFAULT_PANEL_SIZES;
   if (native == 1) {

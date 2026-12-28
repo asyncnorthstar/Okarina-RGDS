@@ -22,7 +22,6 @@ bgwait() { # bgwait <name>: the job's exit code
 bgstart perf-tools python3 tests/tools/perf-tools-check.py "$FIX/perf-tools"
 bgstart device-measure sh tests/tools/device-measure-check.sh "$FIX/device-measure"
 bgstart linux-measure sh tests/tools/linux-measure-check.sh "$FIX/linux-measure"
-bgstart shader-cache sh tests/tools/shader-cache-check.sh "$FIX/shader-cache"
 bgstart linux-accept sh tests/tools/linux-accept-check.sh "$FIX/linux-accept"
 bgstart device-profile python3 tests/tools/device-profile-check.py "$FIX/device-profile"
 bgstart replay-same python3 tests/tools/replay-same-check.py "$FIX/replay-same"
@@ -327,7 +326,7 @@ rm -rf "$GCB"; mkdir -p "$GCB/guest" "$GCB/import"
 cat >"$GCB/pica-replay" <<'STUB'
 #!/bin/sh
 printf '%s\n' "$2" >"$(dirname "$0")/probe-path"
-echo "pica-replay: GL_RENDERER stub"
+echo "pica-replay: Vulkan device stub"
 STUB
 chmod +x "$GCB/pica-replay"
 expect 2 "golden-check: a build directory without a guest is an ERROR naming that guest" env BUILD="$GCB" sh tools/golden-check.sh "$FIX/no-golden"
@@ -341,27 +340,17 @@ case "$LAST_OUT" in
   *"golden: ERROR missing golden $FIX/no-golden/top-120.png") echo "ok:   golden-check takes the guest and the ELF from the given BUILD" ;;
   *) echo "FAIL: golden-check did not reach the goldens with BUILD=$GCB: $LAST_OUT"; fail=1 ;;
 esac
-# --- a kernel release alone in GL_RENDERER is not another renderer; another GPU is
-GCR=$FIX/gc-renderer; rm -rf "$GCR"; mkdir -p "$GCR/build/guest" "$GCR/build/import" "$GCR/set"
-: >"$GCR/build/guest/guest"; : >"$GCR/build/import/code.elf"
-cat >"$GCR/build/pica-replay" <<'STUB'
-#!/bin/sh
-echo "pica-replay: GL_RENDERER AMD X (radeonsi, navi32, ACO, DRM 3.64, 7.3.6-200.fc44.x86_64)"
-STUB
-chmod +x "$GCR/build/pica-replay"
+# Matching GPU names without the Vulkan prefix must not admit an older set.
+GCR=$FIX/gc-renderer; rm -rf "$GCR"; mkdir -p "$GCR/set"
 for f in 120 250 600; do : >"$GCR/set/top-$f.png"; : >"$GCR/set/bottom-$f.png"; done
-echo "AMD X (radeonsi, navi32, ACO, DRM 3.64, 7.3.3-200.fc44.x86_64)" >"$GCR/set/renderer.txt"
-expect 2 "golden-check: a set from another kernel release goes on past the renderer check" env BUILD="$GCR/build" ROM=/nonexistent sh tools/golden-check.sh "$GCR/set"
-case "$LAST_OUT" in
-  *"refusing to compare across renderers"*) echo "FAIL: golden-check refuses a set that differs only in the kernel release: $LAST_OUT"; fail=1 ;;
-  *) echo "ok:   golden-check compares a set from another kernel release" ;;
-esac
-echo "AMD Y (radeonsi, navi31, ACO, DRM 3.64, 7.3.6-200.fc44.x86_64)" >"$GCR/set/renderer.txt"
-expect 2 "golden-check: a set from another GPU is refused" env BUILD="$GCR/build" ROM=/nonexistent sh tools/golden-check.sh "$GCR/set"
-case "$LAST_OUT" in
-  *"refusing to compare across renderers"*) echo "ok:   golden-check still refuses another GPU" ;;
-  *) echo "FAIL: golden-check compared across GPUs: $LAST_OUT"; fail=1 ;;
-esac
+for renderer in "stub" "Vulkan device another GPU"; do
+  echo "$renderer" >"$GCR/set/renderer.txt"
+  expect 2 "golden-check refuses '$renderer'" env BUILD="$GCB" sh tools/golden-check.sh "$GCR/set"
+  case "$LAST_OUT" in
+    *"refusing to compare across renderers"*) ;;
+    *) echo "FAIL: golden-check did not reject '$renderer': $LAST_OUT"; fail=1 ;;
+  esac
+done
 rm -rf "$GCR"
 case "$(cat "$GCB/probe-path" 2>/dev/null)" in
   "$GCB"/golden-check.*/probe.png) echo "ok:   golden-check keeps its temporary files under BUILD, not in /tmp" ;;
@@ -373,7 +362,7 @@ esac
 
 # --- --device refuses a device set taken before D33 (frames 120/250/600, now +16).
 GCD=$FIX/gc-device; rm -rf "$GCD"; mkdir -p "$GCD/set" "$GCD/dev"
-echo stub >"$GCD/set/renderer.txt"
+echo "Vulkan device stub" >"$GCD/set/renderer.txt"
 expect 2 "golden-check --device: a set without frames.txt is refused" sh tools/golden-check.sh --device "$GCD/dev" "$GCD/set"
 case "$LAST_OUT" in
   "golden: ERROR the device set "*"pre-D33 frames 120/250/600"*) echo "ok:   --device names the stale frames in one ERROR line" ;;
@@ -397,7 +386,14 @@ open(sys.argv[1], "wb").write(b"\x89PNG\r\n\x1a\n" + ck(b"IHDR", struct.pack(">I
 ' "$1" "$2"
 }
 GCS=$FIX/gc-shifted; rm -rf "$GCS"; mkdir -p "$GCS/set" "$GCS/dev" "$GCS/old"
-echo "shift 16" >"$GCS/set/frames.txt"; echo stub >"$GCS/set/renderer.txt"
+echo "shift 16" >"$GCS/set/frames.txt"; echo "Vulkan device stub" >"$GCS/set/renderer.txt"
+expect 2 "golden-check --device requires the capture device" sh tools/golden-check.sh --device "$GCS/dev" "$GCS/set"
+case "$LAST_OUT" in
+  *"renderer.txt must name the Vulkan device"*) ;;
+  *) echo "FAIL: missing capture device: $LAST_OUT"; fail=1 ;;
+esac
+cp "$GCS/set/renderer.txt" "$GCS/dev/renderer.txt"
+cp "$GCS/set/renderer.txt" "$GCS/old/renderer.txt"
 for f in 136 266 616; do for s in top bottom; do
   gc_png "$GCS/set/$f-$s-device.png" 90; gc_png "$GCS/dev/$f-$s-device.png" 90
 done; done
@@ -428,21 +424,25 @@ case "$LAST_OUT" in
   "golden: ERROR not a git checkout"*) echo "ok:   golden-check's own error comes first, with no git error before it" ;;
   *) echo "FAIL: golden-check outside git: $LAST_OUT"; fail=1 ;;
 esac
-# (b) The probe and each replay are processes of their own, so no GL context is shared between
-# them. A stub tool logs "<subcommand> <pid>" and passes a whole run (goldens and capture given).
+# (b) The probe and each replay run in separate processes.
+# A stub tool logs "<subcommand> <pid>" and passes a whole run (goldens and capture given).
 GCP=$FIX/gc-pids; rm -rf "$GCP"; mkdir -p "$GCP/b/guest" "$GCP/b/import" "$GCP/gold" "$GCP/cap"
 cat >"$GCP/b/pica-replay" <<'STUB'
 #!/bin/sh
 echo "$1 $$" >>"$(dirname "$0")/calls"
 case "$1" in
-  clear) echo "pica-replay: GL_RENDERER stub" ;;
+  clear) echo "pica-replay: Vulkan device stub" ;;
   replay) : >"$4"; : >"$5" ;;
   compare) echo "pica-replay: SAME max difference 0 (tolerance 0)" ;;
 esac
 STUB
 chmod +x "$GCP/b/pica-replay"
-: >"$GCP/b/guest/guest"; : >"$GCP/b/import/code.elf"; echo stub >"$GCP/gold/renderer.txt"
-for f in 120 250 600; do : >"$GCP/gold/top-$f.png"; : >"$GCP/gold/bottom-$f.png"; done
+: >"$GCP/b/guest/guest"; : >"$GCP/b/import/code.elf"
+expect 0 "golden-check --make writes a separate synthetic set" env BUILD="$GCP/b" sh tools/golden-check.sh --make "$GCP/gold" "$GCP/cap"
+if [ "$(cat "$GCP/gold/renderer.txt")" != "Vulkan device stub" ]; then
+  echo "FAIL: --make omitted the Vulkan device identity"; fail=1
+fi
+expect 2 "golden-check --make refuses an existing set" env BUILD="$GCP/b" sh tools/golden-check.sh --make "$GCP/gold" "$GCP/cap"
 gcpids() { # gcpids <script>: run it over the stub, print the verdict line
   rm -f "$GCP/b/calls"
   env BUILD="$GCP/b" sh "$1" "$GCP/gold" "$GCP/cap" 2>&1 | tail -n 1
@@ -453,7 +453,7 @@ gcpids_ok() { # the probe and the three replays: four different processes
     [ "$(grep '^clear \|^replay ' "$GCP/b/calls" | cut -d' ' -f2 | sort -u | wc -l)" -eq 4 ]
 }
 if gcpids_ok tools/golden-check.sh; then
-  echo "ok:   golden-check runs its probe and each replay as a process of its own (no shared GL context)"
+  echo "ok:   golden-check runs its probe and each replay as a process of its own"
 else
   echo "FAIL: golden-check's probe and replays share a process: $(cat "$GCP/b/calls" 2>/dev/null | tr '\n' ';')"; fail=1
 fi
@@ -790,11 +790,6 @@ fi
 
 # --- item 147 slice 2c (D63): tools/linux-measure.sh without a device -----------------------------
 # (tests/tools/linux-measure-check.sh): its refusals by name and a scene's steps as --dry-run prints them.
-if bgwait shader-cache && [ "$(tail -n 1 "$FIX/shader-cache.txt")" = "SHADER CACHE CHECK: PASS" ]; then
-  echo "ok:   tools/shader-cache.sh against a fake adb: $(grep -c '^ok:' "$FIX/shader-cache.txt") cases (a pull by root and by run-as, a second one, the refusals)"
-else
-  echo "FAIL: the shader-cache check:"; sed 's/^/      /' "$FIX/shader-cache.txt" | tail -n 12; fail=1
-fi
 if bgwait linux-measure &&
    tail -n 1 "$FIX/linux-measure.txt" | grep -q '^LINUX MEASURE CHECK: PASS [0-9]* cases$'; then
   echo "ok:   tools/linux-measure.sh without a device: $(tail -n 1 "$FIX/linux-measure.txt" | sed 's/.*PASS //'): the refusals by name, a scene's steps over SSH in order with the device's state before and after the run (--dry-run), tools/linux-state.py's line"
@@ -940,13 +935,13 @@ else
 fi
 
 if "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -O2 -ffunction-sections -fdata-sections \
-    -DBOSS_GAME -DBOSS_REPLAY -DPLUS_VULKAN -DOKARINA_VK_DISPLAY -Itools/linux/vulkan \
+    -DBOSS_GAME -DBOSS_REPLAY -DPLUS_VULKAN -Itools/linux/vulkan \
     -Iapp/jni -Iapp/linux -Iruntime/pica -Iruntime/pica/replay -Itests/pica \
-    tests/tools/vulkan-live-uniforms.cpp "$BUILD/libpica_gl.a" "$BUILD/libpica.a" \
+    tests/tools/vulkan-live-uniforms.cpp "$BUILD/libpica_vk.a" "$BUILD/libpica.a" \
     -Wl,--gc-sections -o "$FIX/vulkan-live-uniforms" &&
     (unset VK_COPY_VERTEX_UNIFORMS && "$FIX/vulkan-live-uniforms") &&
     VK_COPY_VERTEX_UNIFORMS=1 "$FIX/vulkan-live-uniforms"; then
-  echo "ok:   Vulkan draw cache hits preserve live uniforms, HUD placement, guards and grouping"
+  echo "ok:   Vulkan draw cache hits preserve live uniforms, HUD placement and grouping"
 else
   echo "FAIL: Vulkan live vertex uniforms"
   fail=1

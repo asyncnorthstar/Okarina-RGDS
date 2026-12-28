@@ -3,9 +3,7 @@
 The guest records PICA200 commands and sends them across the boundary to the app.
 The Linux and Android players use [Vulkan](12-vulkan.md) to render and present both screens.
 
-This chapter covers the shared command stream and the GLES reference renderer used in
-host tests. The GLES measurements describe earlier runs on the RG DS's Mali-G52
-(see [Performance](09-performance.md)).
+This chapter covers the shared command stream and the headless Vulkan reference used in host tests.
 
 ## How the game talks to the PICA200
 
@@ -102,7 +100,7 @@ A DisplayTransfer with the 2x1 downscale then halves it. This is the game's own 
 ## Two processes: the guest process records, the app process draws
 
 The Mali GPU driver of the RG DS exists only as a 64-bit library. The game code runs in a 32-bit
-process (see [Native execution](04-native-execution.md)). So the guest process cannot call GL.
+process (see [Native execution](04-native-execution.md)). So the guest process does not issue Vulkan commands.
 We split the work:
 
 ```
@@ -111,7 +109,7 @@ guest process (32-bit)                           app process (64-bit)
                              |                       |
                              v                       v
                           frame record  --boundary-->  renderer (runtime/pica)
-                          (deltas)       3 slots        GLES 3.2 on Mali-G52
+                          (deltas)       3 slots        Vulkan on the device
 ```
 
 ### The frame record
@@ -207,32 +205,20 @@ wake-up.
 
 ## The renderer
 
-The renderer is `runtime/pica`. The same library runs in the app process on the device and in the
-host tool `pica-replay`. It uses GLES 3.2 and GLSL ES 3.10. We chose GLES over Vulkan because the
-RG DS's Mali Vulkan driver is version 1.1 and less tested, and Android's own UI already uses GLES.
-
-The [experimental Linux Vulkan backend](12-vulkan.md#follow-one-submission)
-consumes the same ordered records. It shares the PICA decoder and shader translation with
-this path and hands the rendered images to GLES for the final panel blit.
+The players and the host tool `pica-replay` decode the same PICA200 register stream.
+The guest sees its own addresses and formats throughout. Only the renderer translates
+draw state into Vulkan pipelines and descriptors.
 
 ### The parts
 
-| Part | File | What it does |
+| Responsibility | Code | Result |
 | --- | --- | --- |
-| register state machine and command parser | `pica.cpp`, `pica.h` | stores every register write under its byte mask; runs trigger handlers |
-| draw decoding and vertex fetch | `draw.cpp`, `replay/pipeline.cpp` | decodes indices, attribute arrays and fixed attributes; fills the stream buffers |
-| vertex shader | `vsh.cpp`, `replay/vshader.cpp` | translates the uploaded shader program into GLSL |
-| combiner and texture units | `combiner.cpp`, `texunit.cpp`, `replay/fshader.cpp` | generate the fragment shader in GLSL |
-| fragment lighting | `lighting.cpp` | the lighting part of the fragment shader |
-| fog | `fog.cpp` | the fog part of the fragment shader |
-| textures | `texture.cpp`, `replay/textures.cpp` | decode to RGBA8 and keep a cache of GL textures |
-| framebuffers | `replay/targets.cpp` | hold the colour and depth buffers in GL as a cache of VRAM |
-| transfers | `transfer.cpp` | DisplayTransfer and TextureCopy |
-| GL call list | `replay/calls.cpp` | lists a pass's GL calls and makes them back to back |
+| Commands | `runtime/pica/pica.cpp`, `draw.cpp` | Register writes, draw validation and vertex inputs |
+| Stages | `vsh.cpp`, `combiner.cpp`, `texunit.cpp`, `lighting.cpp`, `fog.h` | Vertex and fragment equations with CPU evaluators for comparison |
+| Shader interface | [play-glsl.h](../../tools/linux/vulkan/play-glsl.h) | GLSL 450 with explicit locations and descriptor bindings |
+| Host draws | [reference.cpp](../../runtime/pica/replay/reference.cpp) | Offscreen colour and depth attachments, shader modules and graphics pipelines |
+| Player draws | [replay-native.cpp](../../tools/linux/vulkan/replay-native.cpp) | Live draws, scaled attachments and [presentation](12-vulkan.md#follow-one-submission) |
 
-The files in `runtime/pica/` contain no GL. They decode registers and make GLSL text. Each part also has a CPU reference: a vertex shader
-interpreter, a combiner evaluator, a fog evaluator and a lighting evaluator. Tests compare the GLSL output with these references. The GL code is in
-`runtime/pica/replay/`.
 
 ### Register state and STOP lines
 
@@ -254,26 +240,6 @@ no trail. A named stop tells us the next work. The section
 [Effects the renderer does not have](#effects-the-renderer-does-not-have) tells what the player's
 app does with a STOP.
 
-### Cache allocation failures
-
-A draw already has the vertex data it needs when it tries to keep the stream offsets.
-If either table allocation fails, the next draw copies its arrays again. Without texture
-page counts every write scans the entries. Counting can start again only with an empty
-cache, so an older texture can never escape invalidation.
-
-A deferred draw can still name an earlier GL object. The renderer reserves space for
-its owner before creating or loading it. If tracking a linked pair or retaining its old
-pipeline fails, the separable pipeline still draws. If a necessary texture, vertex shader
-or program entry cannot be stored, the draw reports the cache by name through the normal
-STOP path. The host tests `g_cache_alloc` and `g_textures` force these failures.
-
-On the Plus (issue #18, 2026-12-20), the first 1800 frames of Kokiri with measurement
-off reached 86512 KiB app VmHWM before and 87244 KiB after (sampled every 200 ms).
-With the same 5 s warm-up and 20 s measurement as #17, the frame time p50/p95 was
-33.331/33.715 ms before and 33.335/33.740 ms after. Both runs averaged 29.87 fps.
-Neither build logged a renderer STOP. Both panels matched byte for byte at frame 540
-of the warm-up replay. One run per build and mode, without forcing memory pressure.
-
 ### Vertex fetch and draws
 
 The game uses `DRAWELEMENTS` with 16-bit indices, triangle lists and triangle strips. Up to 12
@@ -281,55 +247,16 @@ vertex attributes come from vertex arrays (byte, unsigned byte, short or float, 
 or as a fixed value. Other primitive modes, 8-bit indices, immediate mode and the geometry stage
 stop by name.
 
-The indices of a draw and the vertices they name go into two stream buffers of 16 MiB each. The
-renderer writes them with `glMapBufferRange` and the unsynchronised flag. No range is written twice
-before the stream gets new storage. Earlier, each draw made new GL buffers with `glBufferData`. On
-the device those uploads and the draw call were most of a draw's CPU time.
-
-Since 2026-12-19 a draw copies only what the streams do not hold yet. Most meshes stay as they are
-from picture to picture, so the renderer remembers where it put a draw's indices and arrays
-(`runtime/pica/replay/kept.h`) and draws the next one that names them from there. In three replays on
-the Plus 95 to 96 % of the draws copied nothing ([Performance](09-performance.md),
-"Vertex data kept"). A draw copies again when:
-
-- one of the streams got new storage since,
-- a page of 4 KiB that the indices or the vertices lie on was written since,
-- a colour buffer, a depth buffer or a TextureCopy held in GL still owes its bytes there.
-
-So whoever writes VRAM or the linear heap must tell `Pipeline::written()`, or the targets' watcher
-(`targets.h`), after the write. The texture cache needs the same. A write nobody tells leaves an old
-mesh on the screen. Lever bit 12 (`--lever 4152` on the Plus, `PICA_REPLAY_NO_KEEP=1` for
-`pica-replay`) copies for every draw as before, for A/B.
-
-The Adreno driver of the RG DDS does not keep such a write cheap. There each stream is a ring of
-three buffers, mapped once for good (`GL_EXT_buffer_storage`, `runtime/pica/replay/persist.h`),
-with a fence for each buffer left behind. Only that driver gets it; the RG DS and the Plus write as
-before. Measured
-on the RG DDS on 2026-12-17 with one build, a played recording of 325 s whose guest frames
-17020-17680 draw many instanced effects:
-
-| Streams | A draw call in that scene | Silence | Top pictures on time |
-| --- | --- | --- | --- |
-| mapped per write | 140 µs | 0.72 % | 97.69 % |
-| ring | 28 µs | none | 99.46 % |
-
-The boss replay (200 s) had 99.43 % on time and no silence with the ring, 98.97 % and 0.06 % in the
-build before it. The ring costs memory: the app's RSS was 364 MB against 291 MB.
-Lever bit 9 (`--ei lever 512`) turns the ring off, for A/B.
-
-The renderer makes one GL draw call per PICA200 draw, with one exception. The game sometimes
-draws the same thing many times in a row, and only the vertex shader's float uniforms change. The
-light ball and light arrow hits in the Ganondorf fight draw about 250 such quads per picture. The
-renderer joins these repeats into one instanced draw, up to 32 instances. Each instance reads its
-own float uniforms from a uniform buffer. Up to four such draws are held at once, so repeats that
-come in turn (A B C A B C) join too; since 2026-12-18 also with the Plus's separable programs
-([Performance](09-performance.md), "The lightning on the RG DS Plus").
+The reference batches draws. Each outstanding draw has a descriptor set and its
+own geometry and constant buffers. The queue must finish using them before the
+host reuses that storage. The player can also [combine adjacent draws](12-vulkan.md#adjacent-draws-in-free-play)
+when the instance data preserves their order and state.
 
 ### Vertex shaders, translated at run time
 
 The game uploads its vertex shader program through the shader registers: up to 512 instruction
 words, 128 operand descriptors and 96 float uniforms. The renderer translates the program from
-this uploaded memory into GLSL ES 3.10. It keys the result by a hash of the code and the
+this uploaded memory into GLSL 450. It keys the result by a hash of the code and the
 descriptors, plus the configuration the source depends on.
 
 The first plan translated every `.shbin` file of the RomFS at import time. We dropped that. The
@@ -341,8 +268,7 @@ The translator supports the 16 opcodes that the game's program uses: `ADD`, `DP3
 other opcode stops by name. Some float uniforms come in a 24-bit float format: 1 sign bit, 7 exponent bits
 with bias 63, 16 mantissa bits. The renderer converts them to 32-bit floats at upload.
 
-The shape of the GLSL decides how long the driver takes to link a program, and the Mali takes
-long. Three things in the translation are there for that (`runtime/pica/vsh.cpp`):
+The vertex translator in `runtime/pica/vsh.cpp` handles two arithmetic and control-flow details.
 
 - The PICA's product of 0 and an infinity is 0, not NaN. The test for it wraps a product only
   where a factor can be infinite at that point of the program. The translator follows the
@@ -352,17 +278,6 @@ long. Three things in the translation are there for that (`runtime/pica/vsh.cpp`
 - `if (a) X else { if (b) X else Y }` is written as `if (a || b) X else Y`. The game's program
   calls its main function from both places, and the driver compiled it twice.
 
-| Vertex program text, one linked pair on the RG DS (2026-12-15, six pairs, one idle thread) | Time |
-| --- | --- |
-| one set of maybe-infinite components for the whole program (before) | 5.5 s |
-| the set follows the paths | 2.9 s |
-| and one `IF` for two | 1.66 s |
-| and the one-sided test (measured on a hand-edited text) | 1.35 s |
-| no test at all (wrong picture, the floor) | 0.9 s |
-
-The RG DS Plus gains too. Its two vertex programs, loaded and drawn before play, took 845 ms and
-607 ms after this change (2026-12-15, the Mesa cache did not hold them), against the 21.0 s and
-22.6 s in the table under "Mesa's own cache on the RG DS Plus".
 
 ### Combiner and texture units
 
@@ -373,7 +288,7 @@ fragment lighting.
 
 The renderer generates one fragment shader per combiner configuration. The texture units add
 their sampling functions to it, and fog and the alpha test follow the combiner. The generated
-text is the key of a program cache. A draw with the same configuration takes the cached program.
+text identifies the stage for reuse.
 
 The texture units 0-2 support the wrap modes clamp to edge, repeat and mirrored repeat, linear or
 nearest filtering, and mipmaps with a level bias. Clamp to border, texture unit 3, procedural
@@ -427,36 +342,11 @@ holds the PICA200's depth.
 
 ### Textures: decoded on the CPU
 
-The GLES renderer decodes every texture format on the CPU into linear RGBA8, then uploads it with all
-its mipmap levels. The decoders take the 8x8 tiled layout of the PICA200 and the 14 formats from
-RGBA8 to ETC1A4. A cache keys each GL texture by address, format, size and mipmap levels.
-The [Vulkan player](12-vulkan.md#compact-texture-uploads) can also request
-linear RGBA4 or single-channel alpha with the same row order.
-
-The cache must know when memory changes. Every writer of the renderer's memory tells it: the
-`MEMORY` records, the destinations of DisplayTransfer, and the framebuffer write-back. The cache
-then drops each texture made from those bytes. The texture is decoded again at its next use.
-
-ETC1 and ETC1A4 are compressed formats. On the title screen 58 % of the bound textures use them.
-GLES can sample ETC1 directly, so we tried to keep it compressed:
-
-1. The PICA200 stores texture rows in the opposite order to GL. A compressed upload needs each
-   4x4 block turned upside down. Of 179 ETC1 textures in one scene, 157 held a block whose rows
-   cannot be turned in the compressed format.
-2. An upload as compressed ETC2 plus a compute pass that wrote the turned RGBA8 gave identical
-   pictures. It was slower on the Mali: each dispatch cost about 0.5 ms.
-3. Sampling the compressed texture with the t coordinate mirrored needed no pass. Its pictures
-   were not proven equal to the CPU path, and at that time a speed change had to give identical
-   pictures. We dropped it.
-4. A worker thread that decoded ETC1 ahead of the draw saved 5-10 ms per burst of new textures.
-   It also showed that the GL upload, not the decode, was the burst's main cost. It was not
-   merged.
-   Threads that also upload were tried on the RG DS Plus on 2026-12-18 and taken out too
-   ([Performance](09-performance.md), "Textures made ahead on two threads").
-
-What remains is a faster CPU decoder: it decodes each ETC1 block's eight colours once, straight
-into the image. That made the ETC1 decode 4.3 times faster (measurement log, 2026-12-01). On arm64
-it uses NEON since 2026-12-16, and every format is decoded with its rows already in GL's order.
+The host reference decodes guest textures to RGBA8 and uploads their mip levels.
+A hit requires matching format, dimensions, mip and sampler settings, and encoded
+source bytes. A write to the same address can therefore change the sampled image.
+The player can request [compact uploads](12-vulkan.md#compact-texture-uploads)
+for formats supported by the device.
 
 On arm64 the shared decoder now widens RGBA4 eight pixels at a time
 and A4 in 8×4 rectangles. For ETC1 and ETC1A4, validate the three
@@ -488,295 +378,30 @@ The helper had access to all four cores when created before pinning
 the render thread and just one when created afterwards. All four
 trials still had eleven upper intervals above 25 ms. Leave it out.
 
-**On Panfrost the upload was the main cost.** The driver keeps a `GL_RGBA8` texture in AFBC, Arm's
-framebuffer compression. On the RG DS Plus a bench of 41 textures with 172 levels took 39.7 ms to
-upload, and 10.0 ms with `PAN_MESA_DEBUG=noafbc`. That switch also takes the render targets out of
-AFBC, which had cost pictures in the boss replay. So the renderer makes only the game's textures
-without it (`runtime/pica/replay/textures.h`, `Storage`): the storage is `GL_RGBA8UI`, which the
-driver does not compress, and the draws sample a `GL_RGBA8` view of it (`GL_EXT_texture_view`).
-The bits are the same. The bench took 11.0 ms this way, with every level read back equal. Other
-ways tried in the same bench on 2026-12-16: a pixel buffer 61-63 ms, `GL_BGRA8_EXT` 45.6 ms, an
-array texture with a view 43.4 ms, binding the texture as an image first 19.9 ms.
-
-**Spare textures.** Of those 11-12 ms about 8 are the kernel's fresh pages and the storage's
-creation. The renderer therefore keeps spare textures, made and written once while it waits for the
-next frame (`Cache::idle`, one millisecond a frame, 8 MB at most). For each size it holds as many
-as one frame has needed so far. The bench's burst took 3.5 ms into spares.
-
-Both apply on Panfrost only. The RG DS keeps the plain `GL_RGBA8` path; whether its driver gains
-from a view is not measured. Lever bit 7 (`--lever 184` on the Plus) is the plain path, for A/B.
-
 ### Framebuffers as a cache of VRAM
 
-The colour and depth buffers live in GL: an RGBA8 texture and a DEPTH24_STENCIL8 texture on one
-framebuffer object, the size that `FRAMEBUFFER_DIM` gives. They are a cache of VRAM:
-
-- A draw that binds buffers the cache does not hold loads them from the renderer's image of VRAM.
-- `FRAMEBUFFER_FLUSH` copies nothing. It marks the buffers that draws changed as owed to VRAM.
-- The bytes go back to VRAM, in the PICA200's tiled layout, only when something reads or writes
-  that memory: a texture, a transfer on the CPU, a buffer pair that shares bytes, the end of a
-  replay.
-- A reader gets only the buffer it reads. A texture over the colour buffer leaves the depth buffer's
-  bytes owed (2026-12-19; before, both went back).
-
-So VRAM stays the one truth for every reader, but the common path never reads pixels back from
-the GPU. The first plan never read a framebuffer back at all. That is not enough: some readers
-need VRAM to hold what was drawn.
-
-Until the first GL buffer pair is bound, the held pairs, transfer
-outputs and copies are all empty. Both kinds of output require a held
-source pair. `Targets::owes` and `sync_but` can therefore return before
-scanning those tables. In dual Vulkan play no GL pair is bound. After
-the first GL bind, all three tables are checked even if the last pair
-has since been released.
-
-Up to four pairs of buffers are held at once. The game draws the two screens into separate
-buffers, and switching between them then neither writes back nor loads. A DisplayTransfer from a
-held colour buffer runs in GL. Its output is a GL texture that the app shows on the panel
-directly.
+The headless reference keeps RGBA8 colour and D24S8 depth/stencil attachments
+across draws. At a flush it finishes outstanding work before reading the results
+into guest memory. A new target can then be initialized from the guest bytes.
+The player keeps its scaled colour images across records. [Savestates](../savestate.md#vulkan-panels-on-linux)
+preserve those images and their guest addresses.
 
 ### Transfers
 
-DisplayTransfer supports what the game uses: tiled RGBA8 in, linear RGB8 out, with optional crop
-and the 2x1 box-filter downscale. TextureCopy is a raw copy line by line, with a gap after each
-input line and each output line. Both have CPU code in `transfer.cpp` for the cases where the
-source is not held in GL.
+DisplayTransfer selects what the guest wants to show. The player can retain
+the colour attachment and apply the crop, rotation and scaling when composing
+a panel. A TextureCopy can instead feed a later draw. The [sepia ending](12-vulkan.md#gx-texturecopy-in-free-play)
+needs the guest's colour bytes even when no panel has displayed that image yet.
 
-A TextureCopy of a whole held colour buffer runs in GL as well (2026-12-19, `targets.h`,
-`texture_copy`). The game's ending needs it: the last picture, in the castle courtyard, turns sepia.
-For each step the game draws the scene, copies the top screen's colour buffer (480x400, RGBA8)
-into a 512x512 RGBA8 texture and draws that texture over the same buffer. On the CPU every step
-waited for the GPU, read the buffer back and decoded a megabyte of texture
-([Performance](09-performance.md), "The ending in sepia").
+## Shader preparation
 
-- The copy is a GL texture of the buffer's 1x pixels, the ones a write-back gives, also where the
-  buffer is held at 2x. So the picture is the same as on the CPU path.
-- A draw whose texture holds the copy as a rectangle of its tiles gets those pixels from GL, laid
-  over the texture made from memory (`sync_texture`, `textures::Cache::bind`). Such a texture has
-  plain `GL_RGBA8` storage on Panfrost too: Mesa's `glCopyTexSubImage2D` into a view of
-  `GL_RGBA8UI` storage ("Textures: decoded on the CPU") writes wrong values. The first version did
-  that and drew a flat orange picture on the Plus, with perfect timing (2026-12-19).
-- Any other reader of that memory gets the bytes first, like an owed framebuffer. The gaps between
-  the copy's lines keep what they held.
-- Any other form (a part of the buffer, a gap that is not whole tiles, a buffer drawn into since its
-  flush) takes the CPU path or its STOP, as before.
-
-## Shader programs on the Mali
-
-A GL program has to be compiled and linked before its first draw. On the device that takes
-seconds. A cold link of one of the game's programs took 1.2-3.6 s, and the game's vertex shader
-alone about 0.6 s to compile. A picture that waits for a link stops for that time.
-
-### Separate stage programs, then linked pairs
-
-First the renderer linked each vertex and fragment shader pair into one program. The game uses
-one vertex shader with about 60 fragment shaders in the village alone. Each link compiled the
-large vertex shader again. So we split them: each stage became a separable program, joined by a
-program pipeline object. A new fragment shader then linked alone.
-
-A later spike measured the draw call itself on the Mali. A draw with a program pipeline object
-cost the driver 40-41 µs of CPU. A draw with one linked program cost 21-23 µs. So the default is
-now linked pairs again on Android. A pair that has no saved binary is linked on a separate thread
-the first time a draw asks for it, and the draw uses the separable programs meanwhile. That thread
-has its own EGL context and runs at nice 19. The binary is saved, so a pair is linked once.
-
-This was too slow once: the maintainer's first fight against Ganondorf linked 64 pairs in play,
-3.4-10 s each, and counted 16.1 s of silence (2026-12-15). For a day the first start linked the
-pairs before play instead, which took 9.4 minutes. Since the vertex program's text is quicker to
-link and the list holds every fragment program that the runs drew, a pair takes 1.8 s beside the
-game and the fight runs without a stutter. "The pairs, linked in play" has the measurement.
-
-The Linux GLES player draws with the separable programs again (`app/linux/cli.h`, `kShipLever`). Under
-Panfrost each linked pair held about 3.5 MB of the app's memory, and nothing ever freed a pair.
-The Plus has 981 MB and no swap. A played boss fight grew the app to 544 MB, and the driver's
-next buffer allocation failed. The same recording, played again with separable programs and no
-preloaded pairs, ended at 76 MB. The draw cost did not rise on Panfrost: a replayed ride across
-Hyrule Field took 2.9-3.1 ms of GL calls for 57 draws a frame, against 3.3 ms with linked pairs
-(2026-12-13). A fragment program's binary loads in 1-2 ms in play; a pair's took 110-135 ms on
-the render thread. `--lever 24` brings the linked pairs back for a comparison.
-
-The Plus also loads fragment programs ahead (`fshader.h`, `hold_open`). At a run's end the app
-writes the programs its draws took to `drawn.keys` in the shader cache. The next run loads them
-while it waits for the guest's frames, most of them before the first one, and a draw takes the
-loaded program. So this helps from the second visit to a place on; a first visit loads in the draw
-as before. Frame 5108 of the boss replay is published about 31 ms after the app received it,
-against 37 ms without (2026-12-16). The loading stops when `MemAvailable` falls under 400 MB
-(`cli.h`, `kPreloadReserveMb`). Holding all 1078 programs of the cache took 114 MB, so only drawn ones
-are listed. `--lever 312` turns it off for a comparison.
-
-### The program binary cache
-
-The renderer saves each linked program's binary in the app's private directory `shader-cache`.
-The key is a 64-bit FNV-1a hash of the program's GLSL plus the driver's `GL_RENDERER` and
-`GL_VERSION` strings. A later start loads the binary with `glProgramBinary` in about 1 ms. The
-binaries are driver-specific, so the app makes them on
-the device, not at build time.
-
-### The program list, linked before play
-
-The first start links the stage programs that the game can need before play starts:
-
-1. The app walks the RomFS and decodes every material of every model.
-2. It sends each material's register words through the renderer's own decoders, so each list
-   entry is exactly what a draw of that material asks for.
-3. It links the 1078 fragment programs into the cache on four threads, each thread with its own
-   EGL context in one share group.
-4. It deletes the binaries that this build cannot look up (see "After an update").
-5. It writes a stamp with the build's identity and the driver strings.
-
-No handheld links pairs here. `shader_link::Args::pairs` still turns that on, for a comparison.
-
-An APK can carry the cache of an earlier start. Step 3 then copies each program from it, and the
-pairs in it after the list, which took 5.4 s in all on the RG DS for a cache of 3188 programs
-(2026-12-15). [The
-builder's page](../builder.md) has the details ("The shader cache in the APK").
-
-A spike measured the list against nine recorded plays. It held 125 of the 132 fragment programs
-that the plays met (94.7 %). The link took 33.7 s on one thread and 12.0 s on four. A later start
-with a matching stamp links nothing. A program that the list missed links in play, and the app
-logs it.
-
-On the RG DS, nine first starts with both shader caches empty (2026-12-16) took 18.1-18.6 s: the
-list 2.5 s, the 1080 links 15.5-15.9 s. With the pairs before play the same took 9.4 minutes, and
-16.9 minutes with every instanced pair. After such a start and one of the
-replays below the shader cache has 7-9 MB; with the pairs before play it had 51 MB.
-
-### The pairs, linked in play
-
-The RG DS's developer app replayed three recordings, each three times, and each time as a first
-start with both shader caches empty (2026-12-16, `--ei shaders 1 --ei profile 1`). "After 10 s"
-leaves out the first ten seconds of the run. 32728 silent samples count as one second.
-
-| Recording | Pairs linked in play | Seconds under 58 guest frames after 10 s | The worst second | Silence after 10 s |
-| --- | --- | --- | --- | --- |
-| the fight against Ganondorf, 498 s | 115, median 1.8-1.9 s, at most 3.1 s | 3, 1, 2 | 57 | 0.29, 0.27, 0.25 s |
-| Hyrule Field, 235 s | 84, median 1.7-1.8 s, at most 2.8 s | 1, 2, 1 | 54 | 0.16, 0.19, 0.18 s |
-| Kokiri Forest, 335 s | 71, median 1.7-1.8 s, at most 2.7 s | 0, 0, 0 | 58 | 0.09, 0.15, 0.08 s |
-
-The same recordings with the cache that a run before had left, one run each: 1-8 pairs linked, no
-second under 58 frames, and 0.05, 0.07 and 0.02 s of silence. So the first visit to a place costs a little that the
-next does not. The longest silence in one second was 0.09 s. These are replays; nobody has played a
-first start of this build yet.
-
-Android has a blob cache of its own for each app, at most 2 MB (`com.android.opengl.shaders_cache`
-in the app's device-protected cache folder). It survives the removal of `shader-cache`, and a pair
-found in it "links" in 4 ms instead of 1.8 s. A measurement of a first start must remove both.
-
-Before the vertex program's text was made quicker to link (see "Vertex shaders, translated at run
-time"), a sample of 32 pairs took 64.5 s on four threads. The same sample took 15.5 s afterwards.
-
-### After an update
-
-A binary's key holds the GLSL and the driver's strings, so a changed translation or a new driver
-never loads a wrong binary. Two things did go wrong until 2026-12-16:
-
-- The stamp named the APK's `versionCode`, which is 1 unless `app/build.sh` is told otherwise. After
-  an update the old stamp counted as current, and the new programs linked in play. The stamp now
-  names the build by a hash of the app's own library (`shader_prep::build_id`), as `okarina-linux`
-  did already with its own file.
-- Nothing deleted the old files. Now the first start of a new build does, after the whole list is
-  linked: it keeps each binary whose key belongs to a program of the list or to one of that
-  program's two pairs, and deletes the other `<16 hex digits>.bin` files. So an update that leaves
-  the shaders alone keeps the pairs that play has made.
-
-On the RG DS the start after an update with unchanged shaders took 2.9 s and kept all 2252 binaries
-(2026-12-16). That a changed translation's files go is checked in `tests/app/t_shader_link.cpp`;
-the device had none. A program that the list does not hold and a run linked in play is deleted too,
-and links once more after each update.
-
-What a lit material says of its own lighting is part of its program: a normal map, its unit, and the
-D0 table. The list takes it from the material (`light_words()` in `runtime/pica/replay/shaderlist.cpp`).
-The stages that code sets, not a material, come from templates in `code.elf` (`List::add_code`).
-
-### How many of the pairs the game draws
-
-This count chose the pairs while the first start linked them before play. It no longer decides what
-a player waits for, but it says how many pairs play can ask for.
-
-The first start made 2124 pairs while nobody knew which ones the game draws. `pica-replay`
-counts them on the PC: with `PICA_REPLAY_PAIR_LOG=<file>` each replay appends the pairs it drew,
-and `tools/shader-usage.py` adds up the files and holds them against the list. The app's own
-settings are `GUEST_LEVER=8 PICA_REPLAY_HUD=1 PICA_REPLAY_NATIVE=2`. The host's GL has room for 32
-instances as the RG DS has, so both vertex programs have the hashes they have there.
-
-The count is the device's. Three recordings played on the Plus with linked pairs (2026-12-13) name
-243 pairs in their logs, and the replays on the PC drew every one of them.
-
-`tools/scene-sweep.py` made 30 passes on 2026-12-15, 18,098 replays with the
-five input scripts of `docs/input`: every entrance as a child
-and an adult, the cutscenes, played at random, every actor, from the 100 % save and from a new
-game. Two passes measured nothing (the sweep set Link's age wrongly; corrected since).
-
-| Of the 1062 each that the list had then | Plain pairs | Instanced pairs |
-| --- | --- | --- |
-| drawn in the sweep | 455 | 85 |
-| drawn in ten played recordings and the device logs | 238 | 51 |
-| of those, drawn in the sweep too | 203 | 42 |
-
-The sweep is not enough to shorten the list by. Its last eight passes brought 8 new pairs in 3822
-runs, and still 45 pairs that were drawn in play are missing from it. They come from what random
-play does not reach: the fights against Ganondorf and Ganon, the models in the Items and Gear menus,
-and dungeon rooms that no entrance leads into. New kinds of run found more than more runs of the
-same kind did: eight seeds from the 100 % save brought 8 pairs, the first pass from a new game 29.
-
-One recording, 69 minutes long, was held back until the rules below were fixed. It drew 210 listed
-pairs. The times are computed, not measured: 0.47 s a pair, 16 s for the fragment programs and 2.4 s
-for the list. They count 14 fragment programs that the runs met and the list then did not hold.
-
-| Linked before play | Listed pairs | First start | Pairs the recording drew that are missing |
-| --- | --- | --- | --- |
-| every pair | 2124 | 16.9 min (measured, without the 14) | 0 |
-| every plain pair, the instanced ones seen | 1153 | 9.4 min | 2 |
-| seen, and every plain pair of bosses, item models and rooms | 855 | 7.1 min | 4 |
-| seen, and every plain pair of bosses and item models | 724 | 6.1 min | 8 |
-| seen in the sweep or in play | 562 | 4.8 min | 19 |
-
-The row with the rooms was added after the recording had shown that they are missing, so its 4 is
-no independent result.
-
-The app linked the second row's choice until 2026-12-16, with the 3 instanced pairs that the recordings replayed last
-added: 94. The list has since got the 14 programs, so that it holds each of the 504 fragment
-programs that any of these runs drew. With 1078 plain pairs a first start was 1172 pairs, and
-it took 9.4 minutes on the RG DS. The fight against Ganondorf, replayed there after it, linked
-nothing in play (2026-12-15). The device logs of that same fight are among the sources of the 94, so
-it does not test the choice.
-
-The table names programs by the hash of their GLSL. When the translation changes, the table no longer
-fits. A start with `Args::pairs` then links every instanced pair and says so in its log, and
-`tests/rom/checks/shader-list.sh` fails until the table is measured again.
-
-### Mesa's own cache on the RG DS Plus
-
-Under Panfrost a program binary is not the whole of it. Mesa keeps a shader cache of its own, in
-`<files>/mesa-cache`. While that cache is cold, two things take long for each of the game's two
-vertex programs (the plain one and its instanced variant):
-
-| What, with Mesa's cache cold (2026-12-13) | Time |
-| --- | --- |
-| the first texture upload after a draw with the program | 21.0 s and 22.6 s |
-| the same after a start that linked nothing (stamp current, cache folder removed) | 42.6 s and 45.3 s |
-| every later upload | 1-2 ms |
-| an upload in a context that has not drawn with the program, any size or levels | 0.1-15 ms |
-
-In play this was a freeze of about 20 s with no sound, twice. It is not an upload shader of
-Mesa's: only a draw with the vertex program before the upload makes it slow. What Mesa compiles
-there we have not read; the measurement is all we have. `PAN_MESA_DEBUG=noafbc` removes the
-freeze too, so it belongs to uploads into AFBC textures.
-
-So `okarina-linux` pays it before play (`app/linux/prelink.h`). After the links it loads each
-vertex program named in `shader-cache/vertex.keys`, draws once with it and a fragment program
-from `fragment.keys`, uploads one 128x128 texture and waits for the GPU. The links write both
-key files, and so does each run at its end. A program handled this way is named in
-`mesa-cache/okarina-vertex.done`, and later starts skip it.
-
-| Replay from a folder with only `code.elf` (2026-12-13) | Links | Vertex programs | Freezes in play |
-| --- | --- | --- | --- |
-| first start | 26.8 s | 23.0 s | none |
-| second start | none (17 ms) | skipped | none |
-| first start, 2026-12-15, with the vertex program's quicker text, both caches removed | 10.2 s | 0.9 s | none |
-
-Android does not use this: the RG DS has the Mali driver, and the two key files are written
-there but not read.
+Both `pica-replay` (recorded frames) and `pica-live` (the guest boundary) use
+the headless Vulkan reference. It compiles generated GLSL 450 into SPIR-V with `glslangValidator`.
+It reuses modules and graphics pipelines within the reference context. A pipeline
+depends on fixed draw state as well as the shader pair. The players prepare a
+[material catalogue](12-vulkan.md#build-a-catalogue) and keep their own
+[device caches](12-vulkan.md#separate-the-caches). Regenerate snapshots after
+changing generated shader text or the interface.
 
 ## Development on the host first
 
@@ -785,7 +410,7 @@ We built the renderer on the host before it ran on the device:
 1. The guest process runs the game under `qemu-arm` with `--capture <dir>`. It writes the frame
    records of the run into `capture.bin` and `index.bin`. This is a frame recording.
 2. `pica-replay replay <dir>` draws the recording through the same `runtime/pica` library,
-   headless on Mesa's software renderer (llvmpipe), through a surfaceless EGL context.
+   offscreen on a Vulkan graphics queue. CI runs Mesa Lavapipe.
 3. Its last line is `pica: END after <n> frames`, or the STOP line of the first feature without
    an implementation. With a frame number it writes both screens as PNG files.
 
@@ -797,8 +422,7 @@ We learned three limits of this method:
 
 - "No STOP" is not a right picture. The title replayed without a STOP but was still mirrored
   until the axes were settled.
-- A picture is right for one GPU. Host goldens taken on one Mesa driver did not match the
-  llvmpipe that the tests run. A golden names its GPU.
+- Drivers can produce different pixels. Each [golden set](10-method.md#reference-frames) names its Vulkan device.
 - The host does not show the device's costs. The first pictures on the device came at about
   5.6 fps, with a read-back cost that no host run could show.
 
@@ -811,11 +435,10 @@ replay gives the same CRC-32 values as main at every frame. *Equivalent* means s
 each under a threshold. An equivalent change needs the maintainer's look at the differing frames side
 by side.
 
-One accepted example: several held draws (below) can reorder opaque draws. Where two meshes meet
-at equal depth, one or two pixels a frame can change. In the Ganondorf recording, 37 of 15451
-frames differ. The maintainer accepted this after looking at them. The Plus draws this way since
-2026-12-18; a played fight of 18001 frames has 268 such frames there, one pixel in each of the
-fourteen compared.
+For example, reordering opaque draws at equal depth changed 37 of 15,451 frames
+in an earlier Ganondorf recording. The maintainer examined and accepted those
+differences. Generate fresh reference pictures when changing renderers.
+
 
 ## Screens and panels
 
@@ -824,16 +447,24 @@ The top screen goes to the upper panel, the bottom screen to the lower panel.
 
 ### Internal resolution
 
-| Setting | Top screen in GL | Bottom screen in GL |
+| Setting on RG DS | Upper image | Lower image |
 | --- | --- | --- |
 | 2x, the default (`native 2`) | 800x480 | 640x480 |
 | the panels' own size (`native 1`) | 640x384 | 640x480 |
 | 1x (`native 0`) | 400x240 | 320x240 |
 
-At 2x and at the panels' size, the renderer holds the screens' buffer pairs larger in GL than in
-memory. Guest memory always holds the 1x bytes in the 1x layout. Viewports are scaled with
-rounding so that neighbouring viewports meet without a gap. These modes drop the game's own 2x supersampling of the top screen. The buffer is held at the
-target size, and the 2x1 downscale becomes a 1:1 copy in GL.
+The player and the host reference scale the viewports to the selected attachment
+size. The reference defaults to 1x. Set `PICA_REPLAY_NATIVE=1` (panel) or `2`
+(double) to rasterize screen-sized targets at the sizes above. A 480-column
+target already fits the destination after rasterization, so its 2x1 transfer
+uses all the rendered samples. A crop uses the first half.
+
+The reference keeps the full-resolution samples by guest address from a flush
+through DisplayTransfer and FBINFO selection. Overlapping writes invalidate
+them. Guest memory and savestates retain the original layout, with the nearest
+sample at each guest pixel centre. Checksums can therefore change with the
+rasterization resolution. Screens supplied only as guest bytes use nearest
+sampling for PNG output.
 
 On the RG DS Plus (two 1024x768 panels) `--native 1` renders each screen at its place on its
 panel: 1024x768 for both with the default levers. `--render TWxTH:BWxBH` gives other sizes, which
@@ -904,12 +535,6 @@ weighted by area: a panel pixel inside one image pixel is unchanged, one across 
 blend. It is off, and since 2026-12-14 only this option turns it on (the in-game menu's entry is
 gone); [Performance](09-performance.md) and [Audio](07-audio.md) have its cost.
 
-The sharp picture costs one texture read per panel pixel: the fragment reads through a nearest
-sampler at a coordinate the vertex shader gives (`app/jni/blit.h`). The DisplayTransfer's copy
-before it costs one read per pixel too, into a texture cleared first
-(`runtime/pica/replay/targets.cpp`). Both passes run for each screen and picture, on 1.57 million
-panel pixels and 0.69 million image pixels at 2x, so their cost per pixel counts.
-
 `okarina-linux --shot N` writes each panel's picture once, from guest frame N on, as the panel
 gets it: `shot-top.ppm` and `shot-bottom.ppm` in the run's folder. It is for comparing the scaling's
 variants by eye in a replay.
@@ -940,45 +565,12 @@ command. The first time a kind of STOP comes, the app does four things:
 at or after frame N stop, to see the mode on the device with a replay.
 
 A kind is the STOP line without its frame number, so each kind is told once. Only draws are left
-out. Every other renderer STOP, and every GL failure, still ends the run.
+out. Every other renderer STOP, and every Vulkan failure, still ends the run.
 
 A missing draw is a gap in the picture that the game never learns of. The game does not read its
 pictures back, so its state and its save are not at risk. A guest STOP is different: the only way
 on would be a made-up reply to the game, with effects nobody can predict. So a guest STOP stays a
 hard stop in both modes.
-
-## Lessons from the Mali driver
-
-After the pictures were right, the render thread's CPU time was the largest cost. Most of it was
-in the Mali driver, inside the GL calls of each draw. A series of spikes looked at why:
-
-| Question | Finding |
-| --- | --- |
-| Is a state change expensive? | A change of a fragment program's uniform values cost the driver 100-150 µs on a bench. Moving them to one bound uniform buffer did not carry to the app. |
-| What does a draw cost with no change? | A floor of about 41 µs per `glDrawRangeElements`, whatever changed. |
-| Where in the driver? | About a third builds the GPU job and copies descriptors. Dependency tracking, the pipeline object's check and a log message formatted on every draw take most of the rest. The kernel takes nothing. |
-| Which GL use lowers the floor? | One linked program instead of a program pipeline object: 40-41 µs down to 21-23 µs per call. |
-| What else costs per draw? | Our own work between draws pushes the driver's code and data out of the CPU caches. The driver ran at 0.13 instructions per cycle in the app and 0.31 on a clean bench. |
-
-From these we took three changes:
-
-1. Linked programs instead of program pipeline objects (above).
-2. Deferral: a draw does all its own work first (stream buffers, caches, texture decodes), and
-   lists its GL calls instead of making them. At a flush point the renderer makes all listed calls
-   back to back. The driver then runs with warm caches.
-3. Repeats as instances, and up to four held draws at once, so that a repeat can join its held
-   draw across other draws. Only commuting draws may be reordered: opaque, depth test Less with
-   depth write, into one colour and depth buffer.
-
-A flush point is any GL work outside the list, for example a read-back, a transfer or a load of
-a buffer pair. New memory written and the end of a frame record are flush points too.
-
-The result on the Ganondorf fight recording: the GL calls of a run went from 2.75 million to 1.85
-million. The maintainer played the fight on the RG DS on 2026-12-08 and found it smooth. The draw cost
-per draw is still the main lever that remains (see [Performance](09-performance.md)).
-
-The GPU itself is not the limit. At 2x it is well under half busy. In one measurement it was
-about 30 % busy at the panels' size with display composition (spike, 2026-12-02).
 
 ## Sources
 
@@ -993,14 +585,11 @@ about 30 % busy at the panels' size with display composition (spike, 2026-12-02)
 - `runtime/pica/texunit.h`, `texture.h`: texture units and decoders
 - `runtime/pica/lighting.h`, `lighting.cpp`: what of fragment lighting is built and what stops
 - `runtime/pica/fog.h`, `transfer.h`: fog, DisplayTransfer, TextureCopy
-- `runtime/pica/replay/targets.h`: framebuffer cache, lazy write-back, native and 2x scaling
-- `runtime/pica/replay/pipeline.h`: stream buffers, repeats, held draws, levers
-- `runtime/pica/replay/kept.h`: which draws' indices and vertices the streams still hold
-- `runtime/pica/replay/fshader.h`, `vshader.h`, `pairlink.h`: linked programs, binary cache, pair thread
-- `runtime/pica/replay/shaderlist.h`, `app/jni/shader_prep.h`, `app/jni/shaders.cpp`: program list linked before play
+- `runtime/pica/replay/replay.cpp`: frame replay, memory and session state
+- `runtime/pica/replay/reference.cpp`: Vulkan reference draws and readback
+- `runtime/pica/replay/shaderlist.cpp`: material export
 - `runtime/pica/replay/hud.h`: the 2D rule under the panel lever
-- `runtime/pica/replay/calls.h`: the GL call list
-- `runtime/pica/replay/main.cpp`, `egl.h`: `pica-replay` commands, headless Mesa context
-- `app/jni/blit.h`: panel placement, box filter, nearest upscale
+- `runtime/pica/replay/main.cpp`: `pica-replay` commands
+- `app/jni/blit.h`: panel placement
 - `app/jni/app.cpp`: player's mode note and log
 - `runtime/hle/ipc.h`: guest levers (panel)

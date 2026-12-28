@@ -23,7 +23,7 @@ then
   exit 0
 fi
 "$cc" "$@" -std=gnu11 -Wall -Wextra -Werror -Wno-unused-function -O2 \
-  -DBOSS_GAME -DBOSS_REPLAY -DPLUS_VULKAN -DOKARINA_VK_DISPLAY -DLIVE_CATALOG \
+  -DBOSS_GAME -DBOSS_REPLAY -DPLUS_VULKAN -DLIVE_CATALOG \
   -I"$src" -I"$out" -Itests/tools -ffunction-sections -fdata-sections -Wl,--gc-sections \
   tests/tools/vulkan-display.c -l:libvulkan.so.1 -lm -o "$out/check"
 "$out/check"
