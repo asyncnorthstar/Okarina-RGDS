@@ -40,6 +40,7 @@ if [ -x "$GUEST_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ] &&
         st "$FIX/state-fuse.txt" "$FIX/state-fuse" tests/guest/state_fuse.sh "$FIX/guest/guest" "$FIX/guest"
         st "$FIX/save-kill-first.txt" "$FIX/save-kill-first" tests/guest/save_kill_first.sh "$FIX/guest/guest" "$FIX/guest"
         st "$FIX/save-quit.txt" "$FIX/save-quit" tests/guest/save_quit.sh "$FIX/save-quit" "$FIX/guest" "$BUILD/app/t_app"
+        st "$FIX/save-late.txt" "$FIX/save-late" tests/guest/save_late.sh "$FIX/guest/guest" "$FIX/guest"
         st "$FIX/save-order.txt" "$FIX/save-order" tests/guest/save_order.sh "$FIX/guest/guest" "$FIX/guest"
         st "$FIX/save-stop-drain.txt" "$FIX/save-stop-drain" tests/guest/save_stop_drain.sh "$FIX/guest/guest" "$FIX/guest"
       ) &
@@ -325,7 +326,7 @@ if [ -x "$GUEST_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ] &&
           grep -Eqx 'guest: STOP cfg:u SecureInfoGetRegion: image 0x[0-9a-f]{16} is not a known title \(runtime/guest/title.cpp\)'
       fi || { echo "FAIL: t_cfg_title as '${t:-no row}' (exit $g18)"; grep -a -e '^debug' -e '^guest: STOP' "$FIX/guest-cfg-title.txt" | tail -n 3; tt_ok=0; fail=1; }
     done
-    # falsify round 277: the language block asked first (t_cfg_title_language) without a row
+    # The language block asked first (t_cfg_title_language) without a row
     # stops at that request naming the image's hash; t_cfg_title's region request comes first and
     # never reaches the language's own check in ipc_cfg.cpp.
     set +e
@@ -369,28 +370,28 @@ if [ -x "$GUEST_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ] &&
     printf '3 Z\n' >"$FIX/in-button.txt"; printf '3 A+A\n' >"$FIX/in-twice.txt"
     printf '3 A+\n' >"$FIX/in-plus.txt"; printf '3A\n' >"$FIX/in-space.txt"
     printf '# nothing\n\n' >"$FIX/in-empty.txt"; printf '1 none\n2 A CPAD 1 -1 TOUCH 0 0\n3 none TOUCH 319 239\n4 B CPAD 1 1 GYRO -2147483648 2147483647 0 TOUCH 1 1\n5 none GYRO 7 -7 0\n6 none GYRO 1 1 1 GRAV -32767 32767 0 TOUCH 2 2\n7 A GRAV 0 -512 5\n' >"$FIX/in-ok.txt"
-    # Round 085, the circle pad: a value past the page's 156, no y, a word other than CPAD, a
+    # The circle pad: a value past the page's 156, no y, a word other than CPAD, a
     # second space, a sign without digits.
     printf '3 none CPAD 157 0\n' >"$FIX/in-cpadbig.txt"; printf '3 A CPAD 10\n' >"$FIX/in-cpadone.txt"
     printf '3 A STICK 1 1\n' >"$FIX/in-cpadword.txt"; printf '3 A CPAD 1  1\n' >"$FIX/in-cpadspace.txt"
     printf '3 A CPAD - 1\n' >"$FIX/in-cpadsign.txt"
-    # Round 123, the touch screen: x past 319, y past 239, no y, TOUCH before CPAD, a sign, four
+    # The touch screen: x past 319, y past 239, no y, TOUCH before CPAD, a sign, four
     # digits, text after it.
     printf '3 none TOUCH 320 0\n' >"$FIX/in-touchx.txt"; printf '3 none TOUCH 0 240\n' >"$FIX/in-touchy.txt"
     printf '3 A TOUCH 10\n' >"$FIX/in-touchone.txt"; printf '3 A TOUCH 1 1 CPAD 1 1\n' >"$FIX/in-touchorder.txt"
     printf '3 A TOUCH -1 0\n' >"$FIX/in-touchneg.txt"; printf '3 A TOUCH 0001 0\n' >"$FIX/in-touchlong.txt"
     printf '3 A TOUCH 1 1 x\n' >"$FIX/in-touchtail.txt"
-    # Round 132, HOME and SLEEP: nothing may follow the word, it is not a button, and it is
+    # HOME and SLEEP: nothing may follow the word, it is not a button, and it is
     # written in capitals.
     printf '3 HOME A\n' >"$FIX/in-homebutton.txt"; printf '3 A+HOME\n' >"$FIX/in-homeplus.txt"
     printf '3 SLEEP TOUCH 1 1\n' >"$FIX/in-sleeptouch.txt"; printf '3 home\n' >"$FIX/in-homecase.txt"
-    # Round 150 (--record-input's lines): " TOUCH up" alone, nothing after it or glued to it; a
+    # --record-input's lines: " TOUCH up" alone, nothing after it or glued to it; a
     # HOME or SLEEP may share the frame of the line of buttons before it, but not of another
     # event, a line of buttons may not follow an event in its frame, and an event may not go back.
     printf '3 A TOUCH upx\n' >"$FIX/in-touchup.txt"; printf '3 A TOUCH up 1\n' >"$FIX/in-touchup2.txt"
     printf '3 A\n3 HOME\n3 SLEEP\n' >"$FIX/in-hometwo.txt"; printf '3 HOME\n3 A\n' >"$FIX/in-homeafter.txt"
     printf '3 A\n2 HOME\n' >"$FIX/in-homeback.txt"
-    # Round 210, the gyroscope's turn: past a signed 32-bit value either way, two axes, eleven
+    # The gyroscope's turn: past a signed 32-bit value either way, two axes, eleven
     # digits, a sign without digits, a '+', a second space, GYRO before CPAD or after TOUCH, after
     # HOME, in small letters.
     printf '3 A GYRO 2147483648 0 0\n' >"$FIX/in-gyrobig.txt"; printf '3 A GYRO 0 -2147483649 0\n' >"$FIX/in-gyrosmall.txt"
@@ -399,7 +400,7 @@ if [ -x "$GUEST_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ] &&
     printf '3 A GYRO 1  1 1\n' >"$FIX/in-gyrospace.txt"; printf '3 A GYRO 1 1 1 CPAD 1 1\n' >"$FIX/in-gyroorder.txt"
     printf '3 A TOUCH 1 1 GYRO 1 1 1\n' >"$FIX/in-gyroafter.txt"; printf '3 HOME GYRO 1 1 1\n' >"$FIX/in-gyrohome.txt"
     printf '3 A gyro 1 1 1\n' >"$FIX/in-gyrocase.txt"
-    # Round 214, the gravity: past +-32767 either way, two axes, six digits, a sign without
+    # The gravity: past +-32767 either way, two axes, six digits, a sign without
     # digits, a '+', GRAV before GYRO or after TOUCH, after HOME.
     printf '3 A GRAV 32768 0 0\n' >"$FIX/in-gravbig.txt"; printf '3 A GRAV 0 -32768 0\n' >"$FIX/in-gravsmall.txt"
     printf '3 A GRAV 1 2\n' >"$FIX/in-gravtwo.txt"; printf '3 A GRAV 0 0 000001\n' >"$FIX/in-gravlong.txt"
@@ -407,7 +408,7 @@ if [ -x "$GUEST_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ] &&
     printf '3 A GRAV 1 1 1 GYRO 1 1 1\n' >"$FIX/in-gravorder.txt"; printf '3 A TOUCH 1 1 GRAV 1 1 1\n' >"$FIX/in-gravafter.txt"
     printf '3 HOME GRAV 1 1 1\n' >"$FIX/in-gravhome.txt"
     printf '1 A TOUCH up\n4 B TOUCH 1 2\n4 HOME\n6 none\n@ open /a\n+1 A\n+1 SLEEP\n+2 none\n' >"$FIX/in-rec.txt"
-    # Round 113, anchors: a relative line before any anchor, an absolute one after one, "+0", an
+    # anchors: a relative line before any anchor, an absolute one after one, "+0", an
     # unknown kind, a name without '/', a '/' in an open name, "//" in a RomFS path, a script
     # that ends with an anchor, and a RomFS anchor naming no file of --romfs's image (without
     # --romfs it is accepted: no RomFS read can come, as for every docs/input script below).
@@ -416,14 +417,14 @@ if [ -x "$GUEST_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ] &&
     printf '@ open a\n+1 A\n' >"$FIX/in-anslash.txt"; printf '@ open /a/b\n+1 A\n' >"$FIX/in-andir.txt"
     printf '@ romfs /a//b\n+1 A\n' >"$FIX/in-antwo.txt"; printf '1 A\n@ open /a\n' >"$FIX/in-anend.txt"
     printf '@ romfs /dir/four.bin\n+1 A\n' >"$FIX/in-annone.txt"
-    # Round 117 (review 201): a zero-length file (/dir/empty.bin), a RomFS name that is a prefix of
+    # A zero-length file (/dir/empty.bin), a RomFS name that is a prefix of
     # a file's (/dir/two of two.bin) and one that a file's name is a prefix of, and "+" lines that
     # do not rise within an anchor.
     printf '@ romfs /dir/empty.bin\n+1 A\n' >"$FIX/in-anempty.txt"
     printf '@ romfs /dir/two\n+1 A\n' >"$FIX/in-anprefix.txt"
     printf '@ romfs /dir/two.bin.x\n+1 A\n' >"$FIX/in-anlong.txt"
     printf '@ open /a\n+5 A\n+3 none\n' >"$FIX/in-annorise.txt"
-    # Round 113: the lines are as many as the file holds (no longer 256); round 150: a file of
+    # The lines are as many as the file holds (no longer 256); a file of
     # 16 MiB or more is refused (1 MiB before). in-long.txt has 60000 lines in 1.3 MB: past every
     # old limit (256 lines, 16 KB, 1 MiB), as a recording of an owner's play with the stick moving.
     awk 'BEGIN { for (i = 1; i <= 60000; ++i) printf "%d %s CPAD %d -1\n", i, (i % 2 ? "A+B" : "none"), i % 150 }' >"$FIX/in-long.txt"
@@ -469,7 +470,7 @@ if [ -x "$GUEST_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ] &&
     else
       echo "FAIL: guest --input-script option (exit $g12, $g13, $g13l, $g13r)"; tail -n 2 "$FIX/guest-twoinput.txt" "$FIX/guest-input-smoke.txt" "$FIX/guest-input-long.txt" "$FIX/guest-input-rec.txt"; fail=1
     fi
-    # The committed scripts (docs/input/*.input, e.g. new-game.input of round 084): the real
+    # The committed scripts (docs/input/*.input, e.g. new-game.input): the real
     # program needs the owner's ROM, so here the guest only has to accept each one and run.
     for script in docs/input/*.input; do
       set +e
@@ -503,7 +504,7 @@ if [ -x "$GUEST_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ] &&
         echo "FAIL: guest test $short (exit $grc):"; grep -v '^svc ' "$FIX/guest-$tname.txt" | tail -8; fail=1
       fi
     done
-    # Round 098: the DSP's mixer. The tones in tests/guest/dsp_mix_tones.h are what
+    # The DSP's mixer. The tones in tests/guest/dsp_mix_tones.h are what
     # tests/guest/dsp_mix.py makes (our own encoder); each t_dsp_mix_* program runs again with
     # --audio-out, its file must be what dsp_mix.py's model of the same frames makes, and its log
     # must be the one of the run without the option. A file that cannot be made is refused.
@@ -554,7 +555,7 @@ sys.exit(0 if d == bytes(want) else 1)' "$FIX/save/t_fs_save_write/savedata/new.
     fi
     # s_<name>.c: a program that must be STOPPED - it asks for something that has no
     # implementation, and the only correct answer is exit 3 with a STOP line, before any PASS.
-    # Round 132: tests/guest/s_<name>.input, if there is one, is passed as --input-script.
+    # tests/guest/s_<name>.input, if there is one, is passed as --input-script.
     for src in tests/guest/s_*.c; do
       [ -e "$src" ] || continue
       tname=$(basename "$src" .c)
@@ -587,8 +588,8 @@ sys.exit(0 if d == bytes(want) else 1)' "$FIX/save/t_fs_save_write/savedata/new.
       fi
     done
     # c_<name>.c: a program that writes memory the game may only read (VRAM, ledger A76; HID's
-    # block, A81), or reads through null (round 239, item 134). The host must kill it (SIGSEGV:
-    # exit 139) after its line "debug: VRAM read", before any PASS. Round 239: the kill comes
+    # block, A81), or reads through null. The host must kill it (SIGSEGV:
+    # exit 139) after its line "debug: VRAM read", before any PASS. The kill comes
     # after exactly one named line, "guest: STOP data abort at pc 0x<8 digits> (guest code),
     # address 0x<8 digits>, ..." (svc.cpp on_fatal); a first line "// expect-stop: <text>", if
     # there is one, must be on it too. tests/guest/c_<name>.input, if there is one, is passed as
@@ -600,7 +601,7 @@ sys.exit(0 if d == bytes(want) else 1)' "$FIX/save/t_fs_save_write/savedata/new.
       want=$(sed -n '1s|^// expect-stop: ||p' "$src")
       grc=$(cat "$FIX/guest-$tname.rc" 2>/dev/null || echo missing)
       stopline=$(grep -a '^guest: STOP ' "$FIX/guest-$tname.txt" | head -n 1)
-      # Falsify round 239: a line "// expect-pc-in: <function>" names the function the faulting
+      # A line "// expect-pc-in: <function>" names the function the faulting
       # instruction is in; the line's pc must lie inside it (tests/guest/pc-in-symbol.py), so a
       # pc that is lr or another guest address is refused.
       pcin=$(sed -n 's|^// expect-pc-in: ||p' "$src" | head -n 1)
@@ -630,7 +631,7 @@ sys.exit(0 if d == bytes(want) else 1)' "$FIX/save/t_fs_save_write/savedata/new.
       if [ -z "$n" ]; then
         echo "FAIL: $src has no first-line '// frames: <n>' comment"; fail=1; continue
       fi
-      # (Round 113: a second line "// romfs: tree" gives the program a RomFS with a directory
+      # (a second line "// romfs: tree" gives the program a RomFS with a directory
       # tree: run-one.sh passes it tests/guest/romfs_tree.py's image.)
       grc=$(cat "$FIX/guest-$tname.rc" 2>/dev/null || echo missing)
       last=$(grep -a '^guest: ' "$FIX/guest-$tname.txt" | tail -n 1)
@@ -664,7 +665,7 @@ sys.exit(0 if d == bytes(want) else 1)' "$FIX/save/t_fs_save_write/savedata/new.
     else
       echo "FAIL: --stop-at-frame (exit $sa1, $sa2, $sa3, $sa4)"; tail -n 2 "$SA/stop.txt" "$SA/both.txt" "$SA/bad.txt"; diff "$SA/stop-head.txt" "$SA/end-head.txt" | head -4; fail=1
     fi
-    # Falsification of round 214: a savestate of f_hid_accel_gravity saved at frame 2, inside its
+    # A savestate of f_hid_accel_gravity saved at frame 2, inside its
     # first GRAV line, loads into a run that still gives that gravity from frame 3 on
     # (ipc_hid.cpp hid_state_load: script_held_gravity), and a script that differs from it only
     # in one GRAV value is refused at the load (script_hash covers a line's gravity).
@@ -678,18 +679,18 @@ sys.exit(0 if d == bytes(want) else 1)' "$FIX/save/t_fs_save_write/savedata/new.
     if [ "$gs1" -eq 4 ] && grep -aq '^guest: STATE saved at frame 2 ' "$GS/save.txt" &&
        [ "$gs2" -eq 4 ] && grep -aqx 'debug: PASS hid_accel_gravity' "$GS/load.txt" && ! grep -aq 'FAIL\|STOP' "$GS/load.txt" &&
        [ "$gs3" -eq 2 ] && grep -aqx 'guest: FAIL state-load: the hid:USER record was saved with another --input-script' "$GS/other.txt"; then
-      echo "ok:   a savestate inside a GRAV line keeps its gravity at the load, and a script with another GRAV value is refused (falsify round 214)"
+      echo "ok:   a savestate inside a GRAV line keeps its gravity at the load, and a script with another GRAV value is refused"
     else
       echo "FAIL: savestate of a GRAV script (save $gs1, load $gs2, other script $gs3):"
       grep -a '^debug: \|^guest: \(STOP\|FAIL\|STATE\)' "$GS/save.txt" "$GS/load.txt" "$GS/other.txt" | tail -n 4; fail=1
     fi
-    # Round 113: f_input_anchor sees its two anchors at the frames its own requests name, once each.
+    # f_input_anchor sees its two anchors at the frames its own requests name, once each.
     if [ "$(grep -a '^guest: input anchor' "$FIX/guest-f_input_anchor.txt" | tr '\n' '|')" = "guest: input anchor 1 open /anchor.bin at frame 6|guest: input anchor 2 romfs /dir/three.bin at frame 14|guest: input anchor 3 romfs /one.bin at frame 22|" ]; then
       echo "ok:   guest program f_input_anchor names its three anchors at frames 6, 14 and 22"
     else
       echo "FAIL: f_input_anchor's anchor lines:"; grep -a '^guest: input anchor' "$FIX/guest-f_input_anchor.txt"; fail=1
     fi
-    # Round 117: an anchor that never comes is named before END (and nothing else is: f_input_anchor
+    # An anchor that never comes is named before END (and nothing else is: f_input_anchor
     # above sees all its anchors and prints no such line).
     if [ "$(grep -a '^guest: input anchor' "$FIX/guest-f_input_anchor_miss.txt")" = "guest: input anchor 1 open /never.bin never seen; 1 script lines not held" ] &&
        ! grep -aq 'never seen' "$FIX/guest-f_input_anchor.txt"; then
@@ -697,7 +698,7 @@ sys.exit(0 if d == bytes(want) else 1)' "$FIX/save/t_fs_save_write/savedata/new.
     else
       echo "FAIL: f_input_anchor_miss's anchor line:"; grep -a '^guest: input anchor' "$FIX/guest-f_input_anchor_miss.txt"; fail=1
     fi
-    # Round 101 (D23, ledger A299-A301): the audio frames on the virtual clock. The line before
+    # D23 (ledger A299-A301): the audio frames on the virtual clock. The line before
     # END counts them: those due before the VBlank pair after the last frame (the formulas in
     # f_dsp_frame.c): 207 for --frames 60, 4094 for --frames 1200.
     for case in "f_dsp_frame|207" "f_dsp_frame_count|4094"; do
@@ -777,8 +778,7 @@ sys.exit(0 if d == bytes(want) else 1)' "$FIX/save/t_fs_save_write/savedata/new.
     else
       echo "FAIL: pica-replay on f_capture's recording (exit $rc):"; sed 's/^/      /' "$FIX/replay-cap-e.txt"; fail=1
     fi
-    # --- round 065 guest checks (review 136) -------------------------------------------------
-    # (1) Review 129: what --capture compares of the linear heap. f_capture_heap (4 pages, run
+    # (1) What --capture compares of the linear heap. f_capture_heap (4 pages, run
     # above without --capture by the f_ loop) is captured, and tests/capture-heap-check.py replays
     # the MEMORY records onto a model heap and compares it, at each RequestDMA, with the heap the
     # program held: a last page never compared, blocks compared on their first 16 bytes only and a
@@ -807,7 +807,7 @@ sys.exit(0 if d == bytes(want) else 1)' "$FIX/save/t_fs_save_write/savedata/new.
     else
       echo "FAIL: the capture of c_capture_kill (exit $ck):"; cat "$FIX/capture-killed-k.txt"; fail=1
     fi
-    # (3) Review 107, M01: --frames 1 on a program that is stuck (the audio frame woke only
+    # (3) --frames 1 on a program that is stuck (the audio frame woke only
     # threads that wait again) must still end in the STOP, not in END: the stop check comes first.
     set +e
     sh tools/run-guest.sh "$FIX/guest/s_dsp_frame_only.elf" 30 "$FIX/guest/guest" --romfs "$ROMFS" --save-dir "$(save_dir s_dsp_frame_only_1 tests/guest/s_dsp_frame_only.c)" --frames 1 >"$FIX/guest-dsp-only-1.txt" 2>&1; cd1=$?
@@ -818,7 +818,6 @@ sys.exit(0 if d == bytes(want) else 1)' "$FIX/save/t_fs_save_write/savedata/new.
     else
       echo "FAIL: s_dsp_frame_only with --frames 1 (exit $cd1):"; grep -av '^svc ' "$FIX/guest-dsp-only-1.txt" | tail -4; fail=1
     fi
-    # --- end of round 065 guest checks -------------------------------------------------------
     # --- the boundary between the guest and the app --------------
     # (1) runtime/shared/boundary.h compiles for the three builds that share it, the guest's
     # (NDK armv7a), the app's (NDK aarch64) and the host's: its static_asserts pin the layout.
@@ -863,7 +862,7 @@ sys.exit(0 if d == bytes(want) else 1)' "$FIX/save/t_fs_save_write/savedata/new.
       echo "FAIL: f_boundary_draw through the boundary (exit $lrc, $nli of 3 images, differ $d1 $d2):"
       cat "$LV/check.txt"; grep -a '^pica-live\|^guest: ' "$LV/run.txt" | tail -n 4; fail=1
     fi
-    # Round 121: with --boundary the per-call svc lines are kept in memory and only the last 64
+    # With --boundary the per-call svc lines are kept in memory and only the last 64
     # are written, after the END line, under their header (runtime/hle/svc.cpp).
     svc_before=$(sed -n '/^guest: END after 6 frames$/q;p' "$LV/run.txt" | grep -ac '^svc 0x' || true)
     svc_after=$(sed -n '/^svc: the last 64 of [0-9]* calls (kept in memory with --boundary):$/,$p' "$LV/run.txt" | grep -ac '^svc 0x' || true)
@@ -872,7 +871,7 @@ sys.exit(0 if d == bytes(want) else 1)' "$FIX/save/t_fs_save_write/savedata/new.
     else
       echo "FAIL: --boundary's svc lines: $svc_before before the END line (want 0), $svc_after under the header (want 64)"; fail=1
     fi
-    # Falsify round 121: the 64 kept are the last 64, in order - the same lines a host run of the
+    # The 64 kept are the last 64, in order - the same lines a host run of the
     # same program (no --boundary) writes last before its END; and a STOP with --boundary is
     # followed by the ring too, whose last line is the call that stopped.
     rm -rf "$LV/h"; mkdir -p "$LV/h"
@@ -893,7 +892,7 @@ sys.exit(0 if d == bytes(want) else 1)' "$FIX/save/t_fs_save_write/savedata/new.
     else
       echo "FAIL: a STOP with --boundary did not write its kept svc lines after the STOP line (exit $src)"; grep -a '^guest: STOP\|^svc\|^pica-live' "$LV/stop.txt" | head -5; fail=1
     fi
-    # Round 124: the kept lines also reach the log when no atexit handler runs (svc.cpp on_fatal,
+    # The kept lines also reach the log when no atexit handler runs (svc.cpp on_fatal,
     # svc_kept_flush). ring <log>: the svc lines under the header.
     ring() { sed -n '/^svc: the last [0-9]* of [0-9]* calls (kept in memory with --boundary):$/,$p' "$1" | grep -a '^svc 0x' || true; }
     # (a) A fault: c_vram_write's write to VRAM under --boundary (and so under the capture's write
@@ -907,7 +906,7 @@ sys.exit(0 if d == bytes(want) else 1)' "$FIX/save/t_fs_save_write/savedata/new.
        [ "$(ring "$LV/fault.txt")" = "$(grep -a '^svc 0x' "$FIX/guest-c_vram_write.txt")" ] &&
        grep -a '^guest: STOP \|^svc: the last ' "$LV/fault.txt" | head -n 1 |
          grep -aq '^guest: STOP data abort at pc 0x[0-9a-f]\{8\} (guest code), address 0x1f000400, '; then
-      # Falsify round 239: the data abort line comes first, then the kept svc lines (C3).
+      # The data abort line comes first, then the kept svc lines (C3).
       echo "ok:   a guest that dies by SIGSEGV with --boundary writes its kept svc lines first (exit 139 kept)"
     else
       echo "FAIL: a SIGSEGV with --boundary did not write the kept svc lines:"; grep -a '^debug\|^svc\|^pica-live\|^guest' "$LV/fault.txt" | tail -5; fail=1
@@ -934,7 +933,7 @@ sys.exit(0 if d == bytes(want) else 1)' "$FIX/save/t_fs_save_write/savedata/new.
     # The reader runs in the background; t.done marks its end, which is waited for too, so that
     # nothing still holds the boundary file's lock when the next test (or run) starts.
     rm -rf "$LV/t" "$LV/t.rc" "$LV/t.txt" "$LV/t.done"; mkdir -p "$LV/ts"
-    # Falsify round 124: the boundary file by its absolute path, which pkill below matches, so
+    # The boundary file by its absolute path, which pkill below matches, so
     # that the SIGTERM reaches only this tree's guest, never a concurrent run's in another worktree.
     ALV=$(pwd)/$LV
     # live_ready <tag>: waits until pica-live has drawn frame 9 of <tag>'s run (or the run has
@@ -956,7 +955,7 @@ sys.exit(0 if d == bytes(want) else 1)' "$FIX/save/t_fs_save_write/savedata/new.
     else
       echo "FAIL: a SIGTERM with --boundary (exit $(cat "$LV/t.rc" 2>/dev/null)):"; grep -a '^guest\|^svc:\|^pica-live' "$LV/t.txt" | tail -4; fail=1
     fi
-    # Falsify round 124. endless <tag> [signal to start ignored]: f_boundary_draw under --boundary
+    # endless <tag> [signal to start ignored]: f_boundary_draw under --boundary
     # without end, as in (c); sets epid to its qemu-arm process once its ring is full (live_ready).
     # endless_end <tag>: waits for its reader to end (t.done above). <tag>.rc is the guest's exit.
     endless() {
@@ -989,7 +988,7 @@ sys.exit(ctypes.CDLL(None, use_errno=True).syscall(nr, int(sys.argv[1]), int(sys
         *) [ -n "$epid" ] && kill -s "$s" "$epid" 2>/dev/null || true ;;
       esac
       endless_end "d$s"
-      # Falsify round 239: a sent signal (si_code <= 0) is no data abort and has no such line.
+      # A sent signal (si_code <= 0) is no data abort and has no such line.
       if [ "$(cat "$LV/d$s.rc" 2>/dev/null)" = "$want" ] &&
          ! grep -aq '^guest: STOP data abort' "$LV/d$s.txt" &&
          grep -aqx 'svc: the last 64 of [0-9]* calls (kept in memory with --boundary):' "$LV/d$s.txt" &&
@@ -1028,7 +1027,7 @@ sys.exit(ctypes.CDLL(None, use_errno=True).syscall(nr, int(sys.argv[1]), int(sys
     else
       echo "FAIL: a SIGTERM to the guest's second thread ($fn threads, exit $(cat "$LV/fT.rc" 2>/dev/null)):"; grep -a '^guest\|^svc:\|^pica-live' "$LV/fT.txt" | tail -4; fail=1
     fi
-    # (g) Round 131: a signal the kernel sends with a positive si_code (a tty's ^C or hangup is
+    # (g) a signal the kernel sends with a positive si_code (a tty's ^C or hangup is
     # SI_KERNEL; here F_SETSIG's POLL_IN, tests/guest/sigio-send.py, which checks the code on
     # itself first) is no fault: SIGINT, SIGHUP and SIGTERM end the guest within 1 s with their own
     # status (128 + n), after the 64 kept lines. Before, on_fatal took it for a fault and returned:
@@ -1050,7 +1049,7 @@ sys.exit(ctypes.CDLL(None, use_errno=True).syscall(nr, int(sys.argv[1]), int(sys
         echo "FAIL: a kernel-sent SIG$s with --boundary (sent: $gsent, alive 1 s after: $galive, exit $(cat "$LV/g$s.rc" 2>/dev/null), want $want):"; cat "$LV/g$s.send"; grep -a '^guest\|^svc:\|^pica-live' "$LV/g$s.txt" | tail -4; fail=1
       fi
     done
-    # (h) Falsify round 239: a real SIGBUS, in host code. The boundary file shrunk to 0 bytes
+    # (h) a real SIGBUS, in host code. The boundary file shrunk to 0 bytes
     # under a running guest: its next access to the mapping faults (SIGBUS, docs/reference
     # mmap(2): "access to a portion of the buffer that does not correspond to the file"), and
     # on_fatal names it "(host code) ... (SIGBUS)" before the signal ends the guest (135).
@@ -1072,7 +1071,7 @@ sys.exit(ctypes.CDLL(None, use_errno=True).syscall(nr, int(sys.argv[1]), int(sys
     # (3) The app's stop request wakes the guest waiting on a full ring: after 2 frames the reader
     # waits until the guest has published 5 (the ring is full) and waits, then asks; the guest
     # ends with exit 5 and its line, and no wait on either side timed out. Its --capture of the
-    # same run replays: frames 0-5 once each (review 178: the stop recorded frame 5 twice).
+    # same run replays: frames 0-5 once each.
     set +e
     "$BUILD/pica-live" "$LV/s.bin" "$LV/stop" 2000 --stop-after 2 -- sh tools/run-guest.sh "$FIX/guest/f_boundary_draw.elf" 30 "$FIX/guest/guest" --romfs "$ROMFS" --save-dir "$(save_dir f_boundary_draw tests/guest/f_boundary_draw.c)" --frames 100 --capture "$LV/stopcap" --boundary "$LV/s.bin" >"$LV/stop.txt" 2>&1; src=$?
     "$PR" replay "$LV/stopcap" >"$LV/stopcap.txt" 2>&1
@@ -1257,11 +1256,11 @@ EOF
     if [ "$in_ok" -eq 1 ]; then
       echo "ok:   the app's input sample reaches HID's PAD and touch sections; the script wins; a bad sample stops"
     fi
-    # --- round 088 (docs/findings.md, round 082): the other guards of a bad input sample ---------
+    # --- the other guards of a bad input sample ---------
     # Each sample breaks one rule of the boundary's input block (boundary.h, "Input") and nothing
     # else, so it kills the mutation that drops that one condition of ipc_hid.cpp's stop: (e) a
     # touch at y 240 (x in range); (f) "not down" that still carries a position; (g) pad bit 12;
-    # (h) touch_down 2; round 214: (k) a gravity word past +32767, (l) one past -32767.
+    # (h) touch_down 2; (k) a gravity word past +32767, (l) one past -32767.
     in88_ok=1
     for c in e f g h k l; do
       case $c in
@@ -1372,11 +1371,11 @@ EOF
     # first line's " TOUCH up" (without it the touch section is not written and the hashes differ);
     # (plain) a legacy mark comment still replays without changing the input.
     # (home) b_apt_boundary with the app's HOME: the record has the HOME line, the replay gives the
-    # same notifications and APT lines; (gyro, round 210) the app's accumulated angles (gyro=, at=):
+    # same notifications and APT lines; (gyro) the app's accumulated angles (gyro=, at=):
     # the first sample only gives the angles to take differences to, then a yaw of -256 to 256
     # across the wrap (a turn of 512) and a pitch and roll turn: the guest's log names each turn at
     # its frame and its end at the next, the record holds them as " GYRO" lines, and the replay
-    # logs the same turns at the same frames; (grav, round 214) the app's gravity (grav=, at=):
+    # logs the same turns at the same frames; (grav) the app's gravity (grav=, at=):
     # given from the first frame, changed, none, given again: the log names where it starts and
     # stops, the record holds the three gravities as " GRAV" lines, and the replay's hashes (which
     # cover the accelerometer section) and gravity lines are the same. --record-input with
@@ -1438,7 +1437,7 @@ EOF
     if [ "$brc" -ne 2 ] || [ "$(grep -a '^guest: FAIL' "$RC/both.txt")" != "guest: FAIL record-input: with --input-script the script is the record" ]; then
       echo "FAIL: --record-input with --input-script was not refused (exit $brc)"; rec_ok=0; fail=1
     fi
-    # Round 150: --gx-hash, the GX fingerprint: f_boundary_draw hands one command list a frame to
+    # --gx-hash, the GX fingerprint: f_boundary_draw hands one command list a frame to
     # the GPU, so with --gx-hash 2 over 6 frames it prints frames 2, 4, 6 with 2, 4, 6 lists, three
     # different hashes, and the same three lines in a second run; a bad interval is refused.
     gx1=$(sh tools/run-guest.sh "$FIX/guest/f_boundary_draw.elf" 30 "$FIX/guest/guest" --romfs "$ROMFS" --save-dir "$(save_dir f_boundary_draw tests/guest/f_boundary_draw.c)" --frames 6 --gx-hash 2 2>&1 | grep -a '^guest: gx ' | tr '\n' '|' || true)
@@ -1458,7 +1457,7 @@ EOF
     if [ "$rec_ok" -eq 1 ]; then
       echo "ok:   --record-input writes what HID took from the app (buttons, circle pad, touch, HOME, save opens as anchors, the gyroscope's turns, the gravity) and replays to the same HID bytes, APT notifications and turns; refused with --input-script; --gx-hash prints the command lists' fingerprint, the same in two runs"
     fi
-    # Round 210: the gyroscope's log line comes where the turn starts or stops, not at a change
+    # The gyroscope's log line comes where the turn starts or stops, not at a change
     # while it turns: f_hid_five_events.input turns from pair 2, turns otherwise at 4, stops at 5.
     gl=$(sh tools/run-guest.sh "$FIX/guest/f_hid_five_events.elf" 30 "$FIX/guest/guest" --frames 6 --input-script tests/guest/f_hid_five_events.input 2>&1 | grep -a '^guest: input frame [0-9]* gyro ' | tr '\n' '|' || true)
     if [ "$gl" = "guest: input frame 2 gyro 65536 -1 7|guest: input frame 5 gyro 0 0 0|" ]; then
@@ -1466,7 +1465,7 @@ EOF
     else
       echo "FAIL: gyroscope log lines: '$gl'"; fail=1
     fi
-    # --- falsification of round 150: the record where the shipped cases give no evidence --------
+    # --- the record where the shipped cases give no evidence --------
     # (gap) b_hid_record with the stick along Y alone (CPAD 0 80) from the start and one sample
     # only once the app read frame 31 (never 30: the guest publishes pair 30's frame and then, in
     # the same idle, takes pair 30's input, so a sample the app writes on reading frame 30 is taken
@@ -1566,7 +1565,7 @@ EOF
     if [ "$r150f_ok" -eq 1 ]; then
       echo "ok:   falsification 150: a line after several pending anchors counts from the last; a Y-only stick; a stale record file made anew; SLEEP and held HOMEs replay; no record through a link; the GX fingerprint is every list's words"
     fi
-    # --- falsification of round 138: an app event during a sleep, and the script's D12 ---------
+    # --- an app event during a sleep, and the script's D12 ---------
     # tests/guest/b_apt_boundary_sleep.c stays 8 pairs in each stretch of a sleep; the app writes
     # SLEEP before the start and HOME once it read frame 7 (query: SLEEP_QUERY taken, no reply
     # yet), 15 (accepted: SLEEP_ACCEPTED taken, no ReplySleepNotificationComplete yet) or 23
@@ -1630,7 +1629,7 @@ EOF
     if [ "$au_ok" -eq 1 ]; then
       echo "ok:   the guest's audio frames cross the boundary's audio ring as --audio-out writes them (4094 and 8 frames)"
     fi
-    # Review 195's falsifier: without a consumer (audio_consumer 0) the same program, which makes
+    # Without a consumer (audio_consumer 0) the same program, which makes
     # 4094 audio frames, writes nothing into the ring: audio_written 0, nothing read, no timeout.
     set +e
     timeout -s KILL 120 "$BUILD/boundary/t_audio" live-noconsumer "$LV/au-nc.bin" "$LV/au-nc.raw" -- sh tools/run-guest.sh "$FIX/guest/f_dsp_frame_count.elf" 60 "$FIX/guest/guest" --romfs "$ROMFS" --save-dir "$(save_dir f_dsp_frame_count tests/guest/f_dsp_frame_count.c)" --frames 1200 --boundary "$LV/au-nc.bin" --audio-out "$LV/au-nc.wav" >"$LV/au-nc.txt" 2>&1; ncrc=$?
@@ -1643,7 +1642,7 @@ EOF
     else
       echo "FAIL: the audio ring without a consumer (exit $ncrc):"; grep -a '^t_audio\|^guest: \|^dsp:' "$LV/au-nc.txt" | tail -n 5; fail=1
     fi
-    # Round 151's falsifier: --measure's dsp time (capture.cpp, capture_dsp_begin/end) with the
+    # --measure's dsp time (capture.cpp, capture_dsp_begin/end) with the
     # audio ring in use. f_dsp_frame_count under t_audio live with --boundary, --capture and
     # --measure 25: the guest waits at the ring inside its audio frames (the wait stage), so a dsp
     # time that kept that wait would exceed the game's figure, which excludes it; and a dsp time
@@ -1673,7 +1672,6 @@ PY
     else
       echo "FAIL: --measure's dsp time with the audio ring (exit $fmrc):"; grep -a '^t_audio\|^guest: MEASURE' "$LV/fm.txt" | tail -n 5; fail=1
     fi
-    # --- end of round 078 guest checks -------------------------------------------------------
   else
     echo "FAIL: guest loader or its synthetic programs do not build:"; cat "$FIX/guest-build.txt"; fail=1
   fi
@@ -1721,7 +1719,7 @@ got = [pat.search(l.rstrip("\n")) for l in lines]
 print(1 if len(lines) == 3 and all(got) and all(0 < float(m.group(2)) <= float(m.group(1)) for m in got) else 0)
 PY
 )
-  # The review of round 151: with --measure 2 the block's fault count (1) is the per-frame mean (0.5)
+  # With --measure 2 the block's fault count (1) is the per-frame mean (0.5)
   # times its 2 frames - the two figures are labelled apart and agree.
   mf2_ok=0
   if [ "$mfr2" -eq 4 ] && grep -aq '^guest: MEASURE frames 1-2, .* 0\.5 write faults, .* the write-fault handler over the block: 1 faults, [1-9][0-9]* us$' "$FIX/guest-measure-fault2.txt"; then mf2_ok=1; fi
@@ -1798,7 +1796,7 @@ kinds = {
     "change": (re.compile(r"^guest: SAVE frame 0 change ([0-9.]+) ms: wait ([0-9.]+), view ([0-9.]+)" + th), "guest"),
     "commit": (re.compile(r"^guest: SAVE frame 0 commit ([0-9.]+) ms: copy ([0-9.]+), queue ([0-9.]+)" + th), "guest"),
     "durable": (re.compile(r"^guest: SAVE frame 0 durable ([0-9.]+) ms: undo copy\+fsync ([0-9.]+), fsync undo dir ([0-9.]+), "
-                           r"rename\+fsync save-dir ([0-9.]+), apply ([0-9.]+), fsync files ([0-9.]+), fsync dir ([0-9.]+), "
+                           r"rename\+fsync save-dir ([0-9.]+), apply\+fsync files ([0-9.]+), fsync dir ([0-9.]+), "
                            r"rename\+fsync save-dir ([0-9.]+), remove undo ([0-9.]+)" + th), "helper"),
 }
 save = [l.rstrip("\n") for l in open(sys.argv[1], errors="replace") if l.startswith("guest: SAVE ")]
@@ -1877,7 +1875,7 @@ PY
   done
 fi
 
-# (4) Review 136, capture: the first and last byte of a page and of a 32-byte block of the linear
+# (4) Capture: the first and last byte of a page and of a 32-byte block of the linear
 # heap (tests/guest/f_capture_heap_edge.c, tests/capture-heap-edge-check.py).
 if [ -x "$FIX/guest/guest" ] && [ -e "$FIX/guest/f_capture_heap_edge.elf" ]; then
   rm -rf "$FIX/cap-he"
@@ -1891,7 +1889,7 @@ if [ -x "$FIX/guest/guest" ] && [ -e "$FIX/guest/f_capture_heap_edge.elf" ]; the
     echo "FAIL: the capture of f_capture_heap_edge (exit $che):"; cat "$FIX/capture-heap-edge.txt"; fail=1
   fi
 fi
-# (5) Round 089, capture's write tracking (review 186): every writer of the linear heap reaches
+# (5) capture's write tracking: every writer of the linear heap reaches
 # the recording - the program's own store into a page protected by a compare, FSFile Read's
 # pread (a kernel write, no fault), a service's memcpy (CFG), a page committed after the
 # tracking began, a second store after the page was protected again
@@ -1919,7 +1917,6 @@ if [ -x "$FIX/guest/guest" ] && [ -e "$FIX/guest/f_capture_track.elf" ] && [ -e 
     echo "FAIL: c_capture_freed under --capture was not killed (exit $cfr):"; tail -n 3 "$FIX/guest-cap-fr.txt"; fail=1
   fi
 fi
-# --- end of round 069 ---------------------------------------------------------------------------
 
 # --- --svc-trace and tools/trace-diff.py ----------------------
 # (1) --svc-trace writes each call with its thread, and at SendSyncRequest the request's first
@@ -2019,7 +2016,7 @@ if [ -x "$FIX/guest/guest" ] && [ -e "$FIX/guest/t_state_kinds.elf" ] && [ -e "$
   else
     echo "FAIL: savestates of the services (tests/guest/state_services.sh):"; cat "$FIX/state-services.txt"; fail=1
   fi
-  # tests/guest/state_frames.sh (round 185): f_boundary_draw saved and loaded with --capture and
+  # tests/guest/state_frames.sh: f_boundary_draw saved and loaded with --capture and
   # with --boundary under pica-live, and through the app's requests, shows the pictures of the
   # run that was never stopped; a damaged renderer.bin is refused by name.
   if [ -x "$BUILD/pica-live" ] && [ -x "$BUILD/pica-replay" ] && [ -e "$FIX/guest/f_boundary_draw.elf" ]; then
@@ -2090,7 +2087,8 @@ if [ -x "$FIX/guest/guest" ] && [ -e "$FIX/guest/t_state_kinds.elf" ] && [ -e "$
   fi
   # tests/guest/save_order.sh: the helper's fsyncs come in the power-loss order (strace's trace),
   # which no kill sees; tests/guest/save_stop_drain.sh: a STOP during a slowed helper job waits.
-  for so in "save-quit:SAVE-QUIT:save_quit:normal save on quit" "save-order:SAVE-ORDER:save_order:the save's power-loss order" "save-stop-drain:SAVE-STOP-DRAIN:save_stop_drain:a STOP drains the save's helper"; do
+  for so in "save-late:SAVE-LATE:save_late:late write errors" \
+            "save-quit:SAVE-QUIT:save_quit:normal save on quit" "save-order:SAVE-ORDER:save_order:the save's power-loss order" "save-stop-drain:SAVE-STOP-DRAIN:save_stop_drain:a STOP drains the save's helper"; do
     sf=${so%%:*} so=${so#*:}; sk=${so%%:*} so=${so#*:}; sn=${so%%:*} sd=${so#*:}
     if grep -q "^$sk: PASS" "$FIX/$sf.txt"; then
       echo "ok:   $sd: $(sed -n "s/^$sk: PASS //p" "$FIX/$sf.txt") (tests/guest/$sn.sh)"
@@ -2106,7 +2104,7 @@ fi
 # build/guest/guest is a target of the build (CMakeLists.txt, target guest), so a guest source
 # newer than the binary rebuilds it and a stale guest cannot survive `cmake --build`. Up to date,
 # the build leaves it alone; after a touch of a .cpp and of a header of runtime/hle (contents
-# unchanged), it rebuilds it each time. Round 122: the touches land on a copy of the tree with
+# unchanged), it rebuilds it each time. The touches land on a copy of the tree with
 # its own build directory, never on the working tree (a touch there made every later build of
 # the guest rebuild it, and raced with a parallel build): the check ends by verifying the tree's
 # own files kept their modification times.

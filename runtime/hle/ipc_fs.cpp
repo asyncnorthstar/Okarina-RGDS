@@ -73,8 +73,8 @@ constexpr uint64_t kSaveFileMax = 0x100000;
 // in this order, each step on disk before the next (fsync):
 //   1. the archive's files copied to an undo directory: into savedata.undo.tmp, files and
 //      directory fsynced, then renamed to savedata.undo and the rename synced;
-//   2. the job's files written into savedata/ in place, the files it no longer has unlinked;
-//   3. the files and savedata/ fsynced; savedata.undo renamed to savedata.drop - that rename is
+//   2. obsolete files unlinked, each job file written and fsynced in place in savedata/;
+//   3. savedata/ fsynced; savedata.undo renamed to savedata.drop - that rename is
 //      the commit point - and the rename synced; savedata.drop removed.
 // So savedata/ is written in place only after its undo copy is durable (step 1 before 2): a power
 // loss at any point leaves either savedata/ as committed before, or savedata.undo beside it,
@@ -319,7 +319,7 @@ bool read_all(int fd, char* to, size_t size) {
 }
 bool write_all(int fd, const char* from, size_t size) {
   for (size_t done = 0; done < size;) {
-    const ssize_t n = pwrite64(fd, from + done, size - done, off64_t(done));
+    const ssize_t n = TEMP_FAILURE_RETRY(pwrite64(fd, from + done, size - done, off64_t(done)));
     if (n <= 0) return false;
     done += size_t(n);
   }
@@ -369,28 +369,29 @@ bool job_run(const SaveJob& job, char* why, size_t size) {
     char path[4600];
     snprintf(path, sizeof path, "%s%s", dir, f.name);
     const int fd = open(path, O_WRONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0644);
-    ok = fd >= 0 && ftruncate64(fd, off64_t(f.size)) == 0 && write_all(fd, f.data, f.size);
+    // ASSUMPTION: a reopened descriptor may miss writeback errors. Revisit if all
+    // target file systems guarantee reporting earlier failures to a new opener.
+    ok = fd >= 0 && TEMP_FAILURE_RETRY(ftruncate64(fd, off64_t(f.size))) == 0 &&
+         write_all(fd, f.data, f.size);
+    ok = state_finish_write(fd, ok);
     if (!ok) snprintf(bad, sizeof bad, "cannot write %s: %s", path, strerror(errno));
-    if (fd >= 0) close(fd);
   }
   if (!ok) return snprintf(why, size, "%s", bad), false;
-  steps.step("apply");
+  steps.step("apply+fsync files");
   kill_point("applied");
-  // 3. Durable, then the commit point.
-  ok = each_save_file(dir, bad, sizeof bad, [&](const char*, const char* path) {
-    const int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
-    const bool synced = fd >= 0 && fsync(fd) == 0;
-    if (fd >= 0) close(fd);
-    if (!synced) snprintf(bad, sizeof bad, "%s cannot be synced: %s", path, strerror(errno));
-    return synced;
-  });
-  if (!ok) return snprintf(why, size, "%s", bad), false;
-  steps.step("fsync files");
+  // 3. Durable directory entries, then the commit point.
   if (!state_sync_dir(dir)) return snprintf(why, size, "cannot sync %s", dir), false;
   steps.step("fsync dir");
   kill_point("commit synced");
-  if (!remove_own(drop) || rename(undo, drop) != 0 || !state_sync_dir(g_save_dir))
+  if (!remove_own(drop) || rename(undo, drop) != 0)
     return snprintf(why, size, "cannot move %s aside", undo), false;
+  if (!state_sync_dir(g_save_dir)) {
+    snprintf(why, size, "cannot sync %s after commit rename: %s", g_save_dir, strerror(errno));
+    // Recovery discards .drop. Give the previous archive its recovery name back.
+    if (rename(drop, undo) != 0 || !state_sync_dir(g_save_dir))
+      fprintf(stderr, "guest: SAVE cannot restore %s from %s: %s\n", undo, drop, strerror(errno));
+    return false;
+  }
   steps.step("rename+fsync save-dir");
   kill_point("committed");
   if (!remove_own(drop)) return snprintf(why, size, "cannot remove %s", drop), false;
