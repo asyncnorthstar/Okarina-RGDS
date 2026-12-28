@@ -168,6 +168,10 @@ sed '2{h;d;};3G' "$S/kept" >"$rate"
 expect 0 "P1 rate: not measured" "rate rounds out of order" -- report
 awk 'NR==2 {name=$4} NR==3 {$4=name} {print}' "$S/kept" >"$rate"
 expect 0 "P1 rate: not measured" "one replay counted twice" -- report
+# Check the round independently of timestamps.
+cp -r "$S/out/replays/$(awk 'NR==2 {print $4}' "$S/kept")" "$S/out/replays/fixture-accept-rate-kokiri-1"
+awk 'NR==1 {$4="fixture-accept-rate-kokiri-1"} {print}' "$S/kept" >"$rate"
+expect 0 "P1 rate: not measured" "a counted Kokiri directory in the warm-up row" -- report
 back "$rate"
 echo "rate kokiri" >>"$rate"
 expect 0 "P1 rate: not measured" "truncated extra row" -- report
@@ -187,6 +191,26 @@ expect 0 "P2 heat: not measured" "repeated second Hyrule" -- report
 cp "$charger" "$battery"
 expect 0 "P2 heat: not measured" "same replays for both power modes" -- report
 back "$battery"
+# Swap just the directories, keeping the scene and round columns in their expected order.
+h1=$(awk 'NR==2 {print $4}' "$battery")
+h2=$(awk 'NR==5 {print $4}' "$battery")
+keep "$S/out/replays/$h2/verdict.txt"
+echo "perf: SLOW hyrule frames 1-60 guest:game 35.0" >"$S/out/replays/$h2/verdict.txt"
+expect 0 "P2 heat: fail" "slow second Hyrule" -- report
+cp "$battery" "$S/heat-runs"
+awk -v a="$h1" -v b="$h2" 'NR==2 {$4=b} NR==5 {$4=a} {print}' "$S/heat-runs" >"$battery"
+expect 0 "P2 heat: not measured" "swapped Hyrule directories hide a slow second run" -- report
+back "$S/out/replays/$h2/verdict.txt"
+# A generated timestamp can disprove the order. Plain fixture names carry no such evidence.
+for name in 20000101-000000-accept-heat-hyrule-1 synthetic-hyrule; do
+  cp -r "$S/out/replays/$h1" "$S/out/replays/$name"
+  awk -v name="$name" 'NR==2 {$4=name} {print}' "$S/heat-runs" >"$battery"
+  case "$name" in
+    synthetic-*) expect 0 "P2 heat: pass" "a replay without a generated name" -- report ;;
+    *) expect 0 "P2 heat: not measured" "Hyrule predates the preceding Kokiri" -- report ;;
+  esac
+done
+cp "$S/heat-runs" "$battery"
 early=$S/out/replays/$(awk 'NR==1 {print $4}' "$battery")
 keep "$early/okarina.log"
 sed -i '/^END /d' "$early/okarina.log"

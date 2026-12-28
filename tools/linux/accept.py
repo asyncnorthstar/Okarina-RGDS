@@ -167,12 +167,24 @@ class Report:
 
     def runs(self, folder):
         out = []
+        previous_stamp = ""
         for line in read(os.path.join(folder, "runs.txt")).splitlines() if folder else []:
             fields = line.split()
             if len(fields) != 4 or fields[-1] in (".", "..") or os.path.basename(fields[-1]) != fields[-1]:
                 self.invalid.add(folder)
                 continue
             kind, scene, number, name = fields
+            # accept.sh encodes the run in the directory name. play.sh prefixes local time
+            # to the second, so ties are possible. Other names need no timestamp or tag.
+            tag = re.search(r"(?:^|-)accept-(rate|heat|first)-(kokiri|hyrule|boss)-([0-9]+)$", name)
+            if tag:
+                if tag.groups() != (kind, scene, number):
+                    self.invalid.add(folder)
+                stamp = name[:tag.start()]
+                if re.fullmatch(r"[0-9]{8}-[0-9]{6}", stamp):
+                    if stamp < previous_stamp:
+                        self.invalid.add(folder)
+                    previous_stamp = stamp
             out.append(Run(os.path.join(self.out, "replays", name), kind, scene, number))
         return out
 
