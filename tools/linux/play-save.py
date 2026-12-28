@@ -74,7 +74,6 @@ def backup(live, work):
 
 
 def install(live, work, kept, expected, mode, archive_hash=None, files_hash=None):
-    verify(str(live), (work / "target").read_text(), "save path")
     copy = work / "backup"
     verify(fingerprint(inventory(copy)), expected, "device backup")
     if kept.exists():
@@ -155,7 +154,10 @@ def main(action, *args):
     elif action in ("backup", "install"):
         # Match fs_save_lock in ipc_fs.cpp. The guest can start after pgrep.
         live, work = map(Path, args[:2])
-        live.mkdir(exist_ok=True)
+        if action == "backup":
+            live.mkdir(exist_ok=True)
+        else:
+            verify(str(live), (work / "target").read_text(), "save path")
         fd = os.open(live, os.O_RDONLY | os.O_DIRECTORY)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)

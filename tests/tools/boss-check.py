@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tools/boss.py and tools/linux/play.sh state without a device and without game data.
+"""tools/boss.py and play.sh state and replay without a device or game data.
 
   python3 tests/tools/boss-check.py <work dir>
 
@@ -63,13 +63,24 @@ put(BIN + "/pgrep", """#!/bin/sh
 case "$*" in *okarina-linux*) ;; *) exit 1 ;; esac
 if [ -e "$FAKE/busy" ]; then echo 999999999; exit 0; fi
 [ -e "$FAKE/run/banana/launch" ] || exit 1
-rm "$FAKE/run/banana/launch"; echo 999999999
+mv "$FAKE/run/banana/launch" "$FAKE/last-launch"; echo 999999999
+""", 0o755)
+put(BIN + "/sync", "#!/bin/sh\nexit 0\n", 0o755)
+put(BIN + "/scp", """#!/bin/sh
+[ "$1" = -q ] && shift
+[ "$1" = -o ] && shift 2
+cp "$1" "$FAKE${2#fake:}" || exit 1
+if [ -e "$FAKE/switch" ]; then echo EUR >"$FAKE/data/roms/3ds/Game (USA).cci"; fi
 """, 0o755)
 put(BIN + "/sleep", "#!/bin/sh\nexit 0\n", 0o755)
 ENV = dict(os.environ, FAKE=DEV, PLUS="fake", PLAY_OUT=OUT, PATH=BIN + ":" + os.environ["PATH"])
 ENV.pop("REPLAY_TAG", None)
 ENV.pop("DUMP", None)
 os.makedirs(DEV + "/run/banana")
+put(OKA + "/okarina-import", """#!/bin/sh
+[ "$1" = id ] || exit 1
+case "$(cat "$2")" in dump) echo "build1 USA" ;; EUR) echo "build2 Europe" ;; *) exit 1 ;; esac
+""", 0o755)
 put(OKA + "/okarina-linux", "#!/bin/sh\necho '  --state NAME  x'\n", 0o755)
 put(OKA + "/libguest.so", "guest")
 put(OKA + "/run.sh", "# next-run.txt\n")
@@ -129,6 +140,47 @@ check("a state without renderer.bin refused", rc == 2 and "no guest.bin and rend
 rc, out = play(SAVE, STATE, "gohma")
 check("the two folders swapped refused", rc == 2, out)
 check("the player's folder keeps every byte", tree(PLAYER) == before)
+
+# Replay under one tag with two regions, including a change during upload.
+RUN = W + "/recorded"
+put(RUN + "/recording/play.input", "# end at frame 10\n")
+put(RUN + "/recording/save/savedata/save00.bin", "synthetic")
+put(PLAYER + "/vulkan.bin", "US cache")
+put(PLAYER + "/mesa-cache/US", "US shaders")
+put(OKA + "/build2/code.elf", "Europe")
+put(OKA + "/build2/vulkan.bin", "EU cache")
+put(OKA + "/build2/mesa-cache/EU", "EU shaders")
+put(DEV + "/data/roms/3ds/EUR.3ds", "EUR")
+
+
+def replay(dump):
+    return subprocess.run(["sh", "tools/linux/play.sh", "replay", RUN, "region"], cwd=ROOT,
+                          env=dict(ENV, DUMP="/data/roms/3ds/" + dump, REPLAY_TAG="boss"),
+                          capture_output=True, text=True, stdin=subprocess.DEVNULL)
+
+
+for dump, elf, cache, shaders in [
+        ("EUR.3ds", b"Europe", b"EU cache", {"EU": b"EU shaders"}),
+        ("Game (USA).cci", b"elf", b"US cache", {"US": b"US shaders"})]:
+    result = replay(dump)
+    files = tree(R)
+    check("replay matches " + dump, result.returncode == 0 and files.get("code.elf") == elf
+          and files.get("vulkan.bin") == cache and tree(R + "/mesa-cache") == shaders
+          and open(DEV + "/last-launch").read().strip() == DEV + "/data/roms/3ds/" + dump,
+          result.stdout + result.stderr)
+put(R + "/mesa-cache/warm", "warm")
+result = replay("Game (USA).cci")
+check("same build keeps warm caches", result.returncode == 0 and
+      os.path.isfile(R + "/mesa-cache/warm"), result.stderr)
+os.remove(OKA + "/next-run.txt")
+put(DEV + "/switch", "")
+result = replay("Game (USA).cci")
+check("changed build before launch refused", result.returncode != 0 and
+      "build changed" in result.stderr and not os.path.exists(OKA + "/next-run.txt")
+      and not os.path.exists(DEV + "/run/banana/launch"), result.stderr)
+os.remove(DEV + "/switch")
+os.remove(DEV + "/data/roms/3ds/EUR.3ds")
+put(DEV + "/data/roms/3ds/Game (USA).cci", "dump")
 
 # --- boss.py ------------------------------------------------------------------------------------
 B = W + "/build"
