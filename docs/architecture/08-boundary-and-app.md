@@ -682,13 +682,19 @@ does it remove the previous data. A launch checks that the link targets one
 of the two slots on the selected card. Uninstalling removes app data, while
 shared saves stay intact.
 
-Before import, the launcher records the original file identity, size and
-modification time in memory. Only a successful publication offers removal.
+Before native import, the import thread records the file identity, size,
+modification time and SHA-256 digest in memory. It reads the whole source
+because the native checks cover only selected regions. Only a successful
+publication offers removal.
 A keeps the ROM. X opens a confirmation and Y permanently removes the file.
 The confirmation uses a different touch row. Before deletion the app checks
 storage access, the selected volume, the installed game stamp and the original
-file attributes again. A missing file key or a symbolic link skips the offer.
-No delete request survives a restart.
+file attributes again. A worker reads the whole source again and compares
+the digest, then rechecks the file identity, size and modification time.
+Where the file system exposes Unix change time, the worker also checks
+that it stayed constant during each read. A read failure or interruption
+keeps the source. A missing file key or a
+symbolic link skips the offer. No delete request survives a restart.
 
 ### Where saves live
 
