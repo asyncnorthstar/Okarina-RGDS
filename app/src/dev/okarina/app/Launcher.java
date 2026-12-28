@@ -40,7 +40,10 @@ final class Launcher {
     private boolean pauseAfterPicker;
     private Runnable accept;
     private GameStore.Original original;
-    private boolean confirmingDelete;
+    private boolean confirmingDelete, showingProgress;
+    // reset() ends the lifetime of every action, even when the next
+    // screen uses the same button or row.
+    private int heldKeys, touchedAction;
     private int phase = -1, done, total;
     private long opened, finished = -1;
     private final Runnable play = () -> press(Input.A);
@@ -60,7 +63,6 @@ final class Launcher {
         Bitmap frame;
         String label = "";
         int row;
-        int touched = -1;
 
         Panel(Context context, boolean top) {
             super(context);
@@ -83,16 +85,31 @@ final class Launcher {
             if (phase >= 0) postInvalidateDelayed(40);
         }
 
+        @Override public void onWindowFocusChanged(boolean focused) {
+            super.onWindowFocusChanged(focused);
+            if (!focused) cancelGestures();
+        }
+
         @Override public boolean onTouchEvent(MotionEvent event) {
             if (top || row <= 0 || phase >= 0) return true;
             int y = (int) event.getY() - getHeight() / 16;
             int index = y < 0 ? -1 : y / row;
-            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
-                pause();
-                touched = index;
+            int action = index >= 0 && index < buttons.size() ? buttons.get(index) : 0;
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    pauseCountdown();
+                    touchedAction = action;
+                    break;
+                case MotionEvent.ACTION_UP:
+                    boolean matched = action != 0 && action == touchedAction;
+                    touchedAction = 0;
+                    if (matched) press(action);
+                    break;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                case MotionEvent.ACTION_CANCEL:
+                    touchedAction = 0;
+                    break;
             }
-            if (event.getActionMasked() == MotionEvent.ACTION_UP && index == touched
-                    && index >= 0 && index < buttons.size()) press(buttons.get(index));
             return true;
         }
 
@@ -113,17 +130,25 @@ final class Launcher {
     }
 
     void pause() {
+        cancelGestures();
+        pauseCountdown();
+    }
+
+    private void pauseCountdown() {
         if (automatic) {
             stopTimer();
             menu();
         }
     }
 
+    private void cancelGestures() {
+        heldKeys = touchedAction = 0;
+    }
+
     void hide() {
-        original = null;
+        reset();
         locations = null;
         volumes = null;
-        waitingForRom = false;
         stopTimer();
         for (Panel p : panels) {
             p.setVisibility(View.GONE);
@@ -139,6 +164,8 @@ final class Launcher {
     }
 
     private void reset() {
+        cancelGestures();
+        showingProgress = false;
         guide = null;
         original = null;
         waitingForRom = false;
@@ -428,8 +455,17 @@ final class Launcher {
     boolean key(KeyEvent event) {
         int bit = Input.bit(event.getKeyCode());
         if (bit == 0) return false;
-        if (event.getAction() == KeyEvent.ACTION_DOWN) pause();
-        if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) press(bit);
+        if (event.isCanceled()) {
+            heldKeys &= ~bit;
+        } else if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+            pauseCountdown();
+            // L/R share a row. B also keeps the original after installation.
+            if (buttons.contains(bit) || (bit == Input.L && buttons.contains(Input.R))
+                    || (bit == Input.B && original != null)) heldKeys |= bit;
+        } else if (event.getAction() == KeyEvent.ACTION_UP && (heldKeys & bit) != 0) {
+            heldKeys &= ~bit;
+            press(bit);
+        }
         return true;
     }
 
@@ -553,10 +589,10 @@ final class Launcher {
     }
 
     void progress(int percent) {
-        reset();
         // The last progress callback counts verified bytes. File sync,
         // executable creation and publication still have to complete.
         if (percent >= 100) {
+            reset();
             String dots = "...".substring(0, 1 + (int)(SystemClock.uptimeMillis() / 400 % 3));
             actions = words("Please wait", "Bitte warten", "Veuillez patienter",
                     "Espera un momento", "Attendi") + dots;
@@ -565,7 +601,12 @@ final class Launcher {
                     + dots + "\n\n" + locationName(volumeId()));
             return;
         }
-        button(Input.B, "B  " + words("Cancel", "Abbrechen", "Annuler", "Cancelar", "Annulla"));
+        // Keep a pending Cancel gesture across percentage updates.
+        if (!showingProgress) {
+            reset();
+            showingProgress = true;
+            button(Input.B, "B  " + words("Cancel", "Abbrechen", "Annuler", "Cancelar", "Annulla"));
+        }
         int n = Math.min(20, percent / 5);
         show(words("Checking game", "Pruefe Spiel", "Verification du jeu", "Verificando juego",
                 "Verifica gioco") + "\n\n[" + "####################".substring(0, n)
