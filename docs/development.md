@@ -51,8 +51,8 @@ for BananaOS needs `podman`.
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build
 
-OKARINA_JOBS=4 sh tools/preflight.sh   # fewer compilers at once; default: half the threads (tools/jobs.sh)
-sh tools/preflight.sh              # the full gate: build, every test area, guard, the APK, the ROM stage
+sh tools/preflight.sh --fast       # before a commit
+sh tools/preflight.sh              # before a push or merge
 sh tools/install-hooks.sh          # optional: the fast stage on commit, the full stage on push
 
 ROM="Legend of Zelda, …(Rev 1).cci"
@@ -75,27 +75,37 @@ Everything ROM-derived lands in `build/` and stays out of git by design.
 
 ### Checking your work
 
-There are two levels.
+**Fast** (`sh tools/preflight.sh --fast`) builds the working tree, checks the repository
+and runs the test areas selected by the staged paths. It always runs `docs`, even with
+an empty index diff. Unknown paths select every area. A failed Git command or an unreadable
+`FAST_PATHS` file stops the run.
 
-**Fast**, before a commit: `sh tools/preflight.sh --fast` builds, runs the guard and runs the
-test areas the staged change touches (`tools/test-areas.sh` maps paths to areas). A docs-only
-change takes seconds.
+To preview the selection or check a change before staging it, list one repository-relative
+path per line. These commands include untracked files and both paths of a rename.
 
-**Full**, before a merge: `sh tools/preflight.sh` runs every test area (`tests/run.sh`:
-synthetic fixtures and synthetic guest programs, no ROM needed), `tools/guard-repo.sh`, the
-app's APK build and the ROM stage (`tests/rom/`). The ROM stage looks for the USA dump in
-`romfile/` and is a named skip without it. On the development host the full level takes about
-six minutes.
+```sh
+git diff --name-only --no-renames HEAD >build/paths &&
+git ls-files --others --exclude-standard >>build/paths &&
+sh tools/test-areas.sh --each <build/paths &&
+FAST_PATHS=build/paths sh tools/preflight.sh --fast
+```
+
+**Full** (`sh tools/preflight.sh`) runs every fixture area, the working-tree and history
+guards, the development APK build and the ROM stage. The ROM stage looks for the USA
+dump in `romfile/`. The final line names any skipped checks, including a missing ROM.
+The APK, ROM and fixture tests overlap, so their times can add up to more than the total.
+See [local CPU limits](toolchain.md#local-preflight-cpu-use) for the defaults and overrides.
+To limit the number of compilers per build separately, set `OKARINA_JOBS` to a positive integer.
 
 The same files need no second run. The full level covers the fast one, so leave the fast one out
 when the full one runs right before or after the commit. After a merge, `git diff --quiet BRANCH main`
 tells whether `main` now equals the branch's tip; if it does and the full level passed there, the
 merge is checked. If `main` had moved, run the full level again. A release always gets its own run.
 
-The script checks each gate's verdict line as well as its exit code. A check that exits 0
-without printing anything once passed here while testing two files that never existed.
-`.github/workflows/ci.yml` calls the same script. It does not start for a push or a pull request
-that changes Markdown files only, except `docs/hle-services.md`, which a check reads.
+Preflight stops if the build fails or a required executable is missing. It checks each
+test and guard script's exit code and final verdict line. `.github/workflows/ci.yml` calls
+the full stage on pushes to `main`, pull requests and manual runs, including Markdown-only
+changes. CI fetches the full history for the [history guard](architecture/10-method.md#game-data-stays-out).
 
 A test proves the code does what it did yesterday. It does not prove the game plays well. For
 that we measure on the device, and a finding there decides what we work on next.

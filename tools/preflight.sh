@@ -18,144 +18,145 @@
 # empty output is its own failure class — this repository shipped a CI job that "passed" while
 # testing two files that never existed. Each stage prints its time and the time of every gate.
 #
-# Run it from a terminal or CI, not under nohup: an ignored SIGHUP is inherited by the guest and the
-# 9 SIGHUP timing cases (tests/guest, tests/tools) then fail.
-#
 # Exit: 0 green · 1 a gate failed · 2 a prerequisite is missing or a wrong argument.
-set -u
+set -eu
 # Local hooks and manual runs share the same limit. CI keeps its existing parallelism.
 if [ -z "${CI:-}" ] && [ "${PREFLIGHT_CPUS:-4}" != 0 ] && [ -z "${_PREFLIGHT_STARTED:-}" ]; then
   export _PREFLIGHT_STARTED=1
   exec python3 "$(dirname "$0")/preflight-cpus.py" sh "$0" "$@"
 fi
-unset _PREFLIGHT_STARTED
+# The fixture driver's stub areas and ROM check directory are for standalone tests only.
+unset _PREFLIGHT_STARTED AREA_LIST AREA_ROOT ROM_CHECKS
 cd "$(dirname "$0")/.."
 
-MODE=full
-case "${1:-}" in
-  --fast) MODE=fast ;;
-  "") ;;
-  *) echo "usage: sh tools/preflight.sh [--fast]"; exit 2 ;;
+case "$#:${1:-}" in
+  0:) MODE=full ;;
+  1:--fast) MODE=fast ;;
+  *) echo "usage: sh tools/preflight.sh [--fast]" >&2; exit 2 ;;
 esac
 
 BUILD=${BUILD:-build}
 fail=0
-skipped=""  # "; name" per block that was not run, printed in the verdict
-times=""    # ", label N s" per gate, printed in the stage's time line
+skipped=""
+times=""
 t_stage=$(date +%s)
+tmp=$(mktemp -d) || exit 2
+trap 'rm -rf "$tmp"' EXIT
 
 say() { printf '%s\n' "$*"; }
+die() { say "FAIL: $*" >&2; exit 2; }
+report_time() { say "time  $MODE stage: $(( $(date +%s) - t_stage )) s (${times#, })"; }
+failed() { report_time; say "PREFLIGHT: FAIL"; exit 1; }
 
-took() { times="$times, $1 $(( $(date +%s) - $2 )) s"; }
+# An empty diff selects docs. A failed diff must never look like an empty one.
+if [ "$MODE" = fast ]; then
+  if [ -n "${FAST_PATHS:-}" ]; then
+    cat -- "$FAST_PATHS" >"$tmp/paths" || die "cannot read FAST_PATHS ($FAST_PATHS)"
+  else
+    git diff --cached --name-only --no-renames >"$tmp/paths" || die "cannot list staged paths"
+  fi
+  areas=$(sh tools/test-areas.sh <"$tmp/paths") || die "cannot select test areas"
+  all=$(sh tools/test-areas.sh --all) || die "cannot list test areas"
+  case " $areas " in *" docs "*) ;; *) die "test selection omitted docs" ;; esac
+  [ -n "$all" ] || die "empty test area list"
+fi
 
-gate() { # gate <label> <expected verdict substring> <command...>
-  label=$1
-  want=$2
-  shift 2
-  t0=$(date +%s)
-  out=$("$@" 2>&1)
-  code=$?
-  took "$label" "$t0"
-  gate_eval "$label" "$want" "$code" "$out"
+# Measure in the worker. A background gate can finish long before we wait for it.
+run_gate() { # <log> <command...>
+  log=$1
+  shift
+  started=$(date +%s)
+  rc=0
+  "$@" >"$log" 2>&1 || rc=$?
+  echo "$(( $(date +%s) - started ))" >"$log.sec"
+  return "$rc"
 }
 
-gate_eval() { # gate_eval <label> <expected verdict substring> <exit code> <output>
-  label=$1
-  want=$2
-  code=$3
-  out=$4
+gate_eval() { # <log> <label> <expected final line> <exit code>
+  log=$1 label=$2 want=$3 code=$4
+  if [ -s "$log.sec" ]; then
+    times="$times, $label $(cat "$log.sec") s"
+  fi
+  last=$(tail -n 1 "$log" 2>/dev/null) || last=
+  if [ "$want" = "ROM STAGE: PASS" ] && [ "$last" = "ROM STAGE: SKIPPED" ] &&
+     grep -q '^skip  *ROM stage: .' "$log"; then
+    want=$last
+  fi
   if [ "$code" -ne 0 ]; then
     say "FAIL: $label (exit $code)"
-    printf '%s\n' "$out" | sed 's/^/      /'
+    [ ! -f "$log" ] || sed 's/^/      /' "$log"
     fail=1
-  elif ! printf '%s' "$out" | grep -qF -- "$want"; then
-    say "FAIL: $label ran but never printed \"$want\""
+  elif [ "$last" != "$want" ]; then
+    say "FAIL: $label ended with [$last], expected [$want]"
     fail=1
   else
     say "ok:   $label"
-    # A part that was skipped is not covered. Say so here, or PREFLIGHT: PASS reads as
-    # coverage the run did not have (the hosted runner skips the guest checks: no NDK).
-    # The verdict line names each one (up to the first colon), so it cannot read as coverage.
-    printf '%s\n' "$out" | grep '^skip ' | sed 's/^/      /' || true
-    # The fixture tests' time per area (tests/run.sh), so the slowest is visible here.
-    printf '%s\n' "$out" | grep '^time  area ' | sed 's/^/      /' || true
-    skipnames=$(printf '%s\n' "$out" | grep '^skip ' | sed -e 's/^skip  *//' -e 's/:.*//' | sed ':a;N;$!ba;s/\n/; /g')
-    [ -z "$skipnames" ] || skipped="$skipped; $skipnames"
+    # Report both skip formats used by the fixture areas, including the names in the verdict.
+    sed -nE '/^(skip:? +|time  (area|slowest ROM check) )/s/^/      /p' "$log"
+    skipped="$skipped$(awk '/^skip:? +/ { sub(/^skip:? +/, ""); sub(/:.*/, ""); printf "; %s", $0 }' "$log")"
   fi
 }
 
-# 1. Build. New code must compile warning-clean (the target uses -Werror). With the NDK the
-#    build includes the guest (CMakeLists.txt, target guest): a guest source newer than
-#    build/guest/guest rebuilds it.
-if ! command -v cmake >/dev/null 2>&1; then
-  say "FAIL: cmake is not installed"
-  exit 2
+gate() { # <label> <expected final line> <command...>
+  label=$1 want=$2
+  shift 2
+  code=0
+  run_gate "$tmp/gate" "$@" || code=$?
+  gate_eval "$tmp/gate" "$label" "$want" "$code"
+}
+
+# Build before testing. A failed build can leave stale executables in the build tree.
+command -v cmake >/dev/null 2>&1 || die "cmake is not installed"
+jobs=$(sh tools/jobs.sh) || die "cannot determine build parallelism"
+build_start=$(date +%s)
+build() {
+  if [ ! -f "$BUILD/CMakeCache.txt" ]; then
+    cmake -B "$BUILD" -DCMAKE_BUILD_TYPE=RelWithDebInfo || return 1
+  fi
+  cmake --build "$BUILD" --parallel "$jobs"
+}
+build_code=0
+build >"$tmp/build" 2>&1 || build_code=$?
+times=", build $(( $(date +%s) - build_start )) s"
+if [ "$build_code" -ne 0 ]; then
+  say "FAIL: build ($BUILD)"
+  sed 's/^/      /' "$tmp/build"
+  failed
 fi
-log=$(mktemp)
-trap 'rm -f "$log"' EXIT
-t0=$(date +%s)
-if [ ! -f "$BUILD/CMakeCache.txt" ]; then
-  cmake -B "$BUILD" -DCMAKE_BUILD_TYPE=RelWithDebInfo >"$log" 2>&1 ||
-    { say "FAIL: cmake configure"; sed 's/^/      /' "$log"; exit 1; }
-fi
-if cmake --build "$BUILD" --parallel "$(sh tools/jobs.sh)" >"$log" 2>&1; then
-  say "ok:   build ($BUILD)"
-else
-  say "FAIL: build"
-  sed 's/^/      /' "$log"
-  fail=1
-fi
-took build "$t0"
+for program in romtool pica-replay pica-live; do
+  if [ ! -x "$BUILD/$program" ]; then
+    say "FAIL: missing executable $BUILD/$program after build"
+    failed
+  fi
+done
 GUEST_CXX=${ANDROID_NDK:-$HOME/Tools/android-sdk/ndk/27.2.12479018}/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi34-clang++
 if [ ! -x "$GUEST_CXX" ]; then
   say "skip  guest build: no NDK compiler at $GUEST_CXX ($BUILD/guest/guest was not built)"
   skipped="$skipped; guest build"
-elif [ "$fail" -eq 0 ] && [ ! -x "$BUILD/guest/guest" ]; then
+elif [ ! -x "$BUILD/guest/guest" ]; then
   say "FAIL: the build has the NDK but did not build $BUILD/guest/guest (CMakeLists.txt target guest)"
-  fail=1
+  failed
 fi
+say "ok:   build ($BUILD)"
 
-# 2a. The device path: the app's APK (app/build.sh) is part of the full gate when the SDK and NDK it
-#     needs are here, so a source missing from its build shows on the host, not on the device.
-#     Without them it is named as skipped in the verdict, never silently green.
-#     It only compiles and writes build/app/{apk,guest,...}, files no test reads, so it runs
-#     beside the fixture tests; its verdict is read after them.
-apk_run=0
+# The APK and ROM stage run alongside the fixtures. Keep the ROM checks separate
+# from the stub runs in tests/tools, which clear files under $BUILD/rom-stage.
+apk_pid=
 if [ "$MODE" = full ]; then
   APP_SDK=${ANDROID_SDK:-$HOME/Tools/android-sdk}
   if [ -x "$APP_SDK/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android34-clang++" ] &&
      [ -x "$APP_SDK/build-tools/35.0.0/aapt2" ] && [ -f "$APP_SDK/platforms/android-34/android.jar" ]; then
-    apk_run=1
-    apk_t0=$(date +%s)
-    apk_out=$(mktemp)
-    trap 'rm -f "$log" "$apk_out" "$apk_out.rc"' EXIT
-    { sh app/build.sh "$BUILD/app" >"$apk_out" 2>&1; echo "$?" >"$apk_out.rc"; } &
+    run_gate "$tmp/apk" sh app/build.sh "$BUILD/app" &
+    apk_pid=$!
   else
     say "skip  app APK build: no NDK/SDK under $APP_SDK (the device path was not built)"
     skipped="$skipped; app APK build"
   fi
+  run_gate "$tmp/rom" env ROM_STAGE_DIR="$BUILD/rom-stage-full" sh tests/rom/run.sh &
+  rom_pid=$!
 fi
 
-# 2a'. The ROM stage (full stage only) runs beside the fixture tests too.
-#     It writes its own stage directory ($BUILD/rom-stage-full via ROM_STAGE_DIR: the default
-#     $BUILD/rom-stage is the one tests/tools' stub runs of tests/rom/run.sh use and clear) and
-#     the unique $BUILD/golden-check.XXXXXX. It only reads $BUILD/guest/guest, pica-replay,
-#     romtool, import, build/golden and build/reference, which the fixture areas never write
-#     (they write under build/fixtures; the guest rebuild check builds on a copy there).
-if [ "$MODE" = full ]; then
-  rom_t0=$(date +%s)
-  rom_out=$(mktemp)
-  trap 'rm -f "$log" "${apk_out:-}" "${apk_out:-}.rc" "$rom_out" "$rom_out.rc"' EXIT
-  { ROM_STAGE_DIR="$BUILD/rom-stage-full" sh tests/rom/run.sh >"$rom_out" 2>&1; echo "$?" >"$rom_out.rc"; } &
-fi
-
-# 2. The gates. The fast stage runs the areas its change touches; the full stage all of them.
 if [ "$MODE" = fast ]; then
-  if [ -n "${FAST_PATHS:-}" ]; then
-    areas=$(sh tools/test-areas.sh <"$FAST_PATHS")
-  else
-    areas=$(git diff --cached --name-only --no-renames | sh tools/test-areas.sh)
-  fi
   # shellcheck disable=SC2086
   gate "fixture tests, areas: $areas" "ROMTOOL TESTS: PASS" sh tests/run.sh $areas
 else
@@ -165,45 +166,35 @@ gate "repository guard" "GUARD: ok" sh tools/guard-repo.sh
 
 if [ "$MODE" = full ]; then
   gate "repository history" "HISTORY GUARD: ok" sh tools/guard-repo.sh --history
-
-  # 2b. The APK build's verdict (started before the fixture tests).
-  if [ "$apk_run" -eq 1 ]; then
-    while [ ! -e "$apk_out.rc" ]; do sleep 0.2; done
-    took "app APK builds (app/build.sh)" "$apk_t0"
-    apk_code=$(cat "$apk_out.rc")
-    if [ "$apk_code" -ne 0 ]; then
-      say "FAIL: app APK builds (app/build.sh) (exit $apk_code)"
-      sed 's/^/      /' "$apk_out"
-      fail=1
-    elif ! grep -qF -- "APP BUILD: PASS" "$apk_out"; then
-      say "FAIL: app APK builds (app/build.sh) ran but never printed \"APP BUILD: PASS\""
-      fail=1
-    else
-      say "ok:   app APK builds (app/build.sh)"
+  if [ -n "$apk_pid" ]; then
+    code=0
+    wait "$apk_pid" || code=$?
+    apk_dir=$BUILD/app
+    if [ "$code" -eq 0 ]; then
+      if [ -s "$apk_dir/oot3d.apk" ]; then
+        apk_dir=$(cd "$apk_dir" && pwd)
+      else
+        echo "missing or empty $apk_dir/oot3d.apk" >>"$tmp/apk"
+        code=1
+      fi
     fi
+    gate_eval "$tmp/apk" "app APK builds (app/build.sh)" "APP BUILD: PASS $apk_dir/oot3d.apk" "$code"
   fi
-
-  # 3. The ROM stage (tests/rom/run.sh): the real program's 60 frames, the accepted goldens and
-  #    the run checks, with the owner's ROM; without it every part is a named skip.
-  #    Started before the fixture tests (2a'); its verdict is read here.
-  while [ ! -e "$rom_out.rc" ]; do sleep 0.2; done
-  took "ROM stage (tests/rom/run.sh)" "$rom_t0"
-  gate_eval "ROM stage (tests/rom/run.sh)" "ROM STAGE: " "$(cat "$rom_out.rc")" "$(cat "$rom_out")"
+  code=0
+  wait "$rom_pid" || code=$?
+  gate_eval "$tmp/rom" "ROM stage (tests/rom/run.sh)" "ROM STAGE: PASS" "$code"
 fi
 
-say "time  $MODE stage: $(( $(date +%s) - t_stage )) s (${times#, })"
-if [ "$fail" -ne 0 ]; then
-  say "PREFLIGHT: FAIL"
-  exit 1
-fi
+[ "$fail" -eq 0 ] || failed
+report_time
 if [ "$MODE" = fast ]; then
   # The fast stage covers only its areas, and never the APK or the ROM stage.
   notrun=""
-  for a in $(sh tools/test-areas.sh --all); do
+  for a in $all; do
     case " $areas " in *" $a "*) ;; *) notrun="$notrun $a" ;; esac
   done
   [ -z "$notrun" ] || skipped="; test areas${notrun}$skipped"
-  skipped="$skipped; the full stage's APK and ROM stage"
+  skipped="$skipped; the full stage's APK and ROM stage; repository history"
 fi
 if [ -n "$skipped" ]; then
   say "PREFLIGHT: PASS (skipped: ${skipped#; } — not checked, not green)"

@@ -8,16 +8,18 @@
 # check's exit code, its output is in $FIX/<name>.txt. A background job starts with SIGINT and
 # SIGQUIT ignored, so each runs under env --default-signal (the pty and signal cases stay in the
 # foreground).
+bg_jobs=""
 bgstart() { # bgstart <name> <command...>
   bg_name=$1; shift
-  rm -f "$FIX/$bg_name.rc"
-  ( bg_rc=0
-    env --default-signal=INT,QUIT "$@" >"$FIX/$bg_name.txt" 2>&1 </dev/null || bg_rc=$?
-    echo "$bg_rc" >"$FIX/$bg_name.rc.tmp"; mv "$FIX/$bg_name.rc.tmp" "$FIX/$bg_name.rc" ) &
+  env --default-signal=INT,QUIT "$@" >"$FIX/$bg_name.txt" 2>&1 </dev/null &
+  bg_jobs="$bg_jobs $bg_name:$!"
 }
 bgwait() { # bgwait <name>: the job's exit code
-  while [ ! -e "$FIX/$1.rc" ]; do sleep 0.1; done
-  return "$(cat "$FIX/$1.rc")"
+  for job in $bg_jobs; do
+    case "$job" in "$1:"*) wait "${job#*:}"; return ;; esac
+  done
+  echo "FAIL: no background check named $1"
+  return 1
 }
 bgstart perf-tools python3 tests/tools/perf-tools-check.py "$FIX/perf-tools"
 bgstart device-measure sh tests/tools/device-measure-check.sh "$FIX/device-measure"
@@ -44,25 +46,44 @@ sh tests/tools/guard-repo-check.sh
 ta() { printf '%s\n' "$@" | sh tools/test-areas.sh; }
 ALLA=$(sh tools/test-areas.sh --all)
 ta_ok=1
+ta_count=0
 ta_case() { # ta_case <want> <path...>
+  ta_count=$((ta_count + 1))
   w=$1; shift
   g=$(ta "$@")
   [ "$g" = "$w" ] || { ta_ok=0; echo "      [$*] -> [$g], want [$w]"; }
 }
 ta_case "$ALLA" "nowhere/new-file.txt"
 ta_case "$ALLA" "runtime/hle/svc.cpp" "nowhere/new-file.txt"
+ta_case "$ALLA" "nowhere/new-file.txt" "docs/development.md"
 ta_case "$ALLA" "tests/lib.sh"
 ta_case "$ALLA" "tools/preflight.sh"
 ta_case "$ALLA" "CMakeLists.txt"
-ta_case "docs" "docs/development.md" "README.md"
+ta_case "docs" "docs/development.md" "AGENTS.md"
 ta_case "docs" ""
+ta_case "docs tools" "README.md"
+ta_case "docs tools" "site/index.html"
+ta_case "docs tools" "tools/site-render.py" "tools/site-release-json.py"
+ta_case "docs tools" "tests/rom/run.sh"
+ta_case "docs app guest tools" "docs/input/load-file1.input"
 ta_case "docs guest guest64" "runtime/hle/svc.cpp"
-ta_case "docs guest guest64" "tools/build-guest.sh"
-ta_case "docs guest64" "runtime/guest64/jit.cpp" "tests/guest64/run.sh" "tools/build-guest64.sh"
+ta_case "docs app guest guest64" "runtime/guest/title.cpp"
+ta_case "docs app guest guest64 tools" "tools/build-guest.sh"
+ta_case "docs app guest64" "tools/build-guest64.sh"
+ta_case "docs guest64" "runtime/guest64/jit.cpp" "tests/guest64/run.sh"
 ta_case "docs guest guest64 tools" "tools/run-guest.sh"
 ta_case "docs guest guest64 tools" "tests/guest/t_threads_handover.c"
+ta_case "docs guest guest64 tools" "tests/guest/t_wait_timeout_audio.c"
+ta_case "docs guest guest64 tools" "tests/guest/vblank_test.h"
+ta_case "docs guest guest64 tools" "runtime/guest/main.cpp"
+ta_case "pica docs guest guest64" "tests/capture-check.py"
 ta_case "docs guest guest64" "tests/guest/t_threads_other.c"
+ta_case "docs guest" "tools/save-kill.sh"
 ta_case "docs tools" "tools/device-suite.sh" "tools/device-runall.sh"
+ta_case "docs tools" "tools/linux-measure.sh" "tools/linux-state.py" "tools/device-measure.sh"
+ta_case "docs tools" "tools/device-profile.sh" "tools/device-profile.py"
+ta_case "docs tools" "tools/replay-same.py" "tools/route-compare.sh"
+ta_case "docs app tools" "tools/pngread.py"
 ta_case "docs app tools" "tools/perf-attribute.py"
 ta_case "docs app tools" "docs/perf.md"  # tools/perf-attribute.py reads it: not docs only
 ta_case "docs" "docs/assumptions.md"  # its reader is the ROM stage, not an area
@@ -70,16 +91,37 @@ ta_case "docs tools" "tools/scene-sweep.py"
 ta_case "docs tools" "tools/shader-usage.py"
 ta_case "docs tools" "tools/boss.py"
 ta_case "docs app tools" "tools/linux/play.sh"
+ta_case "docs tools" "tools/linux/accept.py" "tools/linux/accept.sh"
+ta_case "docs app tools" "tools/linux/vulkan/play-samplers.h"
+ta_case "pica docs app tools" "tools/linux/vulkan/panel-state.h"
+ta_case "pica docs app guest tools" "tools/linux/vulkan/play-glsl.h"
+ta_case "docs app" "tools/linux/package.sh"
+ta_case "docs app tools" "tools/linux/package.sh" "site/index.html"
+ta_case "docs app tools" "tools/recording.sh"
+ta_case "docs app tools" "tests/tools/vulkan-offscreen.h"
+ta_case "docs app guest" "app/jni/app.cpp"
 ta_case "docs tools" "tools/material-sweep.py" "tools/material-judge.cpp"
-ta_case "romtool docs builder" "romtool/src/romtool.cpp"
-ta_case "docs builder builder-apk" "builder/oot3d_builder/sign.py" "tests/builder/run.sh"
+ta_case "romtool docs app builder builder-apk" "romtool/src/romtool.cpp"
+ta_case "romtool docs app builder builder-apk" "tests/fixtures/make_fixture.py"
+ta_case "romtool docs app builder builder-apk" "builder/oot3d_builder/rom.py"
+ta_case "docs app builder builder-apk" "builder/oot3d_builder/gui.py"
+ta_case "docs app builder-apk" "app/src/dev/okarina/app/SharedFolder.java"
+ta_case "docs app builder-apk" "builder-apk/app/src/dev/okarina/app/BuilderScreen.java"
+ta_case "docs app builder-apk" "LICENSE"
+ta_case "docs app builder builder-apk" "builder/oot3d_builder/sign.py" "tests/builder/run.sh"
+ta_case "docs builder-apk" ".gitignore"
 ta_case "docs builder" "tests/builder/run.sh"
 ta_case "docs builder-apk" "builder-apk/src/dev/okarina/builder/V2Signer.java" "tests/builder-apk/run.sh"
-ta_case "pica docs app guest" "runtime/pica/draw.cpp"
-ta_case "pica docs app guest guest64 boundary" "runtime/shared/boundary.h"
+ta_case "pica docs app guest tools" "runtime/pica/draw.cpp"
+ta_case "pica docs tools" "tests/pica/t_blocks.cpp"
+ta_case "pica docs app tools" "tests/pica/pica_test.h"
+ta_case "pica docs app" "tests/pica/t_texture.cpp"
+ta_case "pica docs" "tests/pica/run.sh"
+ta_case "pica docs app guest guest64 boundary tools" "runtime/shared/boundary.h"
+ta_case "pica docs" "tools/gen-pica-names.py"
 ta_case "pica docs" "docs/reference/GPU_Internal Registers - 3dbrew.html"
 if [ "$ta_ok" -eq 1 ]; then
-  echo "ok:   the fast stage's area selection: unknown paths and gate files run everything (24 cases)"
+  echo "ok:   the fast stage's area selection: unknown paths and gate files run everything ($ta_count cases)"
 else
   echo "FAIL: tools/test-areas.sh selects the wrong areas"; fail=1
 fi
@@ -95,12 +137,24 @@ else
   echo "FAIL: the areas differ: test-areas.sh [$ALLA], tests/run.sh [$drv], directories [$dirs]"; fail=1
 fi
 # (3) No tracked file of code or tests selects the docs gates alone: such a change would commit
-# untested. (tests/docs is the docs area itself; tests/rom runs in the full stage only.)
+# untested. Check all paths in one shell, preserving spaces and verifying none were dropped.
 nfile=0; bfile=""
-for p in $(git ls-files runtime app builder-apk romtool tests tools | grep -v '^tests/docs/\|^tests/rom/'); do
+if [ "$(printf '%s\n' nowhere 'docs/a b.md' | sh tools/test-areas.sh --each)" != \
+     "$(printf '%s\tnowhere\ndocs\tdocs/a b.md' "$ALLA")" ]; then
+  echo "FAIL: tools/test-areas.sh --each must select areas independently"; fail=1
+fi
+tracked=$(git ls-files runtime app builder builder-apk romtool site tests tools ':!tests/docs' ':!tests/rom')
+mapped=$(printf '%s\n' "$tracked" | sh tools/test-areas.sh --each)
+if [ "$(printf '%s\n' "$mapped" | cut -f2-)" != "$tracked" ]; then
+  echo "FAIL: tools/test-areas.sh --each did not return every tracked path in order"; fail=1
+fi
+tab=$(printf '\t')
+while IFS="$tab" read -r selected p; do
   nfile=$((nfile + 1))
-  [ "$(ta "$p")" != docs ] || bfile="$bfile $p"
-done
+  case "$selected" in ""|docs) bfile="$bfile $p" ;; esac
+done <<EOF
+$mapped
+EOF
 if [ -z "$bfile" ] && [ "$nfile" -gt 100 ]; then
   echo "ok:   every tracked file of code, tests and tools selects a test area beyond the docs gates ($nfile files)"
 else
@@ -123,15 +177,16 @@ esac
 # (4b) The driver over stub areas: an
 # area that fails, an area that exits 0 without its verdict line, and an unknown area each end
 # the gate non-zero with no PASS line; a passing area alone passes (the control).
-DS=$FIX/driver-stubs; rm -rf "$DS"; mkdir -p "$DS/good" "$DS/bad" "$DS/silent"
+DS=$FIX/driver-stubs; rm -rf "$DS"; mkdir -p "$DS/good" "$DS/bad" "$DS/silent" "$DS/early"
 printf 'echo "ok:   stub"\necho "AREA good: PASS"\n' >"$DS/good/run.sh"
 printf 'echo "FAIL: stub"\nexit 1\n' >"$DS/bad/run.sh"
 printf 'echo "ok:   stub"\n' >"$DS/silent/run.sh"
+printf 'echo "AREA early: PASS"\necho "failed later"\n' >"$DS/early/run.sh"
 drv_ok=1
 drv() { # drv <want exit> <want line> <area...>
   w=$1; l=$2; shift 2
   set +e
-  o=$(AREA_ROOT="$DS" AREA_LIST="good bad silent" sh tests/run.sh "$@" 2>&1); c=$?
+  o=$(AREA_ROOT="$DS" AREA_LIST="good bad silent early" sh tests/run.sh "$@" 2>&1); c=$?
   set -e
   if [ "$c" -ne "$w" ] || ! printf '%s\n' "$o" | grep -qx "$l"; then
     drv_ok=0; echo "      [$*]: exit $c, want $w with [$l]"
@@ -144,7 +199,12 @@ drv 0 "ROMTOOL TESTS: PASS" good
 drv 1 "ROMTOOL TESTS: FAIL" good bad
 drv 1 "FAIL: $DS/bad/run.sh exited 1" bad good
 drv 1 "FAIL: $DS/silent/run.sh exited 0 without its verdict line" good silent
-drv 1 "FAIL: tests/run.sh: no area named 'nosuch' (areas: good bad silent)" good nosuch
+drv 1 "FAIL: $DS/early/run.sh exited 0 without its verdict line" early
+drv 1 "FAIL: tests/run.sh: no area named 'nosuch' (areas: good bad silent early)" good nosuch
+drv 0 "ROMTOOL TESTS: PASS" good good
+if [ "$(printf '%s\n' "$o" | grep -c '^AREA good: PASS$')" -ne 1 ]; then
+  drv_ok=0; echo "      the driver must run each selected area once"
+fi
 if [ "$drv_ok" -eq 1 ]; then
   echo "ok:   the driver fails a failing area, an area without its verdict and an unknown area, with no PASS line"
 else
@@ -159,10 +219,19 @@ case "$LAST_OUT" in
     echo "ok:   the fast stage runs the mapped areas and names the rest as not run" ;;
   *) echo "FAIL: preflight --fast over a docs-only change:"; printf '%s\n' "$LAST_OUT" | grep -v '^ok:' | sed 's/^/      /'; fail=1 ;;
 esac
+# Exercise the full and fast stages with disposable stand-ins for the build and gates.
+expect 0 "preflight checks exit codes, verdicts, skips and area selection" python3 tests/tools/preflight-check.py
+[ "$LAST_OUT" = "PREFLIGHT CHECK: PASS" ] || { echo "FAIL: missing preflight check verdict"; fail=1; }
+
 # (5) The ROM stage's run checks, without a ROM: a check passes only when it
 # exits 0 and its last line is its `# expect:` line; a wrong line, a failed exit and a check
 # with no expectation each fail the stage.
-RC=$FIX/romchecks; rm -rf "$RC"; mkdir -p "$RC/ok" "$RC/bad"
+RC=$FIX/romchecks; rm -rf "$RC"; mkdir -p "$RC/ok" "$RC/bad" "$RC/empty"
+expect 1 "the ROM stage refuses an empty check directory" env ROM_CHECKS="$RC/empty" sh tests/rom/run.sh --checks-only
+case "$LAST_OUT" in
+  *"FAIL: no ROM checks found in $RC/empty"*"ROM STAGE: FAIL") ;;
+  *) echo "FAIL: the empty ROM check directory was not named: $LAST_OUT"; fail=1 ;;
+esac
 printf '# expect: count 3\necho noise\necho "count 3"\n' >"$RC/ok/pass.sh"
 printf '# expect: count 3\necho "count 4"\n' >"$RC/bad/wrong.sh"
 printf '# expect: count 3\necho "count 3"; exit 1\n' >"$RC/bad/exit.sh"
@@ -182,7 +251,6 @@ if [ "$(printf '%s\n' "$LAST_OUT" | grep -c '^FAIL: ROM check ')" -eq 3 ]; then
 else
   echo "FAIL: the bad ROM checks: $LAST_OUT"; fail=1
 fi
-
 
 # (6) The picture comparison (tools/route-compare.sh), on synthetic images only:
 # no ROM, no build/reference; Python's standard library only, so it always runs.
@@ -728,7 +796,7 @@ if [ -x "$GUEST_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ] &&
     else
       echo "FAIL: t_threads_handover does not build:"; tail -n 5 "$LV/build.txt"; fail=1
     fi
-    # Falsification 162: t_lever_handover's hand-overs come from events and the virtual clock's
+    # t_lever_handover's hand-overs come from events and the virtual clock's
     # wake times only. An owner chosen by an idle VBlank pair (idle_vblank) or an audio frame
     # (idle_audio), D33, takes the same single signal in hand_over(); these programs reach both
     # with guest threads blocked on them (t_clock_sleep_grid, t_wait_timeout_audio: timed waits
@@ -755,7 +823,7 @@ if [ -x "$GUEST_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ] &&
     if [ "$lv_ok" -eq 1 ]; then
       echo "ok:   lever bit 0: owners chosen by a VBlank pair, an audio frame or a timeout are woken - six programs pass with the one-owner wake"
     else
-      echo "FAIL: lever bit 0 with VBlank, audio-frame and timeout hand-overs (falsification 162)"; fail=1
+      echo "FAIL: lever bit 0 with VBlank, audio-frame and timeout hand-overs"; fail=1
     fi
   else
     echo "FAIL: the --lever test's smoke program does not build:"; tail -n 5 "$LV/build.txt"; fail=1
@@ -788,7 +856,7 @@ else
   echo "FAIL: the device-measure check:"; sed 's/^/      /' "$FIX/device-measure.txt" | tail -n 12; fail=1
 fi
 
-# --- item 147 slice 2c (D63): tools/linux-measure.sh without a device -----------------------------
+# --- tools/linux-measure.sh without a device -----------------------------
 # (tests/tools/linux-measure-check.sh): its refusals by name and a scene's steps as --dry-run prints them.
 if bgwait linux-measure &&
    tail -n 1 "$FIX/linux-measure.txt" | grep -q '^LINUX MEASURE CHECK: PASS [0-9]* cases$'; then
@@ -891,7 +959,7 @@ else
   echo "FAIL: the ctxb decode check:"; sed 's/^/      /' "$FIX/ctxb-decode.txt" | tail -n 12; fail=1
 fi
 
-# tools/site-render.py (item 159, the download page): a good release fills every value of
+# tools/site-render.py (the download page): a good release fills every value of
 # site/index.html; a bad fact or a left-over sample value stops the render with nothing written.
 if bgwait site-render; then
   cat "$FIX/site-render.txt"

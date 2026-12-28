@@ -13,7 +13,7 @@
 #      cannot run (an input outside the repository is missing) exits 0 with the last line
 #      `skip <why>`: a named skip.
 #
-# The title (item 145): the ROM names its region by its product code (usa CTR-P-AQEE, eur AQEP, jpn
+# The ROM names its region by its product code (usa CTR-P-AQEE, eur AQEP, jpn
 # AQEJ); a check gets it as REGION. The default stays the USA dump. ROM=<file> alone is enough (its
 # RomFS range comes from `romtool romfs-range`), and ROM_IMPORT=<dir> names the directory holding
 # that region's code.elf (default $BUILD/import, the USA's). A check's comment lines:
@@ -51,12 +51,12 @@ if [ -f "$ROMFILE" ]; then
 fi
 export REGION
 CHECKS=${ROM_CHECKS:-tests/rom/checks}
-W=${ROM_STAGE_DIR:-$BUILD/rom-stage}   # the full gate's own dir (tools/preflight.sh); see there
+W=${ROM_STAGE_DIR:-$BUILD/rom-stage}
 fail=0
 
 run_checks() {
   rm -rf "$W/romtool-cache"   # tests/rom/lib.sh: romtool output shared by the checks of this stage
-  n=0
+  n=0 longest=0 slowest=
   for c in "$CHECKS"/*.sh; do
     [ -e "$c" ] || continue
     name=$(basename "$c" .sh); n=$((n + 1))
@@ -68,8 +68,13 @@ run_checks() {
       echo "skip  ROM check $name: US-only: $only ($REGION)"; continue
     fi
     out="$W/check-$name"; rm -rf "$out"; mkdir -p "$out"
+    started=$(date +%s)
     rc=0
     IMAGE=$IMPORT/code.elf ELF=$IMPORT/code.elf GUEST=$BUILD/guest/guest ROM=$ROM OUT=$out sh "$c" >"$out.txt" 2>&1 || rc=$?
+    elapsed=$(( $(date +%s) - started ))
+    if [ "$elapsed" -gt "$longest" ]; then
+      longest=$elapsed slowest=$name
+    fi
     last=$(tail -n 1 "$out.txt")
     if [ -z "$want" ]; then
       echo "FAIL: ROM check $name has no '# expect: <line>' comment"; fail=1
@@ -81,6 +86,11 @@ run_checks() {
       echo "FAIL: ROM check $name (exit $rc): last line [$last], want [$want]"; fail=1
     fi
   done
+  if [ "$n" -eq 0 ]; then
+    echo "FAIL: no ROM checks found in $CHECKS"
+    fail=1
+  fi
+  [ -z "$slowest" ] || echo "time  slowest ROM check $slowest: $longest s"
   echo "note  ROM region: $REGION"
   echo "note  ROM checks: $n in $CHECKS"
 }
@@ -136,12 +146,15 @@ if [ -n "${DEVICE_FRAMES:-}" ]; then
   BUILD=$BUILD sh tools/golden-check.sh --device "$DEVICE_FRAMES" "${DEVICE_SET:-}" \
     >"$W/golden-device.txt" 2>&1 || rc=$?
   last=$(tail -n 1 "$W/golden-device.txt")
-  if [ "$rc" -eq 0 ]; then echo "ok:   device goldens: ${last#golden: }"; else echo "FAIL: device goldens (exit $rc): $last"; fail=1; fi
+  case "$rc:$last" in
+    "0:golden: PASS "*) echo "ok:   device goldens: ${last#golden: }" ;;
+    *) echo "FAIL: device goldens (exit $rc): $last"; fail=1 ;;
+  esac
 else
   echo "skip  device goldens: no DEVICE_FRAMES given (the RG DS's <frame>-<top|bottom>-device.png)"
 fi
 
-# 4. The run checks (item 79).
+# 4. The run checks.
 run_checks
 
 [ "$fail" -eq 0 ] && echo "ROM STAGE: PASS" || { echo "ROM STAGE: FAIL"; exit 1; }

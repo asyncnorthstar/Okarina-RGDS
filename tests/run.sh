@@ -20,65 +20,47 @@ ROOT=${AREA_ROOT:-tests}
 [ "$#" -gt 0 ] || set -- $ALL
 
 tmp=$(mktemp -d)
-pids=""
-trap 'rc=$?; [ -z "$pids" ] || kill $pids 2>/dev/null || true; rm -rf "$tmp"; exit $rc' EXIT
+trap 'rm -rf "$tmp"' EXIT
 trap 'exit 130' INT TERM HUP
 
-# The areas are independent: each writes its own files under build/fixtures, and what two share
-# (the build/guest binary, pica-replay) they only read.
-run_area() {  # <area>: its output in $tmp/<area>.out, exit code in .rc, seconds in .sec
-  t0=$(date +%s)
-  # (a background job starts with SIGINT and SIGQUIT ignored; the pty checks of tests/tools need them)
-  env --default-signal=INT,QUIT sh "$ROOT/$1/run.sh" >"$tmp/$1.out" 2>&1 </dev/null && rc=0 || rc=$?
-  echo "$rc" >"$tmp/$1.rc"
-  echo "$(($(date +%s) - t0))" >"$tmp/$1.sec"
-}
 t_all=$(date +%s)
 fail=0
 todo=""
 for a in "$@"; do
   case " $ALL " in
-    *" $a "*) todo="$todo $a" ;;
-    *) echo "FAIL: tests/run.sh: no area named '$a' (areas: $ALL)"; fail=1 ;;
+    *" $a "*) ;;
+    *) echo "FAIL: tests/run.sh: no area named '$a' (areas: $ALL)"; fail=1; continue ;;
   esac
+  case " $todo " in *" $a "*) ;; *) todo="$todo $a" ;; esac
 done
 case "${PREFLIGHT_AREAS:-1}" in
   *[!0-9]*|0*) echo "FAIL: PREFLIGHT_AREAS must be a positive integer"; exit 2 ;;
 esac
-if [ -z "${AREA_SERIAL:-}" ]; then
-  active=""
-  for a in $todo; do
-    if [ -n "${PREFLIGHT_AREAS:-}" ]; then
-      while :; do
-        pending=""
-        running=0
-        for area in $active; do
-          if [ ! -e "$tmp/$area.sec" ]; then
-            pending="$pending $area"
-            running=$((running + 1))
-          fi
-        done
-        active=$pending
-        [ "$running" -lt "$PREFLIGHT_AREAS" ] && break
-        sleep 0.2
-      done
-      active="$active $a"
-    fi
-    run_area "$a" & pids="$pids $!"
-  done
+# Each area has its own output files. Let xargs reap the workers and fill each
+# free slot immediately. A worker that dies cannot leave us polling a missing file.
+limit=${PREFLIGHT_AREAS:-0}
+[ -z "${AREA_SERIAL:-}" ] || limit=1
+if [ -n "$todo" ]; then
+  # Restore signals inherited from background jobs or nohup for the guest and pty tests.
+  # shellcheck disable=SC2086
+  printf '%s\n' $todo | xargs -P "$limit" -n 1 sh -ec '
+    root=$1 tmp=$2 area=$3
+    t0=$(date +%s)
+    rc=0
+    env --default-signal=HUP,INT,QUIT sh "$root/$area/run.sh" >"$tmp/$area.out" 2>&1 </dev/null || rc=$?
+    echo "$rc $(( $(date +%s) - t0 ))" >"$tmp/$area.result"
+  ' sh "$ROOT" "$tmp" || fail=1
 fi
+
 for a in $todo; do
-  if [ -n "${AREA_SERIAL:-}" ]; then
-    run_area "$a"
-  else
-    while [ ! -e "$tmp/$a.sec" ]; do sleep 0.2; done
+  if ! read -r rc seconds <"$tmp/$a.result"; then
+    echo "FAIL: no result for $ROOT/$a/run.sh"; fail=1; continue
   fi
   cat "$tmp/$a.out"
-  rc=$(cat "$tmp/$a.rc")
-  echo "time  area $a: $(cat "$tmp/$a.sec") s"
+  echo "time  area $a: $seconds s"
   if [ "$rc" -ne 0 ]; then
     echo "FAIL: $ROOT/$a/run.sh exited $rc"; fail=1
-  elif ! grep -qx "AREA $a: PASS" "$tmp/$a.out"; then
+  elif [ "$(tail -n 1 "$tmp/$a.out")" != "AREA $a: PASS" ]; then
     echo "FAIL: $ROOT/$a/run.sh exited 0 without its verdict line"; fail=1
   fi
 done
