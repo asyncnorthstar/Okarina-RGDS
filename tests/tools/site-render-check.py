@@ -84,7 +84,8 @@ check(page.count("USA, EUR or JPN") == 2 and "Rev 1" not in page
       and "The US version adds a mode." in page and "First launch of the US version." in page,
       "site-render: requirements, FAQ and older release notes omit the cartridge revision")
 check("Interpolation works in all three regions." in page
-      and "2× the 3DS resolution" in page and "up to 3× on RG&nbsp;DDS" in page,
+      and "2× the 3DS resolution" in page and "and 3× on RG&nbsp;DDS" in page
+      and "defaults to 60 FPS" in page,
       "site-render: launcher graphics options")
 check("Install Okarina.apk" in page and "All files access" in page and "Install &amp; Play" in page
       and "builder" not in page.lower() and "#upgrade" not in page,

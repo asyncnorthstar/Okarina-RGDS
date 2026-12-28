@@ -132,7 +132,7 @@ if [ "$TEMPLATE" -eq 1 ]; then
       app/AndroidManifest.xml >"$MANIFEST"
   if [ "$LAUNCHER" = 1 ]; then
     sed -i -e 's/android:label="Okarina RGDS"/android:label="Okarina"/' \
-           -e 's/android:versionName="[^"]*"/android:versionName="0.0.5"/' \
+           -e 's/android:versionName="[^"]*"/android:versionName="0.0.6"/' \
            -e '/<activity android:name="dev.okarina.app.SettingsScreen"/,/\/>/d' "$MANIFEST"
   fi
   grep -q "package=\"$TEMPLATE_PACKAGE\"" "$MANIFEST" && ! grep -q debuggable "$MANIFEST" &&

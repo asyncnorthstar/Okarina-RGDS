@@ -16,7 +16,9 @@ The game code runs directly on the device. It is not an emulator. This project c
 
 ## Status
 
-Pre-release. The game runs on the RG DS, the RG DS Plus and the RG DDS with picture, sound and saves. Nobody has played it from start to end on this port yet, so some places and effects are not tested.
+[v0.0.6 pre-release](https://github.com/asyncnorthstar/Okarina-RGDS/releases/tag/v0.0.6) · [Download and installation guide](https://asyncnorthstar.github.io/Okarina-RGDS/)
+
+The game runs on the RG DS, the RG DS Plus and the RG DDS with picture, sound and saves. Nobody has played it from start to end on this port yet, so some places and effects are not tested.
 
 If the game uses a graphics effect that the port does not have yet, the port leaves that effect out and shows a short note. The game continues.
 
@@ -26,8 +28,10 @@ Choose the operating system installed on your handheld. **The RG DS can run eith
 
 | Operating system | Download | Handhelds | Default settings |
 | --- | --- | --- | --- |
-| [Android](#android) | [Okarina.apk](https://github.com/asyncnorthstar/Okarina-RGDS/releases) | RG DS, RG DDS | 60 FPS, 2× on RG DS and 3× on RG DDS |
-| [Linux (BananaOS)](#linux-bananaos) | [Okarina.sh](https://github.com/asyncnorthstar/Okarina-RGDS/releases) | RG DS, RG DS Plus | 60 FPS, 2× |
+| [Android](#android) | [Okarina.apk](https://github.com/asyncnorthstar/Okarina-RGDS/releases/download/v0.0.6/Okarina.apk) | RG DS, RG DDS | 60 FPS, 2× on RG DS and 3× on RG DDS |
+| [Linux (BananaOS)](#linux-bananaos) | [Okarina.sh](https://github.com/asyncnorthstar/Okarina-RGDS/releases/download/v0.0.6/Okarina.sh) | RG DS, RG DS Plus | 60 FPS, 2× |
+
+**Updating from v0.0.5?** On Android, install the new APK over the existing app. On BananaOS, replace only `Okarina.sh` and confirm the update at launch. Both systems now use Vulkan at every resolution. The first launch can take several minutes while shaders compile.
 
 ## Frame rate and resolution
 
@@ -56,7 +60,7 @@ Choose [Android](#android) for `Okarina.apk` or [Linux (BananaOS)](#linux-banana
 
 ### Android
 
-1. **Install the app.** Download [Okarina.apk](https://github.com/asyncnorthstar/Okarina-RGDS/releases) on the handheld. Open it and confirm installation. If prompted, allow installation from the app that opened the APK. Open **Okarina**. If Android opens **All files access**, turn on **Allow access to manage all files** and return to Okarina. If you went back without granting access, press **A** for **Allow access** to reopen settings.
+1. **Install the app.** Download [Okarina.apk](https://github.com/asyncnorthstar/Okarina-RGDS/releases/download/v0.0.6/Okarina.apk) on the handheld. Open it and confirm installation. If prompted, allow installation from the app that opened the APK. Open **Okarina**. If Android opens **All files access**, turn on **Allow access to manage all files** and return to Okarina. If you went back without granting access, press **A** for **Allow access** to reopen settings.
 2. **Choose storage.** If a writable SD card is available, use **L/R** to choose a location and **A** to confirm. Otherwise Okarina uses internal storage automatically. Press **Y** in the launcher to review storage. It creates `Okarina-RGDS` for you.
 3. **Copy your game.** Use a file manager or USB to put your decrypted `.cci` or `.3ds` directly in the folder shown on screen. After copying, leave **510 MB free internally** or **500 MB on the SD card plus 10 MB internally**. Allow extra space for saves and graphics caches.
 4. **Check the storage location, region and file name.** Return to Okarina. If the file is missing, press **A** or tap **Search again**. Use **L/R** to switch games. Press **A** or tap **Install & Play**.
@@ -108,7 +112,7 @@ Android uses Vulkan at every resolution for all three regions. To load a Vulkan 
 
 ### Linux (BananaOS)
 
-1. **Copy both files to the card.** Download [Okarina.sh](https://github.com/asyncnorthstar/Okarina-RGDS/releases) on a computer. Put it and your decrypted `.cci` or `.3ds` together in `BANANA/roms/3ds`. Leave **256 MiB free** after copying. **Keep both files on the card** for future starts. The example uses `oot3d.cci`. You can keep your own file name.
+1. **Copy both files to the card.** Download [Okarina.sh](https://github.com/asyncnorthstar/Okarina-RGDS/releases/download/v0.0.6/Okarina.sh) on a computer. Put it and your decrypted `.cci` or `.3ds` together in `BANANA/roms/3ds`. Leave **256 MiB free** after copying. **Keep both files on the card** for future starts. The example uses `oot3d.cci`. You can keep your own file name.
 
    ```text
    BANANA/
