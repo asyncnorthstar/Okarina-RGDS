@@ -29,7 +29,7 @@
 # Usage: sh tests/rom/run.sh                  the stage
 #        sh tests/rom/run.sh --checks-only    part 4 alone, no ROM needed (ROM_CHECKS=<dir> to
 #                                             run another directory's checks; tests/tools does)
-# Prints "ROM STAGE: PASS", "ROM STAGE: SKIPPED" (no ROM) or "ROM STAGE: FAIL" (exit 1).
+# Prints "ROM STAGE: PASS", "ROM STAGE: SKIPPED" (no ROM or all checks skipped) or "ROM STAGE: FAIL" (exit 1).
 set -eu
 cd "$(dirname "$0")/../.."
 BUILD=${BUILD:-build}
@@ -59,18 +59,20 @@ trap 'rm -rf "$W"' EXIT
 fail=0
 
 run_checks() {
-  n=0 longest=0 slowest=
+  discovered=0 executed=0 skipped=0 longest=0 slowest=
   for c in "$CHECKS"/*.sh; do
-    [ -e "$c" ] || continue
-    name=$(basename "$c" .sh); n=$((n + 1))
+    [ -f "$c" ] || continue
+    name=$(basename "$c" .sh); discovered=$((discovered + 1))
     want=$(sed -n 's/^# expect: //p' "$c" | head -n 1)
     own=$(sed -n "s/^# expect-$REGION: //p" "$c" | head -n 1)
     [ "$REGION" = usa ] || [ -z "$own" ] || want=$own
     only=$(sed -n 's/^# us-only: //p' "$c" | head -n 1)
     if [ -n "$only" ] && [ "$REGION" != usa ] && [ -z "$own" ]; then
+      skipped=$((skipped + 1))
       echo "skip  ROM check $name: US-only: $only ($REGION)"; continue
     fi
     out="$W/check-$name"; mkdir "$out"
+    executed=$((executed + 1))
     started=$(date +%s)
     rc=0
     IMAGE=$IMPORT/code.elf ELF=$IMPORT/code.elf GUEST=$BUILD/guest/guest ROM=$ROM OUT=$out sh "$c" >"$out.txt" 2>&1 || rc=$?
@@ -82,25 +84,38 @@ run_checks() {
     if [ -z "$want" ]; then
       echo "FAIL: ROM check $name has no '# expect: <line>' comment"; fail=1
     elif [ "$rc" -eq 0 ] && [ "$last" != "${last#skip }" ]; then
-      echo "skip  ROM check $name: ${last#skip }"
+      case ${last#skip } in
+        *[![:space:]]*) skipped=$((skipped + 1)); echo "skip  ROM check $name: ${last#skip }" ;;
+        *) echo "FAIL: ROM check $name skipped without a reason"; fail=1 ;;
+      esac
     elif [ "$rc" -eq 0 ] && [ "$last" = "$want" ]; then
       echo "ok:   ROM check $name: $want"
     else
       echo "FAIL: ROM check $name (exit $rc): last line [$last], want [$want]"; fail=1
     fi
   done
-  if [ "$n" -eq 0 ]; then
+  if [ "$discovered" -eq 0 ]; then
     echo "FAIL: no ROM checks found in $CHECKS"
     fail=1
   fi
   [ -z "$slowest" ] || echo "time  slowest ROM check $slowest: $longest s"
   echo "note  ROM region: $REGION"
-  echo "note  ROM checks: $n in $CHECKS"
+  echo "note  ROM checks: $discovered in $CHECKS"
+  # A script that skips itself was executed. A region exclusion was not.
+  echo "note  ROM check scripts: $executed executed, $skipped skipped"
+  if [ "$fail" -ne 0 ]; then
+    echo "ROM STAGE: FAIL"
+    exit 1
+  elif [ "$skipped" -eq "$discovered" ]; then
+    echo "skip  ROM stage: all $discovered checks in $CHECKS skipped, no check coverage"
+    echo "ROM STAGE: SKIPPED"
+  else
+    echo "ROM STAGE: PASS"
+  fi
 }
 
 if [ "${1:-}" = --checks-only ]; then
   run_checks
-  [ "$fail" -eq 0 ] && echo "ROM STAGE: PASS" || { echo "ROM STAGE: FAIL"; exit 1; }
   exit 0
 fi
 
@@ -158,5 +173,3 @@ fi
 
 # 4. The run checks.
 run_checks
-
-[ "$fail" -eq 0 ] && echo "ROM STAGE: PASS" || { echo "ROM STAGE: FAIL"; exit 1; }

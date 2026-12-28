@@ -236,11 +236,14 @@ expect 0 "concurrent drivers isolate their fixtures and ROM logs" python3 tests/
 # exits 0 and its last line is its `# expect:` line; a wrong line, a failed exit and a check
 # with no expectation each fail the stage.
 RC=$FIX/romchecks; rm -rf "$RC"; mkdir -p "$RC/ok" "$RC/bad" "$RC/empty"
-expect 1 "the ROM stage refuses an empty check directory" env ROM="$RC/missing" ROM_CHECKS="$RC/empty" sh tests/rom/run.sh --checks-only
-case "$LAST_OUT" in
-  *"FAIL: no ROM checks found in $RC/empty"*"ROM STAGE: FAIL") ;;
-  *) echo "FAIL: the empty ROM check directory was not named: $LAST_OUT"; fail=1 ;;
-esac
+for dir in absent empty; do
+  expect 1 "the ROM stage refuses the $dir check directory" env ROM="$RC/missing" ROM_CHECKS="$RC/$dir" sh tests/rom/run.sh --checks-only
+  case "$LAST_OUT" in
+    *"ROM STAGE: PASS"*) echo "FAIL: the $dir suite reported PASS"; fail=1 ;;
+    *"FAIL: no ROM checks found in $RC/$dir"*"ROM STAGE: FAIL") ;;
+    *) echo "FAIL: the $dir ROM check directory was not named: $LAST_OUT"; fail=1 ;;
+  esac
+done
 printf '# expect: count 3\necho noise\necho "count 3"\n' >"$RC/ok/pass.sh"
 printf '# expect: count 3\necho "count 4"\n' >"$RC/bad/wrong.sh"
 printf '# expect: count 3\necho "count 3"; exit 1\n' >"$RC/bad/exit.sh"
@@ -253,7 +256,22 @@ case "$LAST_OUT" in
   *) echo "FAIL: the ROM stage's check output: $LAST_OUT"; fail=1 ;;
 esac
 expect 0 "the ROM stage names a check that skips itself" env ROM="$RC/missing" ROM_CHECKS="$RC/skipdir" sh tests/rom/run.sh --checks-only
-case "$LAST_OUT" in *"skip  ROM check skip: no reference"*"ROM STAGE: PASS"*) echo "ok:   a skipping check is a named skip, not a pass" ;; *) echo "FAIL: the skipping check: $LAST_OUT"; fail=1 ;; esac
+case "$LAST_OUT" in
+  *"skip  ROM check skip: no reference"*"1 executed, 1 skipped"*"skip  ROM stage: "*"ROM STAGE: SKIPPED") ;;
+  *) echo "FAIL: no applicable ROM checks must report skipped coverage: $LAST_OUT"; fail=1 ;;
+esac
+cp "$RC/ok/pass.sh" "$RC/skipdir/pass.sh"
+expect 0 "one applicable check supplies ROM coverage" env ROM="$RC/missing" ROM_CHECKS="$RC/skipdir" sh tests/rom/run.sh --checks-only
+case "$LAST_OUT" in
+  *"2 executed, 1 skipped"*"ROM STAGE: PASS") ;;
+  *) echo "FAIL: mixed ROM coverage: $LAST_OUT"; fail=1 ;;
+esac
+printf '# expect: count 3\necho "skip "\n' >"$RC/skipdir/blank.sh"
+expect 1 "a skip needs a reason" env ROM="$RC/missing" ROM_CHECKS="$RC/skipdir" sh tests/rom/run.sh --checks-only
+case "$LAST_OUT" in
+  *"FAIL: ROM check blank"*"ROM STAGE: FAIL") ;;
+  *) echo "FAIL: invalid skip with a passing check: $LAST_OUT"; fail=1 ;;
+esac
 expect 1 "the ROM stage fails a wrong line, a failed exit, a missing expectation" env ROM="$RC/missing" ROM_CHECKS="$RC/bad" sh tests/rom/run.sh --checks-only
 if [ "$(printf '%s\n' "$LAST_OUT" | grep -c '^FAIL: ROM check ')" -eq 3 ]; then
   echo "ok:   each of the three bad checks is its own FAIL line"
