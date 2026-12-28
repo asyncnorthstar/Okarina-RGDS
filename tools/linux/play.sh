@@ -158,9 +158,30 @@ echo "${B##*/}"
 LAUNCH=$SELECT_GAME'
 [ "${B##*/}" = "$2" ] && [ "$(cat "$R/.play-build")" = "$B" ] && cmp -s "$B/code.elf" "$R/code.elf" ||
   { echo "play: game build changed during preparation; check DUMP and retry" >&2; exit 1; }
-grep -q next-run.txt "$O/run.sh" || { echo "play: the installed run.sh reads no next-run.txt (install the current package)" >&2; exit 1; }
+grep -q play-build= "$O/run.sh" || { echo "play: install the current package for build-checked replays" >&2; exit 1; }
 shift 2
+queue() {
+  next=$O/next-run.txt
+  [ ! -e "$next" ] && [ ! -e "$O/launch-once" ] ||
+    { echo "play: a launch is already pending; check next-run.txt and launch-once" >&2; exit 1; }
+  printf "%s\n" "$1" "play-build=$B" >"$next.tmp" && mv "$next.tmp" "$next" || exit 1
+  if ! sync || ! (launch_dump "$d"); then
+    rm -f "$next" "$O/launch-once"
+    exit 1
+  fi
+}
 '
+# A manual request may have replaced ours while we waited for the menu.
+cancel_launch() {
+  dev '
+if [ "$(sed -n "2p" "$O/next-run.txt" 2>/dev/null)" = "play-build=$O/$2" ]; then
+  case "$(head -n 1 "$O/next-run.txt")" in
+    "--files $1 "*) rm -f "$O/next-run.txt" "$O/launch-once" ;;
+  esac
+fi
+tail -n 4 /data/banana/logs/banana-ui.log
+' "$R" "$pin"
+}
 # wait_game: waits up to 2 minutes for a game on the device; g is its pid, or empty.
 wait_game() {
   n=0; g=
@@ -352,15 +373,14 @@ rm -rf "$R/replay-save" "$R/play.input"; mkdir -p "$R/replay-save"
   scp -q -o BatchMode=yes "$in" "$PLUS:$R/play.input"
   dev "$LAUNCH"'
 F=$1; shift   # the options arrive as words of their own (ssh joins, the shell splits)
-echo "--files $R --save replay-save --input play.input --frames $F $*" >"$O/next-run.txt" && sync || exit 1
-launch_dump "$d"
+queue "--files $R --save replay-save --input play.input --frames $F $*"
 ' "$R" "$pin" "$frames" "$args"
   echo "play: replay of $frames frames asked of the menu${args:+, with $args}"
   wait_game
   dst=$OUT/replays/$(stamp)-$name
   mkdir -p "$dst"
   if [ -z "$g" ]; then
-    dev 'rm -f "$O/next-run.txt" "$O/launch-once"; tail -n 4 /data/banana/logs/banana-ui.log'
+    cancel_launch
     err "the replay did not start within 2 minutes"
   fi
   dev "$SAMPLER" "$g" $((frames / 20 + 300)) | tee "$dst/mem.txt" || echo "play: the connection broke"
@@ -404,15 +424,14 @@ rm -rf "$S/slot1" && mv "$S/in" "$S/slot1" && sync
   tar -cf - -C "$save" $(cd "$save" && ls save0?.bin system.dat 2>/dev/null) |
     ssh -o BatchMode=yes "$PLUS" "tar -xf - -C $R/state-save/savedata"
   dev "$LAUNCH"'
-echo "--files $R --save state-save --state slot1 $*" >"$O/next-run.txt" && sync || exit 1
-launch_dump "$d"
+queue "--files $R --save state-save --state slot1 $*"
 ' "$R" "$pin" "$args"
   echo "play: $name asked of the menu${args:+, with $args}"
   wait_game
   dst=$OUT/$tag/$(stamp)-$name
   mkdir -p "$dst"
   if [ -z "$g" ]; then
-    dev 'rm -f "$O/next-run.txt" "$O/launch-once"; tail -n 4 /data/banana/logs/banana-ui.log'
+    cancel_launch
     err "the game did not start within 2 minutes"
   fi
   echo "play: the game runs (pid $g). Play; hold the home key 1.5 s to end. Slot 1 of the in-game menu starts it again."
