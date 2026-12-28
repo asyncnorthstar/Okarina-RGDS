@@ -11,6 +11,19 @@ public class Context {
     public SharedPreferences getSharedPreferences(String name, int mode) { return new SharedPreferences(); }
 }
 JAVA
+cat >"$out/PackageManager.java" <<'JAVA'
+package android.content.pm;
+public class PackageManager {
+    public static class NameNotFoundException extends Exception {}
+    public static class PackageInfo { public String versionName = "0.0.1"; }
+    public PackageInfo getPackageInfo(String name, int flags) throws NameNotFoundException { return new PackageInfo(); }
+    public boolean canRequestPackageInstalls() { return false; }
+}
+JAVA
+echo 'package android.content; public class Intent { public Intent(String action, android.net.Uri uri) {} }' >"$out/Intent.java"
+echo 'package android.net; public class Uri { public static Uri parse(String value) { throw new AssertionError(); } }' >"$out/Uri.java"
+echo 'package android.provider; public class Settings { public static final String ACTION_MANAGE_UNKNOWN_APP_SOURCES = ""; }' >"$out/Settings.java"
+echo 'package android.util; public class Log { public static void w(String tag, String text, Throwable e) { throw new AssertionError(e); } }' >"$out/Log.java"
 cat >"$out/SharedPreferences.java" <<'JAVA'
 package android.content;
 public class SharedPreferences {
@@ -83,5 +96,5 @@ JAVA
 echo 'package android.graphics; public class Canvas { public void drawBitmap(Bitmap b, int x, int y, Object p) {} }' >"$out/Canvas.java"
 echo 'package android.os; public class SystemClock { public static long uptimeMillis() { return 0; } }' >"$out/SystemClock.java"
 javac --release 11 -Xlint:-options -d "$out" "$out"/*.java "$src/Launcher.java" \
-    "$src/GameStore.java" "$src/GameImport.java" "$src/SharedFolder.java" tests/app/LauncherTest.java
+    "$src/Release.java" "$src/GameStore.java" "$src/GameImport.java" "$src/SharedFolder.java" tests/app/LauncherTest.java
 java -ea -cp "$out" dev.okarina.app.LauncherTest "$out"

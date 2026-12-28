@@ -99,6 +99,13 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
 
 ## Android
 
+- **Android updates on RG DS and RG DDS.** Do a test with the next
+  Android release from GitHub. On 2026-12-28, the RG DS did an
+  automatic search and a manual search. After the download of v0.0.6,
+  the launcher rejected a different APK signature. Android installed
+  a local test update from v0.0.5 to v0.0.6. The SHA-256 values for
+  the save files and the state files were the same before and after the test.
+
 - **Check both Vulkan swapchains on hardware.** The new presentation path has
   build and host simulation coverage only. On RG DS and RG DDS check orientation,
   menu overlays, pause and resume, and frame pacing on both displays. Record

@@ -9,11 +9,36 @@ import java.nio.file.Files;
 import static android.view.KeyEvent.*;
 
 final class Input {
-    static final int A = 1, B = 2, SELECT = 4, L = 512, R = 256, X = 1024, Y = 2048;
+    static final int A = 1, B = 2, SELECT = 4, START = 8, L = 512, R = 256, X = 1024, Y = 2048;
     static int bit(int key) { return key; }
 }
 
+final class Updates {
+    static Release check(String current) throws IOException {
+        return new Release("v0.0.2", "sha256:" + "0".repeat(64), 1, "");
+    }
+    static void download(android.content.Context context, Release release, java.util.function.IntConsumer progress) {
+        throw new AssertionError("unexpected download");
+    }
+}
+
+final class UpdateProvider {
+    static android.content.Intent install(Main app) { throw new AssertionError(); }
+}
+
 final class Main extends android.content.Context {
+    private final java.util.concurrent.BlockingQueue<Runnable> ui = new java.util.concurrent.LinkedBlockingQueue<>();
+    void runOnUiThread(Runnable task) { ui.add(task); }
+    void nextCallback() throws InterruptedException {
+        Runnable task = ui.poll(5, java.util.concurrent.TimeUnit.SECONDS);
+        if (task == null) throw new AssertionError("missing UI callback");
+        task.run();
+    }
+    android.content.pm.PackageManager getPackageManager() { return new android.content.pm.PackageManager(); }
+    String getPackageName() { return "test"; }
+    android.content.Context getApplicationContext() { return this; }
+    void startActivityForResult(android.content.Intent intent, int request) { throw new AssertionError(); }
+    void startActivity(android.content.Intent intent) { throw new AssertionError(); }
     int launches, cancellations;
     void launchChoice(File file) { launches++; }
     boolean removeOriginal(GameStore.Original source) {
@@ -25,7 +50,6 @@ final class Main extends android.content.Context {
     void chooseStorage() { throw new AssertionError(); }
     void finish() { throw new AssertionError(); }
     void cancelImport() { cancellations++; }
-    void runOnUiThread(Runnable task) { throw new AssertionError(); }
     boolean isDestroyed() { return false; }
     boolean isFinishing() { return false; }
     boolean isResumedForLauncher() { return true; }
@@ -128,8 +152,49 @@ public final class LauncherTest {
         assert app.cancellations == 1 : "percentage update lost Cancel";
     }
 
+    private void updates(File folder) throws Exception {
+        launcher.open(folder, true, false);
+        app.nextCallback(); // scan
+        app.nextCallback(); // automatic check
+        bottom.onTouchEvent(new MotionEvent(MotionEvent.ACTION_DOWN, 500)); // SELECT becomes START
+        bottom.onTouchEvent(new MotionEvent(MotionEvent.ACTION_UP, 500));
+        key(ACTION_DOWN, Input.A);
+        key(ACTION_UP, Input.A);
+        assert app.launches == 1 : "pause tap opened the updater";
+
+        launcher.open(folder, true, false);
+        app.nextCallback();
+        app.nextCallback();
+        key(ACTION_DOWN, Input.START); // not visible until the countdown pauses
+        key(ACTION_UP, Input.START);
+        key(ACTION_DOWN, Input.A);
+        key(ACTION_UP, Input.A);
+        assert app.launches == 2 : "hidden START opened the updater";
+
+        key(ACTION_DOWN, Input.A);
+        bottom.onTouchEvent(new MotionEvent(MotionEvent.ACTION_DOWN, 100));
+        key(ACTION_DOWN, Input.START);
+        key(ACTION_UP, Input.START);
+        key(ACTION_DOWN, Input.B); // Back during the check must not become Later
+        app.nextCallback(); // manual offer
+        key(ACTION_UP, Input.B);
+        key(ACTION_UP, Input.A);
+        bottom.onTouchEvent(new MotionEvent(MotionEvent.ACTION_UP, 100));
+        assert app.launches == 2 : "old input crossed the offer";
+
+        key(ACTION_DOWN, Input.A);
+        key(ACTION_DOWN, Input.B);
+        key(ACTION_UP, Input.B); // Later
+        key(ACTION_UP, Input.A);
+        assert app.launches == 2 : "held Update now became Play";
+        key(ACTION_DOWN, Input.A);
+        key(ACTION_UP, Input.A);
+        assert app.launches == 3 : "fresh Play after Later";
+    }
+
     public static void main(String[] args) throws Exception {
         new LauncherTest().run(File.createTempFile("source", ".cci", new File(args[0])));
+        new LauncherTest().updates(new File(args[0], "empty"));
         System.out.println("PASS launcher gestures");
     }
 }
