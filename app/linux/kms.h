@@ -226,6 +226,7 @@ class Screens {
   Screens& operator=(const Screens&) = delete;
   ~Screens();
   void open(const Ops& ops, const Panel panels[2], int flip = kFlipPaired);
+  bool threaded() const { return flip_ == kFlipThread; }
   // Linear Vulkan images (vulkan_kms.h), sharing the GBM flip queue and clock.
   static constexpr int kImages = 4;
   const Panel& panel(int i) const { return panel_[i]; }

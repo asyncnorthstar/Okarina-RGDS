@@ -12,6 +12,7 @@ extern "C" {
 // Panel 0 is the upper screen. Clock identities are opaque and valid while attached.
 bool vulkan_kms_size(int panel, uint32_t* w, uint32_t* h);
 void* vulkan_kms_clock(int panel);
+bool vulkan_kms_threaded(void);
 // One distinct linear DMA-BUF per slot, at panel size. The caller retains fd.
 // BGRA bytes map to XRGB8888, RGBA to XBGR8888. Pitch and offset are bytes.
 bool vulkan_kms_register(int panel, int slot, int fd, uint32_t pitch, uint32_t offset, bool bgra);

@@ -49,6 +49,7 @@ void attach(void*) { g_window[0] = g_window[1] = true; }
 kms::Screens& screens() { return g_screens; }
 }  // namespace linux_platform
 
+bool vulkan_kms_threaded() { return g_screens.threaded(); }
 void* vulkan_kms_clock(int i) {
   return i >= 0 && i < 2 && g_window[i] ? &g_window[i] : nullptr;
 }

@@ -9,7 +9,7 @@
 // (none never shown, at most the mode set's one lost per screen), on the refresh grid, the queued
 // ones at their refresh and none earlier, nine in ten or more two refreshes apart and on time
 // against the guest's VBlanks, the GPU completion and compositor times named as missing.
-// With `native flip phase frame_ms` (ROADMAP item 147, the RG DS Plus's 12 fps in p5-scene2): the
+// With `native flip phase frame_ms` (the RG DS Plus at 12 fps in p5-scene2): the
 // core at --native `native` (2: the 11 ms queue margin), okarina-linux's held flips as --flip
 // `flip`, the bottom panel's vblanks `phase` ns after the top's (two CRTCs not in step), each
 // replayed frame `frame_ms` ms of work; the same checks hold. At 2 1 3900000 6 they hold with the
@@ -193,8 +193,14 @@ void with_game(void (*run)(void*), void* arg) {
 }
 bool live_lists() { return false; }  // The fake guest takes --boundary.
 void reset_game() {}
+static bool compare;
+static uint32_t frame;
+static unsigned lower, changed, shots;
+void compare_lower(bool enable) { compare = enable; }
+uint64_t lower_content() { return compare ? (frame < 32 ? 1 : 2) : 0; }
 void wait_game() {}
 int game_frame(Session* session, const uint8_t* record, uint32_t size, uint32_t k) {
+  frame = k;
   return session_frame(session, record, size, k, nullptr);
 }
 uint32_t game_texture(int i, uint32_t* rows, uint32_t* w, uint32_t* h) {
@@ -205,6 +211,14 @@ uint32_t game_texture(int i, uint32_t* rows, uint32_t* w, uint32_t* h) {
   return 1;
 }
 bool compose(int i, const Composition& c) {
+  if (compare && i && !c.overlay && !c.grab) {
+    ++lower;
+    if (lower_content() == 2) ++changed;
+    if (c.shot) {
+      check(frame == 19, "both serials unchanged on requested capture");
+      ++shots;
+    }
+  }
   check(c.w == 640 && c.h == (i ? 480 : 384) && c.x == 0 && c.y == (i ? 0 : 48),
         "2x screen placed on the panel");
   check(c.filter == (i ? 0 : 1), "only the upper screen is reduced");
@@ -452,6 +466,7 @@ int main(int argc, char** argv) {
   // lid and menu separately so the cadence test starts without a backlog of overdue frames.
   linux_platform::attach(nullptr);
   a.frames = 45;
+  a.lever = 4;
   a.warmup_s = a.measure_s = 0;
   const int from = fake::log_count();
   const uint64_t menu_id = core::start(a);
@@ -473,6 +488,7 @@ int main(int argc, char** argv) {
   const char* menu_end = fake::log_wait("END ", 5000, from);
   check(menu_end && strncmp(menu_end, "END ok", 6) == 0, "the menu run ended ok");
   core::stop(menu_id);
+  check(!boss::compare, "paired flips always submit changed lower serials");
   check(releases == 3 && removed == 24 && g_pending.empty(), "both menu scan-out rings retired twice");
   check(counters > 0 && grabs == 2, "counter and both screenshot buffers");
   check(fake::log_lines("GL_RENDERER") == 0 && fake::swaps() == 0 &&
@@ -488,6 +504,60 @@ int main(int argc, char** argv) {
       if (f) fclose(f);
     }
   }
+
+  // FBINFO advances every fourth frame. The lower picture changes once.
+  // Request the capture between two switches, while the serial is unchanged.
+  linux_platform::open(kOps, p, kms::Screens::kFlipThread);
+  fake::screen_change_every(2);
+  fake::bottom_change_every(2);
+  a.lever = 4;
+  a.shot = 20;
+  a.frames = 56;
+  const int begin = fake::log_count();
+  const uint64_t reuse = core::start(a);
+  check(reuse != 0, "the lower panel run started");
+  const char* result = fake::log_wait("END ", 5000, begin);
+  check(result && strncmp(result, "END ok", 6) == 0, "the lower panel run ended ok");
+  core::stop(reuse);
+  check(boss::shots == 1, "the held panel was captured");
+  check(boss::changed && boss::lower > boss::changed, "both lower pictures reached composition");
+  check(boss::lower < 10, "unchanged pictures did not all flip");
+
+  // Restore at the same lower content ID. No serial changes after the
+  // first record. Check the game picture before and after the menu.
+  linux_platform::attach(nullptr);
+  const std::string state = std::string(files) + "/states/still";
+  mkdir(state.c_str(), 0700);
+  auto write_part = [&](const char* part, const char* text) {
+    FILE* f = fopen((state + "/" + part).c_str(), "w");
+    check(f, "create state part");
+    if (f) {
+      fputs(text, f);
+      fclose(f);
+    }
+  };
+  write_part("fake.txt", "fake state 32");
+  write_part("renderer.bin", "fake renderer 32");
+  a.state = "still";
+  a.shot = 0;
+  a.frames = 77;
+  fake::screen_change_every(1000);
+  const int restore_from = fake::log_count(), overlays = menus.load();
+  const unsigned before = boss::lower;
+  const uint64_t restore = core::start(a);
+  check(restore && fake::log_wait("first frame shown", 3000, restore_from), "restored game");
+  const int detached = releases.load() + 1;
+  core::pause(restore);
+  check(wait(releases, detached), "release the still panel");
+  const int resume_from = fake::log_count();
+  core::resume(restore, linux_platform::attach, nullptr);
+  check(fake::log_wait("present bottom screen", 3000, resume_from), "replace the still panel");
+  check(core::menu_toggle() && wait(menus, overlays + 1), "open menu after restore");
+  core::menu_key(menu::kKeyBack);
+  result = fake::log_wait("END ", 5000, restore_from);
+  check(result && strncmp(result, "END ok", 6) == 0, "the restored run ended ok");
+  core::stop(restore);
+  check(boss::lower == before + 3, "redraw on restore, surface replacement and menu exit");
 #else
   check(fake::log_lines("GL_EXT_disjoint_timer_query yes") == 1 &&
             fake::log_lines("GPU timer: left out of this measured run (profile-off 1)") == 1 &&

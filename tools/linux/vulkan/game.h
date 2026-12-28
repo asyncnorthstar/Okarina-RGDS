@@ -43,6 +43,10 @@ void main() {
 #ifdef PLUS_VULKAN
 bool live_lists();
 void reset_game();
+#if defined(OKARINA_VK_DISPLAY) && !defined(__ANDROID__)
+void compare_lower(bool enable);
+uint64_t lower_content();
+#endif
 #endif
 void with_game(void (*play)(void *), void *arg);
 int game_frame(Session *session, const uint8_t *record, uint32_t size,

@@ -1,6 +1,7 @@
 // Compare the packed stream with independent byte offsets. Exercise
 // unaligned arrays, sparse indices, constant inputs and the padded stride.
 #include "play-vertices.h"
+#include "lower-picture.h"
 #include <cassert>
 
 int main() {
@@ -58,6 +59,48 @@ int main() {
       }
     }
   }
+  // Same draw in alternating framebuffer slots. FBINFO can keep either
+  // slot selected while the other one is overwritten.
+  boss::LowerPicture key;
+  int material = 0;
+  auto pass = [&](int slot, int crop = 0) {
+    key.add(material);
+    key.geometry(d, m);
+    key.transfer(slot, crop);
+    return key.picture(slot);
+  };
+  assert(!key.picture(0) && !key.picture(-1));
+  auto a = pass(0);
+  assert(a && pass(1) == a);
+  data[0][1] ^= 1;
+  auto b = pass(0);
+  assert(b && b != a && key.picture(1) == a);
+  bytes[1] ^= 1;
+  auto c = pass(1);
+  assert(c && c != b && key.picture(0) == b);
+  assert(pass(0, 1) != c);
+  ++material;
+  assert(pass(1, 1) != key.picture(0));
+  key.reject();
+  assert(!pass(1));
+  static const uint8_t oversized[sizeof key] = {};
+  key.add(oversized);
+  assert(!pass(1));
+  auto before = pass(0);
+  key.reset();
+  assert(!key.picture(0) && before && pass(1) != before);
+  key.transfer(0, 0);
+  assert(!key.picture(0));
+  auto pair = [&](int first, int second) {
+    key.add(first);
+    key.geometry(d, m);
+    key.add(second);
+    key.geometry(d, m);
+    key.transfer(1, 0);
+    return key.picture(1);
+  };
+  auto ordered = pair(1, 2);
+  assert(ordered && pair(1, 2) == ordered && pair(2, 1) != ordered);
   d.attr[7].type = 0;
   assert(!boss::packable(d));
 }
