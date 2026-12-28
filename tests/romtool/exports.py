@@ -43,6 +43,13 @@ with tempfile.TemporaryDirectory(dir=fixtures) as tmp:
         assert info == {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
     assert len((out / "romfs-names.txt").read_text().splitlines()) == manifest["romfs"]["files"]
 
+    # The next byte is in RomFS, still inside the input file.
+    run("extract", fixtures / "exefs-end-0.cci", "--out", out)
+    before = snapshot(root)
+    assert (out / "exefs/logo").stat().st_size > manifest["exefs"]["logo"]["size"]
+    run("extract", fixtures / "exefs-end-1.cci", "--out", out, failure=out / "exefs/logo")
+    assert snapshot(root) == before
+
     sound = root / "sound.bin"
     run("get", good, "sound/Queen.bcsar", "--out", sound)
     run("decode", compressed, "--out", root)

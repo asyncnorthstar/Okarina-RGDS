@@ -802,6 +802,11 @@ bool in_file(const Loaded& l, uint64_t off, uint64_t n) {
   return off <= l.file_size && n <= l.file_size - off;
 }
 
+bool in_exefs(const NcchHeader& ncch, const ExefsEntry& e) {
+  // Entry offsets start after the header, but the section size includes it.
+  return 0x200ULL + e.offset + e.size <= uint64_t(ncch.exefs_size) * kMediaUnit;
+}
+
 bool load(const char* path, std::FILE*& f, Loaded& l, Report& r) {
   f = std::fopen(path, "rb");
   if (!f) {
@@ -1110,8 +1115,7 @@ void verify_loaded(std::FILE* f, const Loaded& l, Report& r, Progress* progress,
     bool sane = true;
     for (const auto& e : l.exefs) {
       total += e.size;
-      // Entry offsets start after the header, but the section size includes it.
-      if (0x200ULL + e.offset + e.size > uint64_t(l.ncch.exefs_size) * kMediaUnit) {
+      if (!in_exefs(l.ncch, e)) {
         r.bad("ExeFS entries", e.name + " outside ExeFS region");
         sane = false;
       }
@@ -1981,6 +1985,8 @@ int cmd_extract(const char* path, const fs::path& out) {
     const fs::path dst = exefs_dir / fn;
     if (!in_file(l, data + e.offset, e.size))
       return fail_read(dst, "ExeFS entry extends past the end of the input");
+    if (!in_exefs(l.ncch, e))
+      return fail_read(dst, "entry outside ExeFS region");
     std::vector<uint8_t> buf(e.size);
     if (!read_at(f, data + e.offset, buf.data(), buf.size()))
       return fail_read(dst, "short read of ExeFS entry");
