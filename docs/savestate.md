@@ -292,7 +292,7 @@ guest addresses to the new session's memory. The shader cache is optional.
 
 A state is 43 to 55 MB. The SD card of the RG DS Plus takes about 9 to 13 MB/s, so a save that waits
 for its syncs holds the game for 4.3 to 6.4 s there, against 0.36 to 0.42 s with the copies
-(`docs/architecture/09-performance.md`, "A savestate on the RG DS Plus"). So with `--state-part-fd` the game stands only while both parts are copied into memory:
+(`docs/experiments/09-performance.md`, "A savestate on the RG DS Plus"). So with `--state-part-fd` the game stands only while both parts are copied into memory:
 
 1. At the pair the guest asks for the renderer's part with an empty directory in `renderer_path`.
    Meanwhile it copies its own part, `guest.bin` as it goes to the disk and the save files, into
@@ -330,10 +330,10 @@ for its syncs holds the game for 4.3 to 6.4 s there, against 0.36 to 0.42 s with
   replacing a state. Cancel is selected first. Right then A or a tap on the action
   button confirms. The app refuses a request if the selected directory changed before
   dispatch. A load of a slot being written waits for that particular save to succeed.
-- **Lines**: logcat (tag `OOT3D`) `state: saved: <dir> at frame <n>`, `state: save refused:
-  <why>`, `state: load refused: <why>` (the guest's own STATE line, or the renderer's reason) and
-  `state: loading <dir>: ...`; the same text shows for 3 s over the lower panel. A refusal never
-  ends the run.
+- **Messages.** The app logs `state: saved: <dir> at frame <n>`, `state: save refused: <why>`,
+  `state: load refused: <why>` or `state: loading <dir>: ...`. On Android the logcat tag is `OOT3D`.
+  A refusal keeps the game running. The [message](architecture/08-boundary-and-app.md#the-refusal-rule)
+  appears at the bottom of the upper panel for 2.5 seconds. The log gives the reason.
 - **Save**: the app asks the guest (`app_state`); both copy their parts and the game goes on while the
   guest writes them ("Behind the game"). The panel says `Saving: <name>` after the copy and
   `Saved` only when the state is on the disk. One more save or load can wait
@@ -416,7 +416,7 @@ another size by name); the guest's part does not depend on it.
 
 ## Replaying recorded input from a savestate on the Plus
 
-Use this for [short performance comparisons](architecture/09-performance.md#short-replays-from-a-savestate).
+Use this for [short performance comparisons](experiments/09-performance.md#short-replays-from-a-savestate).
 `play.sh replay` supplies `--input` from boot. `play.sh state` starts a session for
 someone to play. The Linux app rejects `--input` together with `--state`. For an automated
 continuation, give the app `--state` and pass the original `--input-script` to the guest

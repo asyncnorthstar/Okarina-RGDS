@@ -44,7 +44,7 @@ fi
 
 # First-time Android players install one APK and open settings in the game.
 if sed -n '/^## Install$/,/^## Controls$/p' README.md | grep -qF 'Okarina.apk' &&
-   sed -n '/^## Settings$/,/^## /p' README.md | grep -qF '**Top screen size**' &&
+   sed -n '/^## Settings$/,/^## /p' README.md | grep -qF '**Frames per Second**' &&
    ! sed -n '/^## Install$/,/^## Problems$/p' README.md | grep -qiF builder; then
   echo "ok:   README covers Android installation and in-game settings"
 else

@@ -9,7 +9,7 @@ belongs to the build described there. See [Open points](open-points.md) for curr
 1. The Plus Vulkan build `444233a` passed its 30 FPS rate criterion P1 on 2026-12-23.
    All nine runs met the 99% threshold on both panels. See the Vulkan results below.
    Earlier Plus builds passed P1 on 2026-12-16
-   (`v0.0.1-204-gc5d4337-dirty`, `docs/architecture/09-performance.md`, "P1 again"): 9 of 9 counted
+   (`v0.0.1-204-gc5d4337-dirty`, `docs/experiments/09-performance.md`, "P1 again"): 9 of 9 counted
    runs locked, guest frame 5109 of `boss` at most 1 refresh late. The build of `main` repeated it on
    2026-12-17 (`v0.0.1-214-gb929d42`, on battery), 9 of 9 again, and so did the build of point 16 on
    2026-12-19. Open:
@@ -22,7 +22,7 @@ belongs to the build described there. See [Open points](open-points.md) for curr
 
 ## 2. First start
 
-2. The maintainer manually accepted [P5 first start](architecture/09-performance.md#the-ship-gate-on-the-rg-ds-plus)
+2. The maintainer manually accepted [P5 first start](experiments/09-performance.md#the-ship-gate-on-the-rg-ds-plus)
    on 2026-12-23 for the Plus Vulkan player at `444233a`, 2× and 30 FPS.
    Cold preparation took 183.52 s in the P6 battery run. The automated P5 report
    still describes the 2026-12-17 Kokiri replay on an earlier build (12 s).
@@ -44,7 +44,7 @@ belongs to the build described there. See [Open points](open-points.md) for curr
 
 4. The Plus's panels are filled from 800x480 and 640x480, scaled by 1.28 x 1.6 and by 1.6 with
    nearest sampling. Rendering larger (`--native 1`, `--render`) costs pictures in the boss
-   replay at every size tried (2026-12-14, `docs/architecture/09-performance.md`), so the
+   replay at every size tried (2026-12-14, `docs/experiments/09-performance.md`), so the
    default stays. `--smooth 1` blends the unequal pixels at almost no cost in the replays (but
    not in the lightning of the fight against Ganondorf, point 9); the
    maintainer compared captures of the panels' pictures on 2026-12-14 and keeps the sharp
@@ -94,7 +94,7 @@ belongs to the build described there. See [Open points](open-points.md) for curr
 
 ## 7. Menu and touch
 
-7. The in-game menu (`docs/architecture/08-boundary-and-app.md`, "The menu") was checked on the
+7. The in-game menu (`docs/experiments/08-boundary-and-app.md`, "The menu") was checked on the
    Plus on 2026-12-14 with replays and injected key presses: opening, the settings, a screenshot,
    a save to a slot, a load from it and the quit. The maintainer used it at the device the same
    day and found nothing wrong; the counter switched on from the menu showed at once, the
@@ -115,7 +115,7 @@ belongs to the build described there. See [Open points](open-points.md) for curr
    Controls page there and back, and the quit, after which BananaOS's menu is back; END ok.
    A save held the game 4.3 to 7.3 s there, with the sound gone: the sync of 55 MB to the SD card.
    Since 2026-12-20 the state is copied into memory and written while the game goes on, and the game
-   stands 0.36 to 0.42 s (`docs/architecture/09-performance.md`, "A savestate on the RG DS Plus").
+   stands 0.36 to 0.42 s (`docs/experiments/09-performance.md`, "A savestate on the RG DS Plus").
    Checked with injected keys: on the Plus; on the RG DS saves and a load, on the RG DDS saves.
    The shared menu cancels a held touch on a key press (issue #2). The host test checks changes
    of row, page and slot with a finger down on all three canvas sizes.
@@ -141,17 +141,17 @@ belongs to the build described there. See [Open points](open-points.md) for curr
 ## 9. Sound during the fight
 
 9. The Plus's sound lags the picture by up to about 120 ms since 2026-12-14 (16 ring entries and
-   a 40 ms ALSA buffer, `docs/architecture/07-audio.md`); it was about 200 ms. Replays of the
+   a 40 ms ALSA buffer, `docs/experiments/07-audio.md`); it was about 200 ms. Replays of the
    boss fight, Hyrule Field and the village stayed under 0.1 % silence. The maintainer played
    the fight against Ganondorf with it the same day: the sound matched the picture. It still
    crackles where many effects are on screen (the lightning ball, the spin attack). There the
    game falls to 95 % of real time and the ring runs empty, 0.37 % silence with the old setting
-   and 0.49 % with the new one (`docs/architecture/07-audio.md`). The stall was the picture's:
+   and 0.49 % with the new one (`docs/experiments/07-audio.md`). The stall was the picture's:
    the same replay counted 0.19 % silence with `--smooth 0` and none at 1x (`--native 0`).
    Three changes of 2026-12-14 keep 2x and take the stall out of that replay (`--smooth 0`):
    silence after the first 10 seconds 580 and 781 ms before (two runs), 0 ms after (four runs).
    A present no longer waits for the flip in flight, and the DisplayTransfer's copy and the
-   sharp present read one texel per pixel (`docs/architecture/07-audio.md`, "The fight against
+   sharp present read one texel per pixel (`docs/experiments/07-audio.md`, "The fight against
    Ganondorf without the crackle"). The menu's smoothing is gone; `--smooth 1` stays for
    replays.
    The maintainer played the fight with these changes on 2026-12-15, 312 seconds from a cool
@@ -160,7 +160,7 @@ belongs to the build described there. See [Open points](open-points.md) for curr
    seconds 110 and 120, and none after (`build/plus-runs/20261215-002016-gfx-2x-played`); its
    replay counts 24 ms, in seconds 187 and 188.
    The limit in the lightning was not the GPU (2026-12-18,
-   `docs/architecture/09-performance.md`, "The lightning on the RG DS Plus"): its jobs take under
+   `docs/experiments/09-performance.md`, "The lightning on the RG DS Plus"): its jobs take under
    half of a second there, and the long presentation waits fall in seconds with few draws,
    where the render thread is early. The render thread's own work was the limit: 845-856 ms of a
    second in the eight seconds with the most draws, 14000 a second. The Plus now joins repeats
@@ -191,7 +191,7 @@ belongs to the build described there. See [Open points](open-points.md) for curr
 
 ## 11. Heat and battery
 
-11. The Plus Vulkan build `444233a` passed [P2](architecture/09-performance.md#the-ship-gate-on-the-rg-ds-plus)
+11. The Plus Vulkan build `444233a` passed [P2](experiments/09-performance.md#the-ship-gate-on-the-rg-ds-plus)
     on both power sources on 2026-12-23 at 2× and 30 FPS.
     The maintainer adopted P1's 99% threshold per panel for P2. Rejudging the same
     logs under this rule gave four passes in the four required second-round runs.
@@ -219,7 +219,7 @@ belongs to the build described there. See [Open points](open-points.md) for curr
 
     Earlier results from 2026-12-16 passed on the charger (the build before
     point 1's last changes) and on battery (with them, at full brightness). All twelve replays locked,
-    the CPU sensor at most 64.4 °C, nothing throttled (`docs/architecture/09-performance.md`).
+    the CPU sensor at most 64.4 °C, nothing throttled (`docs/experiments/09-performance.md`).
     The build of `main` passed on battery again on 2026-12-17; the charger was not repeated with it.
 
 ## 12. Memory growth
@@ -262,7 +262,7 @@ belongs to the build described there. See [Open points](open-points.md) for curr
 16. Closed on 2026-12-19: threads of the game waited for the SD card on the Plus. The log was one
     case; since 2026-12-18 a thread of its own writes it (`app/linux/log_ring.h`). Branch
     `plus-card-stall` answers what was still open. Causes and numbers are in
-    `docs/architecture/09-performance.md`, "The card on the RG DS Plus":
+    `docs/experiments/09-performance.md`, "The card on the RG DS Plus":
     - Under card load the guest and the audio thread waited for `boundary.bin`, the shared memory
       between guest and app. It was a file on the card, and a write to a page the kernel had just
       written back waits for the card: up to 414 ms. The guest's own log held it up to 675 ms, and a
@@ -285,7 +285,7 @@ belongs to the build described there. See [Open points](open-points.md) for curr
 ## 17. RG DDS support
 
 17. Closed on 2026-12-19: the RG DDS (Android 16, no 32-bit CPU state) is supported. Its guest
-    (`runtime/guest64`, `docs/architecture/04-native-execution.md`) is in every APK since 2026-12-17,
+    (`runtime/guest64`, `docs/experiments/04-native-execution.md`) is in every APK since 2026-12-17,
     beside the 32-bit one, and the app picks on the device (`app/jni/guest_pick.h`). The APK is
     0.5 MB larger. The RG DS takes the 32-bit guest and runs as before (`boss` 99.37 %, `hyrule`
     99.61 % on time, one run each). On the RG DDS the app picks the 64-bit one: the developer APK
@@ -307,13 +307,13 @@ belongs to the build described there. See [Open points](open-points.md) for curr
     There each screen is on its panel, a touch on the lower panel reaches the game and one on the
     upper does not, and `Display.getRotation()` is 0, so the sensors' axes stay as they were.
     Aiming by hand with this build was not tried on the RG DS.
-    The RG DDS renders at 3x without options since 2026-12-17 (`docs/architecture/06-graphics.md`,
+    The RG DDS renders at 3x without options since 2026-12-17 (`docs/experiments/06-graphics.md`,
     "Internal resolution"), and its instanced effects no longer stall the render thread (there,
     "Vertex fetch and draws"). The maintainer played that for six minutes and found it smooth.
     Savestates work in the app there since 2026-12-19 without a change to the code: the developer app
     and a built game, with the stick clicks and the menu's slots (`docs/savestate.md`, "Checked on the
     RG DDS"). The settings screen offers 3x and 3DS there and no 4:3, and the builder's window names
-    both devices. The device's facts are in `docs/architecture/03-rg-ds.md`, "The RG DDS".
+    both devices. The device's facts are in `docs/experiments/03-rg-ds.md`, "The RG DDS".
     The keys of that check came over adb; the maintainer played the developer app there the same day
     and found nothing wrong. The maintainer also checked the words of the builder APK on the
     device and reports on 2026-12-19 that they are in order. Not checked: a state from an RG DS on
@@ -338,13 +338,13 @@ belongs to the build described there. See [Open points](open-points.md) for curr
     switched 30 and 60 at once; 95 % of 27591 steps blended, 48 left out with the app behind, no
     audio silence (log `END ok` of the run). The RG DS started at 30 and switched to 60; the
     maintainer judged 60 there too slow, as on the Plus, and keeps 30 its default. It was a prototype, off by default
-    (`docs/architecture/04-native-execution.md`, "Picture-in-between lever"). The app passes it on
+    (`docs/experiments/04-native-execution.md`, "Picture-in-between lever"). The app passes it on
     and queues its pictures one refresh apart. On the RG DDS a replay of a played recording showed
-    59.5 pictures a second against 29.9 without it ([Performance](architecture/09-performance.md)).
+    59.5 pictures a second against 29.9 without it ([Performance](experiments/09-performance.md)).
     Open:
     - Particles, effects with their own vertices, texture animations and the
       HUD still change at 30 Hz. Whether that shows in motion has not been judged.
-    - The Plus does not hold it (2026-12-17, replays, [Performance](architecture/09-performance.md)):
+    - The Plus does not hold it (2026-12-17, replays, [Performance](experiments/09-performance.md)):
       `hyrule` 99.12 % of the top pictures on time, `boss` 93.49 % with the game at 57.1 VBlanks a
       second and 426930 audio frames of silence. The render thread is the limit, and the guest's
       own lateness check did not see it. Since then a full frame queue leaves the picture in
@@ -354,7 +354,7 @@ belongs to the build described there. See [Open points](open-points.md) for curr
       `hyrule` 99.7 %, about 70 % blended (two replays each). The rest of the late pictures come
       from the flip and the queue margin at one refresh apart, not from the CPU or, on the
       average, the GPU.
-      The present path was changed on 2026-12-18 ([Performance](architecture/09-performance.md),
+      The present path was changed on 2026-12-18 ([Performance](experiments/09-performance.md),
       "The present path at one refresh apart"): the app left out pictures that were in time, which
       the on-time share did not show. Steps shown at their distance: `boss` 92.2 and 97.1 % before,
       99.5 % after; `hyrule` 96.3 and 99.5 % (two replays each after). In those runs 69 % of
@@ -369,14 +369,14 @@ belongs to the build described there. See [Open points](open-points.md) for curr
       the audio ring runs low. In `boss` from boot, silence in the 185 s window fell from
       610 ms to zero and late top pictures from 67 to 31. Long intervals and changes of rate
       remain.
-      See [Sound during the lightning](architecture/09-performance.md#sound-during-the-lightning-at-60-pictures-on-the-plus).
+      See [Sound during the lightning](experiments/09-performance.md#sound-during-the-lightning-at-60-pictures-on-the-plus).
     - In the maintainer's next Plus recording (`20261221-014917`), a full frame queue often
       held back extra pictures while there was still sound in reserve. The 60 Hz mode now
       allows them on alternate recovery steps with enough sound and CPU time. In two pairs
       of replays, the four attacks averaged 35.8 → 41.8 pictures/s and intervals of at least
       50 ms fell from nine to four. No audio loss showed in the measured fights. Sustained
       60 Hz in the lightning and a judgment in play remain open.
-      See [Extra pictures during the lightning](architecture/09-performance.md#extra-pictures-during-the-lightning-on-the-plus).
+      See [Extra pictures during the lightning](experiments/09-performance.md#extra-pictures-during-the-lightning-on-the-plus).
     - In Plus replays of `20261221-024458`, patching the preceding command list saved
       bytes but gave no gain at the first flash. Reusing the renderer's copy and allowing
       more extra pictures averaged 45.8 pictures/s across two runs of the four attacks,
@@ -384,7 +384,7 @@ belongs to the build described there. See [Open points](open-points.md) for curr
       slowest second was 40. The measured fights had no audio loss. Both panels
       matched the reference at the first flash. These were experiments only. Generating
       both lists and drawing both poses still costs time.
-      See [Reusing command lists](architecture/09-performance.md#reusing-command-lists-during-the-lightning-on-the-plus).
+      See [Reusing command lists](experiments/09-performance.md#reusing-command-lists-during-the-lightning-on-the-plus).
     - The experimental Linux player on the Plus ran the first flash of recording
       `20261221-024458` with
       game logic, ALSA and both panels. Four runs per path with adaptive extra pictures gave
@@ -569,7 +569,7 @@ belongs to the build described there. See [Open points](open-points.md) for curr
       the short 232821 replay. The full route still reached only 55.15 FPS
       and Ganondorf 57.61. Measure render work and the time waiting for the
       next display at 11601–13600 before changing the reserve again.
-    - [P1 rate](architecture/09-performance.md#the-ship-gate-on-the-rg-ds-plus)
+    - [P1 rate](experiments/09-performance.md#the-ship-gate-on-the-rg-ds-plus)
       passed on 2026-12-23 with `444233a`, Vulkan 2× at 30 FPS on the charger
       (`build/plus-runs/accept/20261223-175431-rate/p1.txt`). The isolated
       replays used the P6 shader caches and one uncounted warm-up per scene.
@@ -584,7 +584,7 @@ belongs to the build described there. See [Open points](open-points.md) for curr
       All 12 runs ended with END ok, no omitted draws, timeouts, silence,
       underruns or xruns. Available memory stayed at or above 378 MiB
       in 323 samples. CPU and GPU frequency ceilings stayed unchanged.
-    - [P6 played run](architecture/09-performance.md#the-ship-gate-on-the-rg-ds-plus)
+    - [P6 played run](experiments/09-performance.md#the-ship-gate-on-the-rg-ds-plus)
       passed on battery on 2026-12-23 with the Plus Vulkan player at
       `444233a`, 2× and 30 FPS (`build/plus-runs/20261223-172824-accept-played`).
       Cold preparation took 183.52 s. The maintainer reported no issues
@@ -605,7 +605,7 @@ belongs to the build described there. See [Open points](open-points.md) for curr
       each one refresh after the last, a refresh that had passed; its distance in guest VBlanks now
       counts there too (`app/jni/app.cpp`, `queue_spacing`). The same replay: 83.2 % of the bottom's
       pictures on time before, 99.47 and 99.53 % after; the top's 99.59 and 99.79 % (twice).
-    - The RG DS does not hold it either (played and replayed on 2026-12-20, [Performance](architecture/09-performance.md),
+    - The RG DS does not hold it either (played and replayed on 2026-12-20, [Performance](experiments/09-performance.md),
       "The RG DS at 60"): 2.2 and 3.6 s of silence in 5 minutes, 0.05 s at 30. The rule's 90 % is out of reach there;
       70 to 75 % is the first thing to try, with two replays or more a setting. Recording `20261220-013112`.
     - The limits for a cut and a jump come from the boss recording alone.
@@ -649,8 +649,8 @@ belongs to the build described there. See [Open points](open-points.md) for curr
 
 21. L2, R2 and the d-pad's left and right have work since 2026-12-18 (branch `button-map`): item slots
     I and II, the Iron and the Hover Boots, changed on the menu's page "Controls"
-    (`docs/architecture/08-boundary-and-app.md`, "Keys of the port"). Checked on the host with the
-    100 % save on both guests (`docs/architecture/04-native-execution.md`, "The boots on the d-pad").
+    (`docs/experiments/08-boundary-and-app.md`, "Keys of the port"). Checked on the host with the
+    100 % save on both guests (`docs/experiments/04-native-execution.md`, "The boots on the d-pad").
     On the RG DS (2026-12-18, the developer app, presses put into the joypad's event device with
     `sendevent`): the boots on, changed and off, L2 and R2 on their slots and L2 on the Ocarina,
     the menu's page, and a change there at once in play.
@@ -675,7 +675,7 @@ belongs to the build described there. See [Open points](open-points.md) for curr
     into a texture and draws with that copy. The copy ran on the CPU and read the depth buffer back
     too, which nothing there needs. 30 pictures were slow as well (68 % of real time). The copy now
     stays on the GPU, and the same replay keeps real time there at 30 and at 60 without silence
-    (`docs/architecture/09-performance.md`, "The ending in sepia").
+    (`docs/experiments/09-performance.md`, "The ending in sepia").
     Open:
     - The maintainer has not seen it on the Plus. On the RG DS and the RG DDS they watched it
       (2026-12-19) and found nothing wrong.
@@ -690,7 +690,7 @@ belongs to the build described there. See [Open points](open-points.md) for curr
 ## 23. Vertex cache
 
 23. Since 2026-12-19 a draw copies its indices and vertices only when the stream buffers do not hold them
-    any more (`docs/architecture/09-performance.md`, "Vertex data kept"). On the Plus the render thread
+    any more (`docs/experiments/09-performance.md`, "Vertex data kept"). On the Plus the render thread
     has 12 to 16 % less to do in three replays at 30 pictures, on the RG DS 5 to 7 % in two.
     Open:
     - The maintainer played it on the RG DDS for 6 minutes (2026-12-20, 60 pictures) and found nothing
@@ -710,7 +710,7 @@ belongs to the build described there. See [Open points](open-points.md) for curr
     the previous guest's frame number and the distance wrapped around on both screens.
     Each new guest now starts with a fresh display clock. In `kokiri`, seconds 10–20 after
     the load went from 71.0–75.6 to 204.4–204.7 audio frames a second (real time).
-    See [The first picture after loading a savestate](architecture/09-performance.md#the-first-picture-after-loading-a-savestate).
+    See [The first picture after loading a savestate](experiments/09-performance.md#the-first-picture-after-loading-a-savestate).
     The RG DS and RG DDS share this code. Neither was measured for this change.
 
 ## 25. Android signing
@@ -724,7 +724,7 @@ belongs to the build described there. See [Open points](open-points.md) for curr
 
 ## 26. Android Vulkan
 
-26. [Android Vulkan](architecture/12-vulkan.md#preparation-on-android) on 2026-12-23.
+26. [Android Vulkan](experiments/12-vulkan.md#preparation-on-android) on 2026-12-23.
     The RG DS completed a 78 s window of `sword.input` at 2× with 29.82 FPS on
     average, 2,323 new pictures displayed per panel, one audio underrun in
     the window and no guest or app timeout. Check longer gameplay, savestates
