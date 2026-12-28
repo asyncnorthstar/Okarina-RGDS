@@ -36,7 +36,10 @@ class SaveTest(unittest.TestCase):
             path.chmod(0o755)
 
         stub("date", 'echo "$STAMP"')
-        stub("pgrep", "exit 1")
+        stub("pgrep", """
+if [ "$FAULT" = start ] && [ -f "$FAKE/identified" ]; then echo 123; exit; fi
+exit 1
+""")
         stub("ssh", """
 while [ "$1" = -o ]; do shift 2; done
 [ "$1" = fake ]; shift
@@ -84,16 +87,48 @@ fi
 [ "$FAULT" != sync ]
 """)
 
-    def play(self, *args, fault=""):
+    def play(self, *args, fault="", dump="", reason=""):
         self.calls += 1
         stamp = f"20261228-{self.calls:06}"
         env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}", FAKE=str(self.root),
-                   PLUS="fake", PLAY_OUT=str(self.out), STAMP=stamp, FAULT=fault, DUMP="")
+                   PLUS="fake", PLAY_OUT=str(self.out), STAMP=stamp, FAULT=fault, DUMP=dump)
         result = subprocess.run(["sh", "tools/linux/play.sh", "save", *args],
                                 env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode == 0, not fault, result.stdout + result.stderr)
+        self.assertIn(reason, result.stderr)
         self.assertFalse(list(self.device.glob(".play-*")))
         return stamp
+
+    def test_build_selection(self):
+        other = self.device / "EUR/save/savedata"
+        other.mkdir(parents=True)
+        (self.device / "EUR/code.elf").touch()
+        (other / "save00.bin").write_bytes(b"EUR")
+        before = tree(other)
+        self.play("--empty", fault="ambiguous", reason="multiple game folders")
+        shelf = self.root / "roms/3ds"
+        shelf.mkdir(parents=True)
+        (shelf / "USA player's game.cci").touch()
+        importer = self.device / "okarina-import"
+        importer.write_text("""#!/bin/sh
+[ "$1" = id ] || exit 2
+if [ "$FAULT" = bad ]; then echo "EUR Europe"; exit 1; fi
+if [ "$FAULT" = change ] && [ -f "$FAKE/identified" ]; then echo "EUR Europe"; exit; fi
+touch "$FAKE/identified"
+case "$2" in *USA*) echo "game USA" ;; *) echo "EUR Europe" ;; esac
+""")
+        importer.chmod(0o755)
+        self.play("--empty", fault="bad", reason="cannot identify")
+        self.play(self.new, fault="change", reason="save path differs")
+        (self.root / "identified").unlink()
+        self.play("--empty", fault="start", reason="a game is running")
+        (shelf / "EUR.3ds").touch()
+        self.play("--empty", fault="ambiguous", reason="multiple dumps")
+        self.assertEqual(tree(self.live), self.before)
+        self.assertEqual(tree(other), before)
+        self.play("--empty", dump="/data/roms/3ds/USA player's game.cci")
+        self.assertEqual(tree(self.live), {"extra": b"other"})
+        self.assertEqual(tree(other), before)
 
     def test_backup(self):
         for fault in ("backup", "corrupt", "missing", "sync", "download", "ssh"):
