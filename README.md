@@ -130,6 +130,21 @@ Open **Okarina**. To pause the automatic start, press **SELECT** during the two-
 To change the launcher language, press **X** in the launcher.
 
 <details>
+<summary>Android updates in the development version</summary>
+
+During automatic start, Okarina searches GitHub for releases and pre-releases.
+
+For a manual check, press **SELECT** and then **START**.
+Press **B** for **Later** or **X** for **Skip version**.
+
+1. To download the update, press **A** for **Update now**.
+2. If Android opens **Install unknown apps**, select **Allow from this source** for Okarina.
+   Go back to Okarina.
+3. In Android, select **Update**.
+
+</details>
+
+<details>
 <summary>Change storage or copy saves on Android</summary>
 
 Each location has a different installation, in-game saves and save states.

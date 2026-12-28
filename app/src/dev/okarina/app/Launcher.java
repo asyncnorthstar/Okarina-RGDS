@@ -43,7 +43,7 @@ final class Launcher {
     private boolean confirmingDelete;
     private int phase = -1, done, total;
     private long opened, finished = -1;
-    private final Runnable play = () -> press(Input.A);
+    private final Runnable play = this::automaticStart;
 
     Launcher(Main app) {
         this.app = app;
@@ -88,11 +88,12 @@ final class Launcher {
             int y = (int) event.getY() - getHeight() / 16;
             int index = y < 0 ? -1 : y / row;
             if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                // Pausing replaces SELECT with START on the same row.
+                touched = index >= 0 && index < buttons.size() ? buttons.get(index) : -1;
                 pause();
-                touched = index;
             }
-            if (event.getActionMasked() == MotionEvent.ACTION_UP && index == touched
-                    && index >= 0 && index < buttons.size()) press(buttons.get(index));
+            if (event.getActionMasked() == MotionEvent.ACTION_UP && index >= 0
+                    && index < buttons.size() && buttons.get(index) == touched) press(touched);
             return true;
         }
 
@@ -120,6 +121,7 @@ final class Launcher {
     }
 
     void hide() {
+        update = null;
         original = null;
         locations = null;
         volumes = null;
@@ -332,7 +334,11 @@ final class Launcher {
                 automatic = installed && !pauseAfterPicker && !folderUnavailable && app.isResumedForLauncher();
                 pauseAfterPicker = false;
                 menu();
-                if (automatic) panels[0].postDelayed(play, 2000);
+                if (automatic) {
+                    panels[0].postDelayed(play, 2000);
+                    update = new UpdateDialog(false);
+                    update.check();
+                }
             });
         }, "launcher-scan").start();
     }
@@ -362,7 +368,160 @@ final class Launcher {
         };
     }
 
+    private final class UpdateDialog {
+        final boolean manual;
+        final String current;
+        Release offer;
+        boolean downloading, ready;
+
+        UpdateDialog(boolean manual) {
+            this.manual = manual;
+            try {
+                current = "v" + app.getPackageManager().getPackageInfo(app.getPackageName(), 0).versionName;
+            } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+                throw new AssertionError(e);
+            }
+        }
+
+        boolean active() {
+            return update == this && !app.isFinishing() && !app.isDestroyed();
+        }
+
+        void check() {
+            if (manual) message("GitHub   /   " + current + "\n\n" + words("Checking for updates...",
+                    "Suche Updates...", "Verification...", "Buscando...", "Verifica..."));
+            new Thread(() -> {
+                try {
+                    Release found = Updates.check(current);
+                    app.runOnUiThread(() -> {
+                        if (!active()) return;
+                        if (found == null) {
+                            if (manual) message(current + "   /   " + words("Up to date", "Aktuell",
+                                    "A jour", "Al dia", "Aggiornato"));
+                        } else if (manual || !found.tag.equals(prefs.getString("skipUpdate", ""))) {
+                            offer = found;
+                            if (manual) prompt();
+                        }
+                    });
+                } catch (Exception e) {
+                    android.util.Log.w("Okarina", "Update check failed", e);
+                    app.runOnUiThread(() -> {
+                        if (active() && manual) message(words("Cannot check for updates.",
+                                "Suche fehlgeschlagen.", "Verification impossible.",
+                                "No se pudo verificar.", "Verifica non riuscita."));
+                    });
+                }
+            }, "release-check").start();
+        }
+
+        void message(String text) {
+            reset();
+            button(Input.B, "B  " + words("Back", "Zurueck", "Retour", "Volver", "Indietro"));
+            show(text);
+        }
+
+        void prompt() {
+            reset();
+            button(Input.A, "A  " + words("Update now", "Jetzt aktualisieren", "Mettre a jour", "Actualizar", "Aggiorna"));
+            button(Input.B, "B  " + words("Later", "Spaeter", "Plus tard", "Despues", "Dopo"));
+            button(Input.X, "X  " + words("Skip version", "Version auslassen", "Ignorer la version",
+                    "Saltar version", "Salta versione"));
+            show(words("Update available", "Update verfuegbar", "Mise a jour disponible",
+                    "Actualizacion disponible", "Aggiornamento disponibile") + "\n" + current + " -> "
+                    + offer.tag + "   (" + ((offer.size + 999999) / 1000000) + " MB)\n\n" + offer.notes);
+        }
+
+        void key(int bit) {
+            if (!buttons.contains(bit)) return;
+            if (bit == Input.B || bit == Input.X) {
+                if (bit == Input.X) prefs.edit().putString("skipUpdate", offer.tag).apply();
+                menu();
+                if (!manual && !downloading && app.isResumedForLauncher()) press(Input.A);
+            } else if (bit == Input.A) {
+                if (ready) install();
+                else download();
+            }
+        }
+
+        void download() {
+            downloading = true;
+            reset();
+            String title = "GitHub   /   Okarina.apk   " + offer.tag + "\n\n";
+            show(title + "0 %");
+            new Thread(() -> {
+                try {
+                    Updates.download(app.getApplicationContext(), offer, percent ->
+                            app.runOnUiThread(() -> {
+                                if (active()) show(title + percent + " %");
+                            }));
+                    app.runOnUiThread(() -> {
+                        if (!active()) return;
+                        ready = true;
+                        if (app.isResumedForLauncher()) install();
+                        else installPrompt();
+                    });
+                } catch (Exception e) {
+                    android.util.Log.w("Okarina", "Update rejected", e);
+                    app.runOnUiThread(() -> {
+                        if (active()) message(e instanceof SecurityException
+                                ? words("Different APK signature.", "Andere APK-Signatur.", "Signature APK differente.",
+                                        "Firma APK distinta.", "Firma APK diversa.")
+                                : words("Download or check failed.", "Download oder Pruefung fehlgeschlagen.",
+                                        "Echec du telechargement ou du controle.", "Error de descarga o verificacion.",
+                                        "Download o verifica non riusciti."));
+                    });
+                }
+            }, "release-download").start();
+        }
+
+        void installPrompt() {
+            reset();
+            button(Input.A, "A  " + words("Install", "Installieren", "Installer", "Instalar", "Installa"));
+            button(Input.B, "B  " + words("Back", "Zurueck", "Retour", "Volver", "Indietro"));
+            show("Okarina.apk   " + offer.tag + "\n\n" + words("Allow installation from Okarina in Android.",
+                    "Installation durch Okarina in Android erlauben.", "Autorisez Okarina a installer des applis.",
+                    "Permite instalar desde Okarina en Android.", "Consenti installazioni da Okarina in Android."));
+        }
+
+        void install() {
+            try {
+                if (!app.getPackageManager().canRequestPackageInstalls()) {
+                    installPrompt();
+                    app.startActivityForResult(new android.content.Intent(
+                            android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            android.net.Uri.parse("package:" + app.getPackageName())), INSTALL_ACCESS);
+                    return;
+                }
+                app.startActivity(UpdateProvider.install(app));
+                menu();
+            } catch (RuntimeException e) {
+                android.util.Log.w("Okarina", "Cannot start installer", e);
+                message(words("Cannot open installer.", "Installation nicht verfuegbar.",
+                        "Installation impossible.", "No se puede instalar.", "Installazione non disponibile."));
+            }
+        }
+    }
+
+    static final int INSTALL_ACCESS = 701;
+    private UpdateDialog update;
+
+    void installAccessResult() {
+        if (update != null && update.ready && app.getPackageManager().canRequestPackageInstalls())
+            update.install();
+    }
+
+    private void automaticStart() {
+        if (!automatic) return;
+        stopTimer();
+        if (update != null && update.offer != null) update.prompt();
+        else {
+            update = null;
+            press(Input.A);
+        }
+    }
+
     private void menu() {
+        update = null;
         reset();
         String title;
         if (folderUnavailable || files.isEmpty()) {
@@ -415,6 +574,8 @@ final class Launcher {
                         "Cambiar memoria", "Cambia memoria")));
         languageAndExit();
         if (automatic) button(Input.SELECT, "SELECT  " + words("Pause", "Pause", "Pause", "Pausa", "Pausa"));
+        else button(Input.START, "START  " + words("Check for updates", "Updates suchen",
+                "Mises a jour", "Buscar actualizaciones", "Cerca aggiornamenti"));
         show(title);
     }
 
@@ -435,6 +596,15 @@ final class Launcher {
 
     private void press(int bit) {
         stopTimer();
+        if (update != null) {
+            update.key(bit);
+            return;
+        }
+        if (bit == Input.START && buttons.contains(Input.START)) {
+            update = new UpdateDialog(true);
+            update.check();
+            return;
+        }
         if (original != null) {
             if (bit == Input.A || bit == Input.B) accept.run();
             else if (bit == Input.X) afterInstall(original, !confirmingDelete);
