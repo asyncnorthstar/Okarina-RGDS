@@ -50,6 +50,7 @@ import dev.okarina.builder.GameTarget;
 import dev.okarina.builder.InstallDecision;
 import dev.okarina.builder.Installer;
 import dev.okarina.builder.PlayerKey;
+import dev.okarina.builder.Reinstall;
 import dev.okarina.builder.V2Signer;
 
 import java.io.BufferedOutputStream;
@@ -86,11 +87,12 @@ public final class Engine {
 
     private Engine() {}
 
-    // One build at a time in this process; a reinstall's staged APK waits here across the uninstall.
+    // One build at a time. Android owns the staged APK across process restarts.
     static final Object LOCK = new Object();
     static boolean busy;
-    static Installer.Pending afterUninstall;
-    static boolean awaitingDeleteDialog;
+    private static final String REINSTALL = "reinstall";
+    private static final String SESSION_ID = "dev.okarina.builder.REINSTALL_SESSION";
+    private static Reinstall polling;
     private static Sink sink;
     // The last state, for a screen attached after it was sent.
     private static Ev lastEv;
@@ -178,7 +180,7 @@ public final class Engine {
                 state(a, Ev.IGNORED, "request " + r.id + ": not above the last one run (" + last + ")");
                 return false;
             }
-            if (busy) {
+            if (busy || p.contains(REINSTALL)) {
                 state(a, Ev.IGNORED, "request " + r.id + ": a build is running");
                 return false;
             }
@@ -209,15 +211,20 @@ public final class Engine {
     private static void failed(Activity a, Throwable t) {
         Log.e(TAG, "builder: FAILED", t);
         state(a, Ev.FAILED, t.getClass().getSimpleName() + ": " + t.getMessage());
-        done();
+        done(a);
     }
 
-    private static void done() {
-        final Installer.Pending pending = takeSession();
-        try {
-            if (pending != null) pending.cancel();
-        } finally {
-            synchronized (LOCK) {
+    private static void done(Activity a) {
+        synchronized (LOCK) {
+            final AndroidInstaller installer = new AndroidInstaller(a);
+            final Reinstall pending = installer.pending();
+            try {
+                if (pending != null) pending.discard(installer);
+            } catch (RuntimeException e) {
+                Log.w(TAG, "could not abandon reinstall session", e);
+            } finally {
+                installer.prefs.edit().remove(REINSTALL).apply();
+                polling = null;
                 busy = false;
             }
         }
@@ -247,7 +254,7 @@ public final class Engine {
                         + " turn it on, then ask again");
                 a.startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
                         Uri.parse("package:" + a.getPackageName())));
-                done();
+                done(a);
                 return;
             }
             throw e;
@@ -259,13 +266,13 @@ public final class Engine {
         final long free = a.getFilesDir().getUsableSpace();
         if (free < Flow.NEED_BYTES) {
             state(a, Ev.NO_SPACE, "free=" + free + " need=" + Flow.NEED_BYTES);
-            done();
+            done(a);
             return;
         }
         if (!a.getPackageManager().canRequestPackageInstalls()) {
             state(a, Ev.NEEDS_INSTALL_PERMISSION, "allow \"install unknown apps\" for the builder, then ask again");
             a.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + a.getPackageName())));
-            done();
+            done(a);
             return;
         }
         final long t0 = System.nanoTime();
@@ -283,13 +290,13 @@ public final class Engine {
             @Override
             protected void refused(Dump.Result result) {
                 state(a, Ev.REFUSED, result.kind + " " + result.detail);
-                done();
+                done(a);
             }
 
             @Override
             protected void ask() {
                 state(a, Ev.REINSTALL_NEEDED, "en=" + InstallDecision.REINSTALL_EN + " de=" + InstallDecision.REINSTALL_DE);
-                done();
+                done(a);
             }
 
             @Override
@@ -341,7 +348,6 @@ public final class Engine {
         // An update by this builder (the update owner) goes through without a dialog; a first
         // install still asks once (S36, docs/reference/PackageInstaller.SessionParams - developer.android.com.txt).
         sp.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
-        final IntentSender receiver;
         final int id = pi.createSession(sp);
         try (PackageInstaller.Session s = pi.openSession(id)) {
             phase = "writing";
@@ -359,7 +365,6 @@ public final class Engine {
                 b.flush();
                 s.fsync(o);
             }
-            receiver = status(a, ACTION_INSTALLED, id).getIntentSender();
             state(a, Ev.SESSION, "written=" + apk.size() + " ms=" + ms(w0) + " (crc " + crcMs + " plan " + planMs
                     + ", build in all " + ms(t0) + ")");
         } catch (Throwable t) {
@@ -369,10 +374,11 @@ public final class Engine {
 
         return new Installer.Session() {
             @Override
+            public int id() { return id; }
+
+            @Override
             public void commit() throws IOException {
-                try (PackageInstaller.Session s = pi.openSession(id)) {
-                    s.commit(receiver);
-                }
+                submit(a, pi, id, false);
             }
 
             @Override
@@ -382,34 +388,42 @@ public final class Engine {
         };
     }
 
-    private static PendingIntent status(Activity a, String action, int code) {
-        return PendingIntent.getActivity(a, code, new Intent(a, a.getClass()).setAction(action),
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
+    private static void submit(Activity a, PackageInstaller pi, int id, boolean reinstall) throws IOException {
+        try (PackageInstaller.Session session = pi.openSession(id)) {
+            session.commit(status(a, ACTION_INSTALLED, id, reinstall));
+        }
     }
 
-    /** An installer status intent (the activity's onNewIntent); false if i is none. */
+    private static IntentSender status(Activity a, String action, int id, boolean reinstall) {
+        final Intent intent = new Intent(a, a.getClass()).setAction(action);
+        if (reinstall) intent.putExtra(SESSION_ID, id);
+        return PendingIntent.getActivity(a, id, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE).getIntentSender();
+    }
+
+    /** Ignore late callbacks from a different session or an earlier phase. */
     public static boolean status(Activity a, Intent i) {
-        final String action = i.getAction();
-        if (ACTION_INSTALLED.equals(action)) {
-            try {
-                installStatus(a, i);
-            } catch (RuntimeException e) {
-                failed(a, e);
-            }
-            return true;
-        }
-        if (ACTION_UNINSTALLED.equals(action)) {
+        final boolean install = ACTION_INSTALLED.equals(i.getAction());
+        if (!install && !ACTION_UNINSTALLED.equals(i.getAction())) return false;
+        final AndroidInstaller installer = new AndroidInstaller(a);
+        final Reinstall pending = installer.pending();
+        if (pending != null) {
+            if (!pending.accepts(i.getIntExtra(SESSION_ID, -1),
+                    install ? Reinstall.Phase.INSTALL : Reinstall.Phase.UNINSTALL)) return true;
             synchronized (LOCK) {
-                if (afterUninstall == null || awaitingDeleteDialog) return true;
+                busy = true;
+                polling = null;
             }
-            try {
-                uninstallStatus(a, i);
-            } catch (RuntimeException e) {
-                failed(a, e);
-            }
+        } else if (!install || i.hasExtra(SESSION_ID) || installer.prefs.contains(REINSTALL)) {
             return true;
         }
-        return false;
+        try {
+            if (install) installStatus(a, i);
+            else uninstallStatus(a, i, installer, pending);
+        } catch (IOException | RuntimeException e) {
+            failed(a, e);
+        }
+        return true;
     }
 
     @SuppressWarnings("deprecation")  // getParcelableExtra(String, Class) is API 33, the same here
@@ -439,95 +453,153 @@ public final class Engine {
             // The player's Cancel on Android's Install dialog: STATUS_FAILURE_ABORTED, "The operation
             // failed because it was actively aborted" (docs/reference/PackageInstaller -
             // developer.android.com.txt); nothing was installed.
-            state(a, Ev.CANCELLED, "install status " + st + ": " + i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
+            state(a, Ev.CANCELLED, "install: " + game + (gameInstalled(a) ? " is installed" : " is not installed"));
         } else {
             state(a, Ev.FAILED, "install status " + st + ": " + i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
         }
-        done();
+        done(a);
     }
 
     // ---- the reinstall: uninstall, then commit the staged session ----
 
-    private static void uninstall(Activity a, String game, Installer.Pending session) {
-        synchronized (LOCK) {
-            afterUninstall = session;
+    private static final class AndroidInstaller implements Reinstall.Backend {
+        final Activity activity;
+        final PackageInstaller pi;
+        final SharedPreferences prefs;
+
+        AndroidInstaller(Activity a) {
+            activity = a;
+            pi = a.getPackageManager().getPackageInstaller();
+            prefs = a.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         }
+
+        Reinstall pending() {
+            return Reinstall.restore(prefs.getString(REINSTALL, null), game(activity));
+        }
+
+        @Override public void save(String record) throws IOException {
+            if (!prefs.edit().putString(REINSTALL, record).commit())
+                throw new IOException("could not save reinstall session");
+        }
+
+        @Override public boolean installed() { return gameInstalled(activity); }
+
+        @Override public Reinstall.Session session(int id, String game) {
+            for (PackageInstaller.SessionInfo info : pi.getMySessions()) {
+                if (id == info.getSessionId() && game.equals(info.getAppPackageName())) {
+                    // ASSUMPTION: our fully written session can reopen until sealed or committed.
+                    // A restart where both flags are false but openSession or commit rejects
+                    // the staged session would disprove this. Report failure and offer a rebuild.
+                    return info.isSealed() || info.isCommitted()
+                            ? Reinstall.Session.IN_FLIGHT : Reinstall.Session.WRITABLE;
+                }
+            }
+            return Reinstall.Session.MISSING;
+        }
+
+        @Override public void commit(int id) throws IOException { submit(activity, pi, id, true); }
+        @Override public void abandon(int id) { pi.abandonSession(id); }
+    }
+
+    private static void uninstall(Activity a, String game, Installer.Pending session) throws IOException {
+        final AndroidInstaller installer = new AndroidInstaller(a);
+        final Reinstall pending = Reinstall.begin(installer, session.id(), game);
         state(a, Ev.UNINSTALLING, game + " (the saves in " + BuilderText.FOLDER + "/saves stay)");
         try {
-            a.getPackageManager().getPackageInstaller().uninstall(game, status(a, ACTION_UNINSTALLED, 0).getIntentSender());
+            installer.pi.uninstall(game, status(a, ACTION_UNINSTALLED, pending.id, true));
         } catch (SecurityException e) {
-            // PackageInstaller.uninstall is for the installer of record; a reinstalled builder is
-            // not (S36: the game's installer becomes null). The system's own dialog then.
-            deleteDialog(a, game, "refused: " + e.getMessage());
+            // A reinstalled builder may no longer be the installer of record.
+            deleteDialog(a, installer, pending);
         }
     }
 
-    /** The second route: the system's uninstall dialog, which returns no result (resumed() checks). */
-    private static void deleteDialog(Activity a, String game, String why) {
-        Log.i(TAG, "builder: uninstall through the system's dialog (PackageInstaller.uninstall " + why + ")");
-        synchronized (LOCK) {
-            awaitingDeleteDialog = true;
-        }
-        a.startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + game)));
+    private static void deleteDialog(Activity a, AndroidInstaller installer, Reinstall pending) throws IOException {
+        pending.dialog(installer);
+        a.startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + pending.game)));
         state(a, Ev.WAITING_FOR_USER, "uninstall (system dialog)");
     }
 
-    private static void uninstallStatus(Activity a, Intent i) {
+    private static void uninstallStatus(Activity a, Intent i, AndroidInstaller installer, Reinstall pending)
+            throws IOException {
         final int st = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
-        if (st == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+        if (st == PackageInstaller.STATUS_FAILURE_ABORTED) {
+            state(a, Ev.CANCELLED, "uninstall: " + pending.game
+                    + (installer.installed() ? " is still installed" : " is not installed"));
+            done(a);
+        } else if (st == PackageInstaller.STATUS_SUCCESS || !installer.installed()) {
+            reconcile(a, installer, pending);
+        } else if (installer.session(pending.id, pending.game) != Reinstall.Session.WRITABLE) {
+            // A delayed callback must never prompt removal after the staged APK expired.
+            throw new IOException("replacement unavailable; game still installed; try again");
+        } else if (st == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             userAction(a, i, "uninstall");
-            return;
-        }
-        if (st == PackageInstaller.STATUS_SUCCESS) {
-            work(a, () -> continueAfterUninstall(a));
-        } else if (st != PackageInstaller.STATUS_FAILURE_ABORTED) {
-            // Not the player's "cancel": the other route may still work (installer of record).
-            deleteDialog(a, game(a), "status " + st + ": " + i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
         } else {
-            state(a, Ev.CANCELLED, "uninstall status " + st + ": " + i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
-            done();
+            deleteDialog(a, installer, pending);
         }
     }
 
-    /**
-     * The activity is shown again (onResume): the system's uninstall dialog returns no result, so
-     * once it is gone the game is either uninstalled (go on with the fresh install) or not (cancelled).
-     */
-    public static void resumed(Activity a) {
-        final boolean waiting;
+    /** onResume can run behind Android's dialog. Only poll while the builder has focus. */
+    public static void focused(Activity a) {
+        final AndroidInstaller installer = new AndroidInstaller(a);
+        final Reinstall pending;
         synchronized (LOCK) {
-            waiting = awaitingDeleteDialog;
-            awaitingDeleteDialog = false;
+            if (!installer.prefs.contains(REINSTALL)) return;
+            pending = installer.pending();
+            if (pending == null) {
+                failed(a, new IOException("invalid reinstall record; try again"));
+                return;
+            }
+            // Live PackageInstaller requests have callbacks. The system delete dialog
+            // has none. A new process must also handle a callback it missed.
+            if (busy && polling == null && pending.phase != Reinstall.Phase.DELETE_DIALOG) return;
+            busy = true;
+            polling = pending;
         }
-        if (waiting) work(a, () -> afterDeleteDialog(a));
+        state(a, Ev.WAITING_FOR_USER, pending.phase == Reinstall.Phase.INSTALL ? "install" : "uninstall");
+        poll(a, installer, pending, 60);
     }
 
-    private static void afterDeleteDialog(Activity a) throws Exception {
-        final String game = game(a);
-        // The uninstaller may still be busy for a moment after its dialog closed.
-        for (int n = 0; n < 60 && signers(a, game) != null; n++) Thread.sleep(250);
-        if (signers(a, game) != null) {
-            state(a, Ev.CANCELLED, "reinstall: " + game + " is still installed (the uninstall was cancelled)");
-            done();
-            return;
-        }
-        continueAfterUninstall(a);
-    }
-
-    private static Installer.Pending takeSession() {
-        synchronized (LOCK) {
-            final Installer.Pending session = afterUninstall;
-            afterUninstall = null;
-            awaitingDeleteDialog = false;
-            return session;
+    private static void poll(Activity a, AndroidInstaller installer, Reinstall pending, int remaining) {
+        // Each focus gain creates a fresh token. A callback or a replacement activity
+        // invalidates the old poll, even if the session ID has not changed.
+        synchronized (LOCK) { if (polling != pending) return; }
+        if (!a.hasWindowFocus() || a.isFinishing() || a.isDestroyed()) return;
+        try {
+            // The uninstaller can finish shortly after its dialog closes.
+            if (pending.phase != Reinstall.Phase.INSTALL && remaining > 0 && installer.installed()) {
+                a.getWindow().getDecorView().postDelayed(
+                        () -> poll(a, installer, pending, remaining - 1), 250);
+                return;
+            }
+            reconcile(a, installer, pending);
+        } catch (IOException | RuntimeException e) {
+            failed(a, e);
         }
     }
 
-    private static void continueAfterUninstall(Activity a) throws Exception {
-        if (gameInstalled(a)) throw new IOException("reinstall: game still installed");
-        final Installer.Pending session = takeSession();
-        if (session == null) throw new IOException("reinstall: the session was lost; ask again");
-        session.install();
+    private static void reconcile(Activity a, AndroidInstaller installer, Reinstall pending) throws IOException {
+        synchronized (LOCK) { polling = null; }
+        switch (pending.reconcile(installer)) {
+            case WAITING:
+                // Keep the receiver's session ID until Android sends the result or
+                // the session disappears. A missed callback must not strand the UI.
+                synchronized (LOCK) { polling = pending; }
+                a.getWindow().getDecorView().postDelayed(() -> poll(a, installer, pending, 0), 1000);
+                return;
+            case SUBMITTED:
+                state(a, Ev.WAITING_FOR_USER, "install");
+                return;
+            case STILL_INSTALLED:
+                state(a, Ev.CANCELLED, "uninstall: " + pending.game + " is still installed");
+                break;
+            case INSTALLED:
+                state(a, Ev.INSTALLED, pending.game);
+                break;
+            case RETRY:
+                state(a, Ev.FAILED, "retry_install");
+                break;
+        }
+        done(a);
     }
 
     // ---- helpers ----

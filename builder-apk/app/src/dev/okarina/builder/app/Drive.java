@@ -1,4 +1,4 @@
-// The builder driven without UI (ROADMAP item 155 step 3): one request (BuildRequest's extras)
+// The builder driven without UI: one request (BuildRequest's extras)
 // handed to the Engine, which the screens (step 4, dev.okarina.app.BuilderScreen) use too.
 // The states (Engine's list) go to logcat as "builder: <STATE> ..." (tag OoT3DBuilder) and to the
 // text on screen. A request without elf and romfs makes the builder check the dump and make both
@@ -47,10 +47,15 @@ public class Drive extends Activity implements Engine.Sink {
     }
 
     @Override
+    public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused) Engine.focused(this);
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         Engine.attach(this);
-        Engine.resumed(this);
     }
 
     private void handle(Intent i) {
