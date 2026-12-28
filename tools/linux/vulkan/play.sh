@@ -16,4 +16,4 @@ if [ -f app.log ]; then mv -f app.log previous.log; fi
 exec >app.log 2>&1
 rom=$(cat "$root/romfs.txt")
 test -s code.elf
-exec sh "$root/launch.sh" "$root" "$root/lib" "$files" --romfs "$rom" --lever 1080 "$@"
+exec sh "$root/launch.sh" "$root" "$root/lib" "$files" --romfs "$rom" --lever 1048 "$@"

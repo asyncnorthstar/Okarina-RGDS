@@ -10,22 +10,16 @@ sample() {
 }
 trial() {
   sample "$1"
-  case $2 in
-    gl) ./boss-gl sequence >"$1.log" ;;
-    *) LD_LIBRARY_PATH="$PWD/../lib" VK_DRIVER_FILES="$PWD/../lib/pan.json" \
-      PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1 ./boss-vk sequence "$2" >"$1.log" ;;
-  esac
+  LD_LIBRARY_PATH="$PWD/../lib" VK_DRIVER_FILES="$PWD/../lib/pan.json" \
+      PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1 ./boss-vk sequence "$2" >"$1.log"
   test "$(grep -c '^frame ' "$1.log")" = 180
   sample end
 }
-trial gl1 gl
 trial stream1 stream
 trial cache1 cache
 trial cache2 cache
 trial stream2 stream
-trial gl2 gl
 export VERIFY=1
 trial verify-stream stream
 trial verify-cache cache
-trial verify-gl gl
 echo finished

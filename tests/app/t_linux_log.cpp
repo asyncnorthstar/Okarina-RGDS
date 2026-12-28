@@ -177,11 +177,11 @@ void check_flip_trace() {
     void* event = nullptr;
     kms::Ops ops{};
     ops.ctx = &event;
-    ops.surface_create = [](void* p, uint32_t, uint32_t, uint32_t) { return p; };
-    ops.surface_destroy = [](void*, void*) {};
-    ops.lock_front = [](void* p, void*) { return p; };
-    ops.release = [](void*, void*, void*) {};
-    ops.framebuffer = [](void*, void*, uint32_t*) { return 0; };
+    ops.import_fb = [](void*, const kms::Panel&, int fd, uint32_t, uint32_t, bool, uint32_t* fb) {
+      *fb = uint32_t(fd + 1);
+      return 0;
+    };
+    ops.remove_fb = [](void*, uint32_t) { return 0; };
     ops.set_crtc = [](void*, const kms::Panel&, uint32_t) { return 0; };
     ops.page_flip = [](void* p, uint32_t, uint32_t, void* data) {
       *static_cast<void**>(p) = data;
@@ -190,8 +190,11 @@ void check_flip_trace() {
     kms::Screens s;
     kms::Panel panels[2]{};
     s.open(ops, panels, kms::Screens::kFlipEach);
-    s.surface(0, 1);
-    if (!s.present(0) || !s.present(0) || !event) _exit(2);
+    for (int i = 0; i < kms::Screens::kImages; ++i)
+      if (!s.register_image(0, i, i, 640 * 4, 0, true)) _exit(2);
+    for (int frame = 0; frame < 2; ++frame)
+      if (!s.present_image(0, s.acquire(0), -1)) _exit(2);
+    if (!event) _exit(2);
     kms::Screens::flipped(event, 1, 23, 1);
     s.release(0);
     go();

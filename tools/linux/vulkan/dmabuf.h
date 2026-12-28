@@ -26,6 +26,7 @@ static const char *dma_device_extensions[] = {
 // DRM_FORMAT_MOD_LINEAR is the common modifier for this format on the Plus.
 static const uint64_t linear_modifier = 0;
 
+#ifdef PLUS_VULKAN
 static int can_export(VkInstance instance, VkPhysicalDevice gpu, VkImageUsageFlags usage,
                       VkFormat format, VkExtent2D extent) {
   VkPhysicalDeviceImageDrmFormatModifierInfoEXT modifier = {
@@ -59,11 +60,6 @@ static int can_export(VkInstance instance, VkPhysicalDevice gpu, VkImageUsageFla
          result_props.imageFormatProperties.maxExtent.height >= extent.height;
 }
 
-static void check_export(VkInstance instance, VkPhysicalDevice gpu,
-                         VkImageUsageFlags usage) {
-  TEST(can_export(instance, gpu, usage, VK_FORMAT_R8G8B8A8_UNORM, ((VkExtent2D){Width, Height})));
-}
-
 static void export_linear(VkDevice device, Image color, ReplayBuffers *out,
                           uint32_t width, VkFormat format) {
   VkImageSubresource plane = {VK_IMAGE_ASPECT_MEMORY_PLANE_0_BIT_EXT, 0, 0};
@@ -85,12 +81,6 @@ static void export_linear(VkDevice device, Image color, ReplayBuffers *out,
   printf("DMA-BUF linear %s pitch %d offset %d\n",
          format == VK_FORMAT_B8G8R8A8_UNORM ? "BGRA8" : "RGBA8", out->pitch, out->offset);
 }
-
-static void export_color(VkDevice device, Image color, ReplayBuffers *out) {
-  export_linear(device, color, out, Width, VK_FORMAT_R8G8B8A8_UNORM);
-}
-
-#endif
 
 // The foreign consumer reads the image in GENERAL layout. A release
 // makes colour writes visible before signalling its completion fence.
@@ -116,7 +106,6 @@ static void ownership(VkCommandBuffer cmd, VkImage image, uint32_t family,
                        0, 0, NULL, 0, NULL, 1, &barrier);
 }
 
-#if defined(BOSS_REPLAY) && !defined(__ANDROID__)
 static VkSemaphore make_signal(VkInstance instance, VkPhysicalDevice gpu,
                                VkDevice device) {
   PFN_vkGetPhysicalDeviceExternalSemaphorePropertiesKHR query =
@@ -141,4 +130,5 @@ static VkSemaphore make_signal(VkInstance instance, VkPhysicalDevice gpu,
   CHECK(vkCreateSemaphore(device, &ci, NULL, &signal));
   return signal;
 }
+#endif
 #endif

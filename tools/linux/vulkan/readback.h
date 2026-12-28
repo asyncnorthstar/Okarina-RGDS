@@ -41,7 +41,7 @@ inline void replace_range(std::vector<Debt> &debts, uint32_t begin, uint32_t byt
 }
 
 // Same centre samples as Targets::read_colour at the selected scale. Direct
-// attachments have GL row order. DisplayTransfer cropping and alpha
+// attachments have bottom-up row order. DisplayTransfer cropping and alpha
 // replacement apply only to presentation, never to the guest bytes.
 inline void tile_colour(uint8_t *dst, const uint32_t *rgba, uint32_t w, uint32_t h,
                         unsigned stride, unsigned rows, bool unscaled = false) {

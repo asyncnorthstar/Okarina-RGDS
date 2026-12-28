@@ -3,10 +3,6 @@
 #include "platform_linux.h"
 #include "vulkan_kms.h"
 
-#ifndef OKARINA_VK_DISPLAY
-#include <EGL/egl.h>
-#include <EGL/eglext.h>
-#endif
 #include <dirent.h>
 #include <stdio.h>
 #include <string.h>
@@ -21,11 +17,9 @@ static_assert(kms::Screens::kPending == platform::kStampPending &&
 
 namespace {
 kms::Screens g_screens;
-// The windows the core may make surfaces on: both, from the start of the run until a pause
+// The panels available for image registration: both, from the start of the run until a pause
 // releases them (core::pause, release_window) and again from its resume (attach).
 bool g_window[2] = {false, false};
-// The reference renderer identifies a panel by its window surface.
-platform::ClockSurface g_surface[2] = {};
 // The display clock is used (display_times: the device's event times are CLOCK_MONOTONIC).
 bool g_clock = false;
 
@@ -33,7 +27,7 @@ int panel_of(platform::ClockSurface s) {
   if (s == nullptr) return -1;
   for (int i = 0; i < 2; ++i)
     if (g_window[i] && s == &g_window[i]) return i;
-  return s == g_surface[0] ? 0 : s == g_surface[1] ? 1 : -1;
+  return -1;
 }
 }  // namespace
 
@@ -42,7 +36,6 @@ void open(const kms::Ops& ops, const kms::Panel panels[2], int flip) {
   g_screens.open(ops, panels, flip);
   g_screens.set_ledger(&ledger::render());
   g_window[0] = g_window[1] = true;
-  g_surface[0] = g_surface[1] = nullptr;
   g_clock = false;
 }
 void attach(void*) { g_window[0] = g_window[1] = true; }
@@ -74,41 +67,16 @@ void vulkan_kms_release(int i) {
 
 namespace platform {
 bool has_window(int i) { return g_window[i]; }
-#ifndef OKARINA_VK_DISPLAY
-// The panel's GBM surface in the config's format: for EGL_PLATFORM_GBM_KHR "the
-// EGL_NATIVE_VISUAL_ID attribute is a GBM color format", and a surface whose format differs from
-// it fails (`docs/reference/EGL_KHR_platform_gbm - Khronos.txt`).
-EGLSurface window_surface(int i, EGLDisplay display, EGLConfig config) {
-  EGLint visual = 0;
-  if (!eglGetConfigAttrib(display, config, EGL_NATIVE_VISUAL_ID, &visual)) return EGL_NO_SURFACE;
-  void* s = g_screens.surface(i, uint32_t(visual));
-  if (s == nullptr) return EGL_NO_SURFACE;
-  g_surface[i] = eglCreatePlatformWindowSurface(display, config, s, nullptr);
-  return g_surface[i];
-}
-#endif
 void release_window(int i) {
   g_screens.release(i);
   g_window[i] = false;
-  g_surface[i] = nullptr;
 }
-#ifndef OKARINA_VK_DISPLAY
-bool swap(int i, EGLDisplay display, EGLSurface s) {
-  bool swapped;
-  {
-    ledger::Scope scope(&ledger::render(), ledger::kEgl);
-    swapped = eglSwapBuffers(display, s) == EGL_TRUE;
-  }
-  return swapped && g_screens.present(i);
-}
-
-#endif
 // The display's clock on KMS (kms.h "The display clock"): each picture's present time is its page
 // flip's event time; the compositor's timing is the panel's own - its last flip event, the mode's
 // frame duration and blanking - and a queued picture's flip is held until its time. There is no
 // compositor and no time of the GPU's completion here: those times are not supported, and the
 // core's MEASURE gpu done and compositor lines name them as missing.
-DisplayTimes display_times(const char*) {
+DisplayTimes display_times() {
   const int m = g_screens.monotonic();
   g_clock = m == 1;
   if (!g_clock) {

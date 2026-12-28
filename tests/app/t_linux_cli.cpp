@@ -69,13 +69,10 @@ int main() {
   motion_iio::to_screen(gravity);
   check(rate[0] == 1 && rate[1] == -2 && rate[2] == 3 && gravity[1] == 6 && gravity[2] == 8,
         "raising the hinge gives positive pitch and positive screen Y gravity");
-  check(a.lever == 56 && cli::kShipLever == 56 && a.native_res == -1 && a.frames == 0 &&
+  check(a.lever == 24 && cli::kShipLever == 24 && a.native_res == -1 && a.frames == 0 &&
             a.quiet_ms == 5000 && a.skip == 4 && a.wait_ms == 1000 && a.interval == 1 &&
             a.place == 3,
-        "the ship layout with separable programs (lever 56), 2x by the core, no frame limit");
-  check(a.preload == 0 && cli::separable(-1) && cli::separable(56) && !cli::separable(24) &&
-            !cli::separable(0),
-        "a start with separable programs preloads no linked pairs");
+        "the ship layout (lever 24), 2x by the core, no frame limit");
   // Every option.
   check(parse({"--files", "/f", "--libs", "/l", "--image", "c.elf", "--romfs", "r.bin:0:9",
                "--save", "s2", "--card", "/dev/dri/card1", "--top", "card0-HDMI-A-1", "--bottom",
@@ -167,26 +164,16 @@ int main() {
             a.warmup_s == 13 && a.measure_s == 38 && a.interval == 1,
         "the scene's script, profile and window passed on");
   check(a.pace == 1, "okarina-linux queues a new picture by its distance in guest VBlanks (pace 1)");
-  check(a.preload == 0, "a measured scene without --lever preloads no linked pairs either");
   check(parse({"--files", "/f", "--image", "c", "--romfs", "/r:0:1", "--lever", "24"}, &o, err,
               sizeof err) == 0,
         "--lever 24 parses");
   a = cli::start(o, source, sizeof source);
-  check(a.lever == 24 && a.preload == 1,
-        "with linked pairs (--lever 24) the pairs earlier runs drew are preloaded (preload 1)");
+  check(a.lever == 24 && a.profile_off == 0, "panel and HUD enabled, full profile");
   check(a.slow_files == 1, "okarina-linux keeps the run's threads off the card");
-  check(a.preload_reserve_mb == 400 && cli::kPreloadReserveMb == 400,
-        "okarina-linux's preload leaves 400 MB of MemAvailable (round 318: 256 pairs were OOM-killed)");
-  check(parse({"--files", "/f", "--image", "c", "--romfs", "/r:0:1", "--preload", "0"}, &o, err,
-              sizeof err) == 2 &&
-            strcmp(err, "okarina-linux: unknown option --preload") == 0,
-        "no --preload switch left");
   check(parse({"--files", "/f", "--image", "c", "--romfs", "/r:0:1", "--pace", "0"}, &o, err,
               sizeof err) == 2 &&
             strcmp(err, "okarina-linux: unknown option --pace") == 0,
         "no --pace switch left");
-  check(a.profile_off == core::kProfileOffGpuTimer,
-        "a measured run leaves the GPU timer queries out by default (they halve the Plus's rate)");
   check(parse({"--files", "/f", "--image", "c", "--romfs", "/r:0:1", "--profile", "1",
                "--profile-off", "5"}, &o, err, sizeof err) == 0,
         "--profile-off parses");
@@ -195,7 +182,7 @@ int main() {
   check(parse({"--files", "/f", "--image", "c", "--romfs", "/r:0:1", "--profile", "1",
                "--profile-off", "0"}, &o, err, sizeof err) == 0 &&
             cli::start(o, source, sizeof source).profile_off == 0,
-        "--profile-off 0 gives the whole profile, the GPU timer queries too");
+        "--profile-off 0 gives the whole profile");
   check(parse({"--files", "/f", "--image", "c", "--romfs", "/r:0:1", "--profile-off", "32"}, &o,
               err, sizeof err) == 2 &&
             strcmp(err, "okarina-linux: --profile-off 32 is not a number from 0 to 31") == 0,

@@ -30,7 +30,7 @@ void pf(Bytes& b, size_t at, float f) {
 void pad4(Bytes& b) { b.resize((b.size() + 3) & ~size_t(3)); }
 
 // A combiner record (0x28 bytes, the sweep's stage_words()): combine modes, scales 1, buffer
-// inputs, three RGB sources and operands, three alpha sources and operands, as GL-style enums.
+// inputs, three RGB sources and operands, three alpha sources and operands, as material enums.
 struct Rec {
   uint16_t rgb, alpha, buf_rgb, buf_alpha, src[3], src_a[3];
 };
@@ -689,7 +689,7 @@ int main() {
     fog += list[i].c.fog;
     counted += list[i].count == pica::kCountFactorNonZero;
     textured += list[i].textures != nullptr;
-    // Each entry is what fshader::Cache::get translates: the same text, the same hash.
+    // Regeneration must yield the same fragment source hash.
     char* src = nullptr;
     CHECK(pica::combiner_glsl(list[i].c, list.vertex().config, list[i].textures, &src,
                               list[i].alpha_func, list[i].count) == pica::kNumRegs);
@@ -701,9 +701,7 @@ int main() {
   }
   CHECK(fog == 4 && counted == 0 && textured == 6);
   CHECK(list.texts() == 1);
-  // The texts the links before play compile (app/jni/shaders.cpp's jobs): the vertex program's
-  // and each entry's are the very texts their hashes are of, so that fshader::prelink saves each
-  // under the key a draw's get() looks up; past the end there is none.
+  // shader-list --materials exports the vertex and fragment texts under these hashes.
   {
     auto fnv = [](const char* p) {
       uint64_t h = 0xCBF29CE484222325u;

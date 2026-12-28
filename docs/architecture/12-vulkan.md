@@ -8,7 +8,7 @@ guest and audio device were running.
 Linux and Android use Vulkan for both rendering and presentation at every
 supported resolution. The [Linux player](#preparation-in-the-linux-package)
 and [Android player](#preparation-on-android) share the command renderer and
-catalogue. GLES remains a reference for host tests and earlier experiments.
+catalogue. Host tests use a [headless Vulkan reference](06-graphics.md#the-renderer).
 
 The first RG DS Plus trials below used the prototype at `9d26d56` on
 2026-12-21 and 2026-12-22. The regular Linux package added Vulkan for
@@ -38,7 +38,7 @@ Each step exposes a different cost.
 
 | Experiment on the Plus | What the measurement includes | What it leaves open |
 | --- | --- | --- |
-| [Panel pair][panel] | Two textured draws, submission through completion. GLES 2.216 ms, Vulkan graphics 1.776 ms. The storage-buffer compute version took 4.791 ms in a separate series. | Changing inputs, synchronization with the game, actual display rate |
+| [Panel pair][panel] | Two textured draws, submission through completion. Vulkan graphics 1.776 ms. The storage-buffer compute version took 4.791 ms in a separate series. | Changing inputs, synchronization with the game, actual display rate |
 | [Two-screen replay][two] | Both screens and transfers, early submission, about 19.95 ms per warmed record in the lightning window | Guest, sound, first use, final blit, scanout |
 | [Fixed encounter][fixed] | Guest, audio and KMS, with a known resource set. Two trials reached 59.89 and 59.88 upper FPS. The slowest seconds had 54 and 52 pictures. | New materials, other scenes and a long session |
 | [Free play][final] | Boot, arbitrary supported draws, learned state, both panels and ALSA. The full Boss Rush replay reached 58.787 upper FPS. | Untested effects, full-game correctness and performance on other devices |
@@ -46,14 +46,10 @@ Each step exposes a different cost.
 ### Establish which driver is running
 
 BananaOS 0.7.0 on the RK3568 Plus had no system Vulkan loader or ICD.
-The experiment used a private loader and PanVK 26.1.6 alongside the system
-Panfrost GLES stack. PanVK warned about non-conformance. The launcher scopes
-`LD_LIBRARY_PATH` and `VK_DRIVER_FILES` to that process. Keep a working system
-renderer and check the Vulkan device name as well as `GL_RENDERER`. A hybrid
-process legitimately reports both. In the [Zink trial][driver] an override
-alone selected software rendering. A later forced configuration ended in
-SIGKILL with no established cause. We used the native Vulkan API for the tests
-below.
+The experiment used a private loader and PanVK 26.1.6. PanVK warned about
+non-conformance. The launcher scopes `LD_LIBRARY_PATH` and `VK_DRIVER_FILES`
+to that process. Check the Vulkan device name inside the player to catch
+unintended software rendering.
 
 The shell and game launcher also gave different clock profiles. Direct SSH
 trials at 200 MHz GPU would have distorted a comparison with shelf launches
@@ -62,13 +58,12 @@ and available memory during play. Alternate controls and candidates in both
 orders. Recheck after the device heats up.
 
 To try the synthetic test from the repository root, use a Linux compiler,
-glslangValidator, EGL, GLES, Vulkan headers and loader. Set `CC` and `CXX`
+glslangValidator, Vulkan headers and the loader. Set `CC`
 for the target when cross-compiling. Run the binaries on the target with
 the intended drivers. The Vulkan binary defaults to the compute path.
 
 ```sh
 sh tools/linux/vulkan/build.sh
-build/vk/panel-gl
 build/vk/panel-vk draw
 build/vk/panel-vk
 ```
@@ -79,7 +74,7 @@ build/vk/panel-vk
 | --- | --- |
 | Attachment formats | RGBA8 and D24S8. In the [three-frame control][draw], changing to D16 changed all three outputs. Establish a matching reference before timing. |
 | Vertex and uniform inputs | Check every packed format for vertex-buffer support. The player requires dynamic uniform offset alignment of at most 256 bytes. Recompute the stride if your device needs more. |
-| External images | [dmabuf.h][external] lists the explicitly enabled dependencies for this Vulkan 1.0 driver. Check exportability for the actual image usage and modifier, then test DRM PRIME import for KMS. The early hybrid trials tested EGL sampling. |
+| External images | [dmabuf.h][external] lists the explicitly enabled dependencies for this Vulkan 1.0 driver. Check exportability for the actual image usage and modifier, then test DRM PRIME import for KMS. |
 | Synchronization | Probe the Vulkan fence path first. Test semaphore FD export and the Linux flip thread’s wait separately. |
 
 Fail a capability check with the missing feature's name or select a
@@ -142,19 +137,12 @@ submissions. The new Android path awaits hardware validation.
 
 ### Share the allocation and define both directions of ownership
 
-In the earlier hybrid [DMA-BUF trials][dma] the exportable RGBA8 image used the linear
-modifier, plane offset 0 and row pitch 1920 bytes for width 480. EGL imported
-it as DRM ABGR8888. Query the actual format, modifier, plane layout and
-support on both sides. Test with an asymmetric image with distinct red, blue,
-alpha and corner values. Recheck pitch with a width that requires padding.
+Query the actual format, modifier, plane layout and support on both sides.
+Test with an asymmetric image with distinct red, blue, alpha and corner values.
+Recheck pitch with a width that requires padding. Time the entire chain.
+Verify **after** the consumer runs. Reading back before the handoff can
+accidentally synchronize a broken transfer.
 
-In a hybrid replay, replacing CPU readback with shared memory reduced
-31.087 to 29.134 ms. In a separate pair, exporting a Vulkan binary semaphore
-as a sync file and queuing an EGL wait reduced 29.327 to 28.227 ms. The
-paired GLES control still won at 26.200 ms. The queued wait belonged to that
-experiment. The prototype waited on a Vulkan fence and used `glFinish` before reuse. Time the entire chain
-because a wait can move between APIs. Verify **after** the consumer runs.
-A readback before sampling can accidentally synchronize a broken handoff.
 
 A different game might sample a render target, copy it into ordinary GPU
 memory or use it after loading a state. Track the authoritative copy and
@@ -194,7 +182,7 @@ test on 2026-12-27 interrupted both paths twice, including the first
 record of a run, and recorded another pass on the same screen each
 time (`short27/material12`).
 
-Both paths take the same centre samples as the GLES colour write-back,
+Both paths take the same centre samples as the original colour write-back,
 reverse the rows and store ABGR bytes in 8×8 Morton tiles. A panel crop
 does not crop VRAM. The existing byte copier handles line gaps and
 invalidates the destination. Source write-back also invalidates cached
@@ -222,7 +210,7 @@ keeping a faster path.
 A fence measures the work left at the point where the CPU waits. A longer
 wait can mean the CPU got there sooner. Compare total elapsed time, CPU time
 spent recording and GPU counters on the same input. In the [pass study][gpu]
-the hybrid path took 1.783 ms longer than GLES. Upper fragment time was
+the prototype took 1.783 ms longer than the previous renderer. Upper fragment time was
 almost identical. The combined vertex and tiler counter increased by
 1.372 ms for upper draws. That directed the next tests toward geometry
 and vertex outputs. It could not distinguish vertex processing from tiling.
@@ -230,7 +218,7 @@ and vertex outputs. It could not distinguish vertex processing from tiling.
 Collect a second pass without diagnostic waits. Splitting passes with fences
 serializes the work. GPU engines can overlap, so adding their times can
 overstate frame time. Match measurements to the right process and GPU client
-when GLES and Vulkan share a device.
+when processes share a device.
 
 ### Reuse work at the correct lifetime
 
@@ -525,11 +513,9 @@ until there is a repeatable gain over the recovery as well.
 
 #### Redundant combiner stages
 
-The GLES generator clamps the result of every combiner stage and
-starts with zero. When converting its text to Vulkan, omit the exact
-block that only copies both halves and clamps again. Preserve any
-buffer update or scaling. This keeps the original material text, GLES
-keys, catalogue order and learned job references.
+The combiner starts at zero and clamps each stage result. During Vulkan shader
+generation omit a stage only when it copies both halves and clamps again with
+no buffer update or scaling. Keep the material key and catalogue order stable.
 
 On the Plus on 2026-12-27 the Kokiri snapshot with 1,095 stages and
 five learned pipelines shrank from 11,822,989 to 10,202,037 bytes
@@ -852,7 +838,8 @@ can use the same commands and a fresh bank. If another engine varies sample
 count, target formats, specialization constants or layout compatibility, add
 those distinctions. Never persist a process-local program number as identity.
 
-The shared [converter][converter] handles a restricted generated GLSL dialect.
+The shared [converter][converter] prepares GLSL 450 for SPIR-V compilation.
+Regenerate Vulkan snapshots when changing the generated source or bindings.
 It assigns varying locations and three combined image samplers at bindings
 0–2. Binding 3 is a dynamic std140 block shared by the stages. It maps clip
 depth with `z = 0.5 * (z + w)` once. Verify the input convention, reversed
@@ -923,7 +910,7 @@ passes the imported RomFS range and uses the selected files directory
 for both code.elf and the caches. Before starting the guest, the player
 shows progress while it reads the materials, compiles shader stages and
 builds graphics pipelines. The [device catalogue](../../tools/linux/vulkan/live-catalog.cpp)
-uses the same decoded material rows as the GLES program list. The walk
+uses the same decoded material rows as the host material exporter. The walk
 also reads mesh attributes and the USA Rev 1 template tables for Vulkan.
 The device ranks the variants using the same rules as the private host
 experiment. On the host, all 3,644 fixed states, layouts and fragment
@@ -1023,7 +1010,7 @@ The [two swapchains](#follow-one-submission) receive the composed images
 directly. The RG DS reduces the 800×480 upper image with the player's
 box filter. At 3× the RG DDS images are 1200×720 and 960×720. Colour readback,
 viewport scaling and the v2 panel record all use the selected scale. The
-Vulkan reader accepts v1 GLES states. A v2 state requires Vulkan with matching
+Vulkan reader accepts v1 states. A v2 state requires Vulkan with matching
 panel sizes.
 
 Select the mesh layout from the driver's vertex buffer format features.
@@ -1042,9 +1029,9 @@ empty caches. With both caches populated, preparation took 4.33 s and the
 first picture arrived 5.33 s after GPU identification. On the same title
 input through guest frame 1500, the app counted 1,220 audio underruns with
 live compilation, four after cold preparation and one on the warm run.
-Against GLES at frame 1500, 113 of 307,200 upper pixels differed by more
+Against the earlier renderer at frame 1500, 113 of 307,200 upper pixels differed by more
 than two channel levels. The largest lower difference was one level.
-These measurements cover the title on the RG DS with the earlier EGL blit.
+These measurements cover the title on the RG DS with the earlier presentation path.
 
 ### What the catalogue predicted
 
@@ -1306,7 +1293,7 @@ separately. A fast average can hide a burst of missed poses.
 4. **Check pixels separately.** First compare two paths within one API,
    then compare against the reference renderer and the original behaviour.
    Compare the image selected by the guest, including held frames. In the
-   [180-frame dual check][two], 298 upper pixel positions differed from GLES
+   [180-frame dual check][two], 298 upper pixel positions differed from the earlier renderer
    by more than two levels, with a maximum difference of 246. Lower-screen
    differences were at most one level. The complete free-play runs had no
    equivalent pixel comparison. Menu, inventory, song effects and attachment
@@ -1428,7 +1415,6 @@ cost is the driver. On cold Boss Rush the four workers accumulated about
 
 [log]: ../../tools/linux/vulkan/README.md
 [panel]: ../../tools/linux/vulkan/README.md#native-results-on-the-plus-2026-12-21
-[driver]: ../../tools/linux/vulkan/README.md#device-attempt-2026-12-21
 [draw]: ../../tools/linux/vulkan/README.md#ganondorf-draw-replay-on-the-plus-2026-12-21
 [external]: ../../tools/linux/vulkan/dmabuf.h
 [gpu]: ../../tools/linux/vulkan/README.md#gpu-time-by-pass-on-the-plus-2026-12-21
@@ -1437,7 +1423,6 @@ cost is the driver. On cold Boss Rush the four workers accumulated about
 [two]: ../../tools/linux/vulkan/README.md#both-screens-and-displaytransfers-on-the-plus-2026-12-21
 [fixed]: ../../tools/linux/vulkan/README.md#full-encounter-with-the-same-build
 [final]: ../../tools/linux/vulkan/README.md#shorter-cold-preparation-on-the-plus
-[dma]: ../../tools/linux/vulkan/README.md#dma-buf-handoff-on-the-plus
 [indices]: ../../tools/linux/vulkan/README.md#indexed-draw-diagnosis-on-the-plus-2026-12-21
 [geometry]: ../../tools/linux/vulkan/README.md#reusing-expanded-geometry-across-frames
 [packing]: ../../tools/linux/vulkan/README.md#compact-native-vertex-formats-on-the-plus-2026-12-21

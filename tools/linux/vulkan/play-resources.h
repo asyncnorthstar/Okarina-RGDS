@@ -371,7 +371,7 @@ static void prepare_pipelines(int first) {
   }
 }
 
-// DisplayTransfer has not selected a DMA-BUF yet. Replay the immutable
+// DisplayTransfer has not selected a panel slot yet. Replay the immutable
 // prefix into the private framebuffer with the same clear and depth pass.
 // The normal recording still draws the whole list, including later draws.
 // Only the upload command is borrowed. Allocate on the first read.
@@ -435,7 +435,6 @@ void play_clear_textures(void) {
   for (int i = 0; i < 2; ++i)
     for (int j = 0; j < 2; ++j)
       recordings[i][j].count = 0;
-  // Direct rendering never binds the two transfer sets from create_screens.
   CHECK(vkResetDescriptorPool(live->device, resources.pool, 0));
   live->out.states = 0;
   release_samplers(live->device);

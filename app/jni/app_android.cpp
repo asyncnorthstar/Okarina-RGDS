@@ -56,35 +56,6 @@ extern "C" JNIEXPORT void JNICALL Java_dev_okarina_app_Main_motionRotation(JNIEn
   motion_rotation(int(rotation));
 }
 
-#ifdef OKARINA_VK_DISPLAY
-// VK_GOOGLE_display_timing gives presentation times only. The other
-// compositor and GPU timestamps remain unsupported.
-namespace platform {
-DisplayTimes display_times(const char*) {
-  const bool enabled = android_timing();
-  LOG("display clock: VK_GOOGLE_display_timing %s", enabled ? "yes" : "no, FPS counts submissions");
-  return {enabled, enabled, enabled};
-}
-bool frame_times_on(ClockDisplay, ClockSurface s) {
-  int64_t times[3];
-  return android_period(s, times);
-}
-bool frame_time_supported(ClockDisplay, ClockSurface, Stamp name) {
-  return name == kDisplayPresentTime;
-}
-bool next_frame(ClockDisplay, ClockSurface s, uint64_t* id) {
-  return android_next_frame(s, id);
-}
-bool frame_times(ClockDisplay, ClockSurface s, uint64_t id, int n, const Stamp* names, int64_t* times) {
-  return n == 1 && names[0] == kDisplayPresentTime && android_frame_time(s, id, times);
-}
-bool compositor_timing(ClockDisplay, ClockSurface s, int64_t times[3]) {
-  return android_period(s, times);
-}
-bool present_at(ClockDisplay, ClockSurface s, int64_t t) { return android_present_at(s, t); }
-}  // namespace platform
-#endif
-
 // Starts a run on the two surfaces and returns its number (0: none started). Round 107 (review
 // 197 N4): a new activity can be made before the last one's onDestroy (BACK during a run and an
 // immediate am start; am start --activity-clear-task) - the last one is then on its way out, so
@@ -93,7 +64,7 @@ bool present_at(ClockDisplay, ClockSurface s, int64_t t) { return android_presen
 extern "C" JNIEXPORT jlong JNICALL Java_dev_okarina_app_Main_start(
     JNIEnv* env, jclass, jobject top, jobject bottom, jint top_display, jint bottom_display,
     jstring files, jstring libs, jint frames,
-    jint interval, jint warmup_s, jint measure_s, jint wait_ms, jint depthcheck, jint profile,
+    jint interval, jint warmup_s, jint measure_s, jint wait_ms, jint profile,
     jint audio, jint audio_hw,
     jstring image,
     jstring romfs,
@@ -116,7 +87,7 @@ extern "C" JNIEXPORT jlong JNICALL Java_dev_okarina_app_Main_start(
   a.top_display = top_display, a.bottom_display = bottom_display;
   a.files = text[0], a.libs = text[1];
   a.frames = frames, a.interval = interval, a.warmup_s = warmup_s, a.measure_s = measure_s;
-  a.wait_ms = wait_ms, a.depthcheck = depthcheck, a.profile = profile;
+  a.wait_ms = wait_ms, a.profile = profile;
   a.audio = audio, a.audio_hw = audio_hw;
   a.image = text[2], a.romfs = text[3], a.save = text[4], a.input = text[5], a.fault = text[6];
   a.quiet_ms = quiet_ms, a.skip = skip, a.counter_on = counter_on, a.place = place;

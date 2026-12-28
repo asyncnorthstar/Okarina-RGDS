@@ -64,7 +64,7 @@ def render_cost(path, app, first, end, steps):
               f"upper calls {sum(int(rows[i][3]) for i in ids)}", end="")
         if parts:
             # Alternating wall and CPU columns for each pass boundary.
-            record = mean(float(parts[i][7]) for i in ids)
+            record = mean(float(parts[i][5]) for i in ids)
             rest = mean(sum(map(float, parts[i][3::2])) for i in ids)
             print(f", record {record:.3f}, other stages {rest-record:.3f}, "
                   f"outside stages {mean(cpu)-rest:.3f}", end="")
@@ -223,12 +223,12 @@ def trial(path):
     if path.name.startswith("ov"):
         if "STATE_TABLE " in app or "bank" in path.name:
             require(f"STATE_TABLE {int('bank' in path.name)}\n" in app, path)
-        require("renderer: Vulkan dual DMA-BUF, player blit, overlap 1" in app and
+        require("renderer: Vulkan dual display, overlap 1" in app and
                 f"renderer: frames {end-first} transfers " in app and
-                all(x in app for x in ("RECORD_AHEAD 1", "DIRECT_PANEL 1", "QUICK_STORE 1",
+                all(x in app for x in ("RECORD_AHEAD 1", "QUICK_STORE 1",
                                        "REUSE_STATE 1", "DEFER_IDLE 1")), path)
     else:
-        require(path.name.startswith("gl") and "renderer: GLES" in app, path)
+        require(path.name.startswith("vk") and "renderer: Vulkan dual display, overlap 0" in app, path)
     audio = re.search(r"^END ok: .*audio on: frames read (\d+) of (\d+) written .*"
                       r"underruns (\d+) \((\d+) frames of silence\), xruns (\d+)", app, re.M)
     require(audio and audio[1] == audio[2] and "48000 Hz" in app, path)

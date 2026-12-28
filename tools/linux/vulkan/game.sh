@@ -16,7 +16,7 @@ test -n "$rom"
 export MESA_SHADER_CACHE_DIR="$R/mesa-cache" XDG_CACHE_HOME="$R" XDG_RUNTIME_DIR="$R"
 export LD_LIBRARY_PATH="$PWD/live-libs" VK_DRIVER_FILES="$PWD/live-libs/pan.json"
 export PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1
-unset LATE_FIGHT LIST_AHEAD HISTORY_AHEAD QUAD_BLOCKS SHORT_AHEAD SPAN_TRACE FLOW_TRACE RESERVE_WAKE STEP_WAKE TEXTURE_PAGES STATE_TABLE FULL_FIGHT INITIALIZED_BUSY PACE_RESERVE VECTOR_BLOCKS DIRECT_RECORD PRIME_AUDIO STAGE_MESH REUSE_STATE QUICK_STORE ANCHOR_MESH PROBE_CEILING HALF_PERIOD ROLLING_BUDGET PIN_PAIR PARTS CPU_HEADROOM RECORD_AHEAD STABLE_MESH PASS_TIMES LOWER_CACHE GUARDED_FLOOR SHARP_ONLY DIRECT_PANEL PANEL_LEAD BOSS_PATTERN SHORT_RESERVE DEFER_IDLE RELEASE_EARLY READY_ONLY FIXED_SPACING KEEP_CHANGED OVERLAP DMA_RGBA DMA_SYNC VERIFY DUAL_SCREEN SUBMIT_FIRST VS_BENCH
+unset LATE_FIGHT LIST_AHEAD HISTORY_AHEAD QUAD_BLOCKS SHORT_AHEAD SPAN_TRACE FLOW_TRACE RESERVE_WAKE STEP_WAKE TEXTURE_PAGES STATE_TABLE FULL_FIGHT INITIALIZED_BUSY PACE_RESERVE VECTOR_BLOCKS DIRECT_RECORD PRIME_AUDIO STAGE_MESH REUSE_STATE QUICK_STORE ANCHOR_MESH PROBE_CEILING HALF_PERIOD ROLLING_BUDGET PIN_PAIR PARTS CPU_HEADROOM RECORD_AHEAD STABLE_MESH PASS_TIMES LOWER_CACHE GUARDED_FLOOR SHARP_ONLY PANEL_LEAD BOSS_PATTERN SHORT_RESERVE DEFER_IDLE RELEASE_EARLY READY_ONLY FIXED_SPACING KEEP_CHANGED OVERLAP COUNT_GPU SUBMIT_FIRST
 sample() {
   local_limit=0
   if test -n "${FULL_FIGHT:-}"; then
@@ -38,7 +38,6 @@ trial() (
     state=encounter
     last=16935
     measure=240
-    cd "$R/$tag/sequence"
     ;;
   esac
   case "$name" in *latefight*)
@@ -85,14 +84,12 @@ trial() (
     *medium*) export PANEL_LEAD=6 ;;
     *wide*) export PANEL_LEAD=8 ;;
   esac
-  case "$name" in ov*direct*) export DIRECT_PANEL=1 ;; esac
-  case "$name" in ov*direct*retain*) export LOWER_CACHE=1 ;; esac
+  case "$name" in *gpu*) export COUNT_GPU=1 ;; esac
   case "$name" in *burst*) export CPU_HEADROOM=1 ;; esac
   case "$name" in *ceiling*) export PROBE_CEILING=1 ;; esac
   case "$name" in *half*) export HALF_PERIOD=1 ;; esac
   case "$name" in *rolling*) export ROLLING_BUDGET=1 ;; esac
   case "$name" in *pin*) export PIN_PAIR=1 ;; esac
-  case "$name" in ov*parts*) export PARTS=1 ;; esac
   case "$name" in ov*ahead*) export RECORD_AHEAD=1 ;; esac
   case "$name" in ov*stage*) export STAGE_MESH=1 ;; esac
   case "$name" in ov*state*) export REUSE_STATE=1 ;; esac
@@ -108,17 +105,16 @@ trial() (
   printf '#!/bin/sh\nunset LD_LIBRARY_PATH\nexec "%s" "$@" --input-script "%s/play.input" %s\n' "$guest" "$R" "$guest_measure" >"$dir/libguest.so"
   chmod +x "$dir/libguest.so"
   case "$name" in
-    gl*) ;;
-    vk*|ov*) export DUAL_SCREEN=1 SUBMIT_FIRST=1 PRELOAD_GLSL=1 REUSE_VERTEX_GLSL=1
-         export PACK_VERTEX=1 VS_BENCH=both KEEP_COMMANDS=1 SECOND_COMMAND=1 NATIVE_KEYS=1 ;;
+    vk*|ov*) export OKARINA_VULKAN_PLAY=1 SUBMIT_FIRST=1 PACK_VERTEX=1
+             export KEEP_COMMANDS=1 SECOND_COMMAND=1 VK_TRIAL=1 ;;
     *) exit 2 ;;
   esac
   case "$name" in ov*) export OVERLAP=1 ;; esac
   # Leave interpolation at the Plus default in the 30 Hz trials.
   case "$name" in *keep*) export KEEP_CHANGED=1 ;; esac
   case "$name" in *keepfixed*) export FIXED_SPACING=1 ;; esac
-  lever=1080
-  case "$name" in *base*) lever=56 ;; esac
+  lever=1048
+  case "$name" in *base*) lever=24 ;; esac
   shot=0
   case "$name" in *shot) shot=9981 ;; esac
   high_water=16
@@ -132,8 +128,8 @@ trial() (
     *reserve26*) high_water=26 ;;
   esac
   case "$name" in *split*) buffer_ms=30 ;; esac
-  profile_off=5
-  case "$name" in *light*) profile_off=15 ;; esac
+  profile_off=4
+  case "$name" in *light*) profile_off=14 ;; esac
   sample "$name"
   rc=0
   player=okarina-linux

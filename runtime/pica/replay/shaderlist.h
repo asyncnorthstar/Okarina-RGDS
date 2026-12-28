@@ -5,11 +5,11 @@
 // from code.elf and its ASSUMPTION comments are repeated where the code rests on them, in
 // shaderlist.cpp). A material's register words go through the renderer's own decoders and
 // translation (combiner_config, fragment_config, texunit_glsl, combiner_glsl), so a list entry is
-// exactly what pipeline::Pipeline::draw would hand fshader::Cache::get for a draw of that
+// the same set of shader inputs as a draw of that
 // material: the Combiner, the VshConfig, the texture text, the alpha function and the count.
 // Nothing here changes how a key or a GLSL text is made; the list is a caller of the same code.
 //
-// No GL, no exceptions, no RTTI: the app (app/build.sh) and the host tools (tools/shader-list.cpp)
+// No exceptions or RTTI: the app (app/build.sh) and the host tools (tools/shader-list.cpp)
 // share it.
 #pragma once
 
@@ -75,7 +75,7 @@ bool walk(const RomFs& fs, Visit visit, void* ctx, Counts* counts, char* err, si
 
 // The vertex program: CmbVShader.shbin's one executable, loaded into a pica::Gpu the way the
 // game's upload leaves it (shaderlist.cpp, ASSUMPTIONs there), its configuration as vsh_config()
-// decodes it, and the 64-bit FNV-1a of vsh_glsl()'s text (vshader::Cache::source_hash).
+// decodes it, and the 64-bit FNV-1a of vsh_glsl()'s text.
 struct Vertex {
   pica::VshConfig config;
   uint64_t glsl_hash;
@@ -89,10 +89,9 @@ bool vertex_from_shbin(const uint8_t* d, size_t n, Vertex* out, char* err, size_
 // The RomFS file the game's models are drawn with (spike S29: every recorded draw).
 constexpr const char kVertexShbin[] = "/CmbVShader.shbin";
 
-// One fragment program: the inputs fshader::Cache::get takes besides the vertex shader object,
+// One fragment program: the inputs to the fragment shader translator,
 // with the VshConfig the list's Vertex::config. `textures` is nullptr or a text the List owns.
-// `glsl_hash` is the 64-bit FNV-1a of combiner_glsl()'s text: the hash fshader.cpp's binary_key
-// turns into the file name of the program's binary.
+// `glsl_hash` is the 64-bit FNV-1a of combiner_glsl()'s text.
 struct Program {
   pica::Combiner c;
   const char* textures;

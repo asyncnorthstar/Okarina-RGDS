@@ -1,6 +1,6 @@
 # Measurement history through 2026-12-24
 
-The numbered entries below preserve the original notes from `2965b44`.
+The numbered entries below summarize the notes from `2965b44`.
 Older code comments refer to these numbers. Each result and proposed follow-up
 belongs to the build described there. See [Open points](open-points.md) for current work.
 
@@ -161,7 +161,7 @@ belongs to the build described there. See [Open points](open-points.md) for curr
    replay counts 24 ms, in seconds 187 and 188.
    The limit in the lightning was not the GPU (2026-12-18,
    `docs/architecture/09-performance.md`, "The lightning on the RG DS Plus"): its jobs take under
-   half of a second there, and the long waits in `eglSwapBuffers` fall in seconds with few draws,
+   half of a second there, and the long presentation waits fall in seconds with few draws,
    where the render thread is early. The render thread's own work was the limit: 845-856 ms of a
    second in the eight seconds with the most draws, 14000 a second. The Plus now joins repeats
    that come in turn as the RG DS does, and the same seconds take 728-742 ms (three replays each,
@@ -183,21 +183,11 @@ belongs to the build described there. See [Open points](open-points.md) for curr
      session of hours, or a warm room, is not measured. At 1104 MHz, the fourth step, the sound
      still breaks.
 
-## 10. GLES program cache
+## 10. First start on the RG DS
 
-10. The first start on the RG DS and the pairs linked in play. The first start links the 1080 stage
-   programs in 18 s (9.4 minutes with the pairs before play), and the pairs link in play
-   (`docs/architecture/06-graphics.md`, "The pairs, linked in play"). Nine replays from empty caches
-   on 2026-12-16 had at most three seconds under 58 guest frames and 0.29 s of silence each.
-   The next start of a new build deletes the binaries of older ones ("After an update").
-
-   Open:
-   - Nobody has played a first start of this build. The replays cover the fight against Ganondorf,
-     Hyrule Field and Kokiri Forest; other places link other pairs.
-   - That a changed translation's files are deleted was seen in the test, not on the device.
-   - `okarina-linux` shares the deletion and the build's identity. Its build and tests pass; it has
-     not run on the Plus with this change.
-
+10. On 2026-12-16 the earlier renderer took 18 s to prepare 1,080 stages.
+    Nine runs from empty caches had at most 0.29 s of silence each.
+    See [Android Vulkan](#26-android-vulkan) for later preparation timings.
 
 ## 11. Heat and battery
 
@@ -241,25 +231,15 @@ belongs to the build described there. See [Open points](open-points.md) for curr
 
 ## 13. Boss rooms
 
-13. Morpha's room on the Plus linked two fragment programs in play that the program list did not
-    hold: `dff36a5e5b476d27` took 1955 ms and `92fcf5dac85a0ed2` 25 ms (the hashes of their GLSL,
-    2026-12-15, the first `python3 tools/boss.py start morpha`). The run counted 109690 frames of
-    silence, the other seven boss rooms 20410-22330. The list holds both now, with the programs of
-    point 10. The same start with both caches empty (`v0.0.1-253-g59e5c4d`, 2026-12-17,
-    `REPLAY_TAG=morpha-empty`, `--frames 3200`) linked the 1080 programs of the list in 11.5 s before
-    play and none in play; 31 programs loaded from the cache in play, the longest in 32 ms. Its
-    11065 frames of silence all fall in the 3 s after the lid was opened: the lid was shut at the
-    start, so the run waited paused, and these frames do not compare with the 109690. The
-    maintainer then fought Morpha to the end from that cache (2026-12-17, 13953 frames): none
-    linked in play, 24 loaded from the cache in at most 34 ms, every ten-second window after the
-    first ran at 100 %, and all 6625 frames of silence fell in the first 10 s. Open: the other
-    seven boss runs stood where Link enters the room; their fights were not played, so they may
-    link more.
+13. In Morpha's room on 2026-12-15 two shader misses cost 1,955 and 25 ms
+    with the earlier renderer. Preparing those stages before play took the
+    first-start total to 11.5 s on 2026-12-17. The subsequent 13,953-frame
+    fight had no further misses. All 6,625 silent audio frames fell in the
+    first ten seconds. The other seven tests covered room entry only.
 
-## 14. Program pairs
+## 14. Startup preparation
 
-14. Closed on 2026-12-16: the first start no longer links pairs, so no choice of instanced pairs can
-    be too short (point 10).
+14. Closed with the [first-start change](#10-first-start-on-the-rg-ds) on 2026-12-16.
 
 ## 15. Scene exits
 
@@ -408,36 +388,36 @@ belongs to the build described there. See [Open points](open-points.md) for curr
     - The experimental Linux player on the Plus ran the first flash of recording
       `20261221-024458` with
       game logic, ALSA and both panels. Four runs per path with adaptive extra pictures gave
-      38.95 top pictures/s with GLES and 37.99 with Vulkan. At 30 Hz both held the cadence
+      38.95 top pictures/s with the earlier renderer and 37.99 with Vulkan. At 30 Hz both held the cadence
       after retaining every change and correcting early presentation. The render thread
       spent 15.94 and 10.65 ms per step respectively before presentation. The short test
-      uses a fixed resource catalogue and GLES for the final panel blit. Sustained 60 Hz
+      uses a fixed resource catalogue and a separate compositor. Sustained 60 Hz
       and general Vulkan support remain open. See the [player results](../tools/linux/vulkan/README.md#player-results).
     - The next Plus trial deferred the Vulkan wait across guest records without draws and
       let the guest consider an extra picture on every recovery step with sufficient audio
       and CPU time. In eight short runs per path using the same recovery rule, the upper
-      panel showed 48.97 pictures/s with Vulkan and 41.66 with GLES. During the flash the
+      panel showed 48.97 pictures/s with Vulkan and 41.66 with the earlier renderer. During the flash the
       rates were 46.78 and 39.93. There was no silence in the warm section. The fixed
       catalogue still limits this comparison to one attack. See [Idle records and extra
       pictures](../tools/linux/vulkan/README.md#idle-records-and-extra-pictures-on-the-plus-2026-12-21).
     - Direct Vulkan rendering to both shared screen images removed two separate transfer
       passes on a two-screen update. With a 4 ms queue margin for both APIs and the normal
       sound buffers, eight Plus runs per path averaged 57.33 upper pictures/s with Vulkan
-      and 43.52 with GLES. During the first flash alone the figures were 56.33 and 39.87.
+      and 43.52 with the earlier renderer. During the first flash alone the figures were 56.33 and 39.87.
       Neither path inserted silence in the warm section. Vulkan still uses the fixed
-      catalogue and a final GLES blit. A full fight and sustained 60 Hz remain open.
+      catalogue and a separate compositor. A full fight and sustained 60 Hz remain open.
       See [Direct rendering](../tools/linux/vulkan/README.md#rendering-directly-to-the-shared-images-on-the-plus-2026-12-21).
     - Recording the next Vulkan command buffer while the GPU finishes the previous one
       reduced mean render work from 25.96 to 22.17 ms per step. Eight short Plus trials
       per arm with lighter diagnostics gave 57.94 upper pictures/s against 57.39 with
-      direct Vulkan before and 45.00 with GLES. The slowest second was 55 with the new
+      direct Vulkan before and 45.00 with the earlier renderer. The slowest second was 55 with the new
       path. Of 440 steps, 19 lost an extra picture with a low sound reserve and 11 at
       high render CPU. Relaxing those checks gave no consistent gain. See
       [Recording while the GPU runs](../tools/linux/vulkan/README.md#recording-while-the-gpu-runs-on-the-plus).
     - In the Plus Vulkan spike, direct register stores and reuse of decoded draw state
       reduced render CPU from 12.30 to 11.59 ms on the same regular flash records.
       Eight runs per path gave 57.80 upper pictures/s against 56.57 for the previous
-      Vulkan path and 45.45 for GLES. A separate mesh stream reduced CPU further to
+      Vulkan path and 45.45 for the earlier renderer. A separate mesh stream reduced CPU further to
       10.87 ms but delivered 57.39 pictures/s. Keep the simpler quickstate path for
       comparisons. Its 28 missing intermediate poses in 440 steps all coincided with
       low sound reserve. Sustained 60 Hz with sound remains open. See
@@ -445,7 +425,7 @@ belongs to the build described there. See [Open points](open-points.md) for curr
     - The Plus Vulkan spike now holds 60 Hz through the first boss attack. Eight
       matched runs showed all 880 upper pictures one refresh apart and all 440 lower
       pictures two apart. No inserted silence or ALSA xrun occurred in any complete
-      run. The previous Vulkan path gave 57.74 FPS, GLES 45.07. Reserve one frame
+      run. The previous Vulkan path gave 57.74 FPS, the earlier renderer 45.07. Reserve one frame
       slot while the DSP is ahead and fill it directly. The first PCM write now
       waits for 22 blocks (148 ms on average). There were still ten longer upper
       intervals during startup across eight runs. Keep this experimental. The fixed
@@ -463,7 +443,7 @@ belongs to the build described there. See [Open points](open-points.md) for curr
       See
       [Full encounter](../tools/linux/vulkan/README.md#the-complete-recorded-ganondorf-encounter-on-the-plus).
       The resource catalogue is recording-specific. The last scale and
-      blit still use GLES. Check perceived sound delay and longer hot runs
+      blit still ran separately. Check perceived sound delay and longer hot runs
       before considering any change to the player.
     - On a warm Plus the Vulkan state table and texture page filter cut
       mean render CPU per regular record from 7.30 to 7.04 ms in the full
@@ -514,9 +494,9 @@ belongs to the build described there. See [Open points](open-points.md) for curr
       cover the eight routes and the ending from boot. The ending now passes
       the former STOP at 90765. Audio still breaks up during sepia and the
       first shader miss near 100678 coincides with a guest timeout. Compare
-      the in-player GLES framing at 91200 with the standalone GLES replay
-      and Vulkan, which agree on the full courtyard. The copied bytes
-      match their respective sources on both backends.
+      the earlier player framing at 91200 with the original standalone replay
+      and Vulkan, which agreed on the full courtyard. The copied bytes
+      matched their respective sources.
       The maintainer played twice on the Plus (2026-12-21, recordings
       `20261221-232353` and `20261221-232821`). Both runs ended cleanly.
       The first stuttered and the second felt much smoother. The sink inserted
@@ -631,7 +611,7 @@ belongs to the build described there. See [Open points](open-points.md) for curr
     - The limits for a cut and a jump come from the boss recording alone.
     - EUR and JPN now offer interpolation (2026-12-24). The draw call and VBlank
       counter match USA Rev 1 in both images ([Native execution](architecture/04-native-execution.md#picture-in-between-lever)).
-      On the Plus with GLES at 2×, sound on and `fps=60`, a warm boot with no
+      On the Plus with the earlier renderer at 2×, sound on and `fps=60`, a warm boot with no
       input (10 s warm-up, 15 s measured) went from 30.00 FPS in both regions
       on v0.0.3 to 55.40 EUR and 59.93 JPN with the new guest. Both controls
       with `fps=30` measured 30.00 FPS. Two 60 s windows at `fps=60` with
@@ -694,7 +674,7 @@ belongs to the build described there. See [Open points](open-points.md) for curr
     the castle courtyard that turns sepia. At every step the game copies the top screen's colour buffer
     into a texture and draws with that copy. The copy ran on the CPU and read the depth buffer back
     too, which nothing there needs. 30 pictures were slow as well (68 % of real time). The copy now
-    stays in GL, and the same replay keeps real time there at 30 and at 60 without silence
+    stays on the GPU, and the same replay keeps real time there at 30 and at 60 without silence
     (`docs/architecture/09-performance.md`, "The ending in sepia").
     Open:
     - The maintainer has not seen it on the Plus. On the RG DS and the RG DDS they watched it
@@ -748,7 +728,7 @@ belongs to the build described there. See [Open points](open-points.md) for curr
     The RG DS completed a 78 s window of `sword.input` at 2× with 29.82 FPS on
     average, 2,323 new pictures displayed per panel, one audio underrun in
     the window and no guest or app timeout. Check longer gameplay, savestates
-    and the upper panel differences against GLES. The RG DS also ran the title
+    and the upper panel differences against the earlier renderer. The RG DS also ran the title
     through frame 1500 with 3× attachments and its 32-bit guest on 640×480
     surfaces.
     On 2026-12-24 the RG DDS started the launcher build at 3× with its 64-bit

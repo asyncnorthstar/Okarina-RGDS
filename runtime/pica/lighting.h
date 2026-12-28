@@ -1,5 +1,5 @@
-// The fragment lighting of a draw (ROADMAP item 136; D13, D16): what of its registers runtime/pica
-// implements, and the register to stop at for the rest. No GL here.
+// The fragment lighting of a draw: what of its registers runtime/pica
+// implements, and the register to stop at for the rest.
 //
 // Pages: docs/reference/GPU_Internal Registers - 3dbrew.html ("Fragment lighting registers":
 // GPUREG_LIGHTi_*, GPUREG_LIGHTING_AMBIENT, _NUM_LIGHTS, _CONFIG0, _CONFIG1, _ENABLE1,

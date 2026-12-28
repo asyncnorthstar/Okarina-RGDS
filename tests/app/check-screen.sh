@@ -2,7 +2,7 @@
 # Host test of app/screen-check.py's scaled compare (round 149): the device run compares a
 # screencap of a screen the app drew at its ship size with the host PNG of the same frame
 # (briefs/device.md step 4). Here the "screencap" is the 640x480 buffer the app's own blit drew on
-# the host's GLES (tests/app/g_blit writes it and the image it drew), so the script's scaling must
+# the host's software Vulkan device (tests/app/g_blit writes it and the image it drew), so the script's scaling must
 # agree with the real blit (sharp, ROADMAP H10) exactly, tolerance 0, at 1.6x (top, at y=48) and
 # 2.0x (bottom). And it must refuse what is wrong: the 1.6x picture compared 1:1 or one row off, a
 # size the picture was not drawn at, a size that is not <w>x<h>.

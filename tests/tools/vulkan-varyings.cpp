@@ -3,7 +3,7 @@
 #include <cassert>
 
 int main() {
-  const std::string vertex = R"(#version 310 es
+  const std::string vertex = R"(#version 450
 out vec4 pica_o0;
 out vec4 pica_o1;
 out vec4 pica_o2;
@@ -18,7 +18,7 @@ void main() {
   gl_Position = vec4(pica_o3.xy, pica_o6.zw);
 }
 )";
-  const std::string fragment = R"(#version 310 es
+  const std::string fragment = R"(#version 450
 in vec4 pica_o0;
 in vec4 pica_o1;
 in vec4 pica_o2;
@@ -83,13 +83,13 @@ void main() { pica_colour = vec4(coords(), pica_o6.zw); }
   auto buffered = copy, scaled = copy;
   buffered.insert(buffered.find("    vec3"), "    buf.a = prev.a;\n");
   scaled.replace(scaled.find("(y0) * 1.0"), 10, "(y0) * 2.0");
-  const auto original = "#version 310 es\n" + copy + buffered + scaled + copy;
+  const auto original = "#version 450\n" + copy + buffered + scaled + copy;
   assert(play_glsl(original.c_str(), false).ends_with(buffered + scaled));
 
   // Re-registering a restored material may select either driver path.
   for (char n = '0'; n <= '2'; ++n) {
     const auto name = std::string("pica_sampler") + n;
-    const auto original = std::string("#version 310 es\nuniform float pica_bias[3];\n") +
+    const auto original = std::string("#version 450\nuniform float pica_bias[3];\n") +
         "uniform sampler2D " + name + ";\nvec4 sample_texture() {\n" +
         "  return texture(" + name + ", vec2(0.0), pica_bias[" + n + "]);\n}\n";
     auto stored = original;

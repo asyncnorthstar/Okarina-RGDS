@@ -1,0 +1,231 @@
+// The replay session's count of screen changes (runtime/pica/replay/replay.h
+// session_screen_changes), which the app's skip rule 4 reads to leave out a present of the picture
+// already shown. Frame records we wrote (docs/pica-capture.md), replayed through session_frame()
+// on Vulkan: a frame with only its last FBINFO changes nothing; a
+// DisplayTransfer and the FBINFO it causes is one change; a MEMORY record into a loaded screen's
+// framebuffer is one, up to its last byte; a MEMORY record beside it, or before any screen is
+// loaded, is none. Per screen (session_screen_changes_of, the app's count of presents that show
+// a screen's last picture again): a screen counts its first load, a load from another framebuffer,
+// and a DisplayTransfer or MEMORY record into the framebuffer it shows - never the other screen's.
+// Repeated draws with changing uniforms must survive the final display transfer.
+#include <stdio.h>
+#include <string.h>
+
+#include <vector>
+
+#include "pica_test.h"
+#include "pipeline.h"
+#include "replay.h"
+#include "session_test.h"
+
+namespace {
+
+using namespace st;
+
+// One frame of `n` draws of the quad, draw i moved by c20 = (24 i / 240, 0); BLEND_COLOR (0x103,
+// unused by the blend One, Zero) is blend(i) for draw i. Read back through DisplayTransfer.
+template <class F>
+bool draw_frame(uint32_t n, F blend, std::vector<uint8_t>* px) {
+  Session* s = session_open();
+  CHECK(s != nullptr);
+  static const uint16_t index[6] = {0, 1, 2, 0, 2, 3};
+  float vertex[4][8];
+  const float xs[4] = {-1.0f + 4.25f / 120, -1.0f + 12.25f / 120, -1.0f + 12.25f / 120,
+                       -1.0f + 4.25f / 120},
+              ys[4] = {-1.0f + 4.25f / 160, -1.0f + 4.25f / 160, -1.0f + 12.25f / 160,
+                       -1.0f + 12.25f / 160};
+  for (uint32_t k = 0; k < 4; ++k) {
+    const float vx[8] = {xs[k], ys[k], -0.5f, 1, 1, 0, 0, 1};
+    memcpy(vertex[k], vx, sizeof vx);
+  }
+  Frame f;
+  f.memory_bytes(kVram + 0x10100, index, sizeof index);
+  f.memory_bytes(kVram + 0x10200, vertex, sizeof vertex);
+  List l;
+  l.w = draw_setup();
+  for (uint32_t i = 0; i < n; ++i) {
+    l.put(0x103, blend(i));
+    l.uniform(20, float(i) * 24.0f / kDrawW, 0);
+    l.draw();
+  }
+  l.put(0x111, 1);
+  l.put(0x010, 0x12345678);  // FINALIZE ends the list (pica.cpp, ledger A106)
+  f.list(kLinear + 0x1000, l.w);
+  display_quad(f);
+  const std::vector<uint8_t> r = f.record(0);
+  const int rc = session_frame(s, r.data(), uint32_t(r.size()), 0, nullptr);
+  if (rc != 0) printf("draw frame: %s\n", session_line(s));
+  if (!rc) *px = quad_pixels(s);
+  const bool ok = rc == 0;
+  session_close(s);
+  return ok;
+}
+
+// A live list borrows one complete MEMORY from this frame. Files still require LIST bytes.
+void live_lists() {
+  enum : uint32_t { addr = kLinear + 4096, size = 4096 };
+  auto ref = [](Frame f, uint32_t a = addr, uint32_t n = size, uint32_t gx = 0) {
+    f.gx({1, gx ? gx : a, n});
+    f.head(5, 16);
+    f.word(a);
+    f.word(n);
+    return f;
+  };
+  auto run = [](std::initializer_list<Frame> frames, bool live = true) {
+    Session* s = session_open();
+    CHECK(s);
+    uint32_t k = 0;
+    int rc = 0;
+    for (auto f : frames) {
+      CHECK(rc == 0);
+      display_quad(f);
+      auto r = f.record(k);
+      rc = live ? session_frame(s, r.data(), r.size(), k, nullptr, true)
+                : session_frame(s, r.data(), r.size(), k, nullptr);
+      ++k;
+    }
+    if (!live) CHECK(rc == 2 && strstr(session_line(s), "unknown type 5"));
+    if (rc == 3) CHECK(!strcmp(session_line(s), "pica: STOP list without FINALIZE frame 0"));
+    session_close(s);
+    return rc;
+  };
+  List l;
+  for (uint32_t i = 0; i < size / 8; ++i) l.put(0x103, 1);  // BLEND_COLOR
+  Frame plain, source;
+  plain.list(addr, l.w);
+  source.memory_bytes(addr, l.w.data(), size);
+  CHECK(run({plain}) == 3 && run({ref(source)}) == 3);
+  l.w.back() = hdr(0x010, 15, 0, false);  // FINALIZE
+  source.memory_bytes(addr, l.w.data(), size);  // replace the earlier list at the same address
+  source.memory(addr + size, 32);
+  Frame good = ref(source);
+  CHECK(run({good}) == 0 && run({good}, false) == 2);
+  CHECK(run({ref(source, addr, size, addr + 8)}) == 2);  // GX mismatch
+  CHECK(run({ref(source, addr + 8)}) == 2 && run({ref(source, addr, size + 8)}) == 2);
+  CHECK(run({source, ref({})}) == 2);
+  CHECK(run({ref(good)}) == 2);
+  Frame f = source;
+  f.list(addr, l.w);
+  CHECK(run({f}) == 0 && run({ref(f)}) == 2);
+  f = source;
+  f.memory(addr + size - 4, 8);
+  CHECK(run({ref(f)}) == 2);
+  f = source;
+  f.memory(addr + size, size);
+  CHECK(run({ref(f)}) == 2);
+  for (auto a : {kVram, addr + 4}) {
+    Frame bad;
+    bad.memory_bytes(a, l.w.data(), size);
+    CHECK(run({ref(bad, a)}) == 2);
+  }
+  for (auto n : {size - 8, size + 4}) {
+    Frame bad;
+    bad.memory(addr, n);
+    CHECK(run({ref(bad, addr, n)}) == 2);
+  }
+  source.gx({1, addr, size});
+  source.head(5, 12);
+  source.word(addr);
+  CHECK(run({source}) == 2);
+}
+
+}  // namespace
+
+int main() {
+  live_lists();
+  Session* s = session_open();
+  CHECK(s != nullptr);
+  uint32_t k = 0;
+  auto play = [&](const Frame& f) {
+    const std::vector<uint8_t> r = f.record(k);
+    const int rc = session_frame(s, r.data(), uint32_t(r.size()), k, nullptr);
+    if (rc != 0) printf("frame %u: %s\n", k, session_line(s));
+    ++k;
+    return rc;
+  };
+  // Per screen: (top, bottom) both as expected.
+  auto of = [&](uint32_t top, uint32_t bottom) {
+    const bool ok = session_screen_changes_of(s, 0) == top && session_screen_changes_of(s, 1) == bottom;
+    if (!ok)
+      printf("frame %u: per screen %u, %u, expected %u, %u\n", k - 1, session_screen_changes_of(s, 0),
+             session_screen_changes_of(s, 1), top, bottom);
+    return ok;
+  };
+  CHECK(session_screen_changes(s) == 0);
+  {  // frame 0: a MEMORY record where the bottom screen will be, before any screen is loaded
+    Frame f;
+    f.memory(kBottomOut, 16);
+    f.fbinfo(false);
+    CHECK(play(f) == 0 && session_screen_changes(s) == 0 && of(0, 0));
+  }
+  {  // frame 1: the bottom screen's DisplayTransfer (the game's plain kind) and its FBINFO
+    Frame f;
+    f.gx({0x01000103, kBottomIn, kBottomOut, 320 << 16 | 240, 320 << 16 | 240, 0x1000});
+    f.fbinfo(true);
+    f.fbinfo(true);
+    CHECK(play(f) == 0 && session_screen_changes(s) == 1 && of(1, 1));  // both loaded first
+    CHECK(session_screen_loaded(s, 0) && session_screen_loaded(s, 1));
+  }
+  {  // frame 2: only the frame's last FBINFO
+    Frame f;
+    f.fbinfo(true);
+    CHECK(play(f) == 0 && session_screen_changes(s) == 1 && of(1, 1));
+  }
+  {  // frame 3: MEMORY records just before the bottom screen and just after the top screen
+    Frame f;
+    f.memory(kBottomOut - 16, 16);
+    f.memory(kTopOut + kTopBytes, 16);
+    f.fbinfo(true);
+    CHECK(play(f) == 0 && session_screen_changes(s) == 1 && of(1, 1));
+  }
+  {  // frame 4: one MEMORY record into the bottom screen's first bytes, one into the top's last
+    Frame f;
+    f.memory(kBottomOut, 16);
+    f.fbinfo(true);
+    CHECK(play(f) == 0 && session_screen_changes(s) == 2 && of(1, 2));
+    Frame g;
+    g.memory(kTopOut + kTopBytes - 4, 4);
+    g.memory(kBottomOut + kBottomBytes - 4, 4);
+    g.fbinfo(true);
+    CHECK(play(g) == 0 && session_screen_changes(s) == 4 && of(2, 3));
+  }
+  {  // frame 6: two DisplayTransfers in one frame are two changes
+    Frame f;
+    f.gx({0x01000103, kBottomIn, kBottomOut, 320 << 16 | 240, 320 << 16 | 240, 0x1000});
+    f.fbinfo(true);
+    f.gx({0x01000103, kBottomIn, kBottomOut, 320 << 16 | 240, 320 << 16 | 240, 0x1000});
+    f.fbinfo(true);
+    f.fbinfo(true);
+    // Into the bottom screen's framebuffer, each; the FBINFOs load both screens where they were.
+    CHECK(play(f) == 0 && session_screen_changes(s) == 6 && of(2, 5));
+  }
+  {  // frame 7: the top screen's DisplayTransfer into its other framebuffer, then shown from there
+    Frame f;
+    f.gx({0x01000103, kBottomIn, kTopOut2, 400 << 16 | 240, 400 << 16 | 240, 0x1000});
+    f.fbinfo(true, kTopOut2);
+    f.fbinfo(true, kTopOut2);
+    CHECK(play(f) == 0 && session_screen_changes(s) == 7 && of(3, 5));
+  }
+  {  // frame 8: back to the first framebuffer, nothing written into it: still another picture
+    Frame f;
+    f.gx({0x01000103, kBottomIn, kTopOut2 + 0x100000, 400 << 16 | 240, 400 << 16 | 240, 0x1000});
+    f.fbinfo(true);
+    f.fbinfo(true);
+    CHECK(play(f) == 0 && session_screen_changes(s) == 8 && of(4, 5));
+  }
+  session_close(s);
+  {  // A change in the unused blend colour alone must not change the picture.
+    pipeline::levers = 0;
+    std::vector<uint8_t> held, one;
+    CHECK(draw_frame(3, [](uint32_t i) { return i < 2 ? 0u : 1u; }, &held));
+    CHECK(draw_frame(3, [](uint32_t i) { return i & 1; }, &one));
+    uint32_t red_held = 0, red_one = 0, differ = 0;
+    for (size_t i = 0; i < held.size(); i += 4) {
+      red_held += held[i] > 128, red_one += one[i] > 128;
+      differ += memcmp(&held[i], &one[i], 4) != 0;
+    }
+    printf("frame end: %u red pixels (one by one %u), %u differ\n", red_held, red_one, differ);
+    CHECK(red_one == 3 * 64 && red_held == red_one && differ == 0);
+  }
+  return pass("session");
+}

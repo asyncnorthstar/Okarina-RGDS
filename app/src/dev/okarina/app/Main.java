@@ -26,8 +26,6 @@
 //   warmup   seconds before the measurement starts (default 0)
 //   measure  seconds measured, then the guest is asked to stop; 0 measures nothing (default 0)
 //   wait     the boundary's wait timeout in ms (default 1000, WAIT_MS; S11's 100)
-//   depthcheck 1: before the guest starts, check the renderer's depth/stencil read-back on all
-//            2^24 depths on this GPU and log the result (ledger A167; default 0)
 //   profile  log measured frame times by stage, slow intervals and audio (default 0)
 //   audio    1: play the guest's audio through an AAudio stream, which then paces the guest
 //            (app/jni/audio.cpp); 0: no sound, the guest unpaced as before (default 1)
@@ -203,7 +201,7 @@ public final class Main extends Activity {
     private static native long start(Surface top, Surface bottom, int topDisplay,
                                      int bottomDisplay, String files, String libs,
                                      int frames, int interval, int warmup, int measure, int wait,
-                                     int depthcheck, int profile, int audio, int audioHw,
+                                     int profile, int audio, int audioHw,
                                      String image, String romfs, String save, String input,
                                      String fault, int quiet, int skip, int counter,
                                      int place, int lever, int nativeRes, String state,
@@ -1324,7 +1322,7 @@ public final class Main extends Activity {
               getApplicationInfo().nativeLibraryDir, frames,
               i.getIntExtra("interval", 1), i.getIntExtra("warmup", 0),
               i.getIntExtra("measure", 0), i.getIntExtra("wait", WAIT_MS),
-              i.getIntExtra("depthcheck", 0), i.getIntExtra("profile", 0),
+              i.getIntExtra("profile", 0),
               cfg.get("audio"), i.getIntExtra("audiohw", -1),
               image,
               romfs, text(i, "save", "save"), text(i, "input", ""),

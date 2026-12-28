@@ -318,13 +318,13 @@ uint32_t lighting_setup(const Gpu& g, bool primary, bool secondary, float ambien
 // with w other than 0 and a reference frame shows its lighting mirrored (the game's program
 // writes w = 0, where the two agree).
 // The fragment's quaternion: each component is interpolated linearly with perspective
-// correction, as colours and texture coordinates are (GL's interpolation of a varying), then
+// correction, as colours and texture coordinates are (Vulkan's interpolation of a varying), then
 // normalized as a 4-vector, "No slerp, no nlerp across the triangle" (ORACLE-NOTE:
 // docs/oracle/fragment-lighting.md §1; the saved page left it open: "It is unknown how
 // quaternions are interpolated on the PICA200", GPU_Fragment Lighting - 3dbrew.html).
 // Before that, per triangle, the note's emulator negates the 2nd and 3rd vertex's quaternion
 // where its 4-component dot product with the 1st vertex's is below 0 (§1, "Azahar states that the
-// hardware does the same, unverified"). The vertex program runs in GL here, which hands no
+// hardware does the same, unverified"). The vertex program runs in Vulkan here, which hands no
 // triangle's three vertices to one place before interpolating, so that flip is not done.
 // ASSUMPTION: leaving it out changes no visible pixel of the game's lit draws; flips if a
 // reference frame shows a lit triangle with a wrong band of light across it. The game's program

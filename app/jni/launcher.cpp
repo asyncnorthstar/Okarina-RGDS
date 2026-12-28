@@ -10,7 +10,7 @@
 #include "romcore.h"
 #include "menu.h"
 
-// Choose Vulkan or GLES in Java using the same settings the menu reads at startup.
+// Read the same display settings as the in-game menu.
 extern "C" JNIEXPORT jintArray JNICALL Java_dev_okarina_app_Launcher_displaySettings(
     JNIEnv* env, jclass, jstring path, jboolean dds) {
   const char* name = env->GetStringUTFChars(path, nullptr);

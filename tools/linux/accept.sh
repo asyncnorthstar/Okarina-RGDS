@@ -89,7 +89,7 @@ echo "start-temp cpu $(cat /sys/class/thermal/thermal_zone0/temp) gpu $(cat /sys
 one() {
   scene "$2"
   # shellcheck disable=SC2086
-  REPLAY_TAG=$4 $PLAY replay "$RUN" "accept-$1-$2-$3" --profile 1 --profile-off 1 $WINDOW >"$DIR/play.txt" 2>&1 ||
+  REPLAY_TAG=$4 $PLAY replay "$RUN" "accept-$1-$2-$3" --profile 1 --profile-off 0 $WINDOW >"$DIR/play.txt" 2>&1 ||
     { tail -n 5 "$DIR/play.txt" >&2; err "the replay $1 $2 $3 was not made"; }
   got=$(sed -n 's/^play: \(.*\/replays\/.*\)$/\1/p' "$DIR/play.txt" | tail -n 1)
   [ -n "$got" ] && [ -f "$got/okarina.log" ] || err "play.sh named no folder for $1 $2 $3 ($DIR/play.txt)"

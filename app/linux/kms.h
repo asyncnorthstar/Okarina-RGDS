@@ -1,29 +1,13 @@
 // The panels of okarina-linux: which DRM connector shows which 3DS
 // screen, on which CRTC and in which mode, and the presents to them by KMS page flips. The logic
-// here sees the device only through Ops - on the device drm_ops.cpp over libdrm and libgbm, in
+// here sees the device only through Ops - on the device drm_ops.cpp over libdrm, in
 // the host tests a fake (tests/app/t_linux_kms.cpp) - so that the choice, the order of the mode
 // set and the flips and every refusal run on the host.
 //
-// Vulkan registers four linear DMA-BUFs per panel once. The same queue then
-// carries pointers to these images in place of GBM buffers. The flip thread
+// Vulkan registers four linear DMA-BUFs per panel. The first present sets
+// the mode. Later presents use page flips. The flip thread
 // checks the producer fence before submitting a flip. Only a replacing flip
 // event makes the previous image available again.
-//
-// The GLES present of one panel (Screens::present, after eglSwapBuffers on its GBM surface): the
-// panel's last flip is waited for (its DRM event), the surface's new front buffer is locked and
-// made a framebuffer, and that buffer is scanned out - by a mode set on the panel's first present
-// (drmModeSetCrtc: "executed immediately"), then by a page flip, which "schedules your page-flip
-// for the next vblank" (drmModePageFlip with DRM_MODE_PAGE_FLIP_EVENT; its event read by
-// drmHandleEvent): `docs/reference/drm-kms.7 - libdrm.html` (Page-Flipping),
-// `docs/reference/drmHandleEvent.3 - libdrm.html`. A buffer goes back to the
-// surface once the flip that replaced it on the panel has completed: at most three of a surface's
-// buffers are held - the one scanned out, the one queued, the one being drawn. With the flip
-// thread (kFlipThread, okarina-linux's default) a present does not wait for the flip in flight:
-// its flip is held behind that one, so a fourth buffer is in use (scanned out, in flight, held,
-// being drawn), and the present waits only while a flip is still held behind the one in flight.
-// ASSUMPTION: a GBM surface has four buffers (Mesa's count, not read from a page of ours); flips
-// if a run logs "FAIL kms: no front buffer" or EGL refuses a swap with EGL_BAD_ALLOC. None of
-// the 2026-12-14 replays on the RG DS Plus did (Mesa 25.0.7, 21 runs of 220-330 s).
 #ifndef APP_LINUX_KMS_H
 #define APP_LINUX_KMS_H
 
@@ -94,18 +78,10 @@ const char* strip_card(const char* name);
 bool choose(const Connector* c, int n, const uint32_t* crtc_ids, int ncrtc,
             const char* const names[2], Panel out[2], char* err, size_t err_size);
 
-// The device: libdrm and libgbm on the device (drm_ops.cpp), a fake in the tests. `ctx` is passed
+// The device: libdrm on the device (drm_ops.cpp), a fake in the tests. `ctx` is passed
 // back to each call. Results: 0 or a negative errno.
 struct Ops {
   void* ctx;
-  // A GBM surface of w x h in `format` (a DRM fourcc) for scan-out and rendering; null if none.
-  void* (*surface_create)(void* ctx, uint32_t w, uint32_t h, uint32_t format);
-  void (*surface_destroy)(void* ctx, void* surface);
-  // The surface's buffer last swapped (gbm_surface_lock_front_buffer); null if none.
-  void* (*lock_front)(void* ctx, void* surface);
-  void (*release)(void* ctx, void* surface, void* bo);  // gbm_surface_release_buffer
-  // A framebuffer for `bo` (made once per buffer, removed with it).
-  int (*framebuffer)(void* ctx, void* bo, uint32_t* fb);
   // Scans out `fb` on the panel: its CRTC, its connector, its mode.
   int (*set_crtc)(void* ctx, const Panel& p, uint32_t fb);
   // Queues `fb` on the CRTC at its next vertical blank; when that flip has completed, an event
@@ -127,22 +103,18 @@ struct Ops {
   int (*sync_status)(int fd) = nullptr;
 };
 
-// The two panels' surfaces and presents. The platform calls it on the core's present lock only
-// (app_core.h: window_surface, swap, release_window), and its display clock on the render thread
-// (app_core.h: frame_times_on .. present_at), which holds that lock at a present. With kFlipThread
-// a thread of its own submits the held flips; the panels' state is then shared with it under mu_.
-// GBM stays on the render thread. In threaded mode the flip thread reads
-// events, checks producer fences and submits page flips.
+// Vulkan and the display clock share the panel state with the flip thread
+// under mu_. In threaded mode it reads events, checks producer fences and
+// submits page flips.
 //
-// The display clock (app_core.h "The display's clock", on Linux; platform_linux.cpp): each swap
-// presented on a panel is a frame, numbered from 1 per surface. Its present time is its flip's
+// The display clock (app_core.h "The display's clock", on Linux; platform_linux.cpp): each image
+// presented on a panel is a frame, numbered from 1 per ring. Its present time is its flip's
 // event time: the kernel reports a completed flip with "a vblank event (see struct
 // drm_event_vblank)" whose time, with DRM_CAP_TIMESTAMP_MONOTONIC 1, is CLOCK_MONOTONIC (`docs/
 // reference/drm-uapi (excerpts) - kernel.org.txt`), taken at the "physical top of display": "the
 // time when the first video scanline of the video frame after the end of vblank will start
-// scanning out" (`docs/reference/drm-kms vertical blanking (excerpts) - kernel.org.txt`) - the
-// meaning EGL_DISPLAY_PRESENT_TIME_ANDROID has on Android ("started to scan out"). A frame shown by
-// a mode set (a surface's first) has no event: its time is not known. A frame not queued (a
+// scanning out" (`docs/reference/drm-kms vertical blanking (excerpts) - kernel.org.txt`). A frame shown by
+// a mode set (a ring's first) has no event: its time is not known. A frame not queued (a
 // refused flip, no buffer) was never shown.
 //
 // The queue (compositor_timing, present_at): KMS has no presentation-time queue, and the target
@@ -215,7 +187,7 @@ class Screens {
   // first flip after its mode set (2026-12-16).
   // ASSUMPTION: the pending update was the mode set's own commit, which drmModeSetCrtc left
   // unfinished (the documentation does not say that it can); a "was busy" line for a frame other
-  // than a surface's second proves it wrong.
+  // than a ring's second proves it wrong.
   // ASSUMPTION: what is pending ends within a few refreshes, so 100 ms (6 at 60 Hz) is enough; a
   // run that logs a flip refused as busy "for 100 ms" proves it wrong. The limit stays below
   // kFlipTimeoutMs, so that a present waiting behind the flip sees it refused by its own name.
@@ -226,24 +198,14 @@ class Screens {
   Screens& operator=(const Screens&) = delete;
   ~Screens();
   void open(const Ops& ops, const Panel panels[2], int flip = kFlipPaired);
-  // Linear Vulkan images (vulkan_kms.h), sharing the GBM flip queue and clock.
+  // Linear Vulkan images (vulkan_kms.h).
   static constexpr int kImages = 4;
   const Panel& panel(int i) const { return panel_[i]; }
   bool register_image(int i, int slot, int fd, uint32_t pitch, uint32_t offset, bool bgra);
   int acquire(int i);
   bool present_image(int i, int slot, int sync_fd);
-  // Panel i's GBM surface in `format` (the EGL config's EGL_NATIVE_VISUAL_ID); null, logged,
-  // when none can be made. Made once until release(i). A new surface's frames count from 1.
-  void* surface(int i, uint32_t format);
-  // Shows the buffer just swapped on panel i's surface; false, logged by name, when it cannot.
-  // With kFlipPaired a held flip of the top returns at once, its buffer ready; the bottom's present
-  // (or the top's next one, if the bottom's never came) submits it. A present that submits another
-  // panel's held flip fails too when that flip is refused (logged with that panel's name).
-  // With kFlipThread a held flip that the flip thread found refused fails the panel's next
-  // present (logged by the flip thread with the panel's name), its buffer given back there.
-  bool present(int i);
-  // Panel i's surface is gone (its EGL surface was destroyed): the flip in flight is waited for,
-  // every buffer released, the surface destroyed; the next surface sets the mode again.
+  // Cancel a held flip, wait for the in-flight flip and remove all framebuffers.
+  // Registering a new ring resets frame numbering and requires a new mode set.
   void release(int i);
   // The event of a flip queued with `data`: the vblank's time and sequence.
   static void flipped(void* data, uint32_t tv_sec, uint32_t tv_usec, uint32_t sequence);
@@ -286,44 +248,34 @@ class Screens {
   struct State {
     Screens* owner = nullptr;
     int index = 0;
-    void* surface = nullptr;
     uint32_t images[kImages] = {};  // framebuffer IDs, zero until registered
     int registered = 0;
     int acquired = -1;
     int ready_fence = -1;
     std::chrono::steady_clock::time_point fence_deadline;
     bool lost = false;  // never reuse a panel with an unaccounted flip event
-    void* shown = nullptr;    // the buffer scanned out
-    void* queued = nullptr;   // the buffer of the flip in flight
-    bool mode_set = false;    // the CRTC scans out this surface's buffers
+    const uint32_t* shown = nullptr;    // the buffer scanned out
+    const uint32_t* queued = nullptr;   // the buffer of the flip in flight
+    bool mode_set = false;    // the CRTC scans out this ring's buffers
     int mode_sets = 0;
     uint64_t next_id = 1;     // the next frame's number
     uint64_t queued_id = 0;   // the frame of the flip in flight
     Frame frames[kHistory] = {};  // frame k at k % kHistory
-    int64_t grid = 0;         // the time of the panel's last flip event (0: none on this surface)
+    int64_t grid = 0;         // the time of the panel's last flip event (0: none on this ring)
     bool grid_given = false;  // the last timing() gave a deadline on the grid
     int64_t due = 0;          // present_at's time for the next present (0: none)
-    // kFlipPaired: a buffer locked and made a framebuffer whose flip is held until ready_due, not
-    // submitted yet (its frame ready_id is kPending). Only while nothing is queued on the panel:
-    // its previous flip was waited for before the buffer was locked.
-    void* ready = nullptr;
-    uint32_t ready_fb = 0;
+    // Held until ready_due. In threaded mode another flip may still be in flight.
+    const uint32_t* ready = nullptr;
     uint64_t ready_id = 0;
     int64_t ready_due = 0;
-    // kFlipThread: a held flip's buffer whose flip the flip thread found refused; given back, and
-    // the present failed, by the panel's next present (or its release).
-    void* refused = nullptr;
-    // kFlipThread: when the held flip is due on the real clock (ready_due, as the flip thread
-    // waits for it), and the buffers completed flips took off the panel, until the render thread
-    // gives them back (give_back; at most one a flip, two between presents).
+    // A refused asynchronous flip stops the producer until release.
+    const uint32_t* refused = nullptr;
     std::chrono::steady_clock::time_point ready_at;
     // kFlipThread: how often the kernel answered the held flip with EBUSY, and when first;
     // ready_at is then its next try.
     int busy = 0;
     std::chrono::steady_clock::time_point busy_since;
     int busy_lines = 0;
-    void* gone[4] = {};
-    int gones = 0;
     bool refused_logged = false, cut_logged = false, late_logged = false;
   };
   using Lock = std::unique_lock<std::mutex>;
@@ -332,7 +284,6 @@ class Screens {
   void record(State& st, uint64_t id, int64_t t);
   bool wait_flip(Lock& l, int i);
   bool wait_thread(Lock& l, int i, bool flight);
-  void give_back(State& st);
   bool present_one(Lock& l, int i, int64_t due, int sync_fd);
   bool submit_ready();
   void flip_loop();
@@ -340,9 +291,6 @@ class Screens {
   // The device's calls that can wait, each timed as its own part of ledger_ (kms.cpp).
   void hold_until(int64_t t);
   int wait_event(int timeout_ms);
-  void* lock_front(void* surface);
-  void release_bo(State& st, void* bo);
-  int framebuffer(void* bo, uint32_t* fb);
   int set_crtc(const Panel& p, uint32_t fb);
   int page_flip(uint32_t crtc_id, uint32_t fb, void* data);
   Ops ops_ = {};

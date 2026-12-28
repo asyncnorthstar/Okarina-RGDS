@@ -83,7 +83,7 @@ window's silence. The run's first WINDOW second is never chosen (startup: the sh
 the first textures load in it); its pictures and sound still count toward the run's totals.
 
 Its side and stage (round 152): the side is the busier one in that second - the app's stages of
-its WINDOW line summed (parse, draw, flush, load, read-back, transfer, shader, texture, present,
+its WINDOW line summed (parse, draw, flush, load, transfer, shader, texture, present,
 swap; not its wait: the app idle until the guest's next frame is no work) against the guest's
 game, compare, copy and slot copy summed over the same guest frames from guest.log's "guest:
 MEASURE" blocks (each block's mean per frame times the frames it shares with the second; the dsp
@@ -97,7 +97,7 @@ Each late picture by its cause, printed before the perf:
 line, which these lines do not change. The app prints one LATE line per late picture of a measured
 run (app.cpp: the times from its frame's receive - the guest's publish, when it was due, the
 display's composite-to-present latency - and, over the interval since the screen's picture before,
-the app's parse, draw, present, swap and buffer wait, the count path's queries and their wait, and
+the app's parse, draw, present, swap and buffer wait, optional query waits in older logs, and
 the run-queue waits of the render thread and the guest's threads). Each is put in the first class
 that fits:
   app      parse + draw + present + swap over the interval > APP_MS
@@ -190,11 +190,13 @@ def parse_window(text):
     # Output frames of silence in this second; None when the line lacks the count (D35: ERROR).
     s.silent = int(m.group(6)) if m.group(6) is not None else None
     s.app = {"wait": float(m.group(7)), "parse": float(m.group(8)), "draw": float(m.group(9))}
-    for name, pat in (("flush", r"\) flush " + NUM + r" load"), ("load", r" load " + NUM + r" read-back"),
+    for name, pat in (("flush", r"\) flush " + NUM + r" load"), ("load", r" load " + NUM + r" (?:read-back|transfer)"),
                       ("read-back", r" read-back " + NUM + r" transfer"),
                       ("transfer", r" transfer " + NUM + r" shader"),
                       ("shader", r" shader " + NUM + r" \("), ("texture", r" texture " + NUM + r" \("),
                       ("present", r" present " + NUM + r" swap"), ("swap", r" swap " + NUM + r";")):
+        if name == "read-back" and " read-back " not in text:  # older logs only
+            continue
         v = num(pat, text)
         if v is None:
             return None
@@ -227,8 +229,8 @@ LATE_RE = re.compile(
     r"LATE (top|bottom) frame ([0-9]+) at " + NUM + r" s: ([0-9]+) refreshes late; ms from the "
     r"app's receive: publish (-?[0-9.]+), due (-?[0-9.]+), composite-to-present (-?[0-9.]+), "
     r"shown (-?[0-9.]+); in the interval: parse " + NUM + r" draw " + NUM + r" replay rest " + NUM +
-    r" present " + NUM + r" swap " + NUM + r" buffer wait " + NUM + r" ms; count-path queries "
-    r"([0-9]+) wait " + NUM + r" ms; runnable-waiting render (-?[0-9.]+) guest main (-?[0-9.]+) "
+    r" present " + NUM + r" swap " + NUM + r" buffer wait " + NUM + r" ms; (?:count-path queries "
+    r"([0-9]+) wait " + NUM + r" ms; )?runnable-waiting render (-?[0-9.]+) guest main (-?[0-9.]+) "
     r"guest all (-?[0-9.]+) ms \(([0-9]+) threads\)"
     r"(?:; queued (-?[0-9.]+) ms, margin " + NUM + r" ms, queued for due ([-+][0-9.]+) refreshes; "
     r"cause ([a-z]+))?")
@@ -247,7 +249,7 @@ def parse_late(text):
              "threads")
     d = dict(zip(names, g))
     for k in names[1:]:
-        d[k] = float(d[k])
+        d[k] = float(d[k]) if d[k] is not None else None
     d["cause"] = g[23]
     if d["cause"] is not None and d["cause"] not in CAUSES:
         return None
@@ -382,7 +384,7 @@ def classify_late(lates):
             c = "guest"
         elif d["render"] > SCHED_MS or d["main"] > SCHED_MS:
             c = "sched"
-        elif d["query"] > QUERY_MS:
+        elif d["query"] is not None and d["query"] > QUERY_MS:
             c = "query"
         else:
             c = "unknown"

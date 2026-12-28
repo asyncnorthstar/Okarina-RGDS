@@ -6,7 +6,7 @@
 // The panels: each gets a dumb buffer (a linear XRGB8888 buffer the CPU draws into, "suitable for
 // scanout", made with DRM_IOCTL_MODE_CREATE_DUMB, added as a framebuffer and mapped with
 // DRM_IOCTL_MODE_MAP_DUMB: `docs/reference/drm dumb buffers (excerpts) - kernel.org.txt`) shown by
-// a mode set (drmModeSetCrtc, `docs/reference/drm-kms.7 - libdrm.html`), no EGL and no GPU. The
+// a mode set (drmModeSetCrtc, `docs/reference/drm-kms.7 - libdrm.html`), no GPU. The
 // text goes on the top panel, the keys that answer it on the bottom one. When the answer has come
 // each framebuffer is removed, which disables its CRTC ("removing a framebuffer currently in-use
 // on an enabled plane will disable that plane", the same page), and the device is closed: the
@@ -57,7 +57,7 @@ int show(kms::Device* device, const kms::Panel panels[2], const char* top, const
          uint32_t mask, int timeout_s, const char* input_dir, uint32_t* key, char* err,
          size_t err_size);
 
-// Text on the panels that the program changes while it works (prelink.h: the first start's
+// Text on the panels that the program changes while it works (including the first start's
 // progress), without waiting for a key: open() makes and shows a dumb buffer on each panel,
 // draw() redraws them, close() removes them (the panels go off, as after show()). Each text is
 // drawn whole into memory first and then copied into the scanned-out buffer, so a panel shows the

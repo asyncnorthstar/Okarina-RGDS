@@ -1,4 +1,4 @@
-#define OKARINA_VK_DISPLAY
+#define PLUS_VULKAN
 #include "panel-state.h"
 #include "transfer.h"
 #include "texture.h"

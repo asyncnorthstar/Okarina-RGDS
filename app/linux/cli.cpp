@@ -37,7 +37,7 @@ const char* usage() {
          "  --bottom NAME    the connector of the bottom screen (default: DSI-1)\n"
          "  --frames N       end after N guest frames (default: 0, no limit)\n"
          "  --language XX    the game's language, 2 to 8 letters a-z (default: the game's)\n"
-         "  --lever N        the levers mask (default: -1, the ship layout, 56; 24: linked pairs)\n"
+         "  --lever N        the levers mask (default: -1, the ship layout, 24)\n"
          "  --native N       0 1x, 1 each screen at its size on its panel, 2 twice (default: -1, 2x)\n"
          "  --render TWxTH:BWxBH  with --native 1: the top's and the bottom's size instead\n"
          "  --smooth N       1: an upscaled screen's panel pixels are area means (default: 0, sharp)\n"
@@ -54,9 +54,9 @@ const char* usage() {
          "  --pan-debug S    PAN_MESA_DEBUG for the Panfrost driver; -: the environment's\n"
          "                   (default: -), e.g. noafbc\n"
          "  --profile N      1: the WINDOW, LATE and MEASURE lines of a measured run (default: 0)\n"
-         "  --profile-off M  the profile's parts left out, a mask: 1 GPU timer queries, 2 replay\n"
+         "  --profile-off M  the profile's parts left out, a mask: 2 replay\n"
          "                   stages, 4 guest stage log, 8 LATE lines, 16 display clock extras\n"
-         "                   (default: 1; the on-time, WINDOW, LEDGER, MEASURE lines stay)\n"
+         "                   (default: 0; the on-time, WINDOW, LEDGER, MEASURE lines stay)\n"
          "  --warmup S       seconds before the measure window (default: 0)\n"
          "  --measure S      the measure window in seconds (default: 0, none)\n"
          "  --audio N        1: the game's sound, which paces it in real time; 0: none (default: 1)\n"
@@ -182,7 +182,7 @@ core::Start start(const Options& o, char* source, size_t source_size) {
   a.files = o.files, a.libs = o.libs;
   // Main.java's values for a player's run (launch()): its intent defaults.
   a.frames = o.frames, a.interval = 1, a.warmup_s = o.warmup, a.measure_s = o.measure;
-  a.wait_ms = 1000, a.depthcheck = 0, a.profile = o.profile;
+  a.wait_ms = 1000, a.profile = o.profile;
   a.profile_off = o.profile_off;
   // A new picture queued by its distance in guest VBlanks (app.cpp vblank_spacing): without a
   // sound sink the guest is not paced by real time (D24) and runs ahead of the display, so a
@@ -193,15 +193,6 @@ core::Start start(const Options& o, char* source, size_t source_size) {
   // audio-paced guest shows such a picture 3 refreshes after the last at the fixed spacing too);
   // flips if a Linux run with sound counts more late pictures than one without the rule.
   a.pace = 1;
-  // The linked pairs earlier runs drew loaded before the guest starts (core::Start::preload,
-  // fshader.h preload): on Panfrost each took 75-154 ms of glProgramBinary on the render thread in
-  // play, and with them loaded first p5-scene2's whole-run silence fell from 2.7 % to 0.06 % and its
-  // on time outside transition seconds rose from 96-98 % to 98.4-98.7 % (round 301's D39 screening,
-  // docs/perf.md 2026-12-11); the start takes about 6 s longer for 58 pairs.
-  // Only a start with linked pairs (--lever without bit 5) preloads them: separable programs take
-  // none of them, and 82 preloaded pairs held about 250 MB for nothing (cli.h kShipLever).
-  a.preload = separable(o.lever) ? 0 : 1;
-  a.preload_reserve_mb = kPreloadReserveMb;
   a.slow_files = 1;  // BananaOS's /data is an exFAT card (docs/open-points.md, point 16)
   a.audio = o.audio, a.audio_hw = o.audio_hw;  // default 16 frames (78 ms), cli.h
   a.image = o.image, a.save = o.save, a.input = o.input, a.fault = "";

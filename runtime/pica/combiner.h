@@ -1,12 +1,12 @@
-// The texture combiner of a draw (card 072-a; S12 card 10; ROADMAP D13, D16): its six stages
-// decoded from the registers, translated into a GLSL ES 3.10 fragment shader, and run on the CPU
+// The texture combiner of a draw (card 072-a; S12 card 10): its six stages
+// decoded from the registers, translated into a Vulkan GLSL 450 fragment shader, and run on the CPU
 // by a reference evaluator, which the tests compare the GLSL with. Also the fragment operations
-// a draw may pass with what is implemented. No GL here.
+// a draw may pass with what is implemented.
 //
 // Pages: docs/reference/GPU_Internal Registers - 3dbrew.html (GPUREG_TEXENVi_SOURCE, _OPERAND,
 // _COMBINER, _COLOR, _SCALE, GPUREG_TEXENV_UPDATE_BUFFER, the framebuffer registers), 3DS GPU -
 // gbatek.html (the same tables), and for the arithmetic of the combine modes, which neither page
-// gives, glTexEnv - Khronos (OpenGL ES 1.1).html (ledger A140).
+// gives, see ledger A140.
 #pragma once
 
 #include <stdint.h>
@@ -20,7 +20,7 @@ namespace pica {
 // The source values of GPUREG_TEXENVi_SOURCE that runtime/pica implements: primary colour,
 // textures 0-2, the stage's constant, the previous stage's result; the previous buffer in stages
 // 1-5; and the fragment primary and secondary colour (the lighting's output) with lighting on as
-// lighting.h computes them (Combiner::lit). Round 238: sources 1 and 2 with lighting off, and a
+// lighting.h computes them (Combiner::lit). Sources 1 and 2 with lighting off, and a
 // texture source (3-6) of a unit that is off, read (0, 0, 0, 0) (Combiner::zeros).
 enum : uint8_t {
   kSrcPrimary = 0,
@@ -46,21 +46,19 @@ struct Combiner {
   uint32_t sources;       // bit N: some stage's combine reads source value N (the lighting's
                           // normal map's texture unit counts as read, combiner_config())
   float constant[6][4];   // GPUREG_TEXENVi_COLOR as R, G, B, A in 0..1
-  // Round 145: the combiner buffer (source 13). GPUREG_TEXENV_UPDATE_BUFFER bits 8-11 ([0]) and
+  // The combiner buffer (source 13). GPUREG_TEXENV_UPDATE_BUFFER bits 8-11 ([0]) and
   // 12-15 ([1]) as bits 0-3: bit k set, stage k+1's RGB (alpha) buffer input is Previous, else
   // the previous buffer; GPUREG_TEXENV_BUFFER_COLOR as R, G, B, A in 0..1 (combiner_config).
   uint8_t buffer_input[2];
   float buffer_colour[4];
   bool fog;               // the fog follows the stages (fog.h; false here, set by the caller)
-  // Round 238: bit N, some stage's combine reads source N as (0, 0, 0, 0), alpha included:
+  // Bit N, some stage's combine reads source N as (0, 0, 0, 0), alpha included:
   // sources 1 and 2 with lighting off, a texture source (3-6) whose unit is off (combiner_config;
   // ORACLE-NOTE: docs/oracle/combiner-sources-disabled.md sections 1, 2). Such a source is not
   // in `sources`: no unit is sampled for it.
   uint32_t zeros;
-  // Ledger A291 (invalidated in round 238): sources 1 and 2 with lighting off were a value no
-  // page gave, followed through the stages here. combiner_config() sets none of these three
-  // any more (always false, 0); the draw's paths that read them (pipeline::Pipeline::draw's
-  // masks, records and counts, zero_factor(), lighting_off_shown()) are left unreachable.
+  // Reserved for unresolved lighting sources. Disabled lights now contribute
+  // zero, so combiner_config() leaves these clear (supersedes ledger A291).
   bool unknown_alpha, unknown_rgb;
   uint32_t unknown_reg;
   // When combiner_config() stops for a read of source 1 or 2 with lighting on: the reason, put
@@ -72,7 +70,7 @@ struct Combiner {
   // specular terms of the lights in `lit_light` and `lit_spec` with the D0 table `lit_lut`; what
   // the program computes `lit_shape`; all as lighting_setup() gives them. Uniforms in the GLSL
   // (`uniform vec4 pica_lit`, `pica_light[16]`, `pica_spec[16]`, `pica_lut_d0[64]`), inputs of
-  // lighting_colours(). Else false and sources 1 and 2 are A291's.
+  // lighting_colours(). With lighting disabled, sources 1 and 2 read zero.
   bool lit;
   uint32_t lit_shape;
   float lit_primary[4];
@@ -87,7 +85,7 @@ constexpr uint32_t texenv_reg(uint32_t i) { return i < 4 ? 0x0C0 + 8 * i : 0x0F0
 // Decodes the six stages into `c`. Returns kNumRegs when they select what runtime/pica
 // implements, else the register of the first stage that selects anything else (ledger A141).
 // A read of source 1 or 2 (the lighting's output) stops at the first stage that reads either,
-// unless lighting is off (LIGHTING_ENABLE1 = 1, round 238); then they are `zeros`. A read of
+// unless lighting is off (LIGHTING_ENABLE1 = 1); then they are `zeros`. A read of
 // texture 0-2 whose unit TEXUNIT_CONFIG (or unit 0's type 5) switches off, or of texture 3 with
 // it off, is `zeros` too; texture 3 on stops.
 // With lighting on (lighting.h) a read of source 1 or 2 stops at the register lighting_check()
@@ -95,7 +93,8 @@ constexpr uint32_t texenv_reg(uint32_t i) { return i < 4 ? 0x0C0 + 8 * i : 0x0F0
 // other lit_* fields set.
 uint32_t combiner_config(const Gpu& gpu, Combiner* c);
 
-// The fragment shader of `c` as GLSL ES 3.10 source (round 126), into `*source` (malloc'd, the
+// The fragment shader of `c` as a Vulkan GLSL 450 template. play_glsl() supplies
+// uniform bindings and varying locations. Written to `*source` (malloc'd, the
 // caller frees it; nullptr on a stop): every output of `v` declared (`in vec4 pica_o<k>`, as
 // vsh_glsl() writes them, k < v.outputs), the primary colour from those that carry the colour
 // semantics, the constants as `uniform vec4 pica_const[6]`, source 1 with c.lit from `uniform
@@ -110,18 +109,12 @@ uint32_t combiner_config(const Gpu& gpu, Combiner* c);
 // result's alpha is compared with
 // `uniform float pica_alpha_ref` and a fragment that fails is discarded (card 075, A156). With
 // `c.fog` the result goes through fog_glsl()'s pica_fog() (card 076).
-// Round 118: the colour is output 0, and output 1 is `out vec4 pica_tag`, every channel `uniform
-// float pica_tag_value` (pipeline::Pipeline's per-pixel record of an alpha left unknown, A360).
-// `count` other than kCountNone makes a program that only counts fragments
-// (pipeline::Pipeline::draw); after the alpha test it discards, with kCountTagged, a fragment at
-// a pixel whose texel of `uniform highp sampler2D pica_tag_map` is below 0.5 (the fragments of a
-// draw that would read an alpha left unknown); with kCountFactorNonZero, when zero_factor(c)
-// holds, a fragment whose other argument of that Modulate is exactly 0.0 in R, G and B (the
-// fragments whose colour could depend on sources 1 and 2; when it does not hold, none).
+// For zero_factor(c), kCountFactorNonZero additionally discards fragments where
+// the other Modulate argument is zero in R, G and B after the alpha test.
 // Returns kNumRegs, or SH_OUTMAP_O0 (0x050) when a stage reads the primary colour and `v` does
 // not map all four of its components, or when c.lit_light holds a light and not
 // combiner_lit_mapped().
-enum : uint8_t { kCountNone = 0, kCountTagged = 1, kCountFactorNonZero = 2 };
+enum : uint8_t { kCountNone = 0, kCountFactorNonZero = 2 };
 uint32_t combiner_glsl(const Combiner& c, const VshConfig& v, const char* textures,
                        char** source, uint8_t alpha_func = 1, uint8_t count = kCountNone);
 

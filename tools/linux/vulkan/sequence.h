@@ -14,10 +14,6 @@ static struct {
 
 static void load_assets(void) {
   const char *path = "assets.dat";
-#ifdef BOSS_REPLAY
-  if (getenv("DUAL_SCREEN"))
-    path = "dual.dat";
-#endif
   FILE *f = fopen(path, "rb");
   int h[6];
   TEST(f && fread(h, sizeof h, 1, f));
@@ -96,8 +92,8 @@ static void next_frame(int k) {
 }
 
 // Keep primitive order, even for blended effects. Vulkan offsets identify
-// exact cache entries in this frame. GLES has the original indexed arrays.
-enum { Batch = 16 }; // Matches Draw draws[] in shaders.py.
+// exact cache entries in this frame.
+enum { Batch = 16 }; // Matches the archived instanced uniform blocks.
 static int instances(int first, const uint64_t *offsets) {
   Draw *a = &scene.d[first];
   int j = first + 1;
@@ -121,13 +117,7 @@ static int instances(int first, const uint64_t *offsets) {
 static void verify_frame(const char *mode, const void *pixels) {
   static uint8_t reference[Width * Height * 4];
   char name[64];
-  if (!strcmp(mode, "gl") && getenv("SAVE_GL")) {
-    snprintf(name, sizeof name, "%d.indexed.rgba", scene.frame);
-    FILE *gl = fopen(name, "wb");
-    TEST(gl && fwrite(pixels, sizeof reference, 1, gl) && !fclose(gl));
-  }
-  snprintf(name, sizeof name, "%d.%s.rgba", scene.frame,
-           !strcmp(mode, "gl-inst") ? "indexed" : "stream");
+  snprintf(name, sizeof name, "%d.stream.rgba", scene.frame);
   int write_ref = !strcmp(mode, "stream");
   FILE *f = fopen(name, write_ref ? "wb" : "rb");
   TEST(f);
@@ -135,23 +125,7 @@ static void verify_frame(const char *mode, const void *pixels) {
     TEST(fwrite(pixels, sizeof reference, 1, f));
   } else {
     TEST(fread(reference, sizeof reference, 1, f));
-    if (strcmp(mode, "gl")) {
-      TEST(!memcmp(pixels, reference, sizeof reference));
-    } else {
-      int max = 0, over = 0;
-      for (size_t i = 0; i < sizeof reference; i += 4) {
-        int delta = 0;
-        for (int j = 0; j < 3; j++) {
-          int d = abs(((const uint8_t *)pixels)[i + j] - reference[i + j]);
-          if (d > delta)
-            delta = d;
-        }
-        over += delta > 2;
-        if (delta > max)
-          max = delta;
-      }
-      printf("rgb %d over2 %d max %d\n", scene.frame, over, max);
-    }
+    TEST(!memcmp(pixels, reference, sizeof reference));
   }
   TEST(!fclose(f));
 }

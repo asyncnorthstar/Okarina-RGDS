@@ -1,16 +1,14 @@
 # Performance
 
-The port shows 30 pictures in one second on both panels, at 2x internal resolution, with the top
-screen on the whole upper panel. This chapter defines what "30 fps locked" means here and shows
-where the time goes. It explains how we measure and lists the changes that helped and those
-that did not. Native execution removed the cost of translating the game code. What remains is the
-renderer's cost per draw on the CPU, and most of this chapter is about that.
+The original 30 FPS gate below measures the game's own cadence. Results and options in dated runs belong
+to those builds. The measurements through 2026-12-20 predate the Vulkan player.
+For current controls see [Vulkan comparisons](12-vulkan.md#run-a-controlled-comparison).
 
 ## The goal: 30 fps locked
 
 The game draws one picture every two VBlanks, so 30 pictures in one second is its own rate.
-The [optional 60 Hz mode](#extra-pictures-during-the-lightning-on-the-plus) can add
-intermediate pictures. The acceptance criteria below apply to the default mode.
+The [60 Hz mode](#extra-pictures-during-the-lightning-on-the-plus) can add
+intermediate pictures. Select 30 FPS to repeat this acceptance test.
 
 "30 fps locked" is a measured rule, not an impression. A mean of 29.6-29.9 fps was already there
 before the rule existed. What the player saw was single late pictures, which a mean hides.
@@ -18,8 +16,9 @@ before the rule existed. What the player saw was single late pictures, which a m
 ### What is counted
 
 1. **Where.** We count each new picture on the display where it shows, from the display's
-   own presentation times. We do not count at the end of `eglSwapBuffers`. In one run the
-   swaps' ends read 70.4 % on time where the display showed 99.3 %.
+   own presentation times. In an early run, timing submissions gave 70.4 % on time
+   where the display showed 99.3 %. Count KMS flips or Android display timestamps
+   when available. Report submission counts separately.
 2. **On time.** A new picture is on time when its distance to the picture before it, in
    display refreshes, equals their distance in guest VBlanks.
 3. **Load pause.** A picture that comes 4 or more guest VBlanks after the one before it is a
@@ -232,7 +231,7 @@ frame before it, 5108, brings 41 new textures. The game draws on meanwhile, so t
 pause. The texture work of that frame, step by step (2026-12-16, one replay each, the `TEXFRAME`
 line of a measured run):
 
-| Build | Textures of frame 5108 | Decode | GL | 5109, top |
+| Build | Textures of frame 5108 | Decode | Upload | 5109, top |
 | --- | --- | --- | --- | --- |
 | before | 53.0 ms | 14.1 ms | 38.4 ms | 2 refreshes late (3 or 4 in P1 of 2026-12-15) |
 | textures stored outside AFBC | 33.5 ms | 13.9 ms | 19.3 ms | 2 |
@@ -243,8 +242,7 @@ The last two were locked (`perf: END boss`), but the margin is thin. In the acce
 day the last build was locked in 5 of 6 `boss` replays, the uncounted one included. In the sixth 5109
 came 2 refreshes late on the top panel, with the same texture time (17.6 ms) and the same publish
 time (38.5 ms after the receive, 36.7 to 38.8 in the other runs where it was late). So the display's
-phase decides, and the frame has to become shorter still. [Graphics](06-graphics.md) has the how, under "Textures:
-decoded on the CPU". The replay of the fight against Ganondorf, new, old (`--lever 184`), old, new:
+phase decides how much margin is left. The Ganondorf replay in new, old, old, new order was
 locked, not, not, locked; the top on time 99.99, 99.77, 99.44 and 99.99 %. Panel pictures of the two
 paths are equal byte for byte at frames 5114, 5150 and 8100 of `boss` and 6000 of `kokiri`. At 5150
 the old path alone gives two pictures from run to run, because `--shot` takes the next picture
@@ -259,7 +257,7 @@ guest process                         app process
 -------------                         -----------
 game code + HLE + DSP                 render thread (core 3, alone)
 + write tracking                        parse the frame record
-  about 7.5 ms a VBlank                 GL calls for each draw  <- the limit
+  about 7.5 ms a VBlank                 driver calls per draw  <- the limit
         |                               present to both panels
         |   frame record (boundary)       about 16-19 ms a picture
         +-------------------------->
@@ -275,8 +273,7 @@ A picture lasts 33.3 ms. The measure tool reports each side's steady cost as `pe
 | GPU busy at 2x | 37.8 % mean, no sample above 59 % | 2026-12-03, 9 runs |
 | GPU busy at 1x / panel size | 21.8-22.3 % / 39.9-40.1 % | 2026-12-02 |
 
-The render thread is the dominant cost, and it is CPU time, not GPU time. Most of it goes into
-the GL calls for each draw. The GPU is never the limit in the measured scenes.
+In these early runs, the render thread spent most of its CPU time issuing draws.
 
 ### The guest process
 
@@ -303,12 +300,12 @@ showed the render thread at 41.74 ms of CPU a picture, with 137 draws a picture:
 
 | Where | Share |
 | --- | --- |
-| the GL driver | 49.5 %, about 151 µs a draw |
+| the graphics driver | 49.5 %, about 151 µs a draw |
 | our code | 28.8 % |
 | the C library | 13.0 % |
 | the kernel | 4.3 % |
 
-`glDrawRangeElements` alone took 36.5 %, about 111 µs a draw. The cause was the driver's cost
+The indexed draw call alone took 36.5 %, about 111 µs a draw. The cause was the driver's cost
 per draw times the number of draws, which doubles in a hit: about 200 to 460 draws a picture.
 About 60 % of those draws repeat the draw before them in everything but three vertex uniforms.
 
@@ -398,7 +395,7 @@ shows the per-attack results alongside the mean over the entire measurement.
 | Tool | What it does |
 | --- | --- |
 | `MEASURE` lines | the app process and the guest process print their own times per window: pictures on the display, stages, waits, sound |
-| `tools/device-measure.sh <scene> <n>` | installs the inputs and a fresh copy of the save, runs the app `n` times, collects the logs |
+| `tools/device-measure.sh <scene> <n>` (e.g. `village`, with caches left untouched) | installs the inputs and a fresh copy of the save, runs the app `n` times, collects the logs |
 | `tools/perf-attribute.py` | judges a run: prints `perf: LOAD` (each side's steady cost), then `perf: SLOW` (the worst second) or `perf: END` (the gate holds) |
 | `tools/device-profile.sh` | a profile by function with simpleperf, with call graphs |
 | R3 in the app | an fps counter of new pictures in one second; no statistics overlay |
@@ -407,8 +404,8 @@ shows the per-attack results alongside the mean over the entire measurement.
 
 1. **Device preparation.** Take a thermal baseline. Wake and unlock the screen. On the Plus,
    start through BananaOS and leave its menu and other processes alone.
-2. **Discard the first run after an install.** The driver's shader cache and the program
-   cache are cold on it. That run is never counted.
+2. **Discard the first run after an install.** Measure cold preparation separately
+   from steady play. Record the state of the driver cache and Vulkan snapshot.
 3. **One row per measurement.** Every claim about speed has a row in the measurement log, with the
    date, the commit, the setting and the ranges over the runs.
 4. **Base load before tails.** While a side is busy for more than half a picture's 33.3 ms,
@@ -447,110 +444,34 @@ equal depth. On the Ganondorf recording that changes 76 pixels in 74 frames, 1 o
 | write tracking unguards up to 8 pages ahead of a fault and bridges its re-guard over small gaps | faults 64.6 → 19.4 a VBlank, guest `LOAD` about 1.2 ms lower | 2026-12-01 |
 | an ETC1 texture block decoded once, 4.3 times faster | the biggest texture burst 101 → 57 ms | 2026-12-01 |
 | present queue margin of 11 ms at 2x | 2x locked in 9 of 9, from 4 of 9 | 2026-12-03 |
-| draws that differ only in vertex uniforms drawn as instances of one `glDrawElementsInstanced`, uniforms from a buffer ring | Ganondorf fight on time about 80 → 81-85 % | 2026-12-06 |
-| one linked program per vertex and fragment shader pair, not a program pipeline object | a draw call 40-41 → 21-23 µs on a bench | 2026-12-07 |
-| a render pass's GL calls recorded and issued back to back | the driver's cache misses from our own work between draws disappear | 2026-12-08 |
-| several held draws, so interleaved kinds of draw join into instanced calls | Ganondorf fight 99.48-99.61 %; GL draw calls a run 2.75 M → 1.85 M | 2026-12-08 |
+| batching repeated draws | Ganondorf on time rose from about 80 % to 99.48–99.61 % over several revisions | 2026-12-06 to 2026-12-08 |
 | RG DS Plus: held page flips submitted by a flip thread of their own (`--flip 2`), so the render thread replays the next frames instead of sleeping until a flip's time | boss replay: 10 s windows under 99 % of real time 7 → 0, sound underruns after the first 10 s 1229 → 0; seconds 150-215: 25.9 → 29.8 pictures a second, top on time 76.2 → 86.3 %; Hyrule Field on time 86.8 → 99.6 % (top) | 2026-12-13 |
 | RG DS Plus: a present no longer waits for the flip in flight; one flip in flight and one held behind it (`app/linux/kms.cpp`) | replay of the fight against Ganondorf, seconds 225-300: the render thread's wait for flip events 311, 314 → 54-115 ms a second | 2026-12-14 |
-| RG DS Plus: the DisplayTransfer's copy and the sharp present read one texel per pixel and nothing else (`runtime/pica/replay/targets.cpp`, `app/jni/blit.h`) | the same replay, with the row above: silence after 10 s 580, 781 → 0 ms in four runs; seconds under 59 guest VBlanks 15, 16 → 0-2 of 75 ([Audio](07-audio.md) has the steps) | 2026-12-14 |
-| RG DS Plus: the game's textures stored outside AFBC through a view, ETC1 decoded with NEON, spare textures made in idle time (`runtime/pica/replay/textures.h`) | the 41 new textures of the boss replay's frame 5108: 53 → 17 ms; that replay locked in 6 of 7, before in 0 of 3 | 2026-12-16 |
-| RG DS Plus: several held draws with separable programs too, as on the RG DS (`runtime/pica/replay/pipeline.h`, `kLeverSingle`) | replay of the fight against Ganondorf: GL draw calls a run 1.17 M → 0.71 M; the render thread in the eight heaviest seconds busy 845-856 → 728-742 ms a second ("The lightning on the RG DS Plus") | 2026-12-18 |
-| the command lists' long runs taken whole, and a write to memory compared only with the textures of its pages (`runtime/pica/pica.cpp` `Gpu::block`, `runtime/pica/replay/textures.h`) | replay of the fight against Ganondorf on the RG DS Plus: the render thread in the eight heaviest seconds busy 726-739 → 600-603 ms a second ("The command lists in blocks") | 2026-12-18 |
+| RG DS Plus: faster texture upload and draw batching | The 41 new textures at frame 5108 took 17 ms instead of 53 ms. Draw calls per fight fell from 1.17 M to 0.71 M. | 2026-12-16 to 2026-12-18 |
+| the command lists' long runs taken whole, and a write to memory compared only with the textures of its pages (`runtime/pica/pica.cpp` `Gpu::block`) | replay of the fight against Ganondorf on the RG DS Plus: the render thread in the eight heaviest seconds busy 726-739 → 600-603 ms a second ("The command lists in blocks") | 2026-12-18 |
 | the first picture after a load pause goes on in the cadence instead of at the first refresh it can reach (`app/jni/app.cpp` `pause_refresh`) | replay of the fight against Ganondorf on the RG DS Plus: top pictures late 8, 7, 7 → 2, 3, 2, and 5 in a later run ("The cadence over a load pause") | 2026-12-19 |
-| a TextureCopy of a whole held colour buffer done in GL, and a reader writes back only the buffer it reads (`runtime/pica/replay/targets.h`) | the game's ending on the RG DS Plus: read-back 645 → 0 ms a second, 68 % of real time → locked at 30 pictures, 55 % → locked at 60 ([The ending in sepia](#the-ending-in-sepia)) | 2026-12-19 |
-| a draw whose indices and vertices the stream buffers still hold copies nothing (`runtime/pica/replay/kept.h`) | three replays on the RG DS Plus: the render thread busy 328-419 → 282-354 ms a second, in the eight busiest seconds 495-559 → 421-468; on the RG DS 5 to 7 % less ("Vertex data kept") | 2026-12-19 |
+| a TextureCopy of a whole held colour buffer done on the GPU, and a reader writes back only the buffer it reads | the game's ending on the RG DS Plus: read-back 645 → 0 ms a second, 68 % of real time → locked at 30 pictures, 55 % → locked at 60 ([The ending in sepia](#the-ending-in-sepia)) | 2026-12-19 |
+| a draw whose indices and vertices the stream buffers still hold copies nothing | three replays on the RG DS Plus: the render thread busy 328-419 → 282-354 ms a second, in the eight busiest seconds 495-559 → 421-468; on the RG DS 5 to 7 % less ("Vertex data kept") | 2026-12-19 |
 
 The base load of the guest process fell from 11-12 ms to 7.7-8.2 ms a VBlank during the work on
 the gate.
 
-### The Ganondorf fight, step by step
-
-The fight was the hardest place. Each step had a spike that named the cause before the change:
-
-1. Instancing removed the repeated draws, but each remaining draw still cost about 41 µs in the
-   driver, whatever changed. We called this the floor.
-2. A call graph inside the driver split one draw's 52 µs. Building the GPU job took 17 µs, and
-   tracking the draw in the frame's lists 14 µs. Validating the program pipeline object took
-   9 µs, 4 of them to format a log message on every draw. Indices and attributes took 4 µs. The
-   kernel took nothing per draw.
-3. A bench that reproduced the floor showed that linked programs take a call from 40-41 to
-   21-23 µs.
-4. With linked programs a call still cost 43 µs in the app. The driver ran at 0.13
-   instructions a cycle with 25 L2 refills per 1000 instructions. Our own code between draws
-   ran at 0.61. Our work evicted the driver's data from the caches. Issuing a pass's calls back
-   to back restored the driver's clean profile on the bench.
-5. Several held draws joined more draws into instanced calls.
-
-A change of a fragment shader's uniform values also cost the driver 100-150 µs a draw on a
-bench. A frame-wide uniform buffer was tried first, but it did not touch the floor of step 1.
-
 ### The lightning on the RG DS Plus
 
-Until 2026-12-18 we took the fight's lightning for the GPU's limit on the Plus, because the render
-thread waits long in `eglSwapBuffers` there. Measured, it was the render thread's CPU. One replay of
-the played fight (`build/plus-runs/20261215-002016-gfx-2x-played`, 18674 frames, default settings,
-`--profile 1`), Panfrost's job times read once a second:
+On 2026-12-18 the earlier renderer spent 901 ms of CPU on 14,082 draws
+in second 253 of the fight (`20261215-002016-gfx-2x-played`). Fragment
+jobs occupied at most 38 % of that second. The presenter waited just
+19 ms during the lightning and 154–188 ms during a quieter close-up.
+A long wait could mean that the render thread had finished early.
 
-| Second of the replay | Draws | Render thread busy | GPU fragment / vertex jobs | Wait in the swap |
-| --- | --- | --- | --- | --- |
-| 253, the lightning | 14082 | 901 ms | 35-38 % / 19-21 % | 19 ms |
-| 265-270, a close-up of Ganondorf | 3900-4105 | 440-478 ms | 39-40 % / 7-8 % | 154-188 ms |
-
-The job times count a job's wait as well, so they are upper bounds. No second of the five runs
-read this way had the fragment jobs above 45 %. The long swaps are in the seconds with the fewest
-draws: there the render thread is early and waits for a buffer the display still holds. The replays
-of 2026-12-14, before the three changes of [Audio](07-audio.md), read 48-52 % at most at 2x in the
-same way.
-
-The cause: the Plus draws with separable programs (`--lever 56`), and step 5 above, several held
-draws, was written for linked programs only. So the lightning's draws that come in turn, A B C A B
-C, each made a GL call of their own. With separable programs a held draw's instanced call needs
-less than with linked ones: the variant's pipeline has the held draw's own fragment program, whose
-values are the held draw's at that place in the list, so only the variant's vertex program is sent
-to (`Pipeline::draw_hole`).
-
-The same build, `--lever 120` (one held draw, the path before) against `--lever 56`, the same
-replay, three runs each, Panfrost's profiling on (2026-12-18; the first run after the install is
-the first of the new path's):
-
-| | one held draw | several |
-| --- | --- | --- |
-| GL draw calls a run | 1 169 207 | 707 960 |
-| draws joined as instances | 181 747 in 19 721 calls | 642 994 in 37 292 calls |
-| render thread busy, mean of the eight seconds with the most draws | 845, 853, 856 ms | 728, 735, 742 ms |
-| and its wait for frames there | 94, 99, 130 ms | 212, 261, 262 ms |
-| its busiest second | 880, 901, 924 ms | 764, 769, 787 ms |
-| its least wait in any second | 0, 44, 71 ms | 0, 131, 136 ms |
-| draw stage, mean a frame | 5.61-5.73 ms | 4.34-4.43 ms |
-| GPU vertex jobs, mean (two runs each) | 15.2, 15.3 % | 12.8, 12.8 % |
-| top pictures late (by 2 or more refreshes) | 13 (1), 7 (0), 6 (0) | 8 (0), 7 (0), 7 (0) |
-| silence | none | none |
-
-The late pictures left are single ones, a refresh late, in the first two minutes and none in the
-lightning. Four more runs of the new path without the profiling (the chain of "Heat, power and
-battery") had 8, 7, 7 and 8, none by 2 or more.
-
-The pictures: on the host the recording's 18001 frames give 268 digests that differ between the two
-paths with separable programs, and 260 with linked programs, which the RG DS draws with. Fourteen
-of them compared at 2x: one differs in no pixel of the top screen, thirteen in one pixel of
-384 000. It is the accepted case of [Graphics](06-graphics.md), "Picture equality": two meshes at
-equal depth. `tests/pica` runs the slots' cases with separable programs as well. On the Plus both
-panels' pictures at guest frame 16931, in the lightning, are equal byte for byte between the two
-paths (`--shot 16931`, one replay each).
-
-The other scenes with the new path, the acceptance's windows (2026-12-18): `hyrule` and `boss` once
-each, both locked (99.90 and 99.71 % of the top pictures on time in the window). `kokiri`
-three times: the second locked; the first, the first run to read the village's files from the card
-again after 250 MB of our measuring files had been copied there, had guest stalls of 36 to 477 ms
-at five frames no earlier run stalled at; the third had frame 19678 five refreshes late, published
-late by the guest ([SD card measurements](../open-points-history.md#16-sd-card-stalls)). In neither was the render thread busy in
-the slow second: it waited 511 and 572 ms of it for frames.
+After batching more repeated draws, render CPU in the eight busiest seconds
+fell from 845–856 to 728–742 ms per second across three trials per build.
+None of those runs inserted silence.
 
 ### The command lists in blocks
 
 With the repeats joined, the render thread's stages in the eight heaviest seconds of the same replay
-were, over five runs of 2026-12-18 (`--profile 1 --lever 56`): GL calls 245-261 ms a second, parse
+were, over five runs of 2026-12-18 (`--profile 1 --lever 56`): driver calls 245-261 ms a second, parse
 238-245, arrays 72-76, config 53-56, the transfers 50-54; the present's parts took 37-40 ms of CPU. Only
 2.1 % of the draw calls could have been merged with the one before, and none had the same arrays.
 
@@ -581,13 +502,12 @@ One build, `--lever 2104` (bit 11 set, the path before) against `--lever 56`, th
 | its wait for frames there | 170, 249, 266 ms | 373, 377, 383 ms |
 | its busiest second | 763, 780, 800 ms | 624, 636, 643 ms |
 | render thread busy, mean of every second | 437-446 ms | 387-388 ms |
-| GL draw calls a run | 707 960 (one run 707 875) | 707 960 |
+| Draw calls a run | 707 960 (one run 707 875) | 707 960 |
 | top pictures late (by 2 or more refreshes) | 9 (0), 10 (1), 6 (1) | 8 (0), 6 (1), 9 (0) |
 | silence, output frames of 12.96 million | 0, 314, 0 | 0, 0, 0 |
 
 The late pictures did not change: they were not the render thread's. The pictures are the same:
-`tools/replay-same.sh` against main gives SAME for the recording's 18001 frames, with linked and with
-separable programs. `tests/pica/t_blocks.cpp` compares the two paths' processors byte for byte.
+`tools/replay-same.sh` gave SAME for all 18001 frames. `tests/pica/t_blocks.cpp` compares the two processors byte for byte.
 
 Dividing the render thread was considered from the same numbers and not done: the three cores left
 are the guest's.
@@ -643,11 +563,10 @@ Upper rates overlapped. Neither scene had silence or timeouts. Both
 ARM64 builds matched individual writes in 39,344 comparisons including
 truncation, invalid words and nonzero starting indices.
 
-### Empty GL target tables during Vulkan play
+### Empty target tables during Vulkan play
 
 Seven host captures made 1,570,932 `owes` and 1,059,239 sync checks
-before any GL bind (`short27/drawanalysis`). On the Plus, [skipping the
-empty tables](06-graphics.md#framebuffers-as-a-cache-of-vram) alone
+on unused target tables (`short27/drawanalysis`). On the Plus, bypassing those checks
 reduced mean render CPU from 10.26 / 10.21 to 10.14 / 10.04 ms in
 162 matched records at 9901–10082 (`emgF`) and from 8.28 / 8.26 to
 8.11 / 8.06 ms in 212 at 13251–13504 (`emgP`). Same matching rule
@@ -1387,7 +1306,7 @@ silence or timeouts.
 
 ### The first picture after loading a savestate
 
-The app keeps its EGL surfaces when a load starts another guest. It also kept the last frame
+The earlier player kept its windows when a load starts another guest. It also kept the last frame
 queued on each screen. On a rewind, subtracting that frame from the new guest's first queued
 frame as unsigned integers could give a distance of nearly 2³² VBlanks. The Plus logged a
 wait of about 71 billion ms on both panels and capped each wait at 100 ms. The frame queue
@@ -1446,7 +1365,7 @@ texture over the same buffer. The copy ran on the CPU. So the render
 thread waited for the GPU, read the colour buffer back, read the depth buffer back too, which nothing
 there reads (about 12 ms of the step), and decoded the texture.
 
-The copy now stays in GL ([Graphics](06-graphics.md), "Transfers"). The replay of the whole recording
+The earlier renderer moved that copy to the GPU. The replay of the whole recording
 on the Plus, 26 minutes, before (`v0.0.2-31-g1e294fd-dirty`) and after, both measured on 2026-12-19:
 
 | Seconds of the stretch | Pictures a second | Guest VBlanks a second | Read-back, at most | On time, worse panel | Silence |
@@ -1486,70 +1405,10 @@ measured on the RG DS before the change.
 
 ### Vertex data kept
 
-Each draw copied its indices and vertices into the stream buffers, 46 to 63 ms of the render thread's
-second on the RG DS Plus. Counted on the host over the recordings `boss`, `hyrule` and `kokiri` (guest
-frame 5000 to the end), no page of 4 KiB that a draw's indices and vertices lie on had changed since the
-same ones were copied last in 98.3, 96.1 and 94.8 % of the draws. A stream writes no range twice before
-it gets new storage, so those bytes are still there. The renderer now draws from them
-([Graphics](06-graphics.md), "Vertex fetch and draws").
-
-On the Plus, 2026-12-19, one replay each with `--lever 4152` (bit 12 set, every draw copies) and
-`--lever 56`, both of a pair with one build, `--profile 1 --profile-off 1`, 30 pictures:
-
-| | `boss` | `hyrule` | `kokiri` |
-| --- | --- | --- | --- |
-| draws that copied nothing | 96.2 % | 95.8 % | 95.0 % |
-| copying, ms a second | 49 → 10 | 63 → 13 | 46 → 10 |
-| the same, mean of the eight busiest seconds | 67 → 15 | 72 → 15 | 88 → 15 |
-| GL calls, ms a second | 139 → 136 | 187 → 180 | 140 → 135 |
-| render thread busy, ms a second | 346 → 304 | 419 → 354 | 328 → 282 |
-| the same, mean of the eight busiest seconds | 509 → 443 | 495 → 421 | 559 → 468 |
-| its busiest second | 662 → 560 | 515 → 443 | 607 → 501 |
-| top pictures late | 5 → 5 | 0 → 0 | 3 → 2 |
-| silence | 0 → 0 | 0 → 0 | 0 → 0 |
-
-So the render thread does 12 to 16 % less. At 30 pictures a player sees no difference: the three replays
-were on time before. The app's RSS stayed the same (`boss` 92.7 and 92.8 MB); the table takes 1.2 MB at
-most.
-
-The pictures are the same: `tools/replay-same.sh` against main gives SAME for all 47462 frames of the
-three recordings. With the Plus's settings (2x, the 2D layer, separable programs) 2 to 4 frames of some
-runs differ on the host's Radeon, never the same ones. `main` differs from itself there in the same way,
-so that is not this change.
-
-On the RG DS, the developer app at its defaults (2x, 30 pictures), one build, `--ei lever 4120` (every
-draw copies) against `--ei lever 24`, the night of 2026-12-19, seconds 20 to the end:
-
-| | `hyrule`, copying | `hyrule`, two runs | `boss`, copying | `boss` |
-| --- | --- | --- | --- | --- |
-| copying, ms a second | 38 | 14, 14 | 30 | 11 |
-| render thread busy, ms a second | 465 | 438, 438 | 411 | 388 |
-| the same, mean of the eight busiest seconds | 554 | 521, 527 | 567 | 536 |
-| top pictures on time | 99.63 % | 99.67, 99.67 % | 99.56 % | 99.61 % |
-| silence | 1 ms | 13, 3 ms | 8 ms | 16 ms |
-
-That is 5 to 7 % less for the render thread. The copy costs less there to begin with, and the present and
-the swap take a larger share than on the Plus. Both panels captured after the last frame are equal byte
-for byte between the two paths, in both scenes. The silence falls at the loads, as in the runs of `main`
-of 2026-12-17 (11 to 40 ms in `boss`, 12 and 15 ms in `hyrule`).
-
-At 60 pictures the RG DS puts most of the time it saves into more pictures in between. `boss`, two
-replays each in the order new, old, new, old, seconds 20 to the end:
-
-| | copying | kept |
-| --- | --- | --- |
-| top pictures a second | 49.5, 51.4 | 52.3, 52.4 |
-| top pictures on time | 99.31, 99.27 % | 99.45, 99.46 % |
-| render thread busy, ms a second | 627, 645 | 615, 616 |
-| silence, nearly all in the lightning | 0.15, 0.28 s | 0.39, 0.31 s |
-
-A replay of another build without the change lost 0.26 s of sound. So the lightning breaks the sound at
-60 with and without it. ASSUMPTION: the small difference is chance, or comes from the additional pictures
-in between: the guest leaves them out by the render thread's CPU share (`runtime/hle/interp.cpp`), and
-that share is lower now. More silence with the change at 30 pictures as well would prove it wrong.
-
-The gain from keeping vertex data has not been measured on the RG DDS or at 60 pictures on the
-Plus. The following comparison keeps the cache on for both runs.
+On 2026-12-19, across `boss`, `hyrule` and `kokiri`, the pages holding indices
+and vertices were unchanged on 98.3, 96.1 and 94.8 % of draws. Reuse reduced
+render CPU in the busiest eight seconds from 495–559 to 421–468 ms per second
+on the Plus. For current lifetime rules see [Vulkan](12-vulkan.md#reuse-work-at-the-correct-lifetime).
 
 ### Sound during the lightning at 60 pictures on the Plus
 
@@ -1684,7 +1543,7 @@ had to generate the second list to determine which commands changed.
 Another prototype read each list directly from the renderer's copy of the linear heap.
 It sent whole dirty pages recently used for large lists and skipped a repeated flush
 payload when every page of the known buffer was still write-protected and clean. It also
-avoided redundant GL bindings within a command sequence. These were replay experiments.
+avoided redundant resource bindings within a command sequence. These were replay experiments.
 
 The short trials used 4 s of warm-up and 16 s of measurement with the profiling settings
 above. Allowing extra pictures on two of every three recovery steps, subject to the same
@@ -1733,22 +1592,9 @@ attack. Frames 16214–16393, which include the uneven sequence after that attac
 earlier replay of the current guest, averaged 48.3 and 49.6 pictures/s in the two
 combined trials. Neither had a gap of three refreshes there.
 
-### The program cache
-
-A GLES program links slowly on the Mali driver. A fragment program takes about 30 ms, and the one
-vertex program takes 7.1 s. So the app links every program it will need at the first start, on
-four threads. It derives the list from the RomFS and keeps the driver's program binaries in its
-own cache.
-
-| Measurement (2026-12-06) | Time |
-| --- | --- |
-| first start: list and 1037-1051 links on 4 threads | 17.9-18.7 s |
-| second start | 167 ms |
-| links during the maintainer's 10-minute play after that | none |
-
 ## Changes that failed
 
-### 60 fps: dropped
+### Early 60 FPS trials
 
 The game has a frame divider in its own code, a constant. Its world steps once per drawn
 picture. We set the divider to 1, and the game drew every VBlank, with each picture
@@ -1854,7 +1700,7 @@ on for two replays (`/sys/bus/platform/devices/fde60000.gpu/profiling`, back to 
 engines' times in the app's `fdinfo` gave the fragment engine 40-58 % of each 10 seconds with the
 lever and 25-43 % without, the vertex-tiler 13-33 % and 7-20 %. The late pictures' causes (the
 LATE lines) were the flip (46 and 40 %) and the queue margin (37 and 41 %), not the render (5 and
-7 %): at one refresh apart the present path's margins are what is left. The GL timer queries are
+7 %): at one refresh apart the present path's margins are what is left. The original timer queries are
 no help on the Plus: they read 0.01 ms a frame, and with them on even `--lever 56` fell to 93.37 %
 on time.
 
@@ -1992,74 +1838,6 @@ on 2026-12-14 and the sound crackled; the replay of that run counted 1418 ms of 
 filter and 536 ms without ([Audio](07-audio.md)). The menu's entry is gone; `--smooth 1` stays
 for replays.
 
-### ETC1 textures
-
-ETC1 and ETC1A4 are 58 % of the texture formats up to the title screen. Three ways to upload
-them faster:
-
-| Way | Result |
-| --- | --- |
-| decode a block once (kept) | 4.3 times faster decode |
-| upload as compressed ETC2, then a compute pass to the flipped RGBA8 | identical pictures, but slower on the Mali: a dispatch costs about 0.5 ms; not merged |
-| sample the compressed texture directly, with the t axis mirrored | dropped: the pictures would not be identical, and the rule then had no "equivalent" tier |
-
-A decode ahead on a worker thread followed. Together these texture changes gained about 0.3
-points of the on-time share, because most late pictures sat in the transition seconds.
-
-### Textures made ahead on two threads
-
-On the RG DS Plus the late pictures of the Ganondorf fight fall on the same guest frames in every
-replay, and several of those frames bring a burst of new textures. Two ways to make a burst cheaper
-were examined on 2026-12-18.
-
-**A cache by content** was not built. On the host, the recording's misses of the texture cache were
-counted by the content of their source bytes, format, size and levels (texels of every level):
-
-| Frame | Textures | Texels | Decoded before and dropped by a write | Held at another address | Frames from drop to decode (median) |
-| --- | --- | --- | --- | --- | --- |
-| the fight, 18001 frames | 723 | 11997 K | 14.5 % | 4.4 % | 17 |
-| 2908 | 35 | 338 K | 25.0 % | 1.3 % | 17 |
-| 3558 (`boss`: 5108) | 41 | 843 K | 0.0 % | 16.2 % | 2956 |
-| 4013 | 41 | 456 K | 23.9 % | 1.8 % | 17 |
-| 6505 | 58 | 1053 K | 36.5 % | 4.9 % | 17 |
-
-Most of a burst is new. In 3558 and 5108 the source bytes also arrive in the frame that draws with
-them, so no earlier frame can prepare them.
-
-**Two threads that decode and upload ahead of the draw** were built and taken out. Before a frame
-ran, its command lists were read for the texture units' registers and the draws; each texture the
-cache did not hold went to a thread with a GL context in the render thread's share group. A draw
-took the result only when the bytes decoded were the memory's. The reading found all 723 textures of
-the fight and all 759 of `boss`, and `tools/replay-same.sh` gave SAME for both recordings. One build
-on the Plus, the fight three runs each in turn, `boss` one each:
-
-| | at the draw | ahead |
-| --- | --- | --- |
-| render thread's texture time, frame 3558 | 16.2, 16.4, 16.9 ms | 8.6, 7.1, 10.6 ms |
-| frame 6505 | 18.0, 17.8, 18.3 ms | 6.8, 7.0, 6.5 ms |
-| frame 5108 of `boss` | 16.5 ms | 11.4 ms |
-| longest frame of a run in the fight | 35.2, 35.2, 36.1 ms | 27.8, 27.0, 27.2 ms |
-| parse, mean a frame | 0.89-0.91 ms | 1.07-1.08 ms |
-| top pictures late in the fight (by 2 or more refreshes) | 8 (0), 7 (0), 8 (0) | 6 (1), 7 (1), 6 (0) |
-| of them at 3558 or 3559 | 1, 0, 1 | 1, 1, 0 |
-| at 6505 or 6506 | 1, 1, 1 | 1 (by 2), 1 (by 2), 0 |
-| top pictures late in `boss`; at 5109 | 10; 0 | 12; 1 |
-| lowest MemAvailable in the fight | 470, 472, 468 MB | 466, 469, 464 MB |
-| RSS of the app, highest | 88, 87, 88 MB | 94, 94, 95 MB |
-| silence | none | none |
-
-The frames became 6 to 9 ms shorter and their pictures came late all the same. Two things kept the
-gain small. With two threads the uploads took about twice as long as on the render thread alone
-(frame 3558: 20-23 ms against 9.4). And a `glDeleteTextures` in the parse met the threads' uploads:
-deleting between the frames instead took the parse of 3558 from 11.2 to 4.3 ms (one short run each).
-
-**What makes those pictures late.** Fourteen of the 23 late top pictures of the three runs without
-the threads have the cause `margin` in their `LATE` line. Ten of these were handed over 4 to 11 ms
-before the refresh they were due at: the app asks for 11 ms (`queue_margin`, `app/jni/app.cpp`) and
-so gave them the next one. Frames with 2 to 5 ms of work, such as 4233 and 4298, are late in the
-same way. The next section tries a smaller margin; what put the cadence there is in "The cadence over a
-load pause".
-
 ### A smaller queue margin on the RG DS Plus
 
 The 11 ms of `queue_margin` were measured on the RG DS, for Android's compositor; the Plus has none.
@@ -2093,31 +1871,6 @@ margin, but the cadence then stays close to the vblank and a later picture misse
 
 So a smaller margin is no way out. What put the cadence so close to the margin was the load pause
 before the burst: "The cadence over a load pause".
-
-### The GPU's work submitted earlier
-
-The renderer lists a top screen's draws and makes their GL calls at the transfer, so the GPU starts
-late. On 2026-12-18 and 2026-12-19 the list was instead issued every N draws with a `glFlush`.
-
-In short runs of the fight (105 s, one each) the GPU was done 7.2 ms after the swap with N = 32 instead of
-10.3 (the median of the first 1000 pictures), and the render thread's draw stage rose from 3.08 to
-3.72 ms a frame, with N = 16 to 4.38. The late top pictures stayed: 8 and 8 without, 9, 7 and 10 with
-N = 64, 32 and 16.
-
-The long runs, all with the cadence kept over load pauses:
-
-| | at the transfer | every 32 draws |
-| --- | --- | --- |
-| the fight, three runs each: late top pictures (by 2 or more refreshes) | 2 (0), 3 (0), 2 (0) | 36 (0), 40 (0), 66 (1) |
-| draw stage, mean a frame | 4.23-4.35 ms | 6.29-6.45 ms |
-| silence, output frames | 0, 0, 0 | 13187, 17380, 39940 |
-| `boss`, one each: late top pictures | 6 (1) | 15 (1) |
-
-Shorter lists join fewer draws: the instances of a run took 78282 and 78390 calls (two of the runs read)
-instead of 37292, and a GL draw took 49 and 51 us instead of 34. Most of the late pictures are in the
-seconds with the most draws, the lightning; at its start (second 208) the draw stage took 795 ms
-instead of 412. The pictures are not the same either: 372 of the recording's 18001
-frames differ from today's. Taken out.
 
 ### The performance hint
 
@@ -2219,4 +1972,4 @@ and read `mem.txt` for the clock; switch `profiling` back to 0 after a run that 
 - `docs/device-rgds.md`: governor, frequencies, thermal trip points
 - `tools/device-measure.sh`: the measured device run
 - `tools/perf-attribute.py`: the `perf: LOAD`, `perf: SLOW` and `perf: END` lines, silence and underrun counts
-- `runtime/pica/replay/pipeline.h`, `runtime/pica/replay/shaderlist.h`: repeats, held draws, the program list linked before play
+- [Vulkan](12-vulkan.md): draw grouping, pipeline preparation and frame pacing

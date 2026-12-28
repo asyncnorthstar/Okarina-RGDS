@@ -2,7 +2,7 @@
 // decodes and every register it stops at; the reference interpreter vsh_run() on a program we
 // wrote, each result worked out by hand from GPU_Shader Instruction Set - 3dbrew.html; and the
 // instructions that stop, with the same line from vsh_run() and vsh_glsl(). The GLSL itself runs
-// in g_vsh.
+// in v_glsl.
 #include <math.h>
 #include <stdlib.h>
 

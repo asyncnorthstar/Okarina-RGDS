@@ -20,7 +20,7 @@ linear heap after applying every MEMORY record in order, then the last line.
              background we filled; frame 3 transfers it and loads the framebuffer info; also
              writes DIR/want-bottom.png, the bottom screen at the end of frame 3 as computed here
              (each pixel centre inside or outside, the colours interpolated), for `pica-replay
-             replay DIR 3 DIR/top.png DIR/bottom.png`. The memory line is not computed: GL's
+             replay DIR 3 DIR/top.png DIR/bottom.png`. The memory line is not computed: the renderer's
              interpolation is compared through the PNG, with a tolerance
   equation   the same as fragment with six draws whose blends use the equations Subtract,
              Reverse subtract, Minimum and Maximum, RGB and alpha apart, and a last draw that
@@ -389,7 +389,7 @@ def texel(data, fmt, w, x, y):
 
 
 def wrap(f, mode):
-    """GL's wrap of a coordinate in texels' units of [0, 1): 0 clamp to edge, 2 repeat,
+    """The wrap of a coordinate in texels' units of [0, 1): 0 clamp to edge, 2 repeat,
     3 mirrored repeat."""
     if mode == 2:
         return f - math.floor(f)
@@ -569,7 +569,7 @@ def orient_frames():
 
 
 def orient_rasterize(vram):
-    """The quads of 'orient' into the bottom buffer as GL draws them, apart from runtime/pica:
+    """The quads of 'orient' into the bottom buffer as rendered, apart from runtime/pica:
     each window pixel inside a quad samples, nearest, its texcoords interpolated at its centre,
     the texel row counted from t = 0 at the last row in memory (A151); window row y stored in
     the buffer's memory row 319 - y (A162)."""
@@ -627,7 +627,7 @@ def tex_frames(kind):
 
 
 # 'textured-copy': a 256x512 RGBA8 texture, and the 240x320 bottom buffer copied into it 8 pixels
-# from its left edge and 48 rows from its first in memory, with 16 pixels between the lines: GL's
+# from its left edge and 48 rows from its first in memory, with 16 pixels between the lines: the renderer's
 # columns 8-247 and rows 144-463. The quads' lists: 2 before the first copy, 3 after it, 4 after
 # the second, which shows what list 3 drew. Texels one to one; the rectangles in texels.
 COPY_TEX = VRAM + 0x280000
@@ -709,15 +709,14 @@ FRAG_SETUP = frag_setup(FRAG_DRAWS)
 
 # The draws of 'mask': the same triangle shape three times in one constant colour, no depth test,
 # no blend, the colour write mask 0xF00, 0xE00 (red off), 0xD00 (green off) in DEPTH_COLOR_MASK.
-# Alpha stays written, so only glColorMask changes between the draws (the alpha buffer's own mask
-# is a separate item of the renderer's state).
+# Only the colour write mask changes between draws.
 MASK_DRAWS = [
     (((16.125, 24.125), (200.125, 40.125), (60.125, 280.125)), -0.5, (0x80, 0x40, 0xC0, 0xFF),
      mask, 0x01010000, 0, 0) for mask in (0x0F00, 0x0E00, 0x0D00)
 ]
 
 
-# The draws of 'repeats' (the renderer's repeats, pipeline.h): one triangle moved by whole pixels
+# The draws of 'repeats': one triangle moved by whole pixels
 # and coloured per draw, alpha 0x80, blended source alpha, one minus source alpha (One, Zero on
 # alpha), no depth test or write. FRAG_DRAWS holds them as moved, for fragment's golden; the
 # recording sends the first triangle's vertices once and each draw's move (c20, in clip space)
@@ -895,7 +894,7 @@ def fog_pixels(vram):
             vram[o:o + 4] = bytes(min(255, int(c[k] * 255 + 0.5)) for k in (3, 2, 1, 0))
 
 
-def frames(kind):
+def frames(kind, split_after_flush=False):
     """The frames, each a list of (type, payload) records, before any breakage."""
     L, V = LINEAR, VRAM
     list_a = words(0x00000001, 0x000F0080, *FIN)  # TEXUNIT_CONFIG = 1, then FINALIZE
@@ -954,6 +953,8 @@ def frames(kind):
             # DisplayTransfer to read the buffer.
             first = setup.index((0x231, 1)) + 1
             setup = setup[:first] + [(0x111, 1)] + setup[first:-1]
+            if split_after_flush:  # leave a frame boundary after the first FLUSH
+                setup, second = setup[:first + 1], setup[first + 1:]
             if kind == 'after-invalidate':
                 setup = setup + [(0x110, 1)]
         tri = words(*[w for reg, value in setup for w in (value, 0x000F0000 | reg)], *FIN)
@@ -991,6 +992,10 @@ def frames(kind):
                      0x100, 0, BOTTOM_OUT, 0, 0x2D0, 0x101, 0, 0, *[0] * 8)
         f3 = [gx(0x01000103, BOTTOM_IN, BOTTOM_OUT, 320 << 16 | 240, 320 << 16 | 240, 0x1000),
               (FBINFO, info), (FBINFO, info)]
+        if split_after_flush:
+            b = words(*[w for reg, value in second for w in (value, 0x000F0000 | reg)], *FIN)
+            f3 = [gx(0x01000105, L + 0x600, len(b)), ranged(MEMORY, L + 0x600, b),
+                  gx(0x01000101, L + 0x600, len(b)), ranged(LIST, L + 0x600, b)] + f3
         if kind == 'texcopy-alpha':  # the drawn buffer's first 0x1000 bytes, contiguous
             f3 = [gx(0x01000104, BOTTOM_IN, L + 0x3000, 0x1000, 0, 0, 0x8), (FBINFO, info),
                   (FBINFO, info)]
@@ -1007,9 +1012,9 @@ def frames(kind):
     return [f0, f1, f2, f3]
 
 
-def write(directory, fr, kind):
+def write(directory, fr, kind, first=0):
     data, index = bytearray(b'PICACAP\0' + words(1, 16)), bytearray(b'PICAIDX\0' + words(1, 16))
-    for k, records in enumerate(fr):
+    for k, records in enumerate(fr[first:], first):
         body = b''.join(record(t, p) for t, p in records)
         if kind == 'bad-type' and k == 2:
             body = record(9, b'') + body
@@ -1158,7 +1163,7 @@ def expected(fr, kind, directory):
                 if kind == 'orient' and name == 'bottom':
                     orient_golden(os.path.join(directory, 'want-bottom.png'))
                 shots += 'pica-replay: wrote %s %dx240\n' % (os.path.join(directory, name + '.png'), rows)
-    # texcopy-alpha: its draws reach memory at the end, in GL's pixels (and without the first
+    # texcopy-alpha: its draws reach memory at the end, in the renderer's pixels (and without the first
     # triangle's alpha): the memory line is not computed.
     if kind in ('triangle', 'cull', 'textured', 'textured-texcopy', 'fragment', 'fog',
                 'texcopy-alpha'):
@@ -1192,6 +1197,14 @@ def main(argv):
     if kind == 'missing':  # frame 2's FlushCacheRegions without its MEMORY record
         del fr[2][2]
     write(argv[1], fr, kind)
+    if kind == 'after-read':
+        split = frames(kind, split_after_flush=True)
+        write(os.path.join(argv[1], 'split'), split, kind)
+        write(os.path.join(argv[1], 'resume'), split, kind, first=3)
+        # Compare with a transfer of the first triangle alone.
+        write(os.path.join(argv[1], 'first'), split[:3] + [fr[3]], kind)
+    if kind == 'orient':  # the transfer alone after restoring the state at frame 3
+        write(os.path.join(argv[1], 'resume'), fr, kind, first=3)
     sys.stdout.write(expected(fr, kind, argv[1]))
     return 0
 

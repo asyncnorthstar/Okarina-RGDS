@@ -55,7 +55,6 @@ def _parser() -> argparse.ArgumentParser:
     b.add_argument("--language", choices=list(LANGUAGES), default=d.language,
                    help="the game's language if the version has it, else English (default: the "
                         "device's; the in-game menu can change it)")
-    b.add_argument("--shader-cache", help=argparse.SUPPRESS)
     sh = sub.add_parser("shell", help="sign the template as the release shell, which imports "
                                       "the ROM on the device (no game data)")
     sh.add_argument("--out", required=True, type=Path, help="the shell APK to write")
@@ -102,9 +101,6 @@ def main(argv: list[str] | None = None) -> int:
     if a.command == "shell":
         return _shell(a)
     try:
-        if a.shader_cache is not None:
-            raise apk.ApkError("remove --shader-cache: Vulkan builds its own cache on the device "
-                               "and cannot use GLES programs")
         s = Settings(resolution=a.resolution, aspect_4_3=a.aspect_4_3, gyro=a.gyro,
                      gyro_sens=a.gyro_sens, gyro_invert=a.gyro_invert, counter=a.counter,
                      language=a.language)

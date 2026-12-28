@@ -56,7 +56,7 @@ words that we do not use for that concept. Some of these words keep another mean
 | **PICA200** | The GPU of the 3DS. | 3DS GPU (in running text) |
 | **command list** | A list of PICA200 register writes that the game gives to the GPU. | command buffer, display list |
 | **frame record** | All that the game gives to the GPU in one frame: the GX commands, their command lists and the memory they point to. | frame packet, capture (alone) |
-| **renderer** | Our code that converts command lists into GLES calls (`runtime/pica`). | backend, GPU emulator |
+| **renderer** | Our code that converts command lists into Vulkan commands (`runtime/pica`). | backend, GPU emulator |
 | **combiner** | The six PICA200 stages that mix colours from textures, lighting and vertex colour. | TEV, blender |
 | **DSP** | The 3DS sound processor. In the port, our C++ code does its work in the guest process. | audio chip |
 | **picture** | One image that the app process shows on a panel. At 30 fps, one picture lasts two VBlanks. | frame (when you mean the shown image) |

@@ -45,7 +45,6 @@
 #include <unistd.h>
 
 #include "../../shared/boundary.h"
-#include "egl.h"
 #include "png.h"
 #include "replay.h"
 #include "state_part.h"
@@ -150,10 +149,6 @@ int main(int argc, char** argv) {
     digests = fopen(path, "w");
   }
   const char* why = "";
-  if (!headless::open(&why)) {
-    printf("pica-live: FAIL EGL: %s\n", why);
-    return 1;
-  }
   uint32_t k = 0;
   Session* session = open_session(state, &k);
   if (session == nullptr) {

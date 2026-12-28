@@ -1,7 +1,6 @@
 // The render thread owns both displays. It starts the guest, consumes its
 // boundary records in order and selects which pictures to present. The
-// direct Vulkan player composes into scan-out images. The GLES path uses
-// one context and a window surface per display.
+// direct Vulkan player composes into scan-out images.
 //
 // Measurement (docs/perf.md): every presented frame's time (CLOCK_MONOTONIC, after both swaps)
 // is kept from warmup seconds after the first frame for measure seconds; then the frame
@@ -9,10 +8,7 @@
 // the frames still in the ring are read so that frames read equals frames published. With
 // --ei profile 1 or 2 (round 081) the measured frames' time is also split into stages
 // (profile.h, and the app's own: the wait for a frame, the turn, the present, the swaps) and
-// logged as a mean per frame; 2 also waits for the GPU (glFinish) before each read-back and
-// before the swaps, so that a stage's time includes the GPU work it queued. Since round 086 both
-// also log the GPU time of each replayed frame's work from timer queries (GpuTimer), where the
-// GPU has GL_EXT_disjoint_timer_query. Since round 089 the MEASURE line also has the mean rate
+// logged as a mean per frame. The MEASURE line also has the mean rate
 // (frames shown per second over the window), and with profile 1 or 2 the guest is started with
 // --measure 100: its own stages go to guest.log, every 100 frames ("guest: MEASURE ..."). Since
 // round 111 they also split each interval between two frames shown by cause (Causes: "MEASURE
@@ -25,12 +21,8 @@
 // the underruns, the stream's own xruns and the guest's audio timeouts and drops.
 #ifdef __ANDROID__
 #include "vulkan_window.h"
-#elif defined(OKARINA_VK_DISPLAY)
-#include "vulkan_kms.h"
 #else
-#include <EGL/egl.h>
-#include <EGL/eglext.h>
-#include <GLES3/gl32.h>
+#include "vulkan_kms.h"
 #endif
 #include <fcntl.h>
 #include <math.h>
@@ -67,13 +59,6 @@
 #include "blit.h"
 #include "input.h"
 #include "motion.h"
-#ifndef OKARINA_VK_DISPLAY
-#include "read_ahead.h"
-#include "fshader.h"
-#include "glcompat.h"
-#include "pairlink.h"
-#include "preload_keys.h"
-#endif
 #include "private_dir.h"
 #include "shared_save.h"
 #include "end_log.h"
@@ -89,14 +74,11 @@
 #include "replay.h"
 #include "state_part.h"
 #include "state_slot.h"
-#include "targets.h"
+#include "pica.h"
 #include "app_log.h"
 #include "ledger.h"
 #include "app_core.h"
-#ifdef BOSS_GAME
 #include "game.h"
-#include <vector>
-#endif
 
 extern char** environ;
 
@@ -105,11 +87,9 @@ namespace {
 struct Options {
   char files[1024];
   char libs[1024];
-  int frames, interval, warmup_s, measure_s, wait_ms, depthcheck, profile;
+  int frames, interval, warmup_s, measure_s, wait_ms, profile;
   int profile_off;  // core::Start's: the kProfileOff* parts of the profile left out
   int pace;         // core::Start's: 1 queues a new picture by its distance in guest VBlanks
-  int preload;      // core::Start's: 1 loads preload.keys' linked pairs before the guest starts
-  int preload_reserve_mb;  // core::Start's: the MemAvailable the preload leaves (0: no bound)
   int slow_files;  // core::Start's: 1 keeps the run's threads off the files directory's disk
   int audio, audio_hw;  // 1 plays the audio ring; its normal high-water mark in frames
   bool audio_follows_interp;
@@ -143,7 +123,7 @@ struct Options {
   int lever;       // the guest's --lever mask (--ei lever, ROADMAP D39), resolved by resolve_lever; 0: not passed
   bool interp_offer;  // the guest's --interp-offer 1: the game's run (app.cpp picture_spacing)
   int vulkan;
-  int native;       // --ei native, resolved by resolve_native: 1 the screens rendered at the panels' size, 2 at twice theirs (targets.h)
+  int native;       // --ei native, resolved by resolve_native: 1 the screens rendered at the panels' size, 2 at twice theirs (panel-size.h)
   int smooth;       // core::Start's: 1 an upscaled screen is drawn with blit.h's area filter
   int shot;         // core::Start's: the guest frame from which each panel's picture is written once
   int screen_w[2], screen_h[2];  // core::Start's: the screens' sizes at native 1; 0 the RG DS's
@@ -179,9 +159,6 @@ bool g_attached = false;
 #endif
 bool g_paused = false;                // under g_present_mu
 uint32_t g_surfaces_made = 0;         // under g_present_mu: +1 each time the surfaces are made
-#ifndef OKARINA_VK_DISPLAY
-EGLConfig g_config = nullptr;         // the render thread's, before g_display is set
-#endif
 // Round 107 (review 197 N4): the run that start() made last, by its number, and what ends a run
 // that still goes on (the END line's `ended:`). Main.java passes the number back to running(),
 // pause(), resume() and stop(), so an activity that a newer one has replaced acts on nothing.
@@ -189,8 +166,7 @@ uint64_t g_run_id = 0, g_runs = 0;  // the UI thread's
 constexpr const char* kActivityEnded = "the activity ended";
 std::atomic<const char*> g_quit_why{kActivityEnded};
 // Round 105: one run per start(), and stop() (Main.java's onDestroy) ends it and releases what
-// it left: the render thread runs the run and ends with it (g_running false); the EGL surfaces
-// and the context stay with the last frame on both screens, and the boundary file stays mapped
+// it left: the render thread runs the run and ends with it (g_running false); the windows stay with the last frame on both screens, and the boundary file stays mapped
 // (the UI thread may still write input into it), until stop() - on the UI thread, after the
 // join - destroys and unmaps them. So a second start() in the same process (am start after the
 // run, Main.java's onNewIntent) begins with nothing of the first.
@@ -257,10 +233,6 @@ char g_toast[64] = "";
 uint64_t g_toast_until = 0;
 uint32_t g_toast_seq = 0;
 bool g_thread_live = false;  // the UI thread's: g_thread is to be joined
-#ifndef OKARINA_VK_DISPLAY
-EGLDisplay g_display = EGL_NO_DISPLAY;
-EGLContext g_context = EGL_NO_CONTEXT;
-#endif
 using platform::ClockDisplay;
 using platform::ClockSurface;
 ClockSurface g_surface[2] = {};
@@ -283,7 +255,7 @@ uint64_t cpu_ns() {
 // the MEASURE present line): wall time (CLOCK_MONOTONIC) and the render thread's CPU time of
 // (a) the make-current and the first clear, where the RG DS's driver dequeues the surface's
 // buffer (round 148: the present "waits in its first draw for a free buffer"), (b) the blit (and
-// R3's counter), (c) eglSwapBuffers, and the rest of present() (the display clock's queries, a
+// R3's counter), (c) presentation, and the rest of present() (the display clock's queries, a
 // new surface's placement); the presents, and of them those that show the picture the screen's
 // last present showed (the replay's count of that screen's changes, replay.h
 // session_screen_changes_of, equal at both, on the same surface); per frame the make-current
@@ -412,13 +384,11 @@ struct Sched {
 struct LateAcc {
   uint64_t parse = 0, draw = 0, rest = 0;  // the replay: parse, the draws, its other stages
   uint64_t present = 0, swap = 0, buffer = 0;  // the presents, without the swaps and buffer waits
-  uint64_t queries = 0, query_ns = 0;          // the count path's glGetQueryObjectuiv (profile.h)
   uint64_t render = 0, main = 0, all = 0;      // run-queue waits (Sched)
   LateAcc minus(const LateAcc& b) const {
     LateAcc d;
     d.parse = parse - b.parse, d.draw = draw - b.draw, d.rest = rest - b.rest;
     d.present = present - b.present, d.swap = swap - b.swap, d.buffer = buffer - b.buffer;
-    d.queries = queries - b.queries, d.query_ns = query_ns - b.query_ns;
     d.render = render - b.render, d.main = main - b.main, d.all = all - b.all;
     return d;
   }
@@ -431,17 +401,6 @@ bool plain_name(const char* s, size_t n) {
          !(n == 2 && s[0] == '.' && s[1] == '.');
 }
 
-#ifndef OKARINA_VK_DISPLAY
-GLuint compile(GLenum kind, const char* text) {
-  const GLuint s = glCreateShader(kind);
-  glShaderSource(s, 1, &text, nullptr);
-  glCompileShader(s);
-  GLint ok = 0;
-  glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
-  if (!ok) LOG("FAIL blit shader does not compile");
-  return s;
-}
-#endif
 
 struct Screen {
   int width = 0, height = 0;
@@ -475,38 +434,25 @@ bool redraw_pending(const Screen* screen) {
 // Under g_present_mu: makes the window surfaces that are missing from the windows there are
 // (the render thread at its start, resume()). False, logged, when one cannot be made.
 bool make_surfaces() {
-  bool ok = true;
   for (int i = 0; i < 2; ++i) {
 #ifdef __ANDROID__
     g_surface[i] = android_clock(i);
-#elif defined(OKARINA_VK_DISPLAY)
-    g_surface[i] = vulkan_kms_clock(i);
 #else
-    if (g_surface[i] != EGL_NO_SURFACE || !platform::has_window(i)) continue;
-    g_surface[i] = platform::window_surface(i, g_display, g_config);
-    if (g_surface[i] == EGL_NO_SURFACE) {
-      LOG("FAIL EGL: no window surface for the %s screen: error 0x%x", i == 0 ? "top" : "bottom",
-          eglGetError());
-      ok = false;
-    }
+    g_surface[i] = vulkan_kms_clock(i);
 #endif
   }
   ++g_surfaces_made;
-  return ok && g_surface[0] && g_surface[1];
+  return g_surface[0] && g_surface[1];
 }
 
 // Under g_present_mu, after Vulkan has released both sets of display images.
 void drop_surfaces() {
   for (int i = 0; i < 2; ++i) {
-#ifndef OKARINA_VK_DISPLAY
-    if (g_surface[i] != EGL_NO_SURFACE) eglDestroySurface(g_display, g_surface[i]);
-#endif
     g_surface[i] = nullptr;
     platform::release_window(i);
   }
 }
 
-#ifdef OKARINA_VK_DISPLAY
 // Android detaches synchronously in pause(), including while the renderer
 // is preparing shaders or waiting for the guest. Linux parks on the render thread.
 void park_display() {
@@ -518,25 +464,8 @@ void park_display() {
 #endif
   drop_surfaces();
 }
-#endif
 
-// Round 130 (ROADMAP item 88): when each new picture reached the display, from the display's own
-// clock instead of the render thread's. EGL_ANDROID_get_frame_timestamps gives, per swapped frame
-// of a window surface, "EGL_DISPLAY_PRESENT_TIME_ANDROID - The time at which this frame started
-// to scan out to the physical display", or EGL_TIMESTAMP_PENDING_ANDROID while that may still
-// happen and EGL_TIMESTAMP_INVALID_ANDROID when it did not (the frame was never shown); collection
-// is enabled per surface with eglSurfaceAttrib(EGL_TIMESTAMPS_ANDROID, EGL_TRUE), a frame is named
-// by eglGetNextFrameIdANDROID before its swap, and the implementation "maintains a limited history"
-// (EGL_BAD_ACCESS for a frame past it). The tokens and the calls are the extension's (`docs/
-// reference/EGL_ANDROID_get_frame_timestamps - Khronos.txt`); the entry points come from
-// eglGetProcAddress like GpuTimer's. Round 115's MEASURE pictures line counts the intervals
-// between the ends of the presents' swaps on the render thread, which say when a swap returned,
-// not when its picture was shown; this counts the intervals between the present times of the new
-// pictures on each screen's display.
-// ASSUMPTION: the present times are CLOCK_MONOTONIC nanoseconds, the clock the page's sister
-// extension names for presentation times (EGL_ANDROID_presentation_time, issue 2); flips if the
-// MEASURE line's largest distance of an interval from whole refreshes (16.67 ms at 60 Hz) is not
-// small (round 130's first device run: see its commit).
+// Display times come from the Vulkan swapchains or the KMS page flip events.
 }  // namespace
 
 // Round 130 (ROADMAP item 88, D24): the refresh a new picture is queued for, on the display's own
@@ -549,11 +478,7 @@ void park_display() {
 // comes so early that the last one would not be on the panel yet by the first refresh it can
 // reach goes two refreshes after that first one, or one after the last if that is later: at most
 // one picture waits. The first refresh it can reach: the compositor's next composition at least
-// `margin` from `now` (EGL_COMPOSITE_DEADLINE_ANDROID, "effectively the deadline for when the
-// compositor must receive a newly queued frame", advanced by `period`,
-// EGL_COMPOSITE_INTERVAL_ANDROID, while it is nearer), plus `latency`,
-// EGL_COMPOSITE_TO_PRESENT_LATENCY_ANDROID (`docs/reference/EGL_ANDROID_get_frame_timestamps -
-// Khronos.txt`). The refreshes are whole periods from that one, so a `last` a little off the
+// `margin` from `now`, plus latency. Align each target to the
 // compositor's grid is taken to its nearest refresh. All times CLOCK_MONOTONIC ns; returns 0 when
 // `period` is not positive (no queueing). Outside the anonymous namespace so that
 // tests/app/t_app.cpp checks it case by case (present-queue).
@@ -571,7 +496,6 @@ constexpr int64_t kQueueMarginTwiceNs = 11000000;
 // The margin for the rendering mode `native` (--ei native). Outside the anonymous namespace so that
 // tests/app/t_app.cpp checks it (present-queue).
 int64_t queue_margin(int native) {
-#ifdef BOSS_GAME
   // The Vulkan player queues a blit of an already selected buffer.
   static const int64_t lead = []() -> int64_t {
     const char* value = getenv("PANEL_LEAD");
@@ -583,7 +507,6 @@ int64_t queue_margin(int native) {
     return int64_t(value[0] - '0') * 1000000;
   }();
   if (lead) return lead;
-#endif
   return native == 2 ? kQueueMarginTwiceNs : kQueueMarginNs;
 }
 int64_t picture_refresh(int64_t last, int64_t now, int64_t deadline, int64_t latency,
@@ -708,27 +631,6 @@ void set_interp(bool on) {
 // (2026-12-17, docs/architecture/06-graphics.md, "Internal resolution").
 int resolve_native(int given, bool dds = false) { return given < 0 ? (dds ? 1 : 2) : given; }
 
-#ifndef OKARINA_VK_DISPLAY
-// Which of `n` EGL configs, given as their R, G, B and A sizes in eglChooseConfig's order, the
-// window surfaces use: the first with 8-bit R, G and B and no alpha, else the first with 8-bit R,
-// G, B and A; -1 when there is none (the run then ends at its start, "FAIL EGL").
-// eglChooseConfig sorts "by larger total number of color bits" and prefers "the largest ...
-// component of at least the specified size" (`docs/reference/eglChooseConfig - Khronos (EGL
-// 1.5).html`), so taking its first config for at least 8 bits a channel gave the Mali's 10/10/10/2
-// one. The RG DS's `dumpsys SurfaceFlinger` during a run: one opaque layer per display, no
-// blending, scaling or transform; with 10/10/10/2 its buffer is format 43 (fourcc AB30) and the
-// layer hwc-type Client (composed on the GPU), with 8/8/8/0 (native visual 3) its buffer is XB24
-// and the layer hwc-type Device (composed by the display). Nothing reads the window's alpha:
-// present() blits with blending off, writing alpha 1 (blit.h), and clears to alpha 1.
-// ASSUMPTION: the display planes take our 8-bit buffers but not 10-bit ones; flips if a later
-// `dumpsys SurfaceFlinger` shows our 8/8/8/0 layers as Client again (or a 10/10/10/2 one as Device).
-int pick_window_config(const EGLint (*rgba)[4], int n) {
-  for (const EGLint alpha : {0, 8})
-    for (int i = 0; i < n; ++i)
-      if (rgba[i][0] == 8 && rgba[i][1] == 8 && rgba[i][2] == 8 && rgba[i][3] == alpha) return i;
-  return -1;
-}
-#endif
 
 // ROADMAP item 109 (spike S19): why a queued picture reached the display later than its queued
 // refresh `target`, sorted into the first of these that holds, checked in this order:
@@ -744,12 +646,7 @@ int pick_window_config(const EGLint (*rgba)[4], int n) {
 //   5 (e) none of these: latched in time but first composed late;
 //   6 undecided: a time a check needs is not known (not supported, pending or not read).
 // 0: not late (shown by target + period / 2), not queued (target 0) or not shown.
-// `t`: [0] EGL_RENDERING_COMPLETE_TIME_ANDROID, [1] EGL_COMPOSITION_LATCH_TIME_ANDROID,
-// [2] EGL_FIRST_COMPOSITION_START_TIME_ANDROID, [3] EGL_FIRST_COMPOSITION_GPU_FINISHED_TIME_ANDROID,
-// [4] EGL_DISPLAY_PRESENT_TIME_ANDROID; each a CLOCK_MONOTONIC time, or -1 (did not occur), -2
-// (pending) or -3 (not supported). The definitions quoted are the page's
-// (`docs/reference/EGL_ANDROID_get_frame_timestamps - Khronos.txt`); its GPU-finished time "will
-// be zero if composition was handled by the display", so 0 and -1 both mean no GPU composition.
+// Times use platform::Stamp order. Missing timestamps are invalid, pending or unsupported.
 // `*delay` gets the decisive delay: (a) completion - q, (b) latch - q, (c) GPU finished - target,
 // (d) and (e) present - target.
 // ASSUMPTION: a composition's GPU work must finish by the refresh it was started for (`target`)
@@ -774,21 +671,9 @@ int late_cause(int64_t target, int64_t latency, int64_t period, const int64_t t[
 namespace {
 
 struct DisplayClock {
-#ifdef BOSS_GAME
-  struct Flip { uint32_t frame; int screen; int64_t time, target; };
-  // Allocate the full trace off the render thread's stack, before playback.
-  const unsigned trace_size =
-      getenv("OKARINA_VULKAN_PLAY") ? 0 : (getenv("FULL_FIGHT") ? FightRecords : 200);
-  std::vector<Flip> flips = std::vector<Flip>(2 * trace_size);
-  unsigned flip_count = 0;
-  struct Sample { uint32_t frame, newer, changes, underruns; uint64_t silent, work; };
-  std::vector<Sample> samples = std::vector<Sample>(trace_size);
-  std::vector<uint64_t> published = std::vector<uint64_t>(trace_size);
-  unsigned sample_count = 0;
   const bool release_early = getenv("RELEASE_EARLY") != nullptr;
   const bool keep_changed = getenv("KEEP_CHANGED") != nullptr;
   const bool fixed_spacing = getenv("FIXED_SPACING") != nullptr;
-#endif
   // The times a picture has (platform::Stamp, app_core.h), named as the extension names them.
   static constexpr platform::Stamp kDisplayPresentTime = platform::kDisplayPresentTime,
                                    kRenderingComplete = platform::kRenderingComplete;
@@ -808,12 +693,7 @@ struct DisplayClock {
   static constexpr int kDoneBins = 1000;
   static constexpr int64_t kDoneBin = 100000;
   bool usable = false;  // the platform's per-picture times (platform::display_times)
-  // Round 130: new pictures are queued (picture_refresh) when the compositor's timing and
-  // EGL_ANDROID_presentation_time are there and the swap interval is 1. The time given to
-  // eglPresentationTimeANDROID is half a period before the refresh chosen: Android "uses
-  // presentation timestamps ... so that frames are not presented early" (`docs/reference/Frame
-  // pacing - Android Developers.txt`), so the picture is not shown at the refresh before, and is
-  // shown at the first one from that time on its buffer is ready for.
+  // Queue only with a clock, presentation deadlines and a swap interval of one.
   // ASSUMPTION: the compositor shows a buffer at the first refresh whose present time is at or
   // after its presentation time; flips if the device run's "earlier than queued" count is not 0.
   bool queue = false;
@@ -857,7 +737,7 @@ struct DisplayClock {
     int64_t last = 0;
     uint64_t pictures[5] = {};  // intervals in refreshes rounded: 1, 2, 3, 4 or more
     uint64_t same = 0;          // a picture shown in the refresh of the one before (rounds to 0)
-    uint64_t not_shown = 0;     // EGL_TIMESTAMP_INVALID_ANDROID: never shown
+    uint64_t not_shown = 0;     // kStampInvalid: never shown
     uint64_t lost = 0;          // no answer (history gone, ring full, surface replaced)
     int64_t off_grid = 0;       // the largest distance of an interval from whole refreshes
     // Round 130: the refresh the last picture was queued for (0: none on this surface); pictures
@@ -881,8 +761,7 @@ struct DisplayClock {
     uint64_t recent[2] = {};
     int recents = 0;
     // ROADMAP item 109 (spike S19): in a measured run (--ei profile), each new picture's
-    // EGL_RENDERING_COMPLETE_TIME_ANDROID, "the time when all of the application's rendering to
-    // the surface was completed" (`docs/reference/EGL_ANDROID_get_frame_timestamps - Khronos.txt`),
+    // GPU completion timestamp,
     // read with its present time (poll(): some refreshes after the swap, so nothing waits for
     // it), less its swap: a histogram in kDoneBin steps, the largest, and how many of the queued
     // pictures completed after the composition they were queued for (their refresh less the
@@ -892,8 +771,7 @@ struct DisplayClock {
     int64_t done_max = 0;
     uint64_t done_n = 0, done_queued = 0, done_late = 0, done_unknown = 0;
     // ROADMAP item 109 (spike S19), in a measured run: which of kComposeNames the surface
-    // supports (eglGetFrameTimestampSupportedANDROID; one not supported is never asked, the
-    // page: "Timestamp queries that are not supported will generate an EGL_BAD_PARAMETER error");
+    // supports. Only query those timestamps.
     // per late_cause result (1-6) the pictures and (1-5) their decisive delays in kDoneBin steps;
     // the new pictures shown composed on the GPU, by the display, or neither known; those
     // composed more than once (last composition start after the first); reads that failed.
@@ -910,8 +788,8 @@ struct DisplayClock {
     int64_t queued_at = 0;  // when queue_picture chose the refresh of the picture about to be swapped
   } screen[2];
 
-  void open(const char* egl_ext) {
-    const platform::DisplayTimes times = platform::display_times(egl_ext);
+  void open() {
+    const platform::DisplayTimes times = platform::display_times();
     usable = times.frames;
     queue = usable && times.compositor && times.presentation && g_opt.interval == 1;
     LOG("present: new pictures %s",
@@ -951,14 +829,12 @@ struct DisplayClock {
                         picture_refresh(0, c.queued_at, v[0], v[2], v[1], spacing,
                                         queue_margin(g_opt.native)),
                         v[1]);
-#ifdef BOSS_GAME
     // An early queue can compress the two-refresh cadence. Allow one
     // extra refresh of lead while still meeting the previous target + 2.
     if (fixed_spacing && t && c.target && spacing == 2 && v[1] > 0) {
       const auto due = c.target + 2 * v[1];
       if (due - t > v[1] / 2 && due - t < 3 * v[1] / 2) t += v[1];
     }
-#endif
     if (t == 0 || !platform::present_at(display, s, t - v[1] / 2)) return 0;
     c.target = t, c.given = t - v[1] / 2, c.target_frame = frame;
     return t;
@@ -1070,7 +946,7 @@ struct DisplayClock {
   // the last two frames swapped has been shown yet (both present times pending). Measured on the
   // RG DS (docs/perf.md, round 148): 0.3-0.5 s after a power wake the top screen's display stops
   // taking pictures for 80-350 ms, and the next present waits in its first draw for a free
-  // buffer that long (glClear: the buffer is dequeued there), with the replay and the guest
+  // buffer that long (image acquisition), with the replay and the guest
   // stopped behind it. The newer frame is asked first: a frame the compositor replaced by a
   // newer one before showing it stays pending on the RG DS for seconds (never latched), so a
   // shown newer frame means the display takes pictures. ASSUMPTION: a surface whose two last
@@ -1105,9 +981,6 @@ struct DisplayClock {
       } else {
         done(c, display, s, p);
         compose(c, display, s, p);
-#ifdef BOSS_GAME
-        if (flip_count < std::size(flips)) flips[flip_count++] = {p.frame, i, t, p.target};
-#endif
         if (i == 0) rate.picture(t);  // round 150: a new picture shown on the top screen
         if (c.last != 0) {
           const int64_t r = (t - c.last + kRefresh / 2) / kRefresh;
@@ -1238,13 +1111,13 @@ struct DisplayClock {
         p.target != 0 ? double(p.target - due) / double(kRefresh) : 0.0;
     LOG("LATE %s frame %u at %.3f s: %lld refreshes late; ms from the app's receive: publish %.3f, "
         "due %.3f, composite-to-present %.3f, shown %.3f; in the interval: parse %.3f draw %.3f "
-        "replay rest %.3f present %.3f swap %.3f buffer wait %.3f ms; count-path queries %llu wait "
-        "%.3f ms; runnable-waiting render %.3f guest main %.3f guest all %.3f ms (%d threads); "
+        "replay rest %.3f present %.3f swap %.3f buffer wait %.3f ms; "
+        "runnable-waiting render %.3f guest main %.3f guest all %.3f ms (%d threads); "
         "queued %.3f ms, margin %.3f ms, queued for due %+.2f refreshes; cause %s",
         i == 0 ? "top" : "bottom", p.frame, double(shown - int64_t(origin)) / 1e9, (long long)by,
         rel(int64_t(p.pub)), rel(due), double(p.latency) / 1e6, rel(shown), ms(d.parse),
         ms(d.draw), ms(d.rest), ms(d.present), ms(d.swap), ms(d.buffer),
-        (unsigned long long)d.queries, ms(d.query_ns), sched_ok ? ms(d.render) : -1.0,
+        sched_ok ? ms(d.render) : -1.0,
         sched_ok ? ms(d.main) : -1.0, sched_ok ? ms(d.all) : -1.0, threads,
         p.queued != 0 ? rel(p.queued) : 0.0, double(margin) / 1e6, target_r,
         ontime::why_name(why));
@@ -1360,14 +1233,14 @@ struct DisplayClock {
   }
 };
 
-// Shows screen i (its framebuffer's `width` rows as the GL texture `image`, tex_w x tex_h texels:
+// Shows screen i (its framebuffer's `width` rows as the panel image `image`, tex_w x tex_h texels:
 // 240 x width at 1x, the panel's size with --ei native 1) turned as an image of tex_h x tex_w
 // pixels on its surface, and swaps. Under g_present_mu. Round 130:
 // `clock` collects the display's present times; `picture`: the present shows a new picture in
 // the measure window, whose present time is counted.
 // Round 153: `buffer_ns` gets the time of the make-current and the first clear, where the RG DS's
 // driver waits for a free buffer of the surface (round 148: the present "waits in its first draw
-// for a free buffer ... (glClear: the buffer is dequeued there)").
+// for a free buffer ... (image acquisition)").
 // `count`: the present's parts are added to it (PresentCount), nullptr outside a measured run.
 // --shot (core::Start::shot): the panel's picture as it was just drawn, the whole surface, into
 // <files>/shot-top.ppm or shot-bottom.ppm (binary PPM, top row first). For comparing the
@@ -1381,10 +1254,6 @@ bool g_shot_menu = false;
 void write_shot(int index, int width, int height, uint8_t* px) {
   const size_t row = size_t(width) * 4;
   if (!px) return;
-#ifndef OKARINA_VK_DISPLAY
-  glPixelStorei(GL_PACK_ALIGNMENT, 1);
-  glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, px);
-#endif
   char path[1200];
   snprintf(path, sizeof path, "%s/shot-%s%s.ppm", g_opt.files, g_shot_menu ? "menu-" : "",
            index == 0 ? "top" : "bottom");
@@ -1414,15 +1283,9 @@ void write_shot(int index, int width, int height, uint8_t* px) {
 // half the surface's size per screen, painted on the CPU, uploaded as an RGBA texture and drawn
 // over the screen's image with its alpha, each canvas pixel on 2x2 surface pixels (nearest). The
 // menu's top canvas has the surface's own size, for the slot's picture. All
-// on the render thread; the GL objects belong to the context they were made in (a savestate's
-// load starts a run with a new one).
+// on the render thread. A sequence change triggers a fresh upload.
 struct Overlay {
-#ifdef OKARINA_VK_DISPLAY
   uint64_t sequence[2] = {};
-#else
-  EGLContext in = EGL_NO_CONTEXT;
-  GLuint program = 0, tex[2] = {0, 0};
-#endif
   uint32_t* px[2] = {nullptr, nullptr};
   int w[2] = {0, 0}, h[2] = {0, 0};
   bool menu = false;        // the menu's canvases are uploaded and shown on both screens
@@ -1430,15 +1293,6 @@ struct Overlay {
   bool top_is_toast = false;
 };
 Overlay g_overlay;
-#ifndef OKARINA_VK_DISPLAY
-constexpr const char* kOverlayFragment =
-    "#version 300 es\n"
-    "precision mediump float;\n"
-    "uniform sampler2D image;\n"
-    "in vec2 uv;\n"
-    "out vec4 colour;\n"
-    "void main() { colour = texture(image, uv); }\n";
-#endif
 
 // Screen `index`'s canvas for a surface of w x h, each canvas pixel `per` x `per` of the surface's,
 // cleared of nothing: the painter fills it.
@@ -1453,58 +1307,12 @@ menu::Canvas overlay_canvas(int index, int w, int h, int per = 2) {
   return {o.px[index], o.px[index] != nullptr ? cw : 0, o.px[index] != nullptr ? ch : 0};
 }
 
-#ifdef OKARINA_VK_DISPLAY
-void overlay_upload(int index, void*) {
+void overlay_upload(int index) {
   ++g_overlay.sequence[index];
 }
-#else
-// The canvas of screen `index` into its texture, in `context` (current on this thread). The
-// replay's unpack state is put back: it uploads the game's textures with its own.
-void overlay_upload(int index, EGLContext context) {
-  Overlay& o = g_overlay;
-  if (o.px[index] == nullptr) return;
-  if (o.in != context) {  // another run's context: nothing of the last one is there
-    o.in = context;
-    o.program = glCreateProgram();
-    glAttachShader(o.program, compile(GL_VERTEX_SHADER, blit::kVertex));
-    glAttachShader(o.program, compile(GL_FRAGMENT_SHADER, kOverlayFragment));
-    glLinkProgram(o.program);
-    glUseProgram(o.program);
-    glUniform1i(glGetUniformLocation(o.program, "image"), 0);
-    glGenTextures(2, o.tex);
-    for (int i = 0; i < 2; ++i) {
-      glBindTexture(GL_TEXTURE_2D, o.tex[i]);
-      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    }
-  }
-  GLint buffer = 0, align = 4, row = 0, skip_rows = 0, skip_px = 0;
-  glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &buffer);
-  glGetIntegerv(GL_UNPACK_ALIGNMENT, &align);
-  glGetIntegerv(GL_UNPACK_ROW_LENGTH, &row);
-  glGetIntegerv(GL_UNPACK_SKIP_ROWS, &skip_rows);
-  glGetIntegerv(GL_UNPACK_SKIP_PIXELS, &skip_px);
-  glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
-  glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-  glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-  glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
-  glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
-  glActiveTexture(GL_TEXTURE0);
-  glBindTexture(GL_TEXTURE_2D, o.tex[index]);
-  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, o.w[index], o.h[index], 0, GL_RGBA, GL_UNSIGNED_BYTE,
-               o.px[index]);
-  glBindBuffer(GL_PIXEL_UNPACK_BUFFER, GLuint(buffer));
-  glPixelStorei(GL_UNPACK_ALIGNMENT, align);
-  glPixelStorei(GL_UNPACK_ROW_LENGTH, row);
-  glPixelStorei(GL_UNPACK_SKIP_ROWS, skip_rows);
-  glPixelStorei(GL_UNPACK_SKIP_PIXELS, skip_px);
-}
-#endif
 
-// Paint a toast only when it changes. Both backends reuse the last canvas.
-bool overlay_visible(int index, int width, int height, void* context) {
+// Paint a toast only when it changes. Subsequent frames reuse the last canvas.
+bool overlay_visible(int index, int width, int height) {
   Overlay& o = g_overlay;
   bool show = o.menu;
   if (!show && index == 0 && g_toast_until != 0) {
@@ -1513,14 +1321,11 @@ bool overlay_visible(int index, int width, int height, void* context) {
     } else {
       bool repaint = !o.top_is_toast || o.toast_seq != g_toast_seq ||
                      o.w[index] != width / 2 || o.h[index] != height / 2;
-#ifndef OKARINA_VK_DISPLAY
-      repaint |= o.in != context;
-#endif
       if (repaint) {
         const menu::Canvas c = overlay_canvas(0, width, height);
         if (c.w == 0) return false;
         menu::paint_toast(g_toast, c);
-        overlay_upload(0, context);
+        overlay_upload(0);
         o.top_is_toast = true, o.toast_seq = g_toast_seq;
       }
       show = true;
@@ -1529,34 +1334,6 @@ bool overlay_visible(int index, int width, int height, void* context) {
   return show;
 }
 
-#ifndef OKARINA_VK_DISPLAY
-void overlay_draw(int index, int width, int height, EGLContext context, GLuint vao) {
-  if (!overlay_visible(index, width, height, context)) return;
-  Overlay& o = g_overlay;
-  if (o.in != context || o.tex[index] == 0) return;
-  GLint src_rgb = GL_ONE, dst_rgb = GL_ZERO, src_a = GL_ONE, dst_a = GL_ZERO;
-  glGetIntegerv(GL_BLEND_SRC_RGB, &src_rgb);
-  glGetIntegerv(GL_BLEND_DST_RGB, &dst_rgb);
-  glGetIntegerv(GL_BLEND_SRC_ALPHA, &src_a);
-  glGetIntegerv(GL_BLEND_DST_ALPHA, &dst_a);
-  GLint eq_rgb = GL_FUNC_ADD, eq_a = GL_FUNC_ADD;
-  glGetIntegerv(GL_BLEND_EQUATION_RGB, &eq_rgb);
-  glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &eq_a);
-  glEnable(GL_BLEND);
-  glBlendEquation(GL_FUNC_ADD);
-  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-  glViewport(0, 0, width, height);
-  glBindSampler(0, 0);
-  glActiveTexture(GL_TEXTURE0);
-  glBindTexture(GL_TEXTURE_2D, o.tex[index]);
-  glUseProgram(o.program);
-  glBindVertexArray(vao);
-  glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-  glDisable(GL_BLEND);
-  glBlendEquationSeparate(GLenum(eq_rgb), GLenum(eq_a));
-  glBlendFuncSeparate(GLenum(src_rgb), GLenum(dst_rgb), GLenum(src_a), GLenum(dst_a));
-}
-#endif
 
 // The menu's screenshot: with g_grab[index] set, present() keeps the surface's pixels as it
 // drew them (RGBA, the bottom row first) before any overlay.
@@ -1572,30 +1349,18 @@ void grab_surface(int index, int width, int height) {
   free(g.px);
   g.px = static_cast<uint8_t*>(malloc(size_t(width) * size_t(height) * 4));
   g.w = width, g.h = height;
-#ifndef OKARINA_VK_DISPLAY
-  if (g.px == nullptr) return;
-  glPixelStorei(GL_PACK_ALIGNMENT, 1);
-  glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, g.px);
-#endif
 }
 
 struct Display {
   ClockDisplay handle = nullptr;
-  void* context = nullptr;
-#ifndef OKARINA_VK_DISPLAY
-  GLuint program = 0, vao = 0;
-  struct GpuTimer* timer = nullptr;
-#endif
 };
 
 bool present(const Display& out, Screen& s, uint32_t image, uint32_t width,
              uint32_t tex_w, uint32_t tex_h, int index, uint64_t* swap_ns,
              DisplayClock& clock, bool picture, uint64_t* buffer_ns, PresentCount::Screen* count) {
   const ClockDisplay display = out.handle;
-  void* const context = out.context;
   const ClockSurface surface = g_surface[index];
   const uint64_t w0 = now_ns(), c0 = count != nullptr ? cpu_ns() : 0;
-#ifdef OKARINA_VK_DISPLAY
   if (!surface || !image) return false;
   uint64_t buffer = 0;
 #ifdef __ANDROID__
@@ -1614,27 +1379,19 @@ bool present(const Display& out, Screen& s, uint32_t image, uint32_t width,
   if (!s.placed) s.next_present = 0;
   const uint64_t acquire = now_ns() - w0;
 #endif
-#else
-  if (!eglMakeCurrent(display, surface, surface, context)) return false;
-  uint64_t buffer = now_ns() - w0;
-  const uint64_t c1 = count != nullptr ? cpu_ns() : 0;
-#endif
   if (s.made != g_surfaces_made) s.placed = false, s.made = g_surfaces_made;
   if (!s.placed) clock.surface(index, display, surface);  // a new surface
   clock.poll(index, display, surface);  // round 153: a LATE line is printed here (not timed)
   // Invariant: the placement fits the image shown. The screen's texture size is the game's
-  // transfer's (targets.h screen_texture): a screen's first image can come at another size than
+  // transfer's (boss::game_texture): a screen's first image can come at another size than
   // the later ones (a cropped transfer at --ei native 2: 240 instead of 480 texels across), and a
   // placement made for it would squeeze every later image (a device run, 800x240 at 640x192).
   if (s.placed && (s.tex_w != tex_w || s.tex_h != tex_h)) s.placed = false;
   if (!s.placed) {
-#if defined(OKARINA_VK_DISPLAY) && !defined(__ANDROID__)
+#ifndef __ANDROID__
     uint32_t w, h;
     if (!vulkan_kms_size(index, &w, &h)) return false;
     s.width = int(w), s.height = int(h);
-#elif !defined(OKARINA_VK_DISPLAY)
-    eglQuerySurface(display, surface, EGL_WIDTH, &s.width);
-    eglQuerySurface(display, surface, EGL_HEIGHT, &s.height);
 #endif
     // Round 149: the largest size that fits keeping its shape, centred (blit.h, place); an image
     // at the panel's own size (--ei native 1) at scale 1 in the same place. With the guest's panel
@@ -1644,87 +1401,19 @@ bool present(const Display& out, Screen& s, uint32_t image, uint32_t width,
                               : blit::place(s.width, s.height, int(tex_h), int(tex_w));
     s.x = p.x, s.y = p.y, s.w = p.w, s.h = p.h;
     s.placed = true, s.tex_w = tex_w, s.tex_h = tex_h;
-#ifndef OKARINA_VK_DISPLAY
-    eglSwapInterval(display, g_opt.interval);
-#endif
     // Surface y counts from the bottom; the log gives the top-left corner as screencap sees it.
     LOG("present %s screen on display %d surface %dx%d image %ux%u at x=%d y=%d size %dx%d",
         index == 0 ? "top" : "bottom", g_opt.display[index],
         s.width, s.height, tex_h, tex_w, s.x, s.height - s.y - s.h, s.w, s.h);
     if (index == 1) input_place(s.x, s.height - s.y - s.h, s.w, s.h, int(width));  // round 082
   }
-#ifndef OKARINA_VK_DISPLAY
-  glBindFramebuffer(GL_FRAMEBUFFER, 0);
-  glDisable(GL_DEPTH_TEST);
-  glDisable(GL_CULL_FACE);
-  glDisable(GL_BLEND);
-  glDisable(GL_SCISSOR_TEST);
-  glDisable(GL_STENCIL_TEST);
-  glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-  glViewport(0, 0, s.width, s.height);
-  glClearColor(0, 0, 0, 1);
-  const uint64_t c2 = count != nullptr ? cpu_ns() : 0;
-  const uint64_t b0 = now_ns();
-  glClear(GL_COLOR_BUFFER_BIT);
-#endif
   const uint64_t blit_w = now_ns(), blit_c = count != nullptr ? cpu_ns() : 0;
   const int filter = blit::filter({s.x, s.y, s.w, s.h}, int(tex_h), int(tex_w), g_opt.native == 2,
                                   g_opt.smooth != 0);
-#ifdef OKARINA_VK_DISPLAY
   if (filter && getenv("SHARP_ONLY")) {
     LOG("pica: STOP boss panel filter %d", filter);
     return false;
   }
-#else
-  buffer += blit_w - b0;
-  glActiveTexture(GL_TEXTURE0);
-  glBindTexture(GL_TEXTURE_2D, image);
-  const GLuint program = out.program, vao = out.vao;
-#ifdef BOSS_GAME
-  if ((filter == 2 && (g_opt.vulkan || getenv("DIRECT_PANEL"))) ||
-      (filter != 0 && getenv("SHARP_ONLY"))) {
-    LOG("pica: STOP boss panel filter %d", filter);
-    return false;
-  }
-#endif
-  // blit.h's `reduce` 2 reads through a linear sampler, made once in each context.
-  static GLuint linear = 0;
-  static EGLContext linear_in = EGL_NO_CONTEXT;  // a later run's context has no such sampler
-  if (filter == 2 && (linear == 0 || linear_in != context)) {
-    linear_in = context;
-    glGenSamplers(1, &linear);
-    glSamplerParameteri(linear, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glSamplerParameteri(linear, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glSamplerParameteri(linear, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glSamplerParameteri(linear, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-  }
-  // blit.h's `reduce` 0 reads through a nearest sampler, whatever the image's own filter is.
-  static GLuint nearest = 0;
-  static EGLContext nearest_in = EGL_NO_CONTEXT;
-  if (filter == 0 && (nearest == 0 || nearest_in != context)) {
-    nearest_in = context;
-    glGenSamplers(1, &nearest);
-    glSamplerParameteri(nearest, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glSamplerParameteri(nearest, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glSamplerParameteri(nearest, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glSamplerParameteri(nearest, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-  }
-  glBindSampler(0, filter == 2 ? linear : filter == 0 ? nearest : 0);
-  glViewport(s.x, s.y, s.w, s.h);
-  glUseProgram(program);
-#ifdef BOSS_GAME
-  if (g_opt.vulkan || getenv("DIRECT_PANEL"))
-    glUniform1f(glGetUniformLocation(program, "visible_width"), float(tex_w) / boss::panel_width());
-#endif
-  glUniform2i(glGetUniformLocation(program, "size"), GLint(tex_w), GLint(tex_h));
-  // --ei native 2 (ROADMAP item 111): the top's 800x480 on its 640x384 place, box-filtered (blit.h).
-  glUniform2i(glGetUniformLocation(program, "place"), s.w, s.h);
-  // Only with --ei native 2: at 1x and native 1 an image larger than a small surface keeps the
-  // nearest pick it always had.
-  glUniform1i(glGetUniformLocation(program, "reduce"), filter);
-  glBindVertexArray(vao);
-  glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-#endif
   int rects[21][4], rect_count = 0;
   // Round 150 (ROADMAP item 110): R3's counter, the top screen's new pictures in the last whole
   // second of the display's clock (counter.h), as digits in the bar above the image; nothing
@@ -1737,17 +1426,6 @@ bool present(const Display& out, Screen& s, uint32_t image, uint32_t width,
       g_counter_drawn.store(clock.rate.last, std::memory_order_relaxed);
     }
   }
-#ifndef OKARINA_VK_DISPLAY
-  if (rect_count > 0) {
-    glEnable(GL_SCISSOR_TEST);
-    glClearColor(1.0f, 0.85f, 0.2f, 1.0f);
-    for (int k = 0; k < rect_count; ++k) {
-      glScissor(rects[k][0], rects[k][1], rects[k][2], rects[k][3]);
-      glClear(GL_COLOR_BUFFER_BIT);
-    }
-    glDisable(GL_SCISSOR_TEST);
-  }
-#endif
   const bool grab = g_grab[index].due;
   if (grab) grab_surface(index, s.width, s.height);
   uint8_t* shot = nullptr;
@@ -1756,9 +1434,8 @@ bool present(const Display& out, Screen& s, uint32_t image, uint32_t width,
     shot = static_cast<uint8_t*>(malloc(size_t(s.width) * s.height * 4));
     if (!shot) LOG("FAIL shot: no memory for display %d", index);
   }
-#ifdef OKARINA_VK_DISPLAY
   const Overlay& o = g_overlay;
-  bool overlay = overlay_visible(index, s.width, s.height, context);
+  bool overlay = overlay_visible(index, s.width, s.height);
 #ifdef __ANDROID__
   // A menu can survive a resize. Repaint on the new canvas next iteration.
   const int scale = index ? 2 : 1;
@@ -1779,13 +1456,7 @@ bool present(const Display& out, Screen& s, uint32_t image, uint32_t width,
     free(shot);
     return false;
   }
-#else
-  overlay_draw(index, s.width, s.height, context, vao);
-#endif
   if (shot) write_shot(index, s.width, s.height, shot);
-#ifndef OKARINA_VK_DISPLAY
-  if (g_opt.profile == 2) glFinish();
-#endif
 #ifdef __ANDROID__
   buffer += acquire;
 #endif
@@ -1813,7 +1484,6 @@ bool present(const Display& out, Screen& s, uint32_t image, uint32_t width,
   bool ok;
   {
     ledger::Scope part(&ledger::render(), ledger::kSwap);
-#ifdef OKARINA_VK_DISPLAY
     ok = boss::flip(index);
 #ifdef __ANDROID__
     if (android_stale(index)) {
@@ -1828,9 +1498,6 @@ bool present(const Display& out, Screen& s, uint32_t image, uint32_t width,
       if (ok && picture && !index && !clock.screen[index].on) clock.rate.picture(now_ns());
     }
 #endif
-#else
-    ok = platform::swap(index, display, surface);  // eglSwapBuffers, and KMS's flip on Linux
-#endif
   }
   const uint64_t t1 = now_ns();
   *swap_ns += t1 - t;
@@ -1838,7 +1505,6 @@ bool present(const Display& out, Screen& s, uint32_t image, uint32_t width,
     const uint64_t t1c = cpu_ns();
     ++count->presents;
     uint64_t blit = blit_end_w - blit_w;
-#ifdef OKARINA_VK_DISPLAY
     // Only the wait inside compose() is included in blit. Android
     // acquires its swapchain image before placement.
 #ifdef __ANDROID__
@@ -1847,9 +1513,6 @@ bool present(const Display& out, Screen& s, uint32_t image, uint32_t width,
     blit -= std::min(buffer, blit);
 #endif
     const uint64_t buffer_cpu = 0;
-#else
-    const uint64_t buffer_cpu = (c1 - c0) + (blit_c - c2);
-#endif
     const uint64_t w[PresentCount::kParts - 1] = {buffer, blit, t1 - t};
     const uint64_t c[PresentCount::kParts - 1] = {buffer_cpu, blit_end_c - blit_c, t1c - tc};
     uint64_t ws = 0, cs = 0;
@@ -1867,114 +1530,17 @@ int compare_u64(const void* a, const void* b) {
   return x < y ? -1 : x > y;
 }
 
-#ifndef OKARINA_VK_DISPLAY
-// The GPU's time for each replayed frame (round 086): with --ei profile 1 or 2 and
-// GL_EXT_disjoint_timer_query, a TIME_ELAPSED query around session_frame() measures the GPU
-// time of the work that frame's replay queued (its draws, loads, transfers, read-backs), read a
-// few frames later so that nothing waits for it. Results from a frame during which the GPU
-// reported a disjoint operation (GPU_DISJOINT_EXT: the counter may be wrong) are dropped and
-// counted. The query runs on every frame from the first measured one; frames before are not
-// queried. Entry points from eglGetProcAddress (the extension's own, *EXT). The tokens, the
-// result in nanoseconds and the disjoint check are the extension's (`docs/reference/
-// EXT_disjoint_timer_query - Khronos.txt`: TIME_ELAPSED_EXT 0x88BF, GPU_DISJOINT_EXT 0x8FBB,
-// QUERY_RESULT(_AVAILABLE)_EXT 0x8866/0x8867, the core GL_QUERY_RESULT(_AVAILABLE) values). The
-// page warns that on "tiling GPUs fully realized might refer to the framebuffer being in tile
-// memory": the Mali-G52 is one, so the time may leave out writing tiles to memory.
-struct GpuTimer {
-  static constexpr GLenum kTimeElapsed = 0x88BF, kDisjoint = 0x8FBB;  // the extension's tokens
-  static constexpr int kRing = 8;
-  void (*gen)(GLsizei, GLuint*) = nullptr;
-  void (*begin)(GLenum, GLuint) = nullptr;
-  void (*end)(GLenum) = nullptr;
-  void (*get_uiv)(GLuint, GLenum, GLuint*) = nullptr;
-  void (*get_u64v)(GLuint, GLenum, uint64_t*) = nullptr;
-  GLuint id[kRing] = {};
-  bool pending[kRing] = {};
-  int next = 0;
-  bool usable = false, running = false;
-  uint64_t sum_ns = 0;
-  uint32_t frames = 0, disjoint = 0, skipped = 0;
 
-  void open(bool wanted, bool has_extension) {
-    if (!wanted || !has_extension) return;
-    gen = reinterpret_cast<void (*)(GLsizei, GLuint*)>(eglGetProcAddress("glGenQueriesEXT"));
-    begin = reinterpret_cast<void (*)(GLenum, GLuint)>(eglGetProcAddress("glBeginQueryEXT"));
-    end = reinterpret_cast<void (*)(GLenum)>(eglGetProcAddress("glEndQueryEXT"));
-    get_uiv = reinterpret_cast<void (*)(GLuint, GLenum, GLuint*)>(
-        eglGetProcAddress("glGetQueryObjectuivEXT"));
-    get_u64v = reinterpret_cast<void (*)(GLuint, GLenum, uint64_t*)>(
-        eglGetProcAddress("glGetQueryObjectui64vEXT"));
-    usable = gen != nullptr && begin != nullptr && end != nullptr && get_uiv != nullptr &&
-             get_u64v != nullptr;
-    if (usable) {
-      while (glGetError() != GL_NO_ERROR) {
-      }
-      gen(kRing, id);
-      GLint d = 0;
-      glGetIntegerv(kDisjoint, &d);  // clears the flag
-      usable = glGetError() == GL_NO_ERROR;
-    }
-    LOG("GPU timer: %s", usable ? "TIME_ELAPSED queries per replayed frame" : "not usable");
-  }
-  void reset() { sum_ns = 0, frames = disjoint = skipped = 0; }
-  // Reads the results that are ready (all of them when `wait`).
-  void poll(bool wait) {
-    for (int n = 0; n < kRing; ++n) {
-      const int i = (next + n) % kRing;
-      if (!pending[i]) continue;
-      GLuint ready = 0;
-      get_uiv(id[i], GL_QUERY_RESULT_AVAILABLE, &ready);
-      if (!ready && !wait) return;  // in order: a later one is not ready either
-      uint64_t ns = 0;
-      get_u64v(id[i], GL_QUERY_RESULT, &ns);
-      pending[i] = false;
-      GLint d = 0;
-      glGetIntegerv(kDisjoint, &d);
-      if (d != 0) ++disjoint;
-      else sum_ns += ns, ++frames;
-    }
-  }
-  void start() {
-    if (!usable) return;
-    poll(false);
-    if (pending[next]) {  // the ring is full: this frame is not queried
-      ++skipped;
-      return;
-    }
-    begin(kTimeElapsed, id[next]);
-    // Round 111: since round 107 the replay runs with the context current on no surface, and the
-    // RG DS's Mali refuses the begin there with GL_INVALID_OPERATION, which the replay's own error
-    // check then took as its own ("FAIL GL: bind 0x0502 ..." at the first measured frame: every
-    // --ei profile run ended FAIL). A refused begin is taken here, said once, and the timer is
-    // off for the run; the stage times do not need it.
-    if (const GLenum e = glGetError(); e != GL_NO_ERROR) {
-      usable = false;
-      LOG("GPU timer: the begin of a TIME_ELAPSED query failed (GL error 0x%x): no timer queries "
-          "from here on", e);
-      return;
-    }
-    running = true;
-  }
-  void stop() {
-    if (!running) return;
-    end(kTimeElapsed);
-    pending[next] = true;
-    next = (next + 1) % kRing;
-    running = false;
-  }
-};
-#endif
-
-// Round 111 (ROADMAP item 75, D26 rule 5): with --ei profile 1 or 2, where the time between two
+// With --ei profile 1 or 2, where the time between two
 // frames shown in the measure window goes. Each interval (from one frame's swaps done to the
 // next's) is split into the app's wait for the guest's frames, the replay's stages (profile.h:
-// shader builds and texture uploads, the cache misses; read-backs; DisplayTransfer; the rest of
+// shader builds and texture uploads; DisplayTransfer; the rest of
 // the replay), the present (the screens' textures and the blit, without the swaps), the swaps,
 // and what is left (the loop itself). An interval over kSlowNs took more than one refresh; it is
 // counted under its largest part. The parts are CPU time on this thread (CLOCK_MONOTONIC): GPU
 // work shows where the CPU waits for it, mostly in the swaps.
 struct Causes {
-  enum : int { kWait, kShader, kTexture, kReadBack, kTransfer, kReplay, kPresent, kSwap, kOther, kN };
+  enum : int { kWait, kShader, kTexture, kTransfer, kReplay, kPresent, kSwap, kOther, kN };
   static constexpr uint64_t kRefreshNs = 16666667, kSlowNs = 20000000;  // 60 Hz; 1.2 refreshes
   uint64_t snap[profile::kStages] = {}, snap_count[profile::kStages] = {};
   uint64_t wait = 0, present = 0, swap = 0;  // since the last frame shown
@@ -2011,12 +1577,9 @@ struct Causes {
     part[kWait] = wait;
     part[kShader] = d(profile::kShader);
     part[kTexture] = d(profile::kTexUpload);
-    part[kReadBack] = d(profile::kGpuWait) + d(profile::kReadColour) + d(profile::kDetileColour) +
-                      d(profile::kDepthPass) + d(profile::kDetileDepth);
     part[kTransfer] = d(profile::kTransfer);
     part[kReplay] = d(profile::kParse) + d(profile::kDraw) + d(profile::kDrawArrays) +
-                    d(profile::kDrawConfig) + d(profile::kDrawGl) + d(profile::kFlush) +
-                    d(profile::kLoad);
+                    d(profile::kDrawVk) + d(profile::kFlush) + d(profile::kLoad);
     part[kPresent] = present;
     part[kSwap] = swap;
     uint64_t sum = 0;
@@ -2043,7 +1606,7 @@ struct Causes {
     take();
   }
   void log() const {
-    static const char* const kName[kN] = {"wait", "shader", "texture", "read-back", "transfer",
+    static const char* const kName[kN] = {"wait", "shader", "texture", "transfer",
                                           "replay", "present", "swap", "other"};
     char by[600] = "", all[600] = "", in_slow[600] = "";
     for (int c = 0; c < kN; ++c) {
@@ -2143,18 +1706,9 @@ struct Window {
     }
     const uint32_t vblanks = got_k - k0;  // one screen's VBlanks: one per frame (above)
     const double span = double(got_pub - pub0) / 1e9;
-    // Spike S44: the second's slow texture misses (profile.h), before its WINDOW line.
-    for (uint32_t i = 0; i < profile::tex_slow_n; ++i) {
-      char line[700];
-      profile::format_tex_miss(line, sizeof line, profile::tex_slow[i]);
-      LOG("%s", line);
-    }
-    if (profile::tex_slow_lost != 0) LOG("TEXMISS: %u more not kept", profile::tex_slow_lost);
-    profile::tex_slow_n = profile::tex_slow_lost = 0;
-    profile::tex_mem_mark();
     LOG("WINDOW %.0f s: guest frames %u-%u; audio read %u, underruns %u, silence %llu; ms wait "
-        "%.1f parse %.1f draw %.1f (%llu draws: arrays %.1f config %.1f gl %.1f rest %.1f) flush "
-        "%.1f load %.1f read-back %.1f transfer %.1f shader %.1f "
+        "%.1f parse %.1f draw %.1f (%llu draws: arrays %.1f vk %.1f rest %.1f) flush "
+        "%.1f load %.1f transfer %.1f shader %.1f "
         "(%llu) texture %.1f (%llu) present %.1f swap %.1f; longest interval %.1f ms; on the "
         "display top: on time %llu, late %llu (2+ %llu), early %llu, load pauses %llu; bottom: on "
         "time %llu, late %llu (2+ %llu), early %llu, load pauses %llu; audio callback us p50 %u p95 "
@@ -2162,13 +1716,10 @@ struct Window {
         "guest VBlanks %.4f a second (%u)",
         double(t - since) / 1e9, from_k, k, a.read - a0.read, a.underruns - a0.underruns,
         (unsigned long long)(a.silent - a0.silent), double(wait) / 1e6, ms(profile::kParse),
-        ms(profile::kDraw) + ms(profile::kDrawArrays) + ms(profile::kDrawConfig) +
-            ms(profile::kDrawGl),
+        ms(profile::kDraw) + ms(profile::kDrawArrays) + ms(profile::kDrawVk),
         (unsigned long long)(profile::count[profile::kDraw] - snap_count[profile::kDraw]),
-        ms(profile::kDrawArrays), ms(profile::kDrawConfig), ms(profile::kDrawGl),
+        ms(profile::kDrawArrays), ms(profile::kDrawVk),
         ms(profile::kDraw), ms(profile::kFlush), ms(profile::kLoad),
-        ms(profile::kGpuWait) + ms(profile::kReadColour) + ms(profile::kDetileColour) +
-            ms(profile::kDepthPass) + ms(profile::kDetileDepth),
         ms(profile::kTransfer), ms(profile::kShader),
         (unsigned long long)(profile::count[profile::kShader] - snap_count[profile::kShader]),
         ms(profile::kTexUpload),
@@ -2826,9 +2377,7 @@ void wake_step(Run& r, boundary::Control& c) {
 bool park(Run& r, bool sound, const boundary::Control& c) {
   std::unique_lock<std::mutex> l(g_present_mu);
   if (!g_paused || g_quit) return false;
-#ifdef OKARINA_VK_DISPLAY
   park_display();
-#endif
   const uint64_t t0 = now_ns();
   const uint32_t gt = boundary::load(c.guest_timeouts), at = boundary::load(c.audio_timeouts);
   LOG("PAUSE after frame %u: no frame is read or shown until the app is back; the guest waits on "
@@ -2969,9 +2518,6 @@ bool menu_hold(Run& r, bool sound, const boundary::Control& c, const Display& ou
   s.set.counter = g_counter.load() ? 1 : 0;  // R3 may have changed it
   s.finger = false;
   s.sizes = platform::chooses_size();
-#if defined(PLUS_VULKAN) && !defined(OKARINA_VK_DISPLAY)
-  if (getenv("DUAL_SCREEN")) s.sizes = false;
-#endif
   const uint64_t t0 = now_ns();
   const uint32_t gt = boundary::load(c.guest_timeouts), at = boundary::load(c.audio_timeouts);
   LOG("MENU opened after frame %u: no frame is read until it closes; the guest waits on the full "
@@ -2983,29 +2529,16 @@ bool menu_hold(Run& r, bool sound, const boundary::Control& c, const Display& ou
     for (int i = 0; i < 2; ++i) {
       uint32_t rows = 0, tex_w = 0, tex_h = 0;
       uint32_t image = 0;
-#ifdef BOSS_GAME
       image = boss::game_texture(i, &rows, &tex_w, &tex_h);
-#endif
-#ifndef OKARINA_VK_DISPLAY
-      if (!image) image = session_screen_texture(r.session, i, &rows, &tex_w, &tex_h);
-      if (image == 0) continue;
-#endif
       uint64_t swap = 0, buffer = 0;
       if (!present(out, screen[i], image, rows, tex_w, tex_h, i, &swap, clock, false,
                    &buffer, nullptr)) {
-#ifdef OKARINA_VK_DISPLAY
         LOG("FAIL Vulkan present display %d under the menu", g_opt.display[i]);
         g_quit_why.store("cannot present the Vulkan menu");
         g_quit.store(true);
         return false;
-#else
-        LOG("FAIL present display %d under the menu: EGL error 0x%x", g_opt.display[i], eglGetError());
-#endif
       }
     }
-#ifndef OKARINA_VK_DISPLAY
-    eglMakeCurrent(out.handle, EGL_NO_SURFACE, EGL_NO_SURFACE, out.context);
-#endif
     return true;
   };
   auto reserve = [&](uint32_t kind) {
@@ -3086,9 +2619,7 @@ bool menu_hold(Run& r, bool sound, const boundary::Control& c, const Display& ou
     {
       std::unique_lock<std::mutex> l(g_present_mu);
       if (g_paused) {  // the lid: the surfaces are gone; the menu is drawn again on the new ones
-#ifdef OKARINA_VK_DISPLAY
         park_display();
-#endif
         g_resume_cv.wait(l, [] { return !g_paused || g_quit.load(); });
         dirty = true;
         continue;
@@ -3135,8 +2666,8 @@ bool menu_hold(Run& r, bool sound, const boundary::Control& c, const Display& ou
         if (top.w != 0 && bottom.w != 0) {
           menu::paint_top(s, v, top);
           menu::paint_bottom(s, v, bottom);
-          overlay_upload(0, out.context);
-          overlay_upload(1, out.context);
+          overlay_upload(0);
+          overlay_upload(1);
           g_overlay.menu = true, g_overlay.top_is_toast = false;
         }
         if (g_opt.shot > 0) g_shot_menu = g_shot_due[0] = g_shot_due[1] = true;
@@ -3219,152 +2750,6 @@ bool record_begin(const char* save, char* dir, size_t dir_size) {
   return true;
 }
 
-#ifndef OKARINA_VK_DISPLAY
-// ROADMAP item 141: a stage program the draw path links from source in play (its binary was not
-// in the cache: a material the list before play did not hold, or a cache the first start did not
-// fill), one line each with its keys and time (fshader.h set_link_log).
-// The vertex programs this run's draws loaded or linked (load_in_play, link_in_play: render
-// thread), for vertex.keys at the run's end (PreloadList): okarina-linux loads them once before
-// play (app/linux/prelink.h run), because Mesa on Panfrost took 21.6-23.3 s to load one
-// with its own shader cache cold (RG DS Plus, 2026-12-13, a replay of a played run).
-// And for fragment.keys the fragment program each of them was first drawn with (the stage load
-// or link that follows the vertex program's, fshader.cpp separable()): prelink draws once with
-// such a pair.
-uint64_t g_used_vertex[64], g_used_fragment[64];
-uint32_t g_nused_vertex = 0, g_nused_fragment = 0;
-bool g_fragment_wanted = false;
-void used_vertex(uint64_t key) {
-  for (uint32_t i = 0; i < g_nused_vertex; ++i)
-    if (g_used_vertex[i] == key) return;
-  if (g_nused_vertex < sizeof g_used_vertex / sizeof g_used_vertex[0])
-    g_used_vertex[g_nused_vertex++] = key, g_fragment_wanted = true;
-}
-void used_fragment(uint64_t key) {
-  if (!g_fragment_wanted) return;
-  g_fragment_wanted = false;
-  for (uint32_t i = 0; i < g_nused_fragment; ++i)
-    if (g_used_fragment[i] == key) return;
-  g_used_fragment[g_nused_fragment++] = key;  // at most one a vertex key: 64
-}
-
-// The fragment programs this run's draws took, loaded or linked (the same two logs), oldest first,
-// for drawn.keys at the run's end (PreloadList); past the array's end the oldest half is dropped.
-uint64_t g_drawn[1024];
-uint32_t g_ndrawn = 0;
-void drawn_fragment(uint64_t key) {
-  constexpr uint32_t kCap = sizeof g_drawn / sizeof g_drawn[0];
-  if (g_ndrawn == kCap) {
-    memmove(g_drawn, g_drawn + kCap / 2, sizeof(uint64_t) * (kCap / 2));
-    g_ndrawn = kCap / 2;
-  }
-  g_drawn[g_ndrawn++] = key;
-}
-
-void link_in_play(const char* stage, uint64_t glsl_hash, uint64_t key, double ms) {
-  LOG("shader link in play: %s glsl %016llx file %016llx.bin in %.1f ms", stage,
-      (unsigned long long)glsl_hash, (unsigned long long)key, ms);
-  if (strcmp(stage, "vertex") == 0) used_vertex(key);
-  if (strcmp(stage, "fragment") == 0) used_fragment(key), drawn_fragment(key);
-}
-
-// The linked pairs this run's draws took (load_in_play, render thread), oldest first, for
-// preload.keys at the run's end (PreloadList); past the array's end the oldest half is dropped.
-uint64_t g_used_pairs[1024];
-uint32_t g_nused_pairs = 0, g_preload_taken = 0;
-
-// Each saved program binary a draw loads (fshader.h set_load_log), one line each with its time:
-// on Panfrost a glProgramBinary took 90-1000 ms on the render thread (round 300), on Mali ~1 ms.
-void load_in_play(const char* stage, uint64_t key, double ms, bool ok) {
-  if (strcmp(stage, "fragment, held") == 0) {  // no file read: counted at the run's end
-    used_fragment(key), drawn_fragment(key);
-    return;
-  }
-  LOG("shader binary load in play: %s file %016llx.bin %s in %.1f ms", stage,
-      (unsigned long long)key, ok ? "loaded" : "REFUSED", ms);
-  if (ok && strcmp(stage, "vertex") == 0) used_vertex(key);
-  if (ok && strcmp(stage, "fragment") == 0) used_fragment(key), drawn_fragment(key);
-  if (!ok || strncmp(stage, "linked", 6) != 0) return;
-  if (strstr(stage, "preloaded") != nullptr) ++g_preload_taken;
-  constexpr uint32_t kCap = sizeof g_used_pairs / sizeof g_used_pairs[0];
-  if (g_nused_pairs == kCap) {
-    memmove(g_used_pairs, g_used_pairs + kCap / 2, sizeof(uint64_t) * (kCap / 2));
-    g_nused_pairs = kCap / 2;
-  }
-  g_used_pairs[g_nused_pairs++] = key;
-}
-
-// ROADMAP item 147 slice 7: the shader cache's preload.keys (preload_keys.h), read at the run's
-// start and, at its end (play()'s return, the context current), written with the pairs the run's
-// draws took first; the preloaded programs no draw took are deleted then.
-// The same for vertex.keys (vpath), the vertex programs the run's draws loaded or linked first.
-struct PreloadList {
-  char path[1300] = "";  // "" without a shader cache: nothing read, held or written
-  char vpath[1300] = "", fpath[1300] = "";
-  // drawn.keys, the fragment programs the runs' draws took, held while waiting (fshader.h
-  // hold_open); "" without the separable pipelines or with lever bit 8.
-  char dpath[1300] = "";
-  uint64_t drawn[kPreloadKeys];
-  uint32_t ndrawn = 0;
-  uint64_t old[kPreloadKeys];
-  uint32_t nold = 0;
-  ~PreloadList() {
-    if (path[0] == '\0') return;
-    if (dpath[0] != '\0') {
-      const fshader::HoldCounts held = fshader::hold_counts();
-      fshader::hold_drop();
-      const bool kept = preload_keys_write(dpath, g_drawn, g_ndrawn, drawn, ndrawn);
-      LOG("shader fragments: %u listed, %u loaded while waiting%s, %u of them taken by draws; %u "
-          "drawn this run, %s %s", held.listed, held.held,
-          held.stopped ? " (stopped by the memory reserve)" : "", held.taken, g_ndrawn, dpath,
-          kept ? "written" : "NOT written");
-    }
-    const uint32_t left = fshader::preload_drop();
-    const bool written = preload_keys_write(path, g_used_pairs, g_nused_pairs, old, nold);
-    LOG("shader preload: %u taken by draws, %u dropped untaken; %u pair loads this run, %s %s",
-        g_preload_taken, left, g_nused_pairs, path, written ? "written" : "NOT written");
-    if (vpath[0] == '\0') return;
-    uint64_t vold[kPreloadKeys];
-    const uint32_t nvold = preload_keys_read(vpath, vold, kPreloadKeys);
-    const bool vwritten = preload_keys_write(vpath, g_used_vertex, g_nused_vertex, vold, nvold);
-    const uint32_t nfold = preload_keys_read(fpath, vold, kPreloadKeys);
-    const bool fwritten = preload_keys_write(fpath, g_used_fragment, g_nused_fragment, vold, nfold);
-    LOG("shader vertex keys: %u vertex programs this run, %s %s; %u fragment programs first drawn "
-        "with them, %s %s", g_nused_vertex, vpath, vwritten ? "written" : "NOT written",
-        g_nused_fragment, fpath, fwritten ? "written" : "NOT written");
-  }
-};
-
-// The preload's bound (core::Start::preload_reserve_mb): asked by fshader::preload before each
-// pair it loads; the MemAvailable it read last, and whether it ended the preload.
-uint64_t g_preload_avail_kb = 0;
-bool g_preload_stopped = false;
-bool preload_room_left() {
-  const bool room = preload_room("/proc/meminfo", uint32_t(g_opt.preload_reserve_mb),
-                                 &g_preload_avail_kb);
-  g_preload_stopped = !room;
-  return room;
-}
-
-// ROADMAP item 151 (the linked programs, lever bit 5 clear): a linked pair the cache has no binary of is linked on the pair
-// thread (pairlink.h), never by a draw; one line each, and one for the run at its end.
-void link_off_render(uint64_t key, double ms, bool ok) {
-  if (key == 0) LOG("shader pairs: FAIL the pair thread has no EGL context: pairs stay separable");
-  else LOG("shader pair linked off the render thread: file %016llx.bin %s in %.1f ms",
-           (unsigned long long)key, ok ? "saved" : "FAILED", ms);
-}
-struct PairThread {
-  bool on = false;
-  ~PairThread() {
-    if (!on) return;
-    fshader::set_pair_queue(nullptr);
-    pairlink::stop();
-    const pairlink::Counts n = pairlink::counts();
-    LOG("shader pairs: %u queued, %u linked off the render thread (%.1f s, max %.1f s), %u "
-        "failed, %u not reached by the run's end", n.queued, n.linked, n.ms_sum / 1e3,
-        n.ms_max / 1e3, n.failed, n.dropped);
-  }
-};
-#endif
 
 // A window normally sees one guest frame per VBlank (60 Hz) plus the first timestamp.
 // Allow faster runs to grow up to the previous per-series limit.
@@ -3397,9 +2782,6 @@ struct FrameSamples {
 
 void play(Run& r, const Display& out, Screen* screen, DisplayClock& clock) {
   const ClockDisplay display = out.handle;
-#ifndef OKARINA_VK_DISPLAY
-  GpuTimer& gpu_timer = *out.timer;
-#endif
   const bool measuring = g_opt.measure_s > 0;
   FrameSamples shown_times, frame_work;
   if (measuring) {
@@ -3442,75 +2824,6 @@ void play(Run& r, const Display& out, Screen* screen, DisplayClock& clock) {
     }
     if (sd == PrivateDir::kRepaired) LOG("repaired %s: %s, now 700", save, why_dir);
   }
-#ifndef OKARINA_VK_DISPLAY
-  // Round 123: linked GL programs are kept as binaries in the app's private storage, so a run
-  // after the first loads them in ~1 ms instead of linking for seconds (fshader.h,
-  // set_binary_dir). A directory that is refused leaves the cache off.
-  char shaders[1200];
-  snprintf(shaders, sizeof shaders, "%s/shader-cache", g_opt.files);
-  const PrivateDir cd = private_dir(shaders, why_dir, sizeof why_dir);
-  const bool shader_cache = !g_opt.vulkan && cd != PrivateDir::kRefused;
-  if (cd == PrivateDir::kRepaired) LOG("repaired %s: %s, now 700", shaders, why_dir);
-  fshader::set_binary_dir(shader_cache ? shaders : nullptr);
-  fshader::set_link_log(link_in_play);
-  fshader::set_load_log(load_in_play);
-  PairThread pair_thread;
-  if (shader_cache && (pipeline::levers & pipeline::kLeverSeparable) == 0) {
-    char why_pairs[128];
-    pairlink::set_log(link_off_render);
-    if (pairlink::start(display, 0, why_pairs, sizeof why_pairs)) {
-      fshader::set_pair_queue(pairlink::queue);
-      pair_thread.on = true;
-    } else {
-      LOG("shader pairs: no pair thread (%s): pairs not saved link in play", why_pairs);
-    }
-  }
-  ReadAhead ahead;
-  if (shader_cache && g_opt.slow_files != 0)
-    ahead.start(shaders, [](uint32_t files, uint64_t bytes, double ms) {
-      LOG("shader cache: %u files, %.1f MB read ahead in %.0f ms", files, double(bytes) / 1e6, ms);
-    });
-  if (shader_cache) LOG("shader cache: %s", shaders);
-  else if (!g_opt.vulkan) LOG("shader cache: off (%s refused: %s)", shaders, why_dir);
-  // ROADMAP item 147 slice 7: on Panfrost each saved linked pair a draw loaded took 75-154 ms on
-  // the render thread, and every silent or late second of p5-scene2 held some (docs/perf.md,
-  // round 301's attribution); with g_opt.preload the pairs earlier runs took are loaded here,
-  // before the guest starts, and a draw takes the held program (fshader.h preload).
-  PreloadList preload_list;
-  g_nused_pairs = 0, g_preload_taken = 0, g_nused_vertex = 0, g_nused_fragment = 0;
-  g_fragment_wanted = false, g_ndrawn = 0;
-  if (shader_cache) {
-    snprintf(preload_list.path, sizeof preload_list.path, "%s/preload.keys", shaders);
-    snprintf(preload_list.vpath, sizeof preload_list.vpath, "%s/vertex.keys", shaders);
-    snprintf(preload_list.fpath, sizeof preload_list.fpath, "%s/fragment.keys", shaders);
-    preload_list.nold = preload_keys_read(preload_list.path, preload_list.old, kPreloadKeys);
-    if (g_opt.preload != 0) {
-      const uint64_t t0 = now_ns();
-      g_preload_stopped = false, g_preload_avail_kb = 0;
-      const bool bounded = g_opt.preload_reserve_mb > 0;
-      const uint32_t held = fshader::preload(preload_list.old, preload_list.nold,
-                                             bounded ? preload_room_left : nullptr);
-      LOG("shader preload: %u of %u listed pairs loaded before play in %.0f ms", held,
-          preload_list.nold, double(now_ns() - t0) / 1e6);
-      if (bounded) {
-        uint64_t after = 0;
-        preload_mem_available_kb("/proc/meminfo", &after);
-        LOG("shader preload: %s the reserve of %d MB (MemAvailable %llu MB when asked last, %llu "
-            "MB after)", g_preload_stopped ? "stopped by" : "within", g_opt.preload_reserve_mb,
-            (unsigned long long)(g_preload_avail_kb / 1024), (unsigned long long)(after / 1024));
-      }
-    } else {
-      LOG("shader preload: off (%u pairs listed)", preload_list.nold);
-    }
-    if ((pipeline::levers & pipeline::kLeverSeparable) != 0 &&
-        (pipeline::levers & pipeline::kLeverNoHold) == 0) {
-      snprintf(preload_list.dpath, sizeof preload_list.dpath, "%s/drawn.keys", shaders);
-      preload_list.ndrawn = preload_keys_read(preload_list.dpath, preload_list.drawn, kPreloadKeys);
-      LOG("shader fragments: %u to load while waiting",
-          fshader::hold_open(preload_list.drawn, preload_list.ndrawn));
-    }
-  }
-#endif
   // Item 131: the savestates live in <states>/<name>/ (docs/savestate.md, "In the app"); a
   // directory that is refused leaves every save and load refused by name, the run goes on.
   // Item 140: with the shared saves, <states> is Okarina-RGDS/states beside them.
@@ -3679,20 +2992,19 @@ void play(Run& r, const Display& out, Screen* screen, DisplayClock& clock) {
     argv[argc++] = stop_frame;
     LOG("guest: --stop-at-frame %d (the intent's stop_frame): a STOP is forced there", g_opt.stop_frame);
   }
-#ifdef PLUS_VULKAN
   argv[argc++] = const_cast<char*>(boss::live_lists() ? "--boundary-refs" : "--boundary");
-#else
-  argv[argc++] = const_cast<char*>("--boundary");
-#endif
   argv[argc++] = path;
   if (r.part_fd >= 0) {  // state_part.h
     argv[argc++] = const_cast<char*>("--state-part-fd");
     argv[argc++] = const_cast<char*>("4");
   }
   char lever[16];
-  // Bits 0, 4 to 9, 11 and 12 (pipeline::kRendererLevers) are the renderer's, kept here; the other bits are
-  // the guest's, which refuses a bit no lever has (exit 2, its log says why).
-  if (const unsigned guest_levers = unsigned(g_opt.lever) & ~pipeline::kRendererLevers; guest_levers != 0) {
+  // Older launchers also set bits 0, 5-9 and 12 for renderer options.
+  // Reserve those positions so old masks still work. Forward unknown bits
+  // outside these positions for the guest to validate and name.
+  constexpr unsigned reserved = 1u | (31u << 5) | (1u << 12);
+  const unsigned guest_levers = unsigned(g_opt.lever) & ~(reserved | pipeline::kRendererLevers);
+  if (guest_levers != 0) {
     snprintf(lever, sizeof lever, "%u", guest_levers);
     argv[argc++] = const_cast<char*>("--lever");
     argv[argc++] = lever;
@@ -3850,26 +3162,19 @@ void play(Run& r, const Display& out, Screen* screen, DisplayClock& clock) {
       const double f = 1e6 * double(nwork);
       const uint64_t* p = profile::ns;
       LOG("MEASURE stages, profile %d, mean ms per frame over %zu frames: wait %.3f | replay: "
-          "parse %.3f draw %.3f (arrays %.3f config %.3f gl %.3f rest %.3f, %.1f draws) flush "
-          "%.3f load %.3f gpu-wait %.3f read-colour %.3f "
-          "detile-colour %.3f depth-pass %.3f detile-depth %.3f transfer %.3f | screens %.3f "
+          "parse %.3f draw %.3f (arrays %.3f vk %.3f rest %.3f, %.1f draws) flush "
+          "%.3f load %.3f transfer %.3f | screens %.3f "
           "present %.3f swap %.3f",
           g_opt.profile, nwork, double(app_wait) / f, double(p[profile::kParse]) / f,
-          double(p[profile::kDraw] + p[profile::kDrawArrays] + p[profile::kDrawConfig] +
-                 p[profile::kDrawGl]) / f,
-          double(p[profile::kDrawArrays]) / f, double(p[profile::kDrawConfig]) / f,
-          double(p[profile::kDrawGl]) / f, double(p[profile::kDraw]) / f,
+          double(p[profile::kDraw] + p[profile::kDrawArrays] + p[profile::kDrawVk]) / f,
+          double(p[profile::kDrawArrays]) / f,
+          double(p[profile::kDrawVk]) / f, double(p[profile::kDraw]) / f,
           double(profile::count[profile::kDraw]) * 1e6 / f, double(p[profile::kFlush]) / f,
-          double(p[profile::kLoad]) / f, double(p[profile::kGpuWait]) / f,
-          double(p[profile::kReadColour]) / f, double(p[profile::kDetileColour]) / f,
-          double(p[profile::kDepthPass]) / f, double(p[profile::kDetileDepth]) / f,
+          double(p[profile::kLoad]) / f,
           double(p[profile::kTransfer]) / f, double(app_shown) / f, double(app_present) / f,
           double(app_swap) / f);
     }
     if (g_opt.profile != 0) {
-      char changed[1024];  // per draw what changed since the draw before (profile.h)
-      profile::format_changes(changed, sizeof changed);
-      LOG("MEASURE draws: %s", changed);
       causes.log();
       // The present's parts (PresentCount): ms a present, wall/CPU, per screen; one line.
       char parts[2][300];
@@ -3908,15 +3213,6 @@ void play(Run& r, const Display& out, Screen* screen, DisplayClock& clock) {
           out > 0 ? 100.0 * double(a.silent - audio_at_window.silent) / out : 0.0, a.xruns, cb.p50,
           cb.p95, window.cb_max_all, cb.count);
     }
-#ifndef OKARINA_VK_DISPLAY
-    if (gpu_timer.usable) {
-      gpu_timer.poll(true);
-      LOG("MEASURE gpu (timer queries) replay per queried frame: mean %.3f ms over %u frames, "
-          "%u dropped as disjoint, %u not queried (ring full)",
-          gpu_timer.frames > 0 ? double(gpu_timer.sum_ns) / 1e6 / gpu_timer.frames : 0.0,
-          gpu_timer.frames, gpu_timer.disjoint, gpu_timer.skipped);
-    }
-#endif
   };
   // The render thread's CPU time, for the guest's picture in between (boundary.h app_busy_us):
   // written after each frame it took. Not wall time: a swap that waits for a buffer the display
@@ -3983,19 +3279,6 @@ void play(Run& r, const Display& out, Screen* screen, DisplayClock& clock) {
       audio_read_before = a.read;
       audio_next += 10000000000ull;
     }
-#ifndef OKARINA_VK_DISPLAY
-    // Nothing to replay yet: a millisecond of work ahead. The guest publishes a frame a VBlank,
-    // 16.7 ms.
-    // And one fragment program (fshader.h hold_step: 1.5 ms at p50). Before the first frame there
-    // is nothing to be late for: 50 ms of them at a time, the loop's other work in between.
-    if (boundary::load(c.frame_seq) == k) {
-      session_idle(session, 1000000);
-      const uint64_t until = now_ns() + (k == r.first ? 50000000u : 0u);
-      while (fshader::hold_step(g_opt.preload_reserve_mb > 0 ? preload_room_left : nullptr) &&
-             now_ns() < until && boundary::load(c.frame_seq) == k && !g_quit) {
-      }
-    }
-#endif
     const uint8_t* record;
     uint32_t size;
     bool bad;
@@ -4109,10 +3392,6 @@ void play(Run& r, const Display& out, Screen* screen, DisplayClock& clock) {
     if (!stopping && measure_from != 0 && w0 >= measure_from && !counting) {
       counting = true;  // the first measured frame: the stages count from here
       profile::reset();
-#ifndef OKARINA_VK_DISPLAY
-      gpu_timer.poll(true);
-      gpu_timer.reset();
-#endif
       clock.reset();
       app_wait = app_shown = app_present = app_swap = 0;
       pcount = PresentCount();
@@ -4141,18 +3420,12 @@ void play(Run& r, const Display& out, Screen* screen, DisplayClock& clock) {
       sched.scan(), clock.threads = sched.n;  // round 153: threads the guest started since
     }
     if (counted) app_wait += w0 - wait0, causes.wait += w0 - wait0, window.wait += w0 - wait0;
-#ifndef OKARINA_VK_DISPLAY
-    if (counted) gpu_timer.start();
-#endif
     // Round 153: this frame's publish time (boundary.h), and the replay's stages for the LATE lines.
     const uint64_t pub = boundary::published_ns(m, k);
     const bool late_on = counted && profile_has(core::kProfileOffLate);
     uint64_t st[profile::kStages] = {};
-    const uint64_t q0 = profile::query_count, qns0 = profile::query_ns;
     if (late_on) memcpy(st, profile::ns, sizeof st);
     ledger::render().enter(ledger::kReplay);
-    profile::tex_frame = {};
-#ifdef BOSS_GAME
     if (clock.release_early) {
       // next() bounds the record to a single slot. Keep an aligned copy
       // until replay has consumed it, letting the guest publish in parallel.
@@ -4162,35 +3435,17 @@ void play(Run& r, const Display& out, Screen* screen, DisplayClock& clock) {
       boundary::done(m, k);
     }
     const int rc = boss::game_frame(session, record, size, k);
-#else
-    const int rc = session_frame(session, record, size, k, nullptr);
-#endif
-    // A frame whose new textures took about a quarter of a picture's 33.3 ms (guest frame 5108 of the
-    // boss replay on the RG DS Plus: docs/architecture/09-performance.md, "What fails boss").
-    if (profile::tex_frame.total_ns >= 8000000) {
-      char burst[400];
-      profile::format_tex_frame(burst, sizeof burst, profile::tex_frame);
-      LOG("TEXFRAME %u: %s", k, burst);
-    }
     ledger::render().enter(ledger::kLoop);
-#ifdef OKARINA_VK_DISPLAY
     if (g_opt.profile == 2 && rc == 0) boss::wait_game();
-#else
-    gpu_timer.stop();
-#endif
     if (late_on) {
       uint64_t d[profile::kStages];
       for (int i = 0; i < profile::kStages; ++i) d[i] = profile::ns[i] - st[i];
-      const uint64_t draw = d[profile::kDraw] + d[profile::kDrawArrays] +
-                            d[profile::kDrawConfig] + d[profile::kDrawGl];
+      const uint64_t draw = d[profile::kDraw] + d[profile::kDrawArrays] + d[profile::kDrawVk];
       uint64_t all = 0;
       for (int i = 0; i < profile::kStages; ++i) all += d[i];
       acc.parse += d[profile::kParse], acc.draw += draw, acc.rest += all - draw - d[profile::kParse];
-      acc.queries += profile::query_count - q0, acc.query_ns += profile::query_ns - qns0;
     }
-#ifdef BOSS_GAME
     if (!clock.release_early)
-#endif
       boundary::done(m, k);
     // From finding the slot to freeing it, excluding the display and GPU completion.
     if (measuring && counted && !frame_work.append(now_ns() - w0)) {
@@ -4235,14 +3490,6 @@ void play(Run& r, const Display& out, Screen* screen, DisplayClock& clock) {
     clock.recv = w0, clock.pub = pub;  // round 153
     if (changes != r.changes_seen) r.game_frame = k - 1, r.changes_seen = changes;
     const uint32_t newer = boundary::load(c.frame_seq) - k;
-#ifdef BOSS_GAME
-    if (clock.sample_count < std::size(clock.samples)) {
-      const auto elapsed = now_ns() - w0;
-      const auto a = audio::counts();
-      clock.published[clock.sample_count] = pub;
-      clock.samples[clock.sample_count++] = {k - 1, newer, changes, a.underruns, a.silent, elapsed};
-    }
-#endif
     if (wake_skip_present(r.wake, boundary::load(c.audio_written) - boundary::load(c.audio_read),
                           uint32_t(g_opt.audio_hw), newer, r.must_show)) {
       ++r.wake_skipped;  // round 144: the guard, audio first
@@ -4253,11 +3500,9 @@ void play(Run& r, const Display& out, Screen* screen, DisplayClock& clock) {
       std::lock_guard<std::mutex> l(g_present_mu);
       in_time = !g_paused && clock.in_time(display, g_surface[0]);
     }
-#ifdef BOSS_GAME
     // At 30 Hz the next queued record can carry the very same picture.
     // Test retaining each change even when two records are queued.
     if (clock.keep_changed && picture_spacing(unsigned(g_opt.lever)) == 2) in_time = true;
-#endif
     if (skip_present(g_opt.skip, newer, r.skipped_in_row, changed, in_time)) {
       if (g_opt.skip == kSkipChanged && !changed) ++r.unchanged;  // its picture is shown already
       else ++r.skipped, ++r.skipped_in_row;
@@ -4323,12 +3568,7 @@ void play(Run& r, const Display& out, Screen* screen, DisplayClock& clock) {
         uint32_t image = 0;
         {
           ledger::Scope tex(&ledger::render(), ledger::kTexture);
-#ifdef BOSS_GAME
           image = boss::game_texture(i, &rows[i], &tex_w, &tex_h);
-#endif
-#ifndef OKARINA_VK_DISPLAY
-          if (!image) image = session_screen_texture(session, i, &rows[i], &tex_w, &tex_h);
-#endif
         }
         const uint64_t p1 = now_ns();
         if (image == 0) {
@@ -4346,12 +3586,8 @@ void play(Run& r, const Display& out, Screen* screen, DisplayClock& clock) {
         if (!present(out, screen[i], image, rows[i], tex_w, tex_h, i, &swap, clock, picture,
 #endif
                      &buffer, pc)) {
-#ifdef OKARINA_VK_DISPLAY
           LOG("FAIL Vulkan present display %d", g_opt.display[i]);
           shown = false;
-#else
-          LOG("FAIL present display %d: EGL error 0x%x", g_opt.display[i], eglGetError());
-#endif
           ok = false;
         }
 #ifdef __ANDROID__
@@ -4369,17 +3605,7 @@ void play(Run& r, const Display& out, Screen* screen, DisplayClock& clock) {
 #ifdef __ANDROID__
       if (shown && !g_paused && !needs_redraw(screen)) g_menu_ready.store(true);
 #endif
-#ifdef OKARINA_VK_DISPLAY
       if (late_on && presented) ++pcount.frames;
-#else
-      const uint64_t rw = now_ns(), rc0 = late_on ? cpu_ns() : 0;
-      {
-        ledger::Scope rel(&ledger::render(), ledger::kRelease);
-        eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, out.context);
-      }
-      if (late_on && presented)
-        ++pcount.frames, pcount.release_wall += now_ns() - rw, pcount.release_cpu += cpu_ns() - rc0;
-#endif
       if (counted) causes.present += now_ns() - p_all, window.present += now_ns() - p_all;
       if (late_on) {  // round 153: present without its swaps and buffer waits
         const uint64_t all = now_ns() - p_all;
@@ -4633,7 +3859,6 @@ bool wait_for_load() {
   }
   LOG("state: the run has ended; SELECT+L3+R3 loads %s", dir);
   while (!g_quit) {
-#ifdef OKARINA_VK_DISPLAY
     {
       std::unique_lock lock(g_present_mu);
       if (g_paused) {
@@ -4641,7 +3866,6 @@ bool wait_for_load() {
         g_resume_cv.wait(lock, [] { return !g_paused || g_quit.load(); });
       }
     }
-#endif
     report_refusals();
     const Pending pending = g_pending.exchange(Pending::Empty);
     if (pending == Pending::QuickSave) note("save refused: the run has ended, no game to save");
@@ -4664,10 +3888,8 @@ bool wait_for_load() {
 }
 
 void* run(void*) {
-#ifdef OKARINA_VK_DISPLAY
   const Display out;
   fprintf(stderr, "SHARP_ONLY %d\n", getenv("SHARP_ONLY") != nullptr);
-  const char* egl_ext = nullptr;
   {
     std::lock_guard lock(g_present_mu);
     if (!g_paused && !make_surfaces()) {
@@ -4675,152 +3897,11 @@ void* run(void*) {
       return nullptr;
     }
   }
-  if (g_opt.depthcheck) {
-    LOG("pica: STOP GLES depth check unavailable on Vulkan");
-    return nullptr;
-  }
-#else
-  GpuTimer gpu_timer;
-  // --- EGL: one context, a window surface per display --------------------------------------
-  EGLDisplay display = platform::egl_display();
-  eglInitialize(display, nullptr, nullptr);
-  const EGLint config_attribs[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_SURFACE_TYPE,
-                                   EGL_WINDOW_BIT,      EGL_RED_SIZE,        8,
-                                   EGL_GREEN_SIZE,      8,                   EGL_BLUE_SIZE,
-                                   8,                   EGL_NONE};
-  // The window surfaces' config: pick_window_config's 8-bit pick of all that match.
-  EGLConfig config = nullptr;
-  EGLint count = 0;
-  {
-    constexpr int kMax = 64;
-    EGLConfig all[kMax];
-    EGLint n = 0, rgba[kMax][4] = {};
-    if (!eglChooseConfig(display, config_attribs, all, kMax, &n)) n = 0;
-    const EGLint names[4] = {EGL_RED_SIZE, EGL_GREEN_SIZE, EGL_BLUE_SIZE, EGL_ALPHA_SIZE};
-    for (int i = 0; i < n; ++i)
-      for (int c = 0; c < 4; ++c) eglGetConfigAttrib(display, all[i], names[c], &rgba[i][c]);
-    const int k = pick_window_config(rgba, n);
-    if (k >= 0) config = all[k], count = 1;
-    LOG("egl: window config %d of %d matching", k, int(n));
-  }
-  if (count == 1) {
-    EGLint r = 0, g = 0, b = 0, a = 0, visual = 0;
-    eglGetConfigAttrib(display, config, EGL_RED_SIZE, &r);
-    eglGetConfigAttrib(display, config, EGL_GREEN_SIZE, &g);
-    eglGetConfigAttrib(display, config, EGL_BLUE_SIZE, &b);
-    eglGetConfigAttrib(display, config, EGL_ALPHA_SIZE, &a);
-    eglGetConfigAttrib(display, config, EGL_NATIVE_VISUAL_ID, &visual);
-    LOG("egl: config R%d G%d B%d A%d native visual %d", r, g, b, a, visual);
-  }
-  // OpenGL ES 3.2, or 3.1 where 3.2 is refused (glcompat.h; Panfrost under BananaOS offers 3.1
-  // only, spike S28); glcompat::prepare checks the 3.1 context's extensions once it is current.
-  EGLContext context =
-      count == 1 ? glcompat::create_context(display, config, EGL_NO_CONTEXT) : EGL_NO_CONTEXT;
-  // Round 107: the context is current without a surface except while presenting (the globals'
-  // comment): EGL_KHR_surfaceless_context, "eglMakeCurrent ... with EGL_NO_SURFACE" for draw and
-  // read (`docs/reference/EGL_KHR_surfaceless_context - Khronos.txt`); without it the run ends.
-  const char* egl_ext = eglQueryString(display, EGL_EXTENSIONS);
-  const bool surfaceless =
-      egl_ext != nullptr && strstr(egl_ext, "EGL_KHR_surfaceless_context") != nullptr;
-  bool made = false;
-  {
-    std::lock_guard<std::mutex> l(g_present_mu);
-    g_display = display, g_context = context, g_config = config;  // stop() destroys them
-    made = count == 1 && context != EGL_NO_CONTEXT && (g_paused || make_surfaces());
-  }
-  if (!made || !surfaceless ||
-      !eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, context)) {
-    LOG("FAIL EGL: configs %d, EGL_KHR_surfaceless_context %s, error 0x%x", count,
-        surfaceless ? "yes" : "no", eglGetError());
-    LOG("END FAIL: start-up: no EGL context or surface");
-    return nullptr;
-  }
-  LOG("GL_RENDERER %s GL_VERSION %s", glGetString(GL_RENDERER), glGetString(GL_VERSION));
-  if (const char* why = nullptr; !glcompat::prepare(&why)) {
-    LOG("FAIL OpenGL ES 3.%d: %s", glcompat::minor(), why);
-    LOG("END FAIL: start-up: the GPU's OpenGL ES lacks what the renderer needs");
-    return nullptr;
-  }
-  {
-    // Whether GPU timer queries exist here (round 081: the stage breakdown uses glFinish).
-    const char* ext = reinterpret_cast<const char*>(glGetString(GL_EXTENSIONS));
-    const bool timer = ext != nullptr && strstr(ext, "GL_EXT_disjoint_timer_query") != nullptr;
-    LOG("GL_EXT_disjoint_timer_query %s", timer ? "yes" : "no");
-    gpu_timer.open(!g_opt.vulkan && profile_has(core::kProfileOffGpuTimer), timer);
-    if (g_opt.profile != 0 && !profile_has(core::kProfileOffGpuTimer))
-      LOG("GPU timer: left out of this measured run (profile-off %d): no TIME_ELAPSED queries",
-          g_opt.profile_off);
-  }
-  profile::finish = g_opt.profile == 2;
-#endif
   profile::on = profile_has(core::kProfileOffStages);
-  if (profile::on) {
-    // Spike S44 (profile.h, TexMiss): a texture miss of 50 ms or more gets a TEXMISS line. The
-    // memory counters are read before every miss only when a read costs under 0.05 ms here (the
-    // spike's limit; misses come up to ~50 a second); else the WINDOW line's mark is the before.
-    profile::tex_slow_ns = 50000000;
-    profile::MemStat probe;
-    const uint64_t t0 = now_ns();
-    for (int i = 0; i < 16; ++i) profile::memstat_read(&probe);
-    const double us = double(now_ns() - t0) / 16e3;
-    profile::tex_mem_each = probe.ok && us < 50.0;
-    profile::tex_mem_mark();
-    LOG("TEXMISS: texture misses of 50 ms or more logged; the memory counters %s (a read %.1f us)",
-        !probe.ok ? "not readable" : profile::tex_mem_each ? "read before every miss"
-                                                         : "read once a second",
-        us);
-  }
   // Bit 4, the top's 2D draws back to 1:1 (pipeline.h kLeverHud), only with the top on the
   // panel (bit 3): without the stretch the squash would make them too small.
   pipeline::levers = pipeline::renderer_levers(uint32_t(g_opt.lever), top_fills_panel(unsigned(g_opt.lever)));
-#ifdef OKARINA_VK_DISPLAY
   pica::word_by_word = (pipeline::levers & pipeline::kLeverWords) != 0;
-#else
-  if ((pipeline::levers & pipeline::kLeverTexRgba8) != 0) textures::storage = textures::Storage::kRgba8;
-  pica::word_by_word = textures::scan_all = (pipeline::levers & pipeline::kLeverWords) != 0;
-  persist::mode = (pipeline::levers & pipeline::kLeverNoRing) != 0 ? persist::Mode::kOff : persist::Mode::kAuto;
-  LOG("textures: stored as %s (textures.h, Storage)", textures::through_view() ? "RGBA8UI, drawn through an RGBA8 view" : "RGBA8");
-  // Before the session's first bind (targets.h: not changed while a Targets is in use).
-  targets::native_screens = g_opt.native == 1 || g_opt.native == 2;
-  targets::twice_screens = g_opt.native == 2;
-  for (int i = 0; i < 2; ++i)
-    if (g_opt.native == 1 && g_opt.screen_w[i] > 0 && g_opt.screen_h[i] > 0)
-      targets::screen_size[i][0] = uint32_t(g_opt.screen_h[i]), targets::screen_size[i][1] = uint32_t(g_opt.screen_w[i]);
-  if (g_opt.native == 1)
-    LOG("native: the screens rendered at the panels' size, top %ux%u bottom %ux%u (--ei native 1)",
-        targets::screen_size[0][1], targets::screen_size[0][0], targets::screen_size[1][1],
-        targets::screen_size[1][0]);
-  if (g_opt.native == 2) LOG("native: each screen rendered at twice its size, the top reduced to its place (--ei native 2)");
-  if (g_opt.depthcheck != 0) {
-    // The read-back of runtime/pica's depth/stencil buffers on this GPU (targets.h): all 2^24
-    // depths, 16 textures of 1024x1024; logs the conversion chosen and every part that differs.
-    targets::Targets probe(nullptr);
-    uint32_t parts_exact = 0;
-    const uint64_t t0 = now_ns();
-    for (uint32_t part = 0; part < 16; ++part) {
-      if (probe.depth_check(part << 20, 1u << 20, 1)) ++parts_exact;
-      else LOG("DEPTHCHECK part %u: %s", part, probe.gl_failure());
-    }
-    LOG("DEPTHCHECK conversion %d: %u of 16 parts exact (%.0f ms)", probe.depth_conversion(),
-        parts_exact, double(now_ns() - t0) / 1e6);
-  }
-  const GLuint program = glCreateProgram();
-  const char* panel_vertex = blit::kVertex;
-  const char* panel_fragment = blit::kFragment;
-#ifdef BOSS_GAME
-  if (getenv("SHARP_ONLY")) panel_fragment = boss::kSharpFragment;
-  fprintf(stderr, "SHARP_ONLY %d\n", panel_fragment == boss::kSharpFragment);
-  if (g_opt.vulkan || getenv("DIRECT_PANEL")) panel_vertex = boss::kDirectVertex;
-#endif
-  glAttachShader(program, compile(GL_VERTEX_SHADER, panel_vertex));
-  glAttachShader(program, compile(GL_FRAGMENT_SHADER, panel_fragment));
-  glLinkProgram(program);
-  glUseProgram(program);
-  glUniform1i(glGetUniformLocation(program, "image"), 0);
-  GLuint vao;
-  glGenVertexArrays(1, &vao);
-  const Display out{display, context, program, vao, &gpu_timer};
-#endif
 
   // --- the boundary and the guest (play) ---------------------------------------------------
   // The names the extras give (Main.java): files of the app's private storage only. The romfs
@@ -4899,77 +3980,51 @@ void* run(void*) {
   if (g_opt.state[0] != '\0') snprintf(from, sizeof from, "%s/%s", g_opt.states, g_opt.state);
   // Keep the Vulkan device and compiled pipelines across loads. Only
   // per-guest bindings and the display clock belong to the old timeline.
-#ifdef PLUS_VULKAN
   auto runs = [&] {
 #ifdef __ANDROID__
     boss::android_ready();
 #endif
-#endif
-  for (;;) {
-    // A load keeps the panels but starts a new guest timeline. Reusing the
-    // last queued frame would turn a rewind into a huge unsigned VBlank distance.
-    // Fresh placements make present() initialise both screens on the new clock.
-    DisplayClock clock;
-    clock.open(egl_ext);
-    Screen screen[2];
-    Run r;
-    snprintf(r.from, sizeof r.from, "%s", from);
-#ifdef PLUS_VULKAN
-    boss::reset_game();
-    play(r, out, screen, clock);
-#elif defined(BOSS_GAME)
-    auto game = [&] { play(r, out, screen, clock); };
-    boss::with_game([](void* arg) { (*static_cast<decltype(game)*>(arg))(); }, &game);
-    fprintf(stderr, "KEEP_CHANGED %d\nFIXED_SPACING %d\n", clock.keep_changed, clock.fixed_spacing);
-    fprintf(stderr, "RELEASE_EARLY %d\n", clock.release_early);
-    fprintf(stderr, "MARGIN_NS %lld\n", (long long)queue_margin(g_opt.native));
-    for (unsigned j = 0; j < clock.sample_count; ++j) {
-      const auto& s = clock.samples[j];
-      fprintf(stderr, "PUBLISHED %u %llu\n", s.frame, (unsigned long long)clock.published[j]);
-      fprintf(stderr, "SAMPLE %u %u %u %u %llu %llu\n", s.frame, s.newer, s.changes,
-              s.underruns, (unsigned long long)s.silent, (unsigned long long)s.work);
+    for (;;) {
+      // A load keeps the panels but starts a new guest timeline. Reusing the
+      // last queued frame would turn a rewind into a huge unsigned VBlank distance.
+      // Fresh placements make present() initialise both screens on the new clock.
+      DisplayClock clock;
+      clock.open();
+      Screen screen[2];
+      Run r;
+      snprintf(r.from, sizeof r.from, "%s", from);
+      boss::reset_game();
+      play(r, out, screen, clock);
+      close_requests(&r);
+      finish(r);
+      if (r.session != nullptr) session_close(r.session);
+      const bool taken = r.load_next[0] != '\0' && r.ok && r.code == 7 && !g_quit;
+      if (r.state_req != 0 && !taken)
+        note("%s %s cancelled: the run ended", save_open(r) ? "save" : "load", strrchr(r.state_dir, '/') + 1);
+      if (taken || (player && !g_quit)) g_pending.store(Pending::Empty);
+      if (!taken && (!player || g_quit || !wait_for_load())) {
+        g_boundary = r.m;  // stop() unmaps it (also one create() left half made)
+        break;
+      }
+      // The next run's boundary file is made at the same path: this one is unmapped first, once
+      // no UI-thread write into it is in flight (input_attach).
+      input_attach(nullptr);
+      if (r.m.base != nullptr) munmap(r.m.base, boundary::kFileBytes);
+      if (r.m.fd >= 0) close(r.m.fd);
+      if (taken) snprintf(from, sizeof from, "%s", r.load_next);
+      else snprintf(from, sizeof from, "%s/%s", g_opt.states, kQuickState);
+      {
+        std::lock_guard<std::mutex> l(g_note_mu);
+        g_end_text[0] = '\0';
+        g_save_error = nullptr;
+        g_ended.store(false);
+      }
+      note("loading %s: a new guest and renderer start from it", from);
     }
-    for (unsigned j = 0; j < clock.flip_count; ++j) {
-      const auto& f = clock.flips[j];
-      fprintf(stderr, "PANEL %u %d %lld\n", f.frame, f.screen, (long long)f.time);
-      fprintf(stderr, "TARGET %u %d %lld\n", f.frame, f.screen, (long long)f.target);
-    }
-#else
-    play(r, out, screen, clock);
-#endif
-    close_requests(&r);
-    finish(r);
-    if (r.session != nullptr) session_close(r.session);  // its GL objects: the context is current
-    const bool taken = r.load_next[0] != '\0' && r.ok && r.code == 7 && !g_quit;
-    if (r.state_req != 0 && !taken)
-      note("%s %s cancelled: the run ended", save_open(r) ? "save" : "load", strrchr(r.state_dir, '/') + 1);
-    if (taken || (player && !g_quit)) g_pending.store(Pending::Empty);
-    if (!taken && (!player || g_quit || !wait_for_load())) {
-      g_boundary = r.m;  // stop() unmaps it (also one create() left half made)
-      break;
-    }
-    // The next run's boundary file is made at the same path: this one is unmapped first, once
-    // no UI-thread write into it is in flight (input_attach).
-    input_attach(nullptr);
-    if (r.m.base != nullptr) munmap(r.m.base, boundary::kFileBytes);
-    if (r.m.fd >= 0) close(r.m.fd);
-    if (taken) snprintf(from, sizeof from, "%s", r.load_next);
-    else snprintf(from, sizeof from, "%s/%s", g_opt.states, kQuickState);
-    {
-      std::lock_guard<std::mutex> l(g_note_mu);
-      g_end_text[0] = '\0';
-      g_save_error = nullptr;
-      g_ended.store(false);
-    }
-    note("loading %s: a new guest and renderer start from it", from);
-  }
-#ifdef PLUS_VULKAN
-#ifdef OKARINA_VK_DISPLAY
     std::lock_guard lock(g_present_mu);
     boss::release_display();
 #ifdef __ANDROID__
     g_attached = false;
-#endif
 #endif
   };
 #ifdef __ANDROID__
@@ -4979,11 +4034,8 @@ void* run(void*) {
                      imported ? g_opt.game_romfs : g_opt.apk_romfs[0] ? g_opt.apk_romfs : g_opt.romfs,
                      g_opt.vulkan != 2);
 #endif
-#ifdef OKARINA_VK_DISPLAY
   boss::configure_panels(g_opt.native, g_opt.screen_w, g_opt.screen_h);
-#endif
   boss::with_game([](void* arg) { (*static_cast<decltype(runs)*>(arg))(); }, &runs);
-#endif
   // The last frame stays on both screens until the activity ends.
   return nullptr;
 }
@@ -5005,18 +4057,13 @@ motion::Config motion_options(int gyro, int sens, int invert) {
   return c;
 }
 
-#if defined(__ANDROID__) && defined(PLUS_VULKAN)
+#ifdef __ANDROID__
 extern "C" int play_cancelled() { return g_quit.load(); }
 #endif
 
 void* run_thread(void*) {
   run(nullptr);
   close_requests();
-#ifndef OKARINA_VK_DISPLAY
-  if (g_display != EGL_NO_DISPLAY)
-    eglMakeCurrent(g_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-  eglReleaseThread();
-#endif
   if (g_end_text[0] == '\0')  // a start-up failure, which ends before finish()
     snprintf(g_end_text, sizeof g_end_text,
              "The run ended (FAIL) at its start; the log (logcat -s OOT3D) says why");
@@ -5026,7 +4073,7 @@ void* run_thread(void*) {
 
 // Ends the run start() made last, if its thread still lives (`why` is its END line's `ended:`),
 // joins the thread, and releases what the run left: the boundary file (input first stops writing
-// to it: input.cpp writes on this same thread), the EGL surfaces and the context, the windows. On
+// to it: input.cpp writes on this same thread), the windows. On
 // the UI thread.
 void release_run(const char* why) {
   if (g_thread_live) {
@@ -5052,10 +4099,6 @@ void release_run(const char* why) {
   }
   std::lock_guard<std::mutex> l(g_present_mu);
   drop_surfaces();
-#ifndef OKARINA_VK_DISPLAY
-  if (g_context != EGL_NO_CONTEXT) eglDestroyContext(g_display, g_context);
-  g_context = EGL_NO_CONTEXT;
-#endif
   g_paused = false;
 }
 
@@ -5096,12 +4139,10 @@ uint64_t start(const Start& a) {
     }
   }
   g_opt.frames = a.frames, g_opt.interval = a.interval, g_opt.warmup_s = a.warmup_s;
-  g_opt.measure_s = a.measure_s, g_opt.wait_ms = a.wait_ms, g_opt.depthcheck = a.depthcheck;
+  g_opt.measure_s = a.measure_s, g_opt.wait_ms = a.wait_ms;
   g_opt.profile = a.profile;
   g_opt.profile_off = a.profile_off;
   g_opt.pace = a.pace;
-  g_opt.preload = a.preload;
-  g_opt.preload_reserve_mb = a.preload_reserve_mb;
   g_opt.slow_files = a.slow_files;
   g_opt.audio = a.audio;
   g_opt.quiet_ms = a.quiet_ms;
@@ -5154,7 +4195,7 @@ uint64_t start(const Start& a) {
   g_menu.set.counter = a.counter_on == 1 ? 1 : 0;
   g_menu.fps60_default = dds ? 1 : 0;
   g_opt.audio_hw = a.audio_hw == -1 ? int(boundary::kAudioHighWater) : a.audio_hw;
-  g_opt.audio_follows_interp = a.audio_hw == -1 && a.vulkan && !dds;
+  g_opt.audio_follows_interp = a.audio_hw == -1 && !dds;
   set_interp(interp_default(a.lever, g_menu.set.fps60, dds));
   // The game, not the synthetic program, has the hooks offered for the menu (guest --interp-offer).
   g_opt.interp_offer = !(g_opt.image[0] == '\0' && g_opt.game_romfs[0] == '\0');
@@ -5273,15 +4314,11 @@ void pause(uint64_t id) {
   std::lock_guard<std::mutex> l(g_present_mu);
   if (g_paused) return;
   g_paused = true;
-#ifdef OKARINA_VK_DISPLAY
   if (g_menu_open) {
     std::lock_guard lock(g_menu_mu);
     g_menu_wake = true;
     g_menu_cv.notify_all();
   }
-#else
-  drop_surfaces();
-#endif
   motion_pause();
 #ifdef __ANDROID__
   park_display();
@@ -5295,22 +4332,11 @@ void resume(uint64_t id, void (*attach)(void* ctx), void* ctx) {
     std::lock_guard<std::mutex> l(g_present_mu);
     if (!g_paused) return;
     attach(ctx);
-#ifdef OKARINA_VK_DISPLAY
     const bool made = make_surfaces();
-#else
-    // Before the render thread has its EGL display it makes the surfaces itself (run()).
-    const bool egl = g_display != EGL_NO_DISPLAY && g_context != EGL_NO_CONTEXT;
-    const bool made = egl && make_surfaces();
-#endif
     g_paused = false;
     if (!g_menu_open && !g_quit) motion_resume();
-#ifdef OKARINA_VK_DISPLAY
     LOG("resume: run %llu, Vulkan panels %s", (unsigned long long)g_run_id,
         made ? "attached" : "FAIL not attached");
-#else
-    LOG("resume: run %llu, surfaces %s", (unsigned long long)g_run_id,
-        !egl ? "left to the render thread" : made ? "made" : "FAIL not made");
-#endif
   }
   g_resume_cv.notify_all();
 }

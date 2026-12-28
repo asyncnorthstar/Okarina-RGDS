@@ -19,8 +19,7 @@ $ adb shell getprop ro.product.cpu.abi   -> arm64-v8a
 | Item | Value |
 | --- | --- |
 | CPU | Rockchip RK3568, 4x Cortex-A55, up to 2.0 GHz (`nproc` = 4) |
-| GPU | ARM Mali-G52 2EE (`ro.hardware.egl = mali`) |
-| GLES | 3.2 (`ro.opengles.version = 196610`), `ro.hwui.use_vulkan = true` |
+| GPU | ARM Mali-G52 2EE |
 | RAM | 3 027 716 kB total; ~1.9 GiB available idle; `dalvik.vm.heapsize = 512m` |
 
 No big.LITTLE: all four cores are A55. Do not assume a "big core" escape hatch;
@@ -49,8 +48,7 @@ What the app does:
    single-display fallback and no display listener,
 2. create the `Presentation` on that display,
 3. scale touch `(x, y) from 640x480` on display 0 to the guest `320x240` bottom screen,
-4. keep both surfaces in one EGL share group so the PICA framebuffers can be
-   shared between them (single GL context, two windows).
+4. create one Vulkan swapchain per window and present each screen to its own panel.
 
 `wm size` reports `640x480` / density 160 for the default display only.
 
@@ -91,7 +89,7 @@ adb pull /data/misc/perfetto-traces/t.pftrace
 
 * 2.9 GiB RAM with a 3 GB Android image: RSS is read per measured run into `docs/perf.md` (P5's gate: < 900 MiB); nothing enforces it automatically.
 * Plastic clamshell + RK3568: no run has throttled so far (ROADMAP D55); a measured run still logs temperature and Thermal Status, and the 20-minute throttle run is made once at the ship gate.
-* BSP Mali driver: the renderer needs an OpenGL ES 3.2 context, which this driver gives; Vulkan is not used (ROADMAP D5).
+* The Android player uses the system Vulkan driver. See [presentation](architecture/12-vulkan.md#follow-one-submission).
 * Hall switch (lid) exists -> map lid close to `apt` suspend.
 * Motion sensors (dumpsys sensorservice, 2026-12-04): Rockchip `gyro` (android.sensor.gyroscope, fixed
   200 Hz, ~148 Hz observed, bias ~0.01 rad/s not removed by the driver) and `Accel Sensor` (≤ 100 Hz).

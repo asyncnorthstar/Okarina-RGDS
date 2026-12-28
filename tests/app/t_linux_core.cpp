@@ -1,7 +1,7 @@
 // The app's core (app/jni/app.cpp) on okarina-linux's platform (app/linux/platform_linux.cpp,
 // kms.cpp) over a fake DRM device whose panels refresh at 60 Hz on the real CLOCK_MONOTONIC and
 // whose page flips complete at the first vblank after their submit, with that vblank's time in
-// the event. EGL, GLES and replay use tests/app/fake_platform.cpp, motion is disabled and
+// the event. Vulkan composition and replay use stand-ins, motion is disabled and
 // the guest is tests/app/fake_guest.cpp ("paced": a frame
 // every refresh, a new picture every second one, the skip rule 4) - t_app's present-queue-run on
 // Android's fake display, here on the panels' flips. A measured run (profile 1): the core's
@@ -22,9 +22,7 @@
 // (pace 0) shows a fifth of them early.
 // Usage: t_linux_core <scratch dir> <fake guest> [native flip phase frame_ms [every]]; prints
 // "PASS linux_core" last.
-#include <EGL/egl.h>
 #include <android/log.h>
-#include <android/native_window_jni.h>
 #include <dirent.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -44,7 +42,6 @@
 #include "kms.h"
 #include "ledger.h"
 #include "platform_linux.h"
-#include "preload_keys.h"
 
 void app_log(const char* fmt, ...) {
   char line[4096];
@@ -55,7 +52,6 @@ void app_log(const char* fmt, ...) {
   __android_log_print(ANDROID_LOG_INFO, "OOT3D", "%s", line);
 }
 
-#ifdef OKARINA_VK_DISPLAY
 #include <atomic>
 #include <thread>
 
@@ -63,16 +59,6 @@ void app_log(const char* fmt, ...) {
 #include "menu.h"
 #include "vulkan_kms.h"
 PanelSizes panel_sizes{};
-#else
-// EGL_PLATFORM_GBM_KHR's window surface on the fake: the "GBM surface" is a fake native window.
-EGLSurface eglCreatePlatformWindowSurface(EGLDisplay d, EGLConfig c, void* native, const EGLAttrib*) {
-  return eglCreateWindowSurface(d, c, static_cast<ANativeWindow*>(native), nullptr);
-}
-
-namespace platform {
-EGLDisplay egl_display() { return eglGetDisplay(EGL_DEFAULT_DISPLAY); }
-}  // namespace platform
-#endif
 
 namespace {
 int g_fail = 0;
@@ -94,10 +80,8 @@ struct Flip {
 };
 std::vector<Flip> g_pending;  // the render thread's alone (the core's present lock)
 int g_bo = 1;
-#ifdef OKARINA_VK_DISPLAY
 std::atomic<int> releases{0}, menus{0};
 int removed = 0, grabs = 0, counters = 0;
-#endif
 
 int64_t mono() {
   timespec t = {};
@@ -115,7 +99,6 @@ int64_t vblank_after(int64_t t) {
   if (g_base + (k - 1) * P - VB > t) --k;
   return g_base + k * P;
 }
-#ifdef OKARINA_VK_DISPLAY
 int import(void*, const kms::Panel&, int, uint32_t, uint32_t, bool, uint32_t* fb) {
   *fb = g_bo++;
   return 0;
@@ -124,18 +107,6 @@ int remove_fb(void*, uint32_t) {
   ++removed;
   return 0;
 }
-#else
-void* f_surface_create(void*, uint32_t, uint32_t, uint32_t) {
-  return ANativeWindow_fromSurface(nullptr, nullptr);
-}
-void f_surface_destroy(void*, void* s) { ANativeWindow_release(static_cast<ANativeWindow*>(s)); }
-void* f_lock_front(void*, void*) { return reinterpret_cast<void*>(intptr_t(g_bo++)); }
-void f_release(void*, void*, void*) {}
-int f_framebuffer(void*, void* bo, uint32_t* fb) {
-  *fb = uint32_t(reinterpret_cast<intptr_t>(bo));
-  return 0;
-}
-#endif
 int f_set_crtc(void*, const kms::Panel&, uint32_t) { return 0; }
 int f_page_flip(void*, uint32_t crtc, uint32_t, void* data) {
   const int64_t ph = crtc == kBottomCrtc ? g_phase : 0;
@@ -153,15 +124,9 @@ int f_wait_event(void*, int) {
 int f_monotonic(void*) { return 1; }
 int64_t f_now(void*) { return mono(); }
 void f_sleep_until(void*, int64_t t) { sleep_to(t); }
-#ifdef OKARINA_VK_DISPLAY
-const kms::Ops kOps = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+const kms::Ops kOps = {nullptr,
                        f_set_crtc, f_page_flip, f_wait_event, f_monotonic,
                        f_now, f_sleep_until, import, remove_fb};
-#else
-const kms::Ops kOps = {nullptr,       f_surface_create, f_surface_destroy, f_lock_front, f_release,
-                       f_framebuffer, f_set_crtc,       f_page_flip,       f_wait_event, f_monotonic,
-                       f_now,         f_sleep_until};
-#endif
 
 void panels(kms::Panel p[2]) {
   kms::Connector c[2] = {};
@@ -181,7 +146,6 @@ void panels(kms::Panel p[2]) {
 }
 }  // namespace
 
-#ifdef OKARINA_VK_DISPLAY
 namespace boss {
 static bool registered[2];
 static int acquired[2];
@@ -246,18 +210,15 @@ void release_display() {
   ++releases;
 }
 }  // namespace boss
-#endif
 
 int main(int argc, char** argv) {
-  // Falsify round 318: "unbounded" is the base run with core::Start::preload_reserve_mb 0.
-  const bool unbounded = argc == 4 && strcmp(argv[3], "unbounded") == 0;
-  if (argc != 3 && !unbounded && argc != 7 && argc != 8) {
-    printf("usage: t_linux_core <scratch dir> <fake guest> [unbounded | native flip phase frame_ms "
+  if (argc != 3 && argc != 7 && argc != 8) {
+    printf("usage: t_linux_core <scratch dir> <fake guest> [native flip phase frame_ms "
            "[every]]\n");
     return 2;
   }
   const bool timed = argc >= 7;
-  const int native = timed ? atoi(argv[3]) : 0;
+  const int native = timed ? atoi(argv[3]) : 2;
   const int flip = timed ? atoi(argv[4]) : kms::Screens::kFlipPaired;
   g_phase = timed ? atoll(argv[5]) : 0;
   if (timed) fake::frame_ms(atoi(argv[6]));
@@ -294,54 +255,13 @@ int main(int argc, char** argv) {
   a.quiet_ms = 5000, a.skip = 4, a.place = 0, a.lever = 0, a.native_res = native, a.state = "";
   a.gyro = 0, a.gyro_sens = 100, a.apk_romfs = "", a.source_dir = "", a.shared_save = "";
   a.game_romfs = "", a.language = "";
-  // okarina-linux's measured run as its command line gives it (cli.h): the GPU timer queries left
-  // out, also where the GL has them.
   a.profile_off = cli::Options().profile_off;
   a.pace = 1;  // okarina-linux's (cli.cpp start; t_linux_cli checks it)
   a.slow_files = 1;  // the same
   char old_boundary[1300];
   snprintf(old_boundary, sizeof old_boundary, "%s/boundary.bin", files);
   if (FILE* f = fopen(old_boundary, "w")) fclose(f);  // an earlier build's
-#ifdef OKARINA_VK_DISPLAY
-  a.native_res = 2;
   a.shot = a.counter_on = a.vulkan = 1;
-#else
-  // Item 147 slice 7 (the base run): the preload with a list of three keys (one given twice and a
-  // broken line after them, which ends the list); the run's draws take the second key preloaded
-  // and load a fourth: the list after the run is the fourth, the second, then the first and third.
-  static const uint64_t kKeys[4] = {0x1111111111111111u, 0x22222222222222a2u, 0x3333333333333333u,
-                                    0x44444444444444f4u};
-  static const char* const kStages[2] = {"linked, preloaded", "linked"};
-  static const uint64_t kDrawn[2] = {kKeys[1], kKeys[3]};
-  char keys_path[1300];
-  snprintf(keys_path, sizeof keys_path, "%s/shader-cache/preload.keys", files);
-  // Round 318: the pace-3 run preloads the same list under a reserve no device has (1 TB of
-  // MemAvailable): the room is asked once and the preload ends before its first pair.
-  const bool bounded_out = timed && every == 3;
-  if (!timed || bounded_out) {
-    char cache[1300];
-    snprintf(cache, sizeof cache, "%s/shader-cache", files);
-    mkdir(cache, 0700);
-    FILE* f = fopen(keys_path, "w");
-    check(f != nullptr, "preload.keys written");
-    if (f != nullptr) {
-      fprintf(f, "1111111111111111\n22222222222222a2\n1111111111111111\n3333333333333333\nzz\n"
-                 "5555555555555555\n");
-      fclose(f);
-    }
-    if (FILE* b = fopen((std::string(cache) + "/0123456789abcdef.bin").c_str(), "w")) {
-      fputs("a program", b);
-      fclose(b);
-    }
-    a.preload = 1;  // okarina-linux's (cli.cpp start; t_linux_cli checks it)
-    // Round 318: bounded by MemAvailable as okarina-linux's is (cli.h kPreloadReserveMb), here
-    // 1 MB, which the test's host has.
-    // Falsify round 318: the unbounded run gives 0, which passes fshader::preload no room.
-    a.preload_reserve_mb = bounded_out ? 1 << 20 : unbounded ? 0 : 1;
-    if (!bounded_out) fake::preload_draws(kStages, kDrawn, 2);
-  }
-  fake::timer(1);
-#endif
   const uint64_t id = core::start(a);
   check(id != 0, "the run started");
   const char* end = fake::log_wait("END ", 20000);
@@ -445,7 +365,6 @@ int main(int argc, char** argv) {
         "a LEDGER line: every part named, the wall parts sum to the second's wall time");
   check(led != nullptr && strstr(led, "; replay stages ") != nullptr,
         "the LEDGER line gives the replay's stages beside the replay part");
-#ifdef OKARINA_VK_DISPLAY
   check(releases == 1 && removed == 8 && g_pending.empty(), "measured scan-out rings retired");
 
   // The paced guest keeps absolute deadlines while the menu stalls its queue. Exercise the
@@ -475,8 +394,6 @@ int main(int argc, char** argv) {
   core::stop(menu_id);
   check(releases == 3 && removed == 24 && g_pending.empty(), "both menu scan-out rings retired twice");
   check(counters > 0 && grabs == 2, "counter and both screenshot buffers");
-  check(fake::log_lines("GL_RENDERER") == 0 && fake::swaps() == 0 &&
-        fake::log_lines("shader cache:") == 0, "no GLES setup, cache or swaps");
   for (const char* screen : kScreens) {
     for (bool menu : {false, true}) {
       std::string path = std::string(files) + (menu ? "/shot-menu-" : "/shot-") + screen + ".ppm";
@@ -488,96 +405,6 @@ int main(int argc, char** argv) {
       if (f) fclose(f);
     }
   }
-#else
-  check(fake::log_lines("GL_EXT_disjoint_timer_query yes") == 1 &&
-            fake::log_lines("GPU timer: left out of this measured run (profile-off 1)") == 1 &&
-            fake::log_lines("GPU timer: TIME_ELAPSED queries") == 0 &&
-            fake::log_lines("MEASURE gpu (timer queries)") == 0,
-        "the GPU timer queries left out of okarina-linux's measured run, the GL having them");
-  if (!timed || bounded_out)
-    check(fake::log_lines("shader cache: 1 files, 0.0 MB read ahead in ") == 1,
-          "slow_files: the shader cache read ahead, only its programs");
-  if (!timed) {
-    uint64_t got[8];
-    const uint32_t n = fake::preloaded(got, 8);
-    check(n == 3 && got[0] == kKeys[0] && got[1] == kKeys[1] && got[2] == kKeys[2],
-          "preload: the list's keys preloaded before play, each once, none past a broken line");
-    check(fake::log_lines("shader preload: 3 of 3 listed pairs loaded before play in ") == 1,
-          "the preload logged with its count");
-    if (!unbounded) {
-      check(fake::preload_room_asks() == 3 &&
-                fake::log_lines("shader preload: within the reserve of 1 MB (MemAvailable ") == 1,
-            "the preload asked the room before each of its 3 pairs, within the reserve");
-    } else {
-      // Falsify round 318 (C2): a reserve of 0 passes no room, every listed pair is loaded and
-      // no reserve line is logged, as before the bound.
-      check(fake::preload_room_asks() == 0 && fake::log_lines("shader preload: within ") == 0 &&
-                fake::log_lines("shader preload: stopped by ") == 0,
-            "reserve 0: no room asked, no reserve logged, all 3 pairs loaded");
-    }
-    // Round 318: preload_keys.h's MemAvailable and room, on /proc/meminfo-format files.
-    char mi[1300];
-    snprintf(mi, sizeof mi, "%s/meminfo", dir);
-    auto meminfo = [&](const char* text) {
-      FILE* m = fopen(mi, "w");
-      if (m != nullptr) fputs(text, m), fclose(m);
-    };
-    uint64_t kb = 7;
-    meminfo("MemTotal:        1004964 kB\nMemFree:          500000 kB\n"
-            "MemAvailable:     409600 kB\nBuffers:              0 kB\n");
-    check(preload_mem_available_kb(mi, &kb) && kb == 409600u, "MemAvailable read in kB");
-    check(preload_room(mi, 400, &kb) && kb == 409600u, "400 MB available: room under a 400 MB reserve");
-    meminfo("MemTotal:        1004964 kB\nMemAvailable:     409599 kB\n");
-    check(!preload_room(mi, 400, &kb) && kb == 409599u, "1 kB short of the reserve: no room");
-    meminfo("MemTotal:        1004964 kB\nMemFree:          900000 kB\n");
-    check(!preload_room(mi, 1, &kb) && kb == 0u, "no MemAvailable line: no room, 0 kB");
-    unlink(mi);
-    check(!preload_room(mi, 1, &kb) && kb == 0u, "no file: no room");
-    check(preload_mem_available_kb("/proc/meminfo", &kb) && kb > 0u,
-          "this host's /proc/meminfo has MemAvailable");
-    check(fake::log_lines("shader preload: 1 taken by draws, 2 dropped untaken; 2 pair loads this run") == 1,
-          "the run's end logs the preloaded programs taken and dropped");
-    uint64_t list[8];
-    const uint32_t m = preload_keys_read(keys_path, list, 8);
-    check(m == 4 && list[0] == kKeys[3] && list[1] == kKeys[1] && list[2] == kKeys[0] &&
-              list[3] == kKeys[2],
-          "preload.keys after the run: its draws' pairs newest first, then the earlier keys");
-    // The list's cap: 300 keys used, the newest 256 kept, newest first.
-    uint64_t used[300];
-    for (uint32_t i = 0; i < 300; ++i) used[i] = 1000u + i;
-    check(preload_keys_write(keys_path, used, 300, list, m), "a long list written");
-    uint64_t big[400];
-    const uint32_t nb = preload_keys_read(keys_path, big, 400);
-    check(nb == kPreloadKeys && big[0] == 1299u && big[kPreloadKeys - 1] == 1299u - (kPreloadKeys - 1),
-          "preload.keys holds the 256 most recently used keys");
-    // Falsify round 301: a list longer than the reader's cap (a file not written by
-    // preload_keys_write) gives the first `cap` keys and writes nothing past them (play() reads
-    // into an array of kPreloadKeys).
-    FILE* f = fopen(keys_path, "w");
-    check(f != nullptr, "a 300-key list written by hand");
-    if (f != nullptr) {
-      for (uint32_t i = 0; i < 300; ++i) fprintf(f, "%016llx\n", (unsigned long long)(5000u + i));
-      fclose(f);
-    }
-    for (uint32_t i = 0; i < 400; ++i) big[i] = 7u;
-    const uint32_t nc = preload_keys_read(keys_path, big, kPreloadKeys);
-    check(nc == kPreloadKeys && big[0] == 5000u && big[kPreloadKeys - 1] == 5000u + kPreloadKeys - 1 &&
-              big[kPreloadKeys] == 7u,
-          "a list past the cap: its first 256 keys read, nothing written past the cap");
-  } else if (bounded_out) {
-    uint64_t got[8];
-    check(fake::preloaded(got, 8) == 0 && fake::preload_room_asks() == 1 &&
-              fake::log_lines("shader preload: 0 of 3 listed pairs loaded before play in ") == 1 &&
-              fake::log_lines("shader preload: stopped by the reserve of 1048576 MB (MemAvailable ") == 1,
-          "a reserve above MemAvailable: the room asked once, no pair preloaded, the stop logged");
-  } else {
-    // Falsify round 301: a run with core::Start::preload 0 (Android's) never calls
-    // fshader::preload and says so once.
-    uint64_t got[8];
-    check(fake::preloaded(got, 8) == 0xFFFFFFFFu && fake::log_lines("shader preload: off (") == 1,
-          "preload 0: no pair preloaded, the switch's off line logged");
-  }
-#endif
   if (g_fail != 0) {
     printf("FAIL linux_core: %d checks\n", g_fail);
     return 1;

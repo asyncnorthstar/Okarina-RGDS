@@ -8,11 +8,10 @@
 programs by the FNV-1a of their GLSL). A <pass.pairs> is what pica-replay appends to the file that
 PICA_REPLAY_PAIR_LOG names, one line per pair and replay:
   pair <vertex glsl> instances <n> fragment <glsl> in <capture-dir>
-n is 0 for the vertex program itself (a plain pair) and the variant's instances else (an instanced
-pair), so the kinds are told apart without the vertex program's hash, whose text for the variant
-depends on the GL. tools/scene-sweep.py passes its environment on, so one sweep with the variable
-set makes one such file. To count what the app draws on the RG DS (--lever 24, the picture at 2x),
-make the base and the sweeps with GUEST_LEVER=8 PICA_REPLAY_HUD=1 PICA_REPLAY_NATIVE=2.
+The Vulkan host replay always logs instances 0 (plain). Nonzero counts in older logs
+are reported separately as instanced variants. The host log cannot tell which variants
+a device uses. tools/scene-sweep.py passes its environment on, so one sweep with
+PICA_REPLAY_PAIR_LOG set produces one such file.
 
 `growth` prints one row per pass in the order given: the replays in it, the plain and instanced
 pairs it drew, and how many of them no pass before it had. `report` adds the totals against the

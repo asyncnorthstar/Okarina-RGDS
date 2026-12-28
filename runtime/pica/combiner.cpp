@@ -25,9 +25,9 @@ enum : uint8_t {
   kAddMultiply = 9,
 };
 
-// How many of the three sources a combine reads: "GL_REPLACE Arg0", "GL_MODULATE Arg0 x Arg1",
-// "GL_ADD", "GL_ADD_SIGNED", "GL_SUBTRACT" two, "GL_INTERPOLATE Arg0 x Arg2 + Arg1 x (1 - Arg2)"
-// three (glTexEnv - Khronos (OpenGL ES 1.1).html); "Multiply then add" and "Add then multiply"
+// Source counts (A140): Replace reads one argument, Modulate, Add, Add signed and
+// Subtract read two. Interpolate computes Arg0 * Arg2 + Arg1 * (1 - Arg2) and reads
+// three; "Multiply then add" and "Add then multiply"
 // three (A140); Dot3 RGB (6) the first two (ORACLE-NOTE: docs/oracle/texture-wrap-and-dot3.md,
 // section 3 "Inputs"). 0: a value without an implementation (7 Dot3 RGBA; 10-15 unlisted).
 constexpr uint8_t kArgs[16] = {1, 2, 2, 2, 3, 2, 2, 0, 3, 3, 0, 0, 0, 0, 0, 0};
@@ -82,9 +82,7 @@ Operand alpha_operand(uint8_t op) {
   return {{c, c, c}, (op & 1) != 0};
 }
 
-// One combine on one component: GL ES 1.1's table for 0-5, A140 for 8 and 9; then the scale and
-// the clamp: "The RGB and alpha results of the texture function are multiplied by the values of
-// GL_RGB_SCALE and GL_ALPHA_SCALE, respectively, and clamped to the range [0, 1]" (glTexEnv).
+// Scale and clamp each component after the combine operation (A140).
 float combine(uint8_t mode, float a, float b, float c, uint8_t scale) {
   float r = a;
   switch (mode) {
@@ -152,13 +150,13 @@ void lit_reads(const Gpu& g, bool reads[2]) {
 // does not list, a value it does not list, Dot3 RGBA (7) and Dot3 in the alpha half (6 or 7, whose
 // meaning there is unknown: ORACLE-NOTE: docs/oracle/texture-wrap-and-dot3.md, section 3), scale
 // 3; and, for a source the stage's combine
-// reads, the fragment colours of lighting (1, 2; but see round 238 below), texture 3 (6) when
+// reads, the fragment colours of lighting (1, 2; see disabled sources below), texture 3 (6) when
 // on, the
 // previous buffer (13) in the first stage, and
 // previous in the first stage (3dbrew: "Using Previous (15) as a source in the first TEV stage
 // returns the value of source 3", which does not say which source that is).
 //
-// Round 145: the previous buffer (13) in stages 1-5. GPUREG_TEXENV_UPDATE_BUFFER (0x0E0) bits 8-11
+// The previous buffer (13) in stages 1-5. GPUREG_TEXENV_UPDATE_BUFFER (0x0E0) bits 8-11
 // "TexEnv 1 ... 4 RGB buffer input", 12-15 the same for alpha, each "0=Previous Buffer,
 // 1=Previous"; GPUREG_TEXENV_BUFFER_COLOR (0x0FD) "the texture combiner buffer color", R, G, B, A
 // in bits 0-7 ... 24-31 (GPU_Internal Registers - 3dbrew.html; 3DS GPU - gbatek.html, the same
@@ -167,13 +165,13 @@ void lit_reads(const Gpu& g, bool reads[2]) {
 // (the previous buffer); B(5) = B(4), since no bit names TexEnv 5. Per half: the RGB bits move
 // R, G, B, the alpha bits A. ASSUMPTION: "TexEnv i buffer input" is the value stage i reads (so
 // the buffer lags the result by one stage), not the value written after stage i for stage i+1;
-// flips if a picture of the game shows the Saria farewell's draw of round 145 (stage 2 RGB Add of
+// flips if a picture of the game shows the Saria farewell's draw (stage 2 RGB Add of
 // Previous and the buffer, bit 8 set) otherwise, or a page says which. Stage 0 reading 13 stops:
 // 3dbrew also says "Previous buffer (13) always returns zero", which the buffer colour, B(0)
 // here, contradicts unless it means the first stage.
 //
 // Sources 1 and 2 are the fragment lighting's output (GPUREG_LIGHTING_ENABLE0 "0 = disabled";
-// GPUREG_LIGHTING_ENABLE1 "set to 1 when fragment lighting is disabled", 3dbrew). Round 238 (A291
+// GPUREG_LIGHTING_ENABLE1 "set to 1 when fragment lighting is disabled", 3dbrew). Updated rule (A291
 // invalidated): with lighting off they are Combiner::zeros, (0, 0, 0, 0). A read with the two
 // registers saying neither on nor off stops at the first stage that reads source 1 or 2. With
 // lighting on (lighting_on()) a read of source 1 or 2 stops at the lighting register
@@ -181,7 +179,7 @@ void lit_reads(const Gpu& g, bool reads[2]) {
 // lighting_setup() and lighting_colours() give (Combiner::lit).
 uint32_t combiner_config(const Gpu& g, Combiner* c) {
   memset(c, 0, sizeof *c);
-  // Round 238: lighting off is LIGHTING_ENABLE1 (0x1C6) = 1, whatever 0x08F holds; then sources
+  // Lighting off is LIGHTING_ENABLE1 (0x1C6) = 1, whatever 0x08F holds; then sources
   // 1 and 2 are (0, 0, 0, 0), alpha included. ORACLE-NOTE:
   // docs/oracle/combiner-sources-disabled.md section 1 (`read`: Azahar's value; section 3: no
   // hardware test backs it). ASSUMPTION: the PICA gives (0, 0, 0, 0) there too; flips if a 3DS
@@ -190,7 +188,7 @@ uint32_t combiner_config(const Gpu& g, Combiner* c) {
   // on no page: with one of them set the read still stops.
   const bool lighting_off = g.reg(0x1C6) == 1;
   const bool lit = lighting_on(g);
-  // Round 238: sources 3-5 of a texture unit TEXUNIT_CONFIG (0x080) bits 0-2 disable, source 3
+  // Sources 3-5 of a texture unit TEXUNIT_CONFIG (0x080) bits 0-2 disable, source 3
   // when unit 0's type (0x083 bits 28-30) is 5 (gbatek "Disabled"), and source 6 with bit 10
   // ("Texture 3 enabled") clear are (0, 0, 0, 0), alpha included: the unit is not sampled, its
   // registers do not matter, no border colour, no stale value. ORACLE-NOTE:
@@ -267,8 +265,7 @@ uint32_t combiner_config(const Gpu& g, Combiner* c) {
   return kNumRegs;
 }
 
-// The conditions are combiner.h's. GL_MODULATE is "Arg0 x Arg1" and GL_REPLACE "Arg0"
-// (glTexEnv - Khronos (OpenGL ES 1.1).html, A140); RGB operand 0 is "Source color" and scale 0
+// Modulate is Arg0 * Arg1 and Replace is Arg0 (A140). RGB operand 0 is "Source color" and scale 0
 // "1x" (GPUREG_TEXENVi_OPERAND, _SCALE, GPU_Internal Registers - 3dbrew.html).
 // ASSUMPTION: the PICA's Modulate of an 8-bit 0 with any value is 0; flips if a 3DS frame shows
 // such a product above 0. ASSUMPTION: Replace of Previous with Source color at 1x passes the
@@ -354,22 +351,17 @@ uint32_t combiner_glsl(const Combiner& c, const VshConfig& v, const char* textur
   const bool d0 = second && (shape & kLitD0) != 0;
   Text t;
   put(t,
-      "#version 310 es\n"  // round 126: a separate program, as vsh_glsl()'s
-      "// The PICA200 texture combiner, translated by runtime/pica/combiner.cpp.\n"
-      "precision highp float;\n");
-  // Round 126: every output of the vertex shader is an input here, read or not (texunit_glsl()
-  // declares none): the two are separate programs in one pipeline (replay/fshader.h), and Mesa
-  // did not validate a pipeline whose fragment program had fewer inputs than the vertex program
-  // had outputs (radeonsi, round 126).
+      "#version 450\n"
+      "// The PICA200 texture combiner, translated by runtime/pica/combiner.cpp.\n");
+  // trim_varyings() specializes the pair before play_glsl() assigns locations.
   for (uint32_t k = 0; k < v.outputs; ++k) put(t, "in vec4 pica_o%u;\n", k);
   put(t,
       "uniform vec4 pica_const[6];\n%slayout(location = 0) out vec4 pica_colour;\n"
-      "layout(location = 1) out vec4 pica_tag;\nuniform float pica_tag_value;\n%s%s%s",
+      "%s%s",
       alpha_func != 1 ? "uniform float pica_alpha_ref;\n" : "",
-      count == kCountTagged ? "uniform highp sampler2D pica_tag_map;\n" : "",
       textures ? textures : "",
       c.fog ? fog_glsl() : "");
-  // Round 145: the buffer only where a stage reads it, so that the GLSL of every other draw, and
+  // The buffer only where a stage reads it, so that the GLSL of every other draw, and
   // with it the program caches' keys, stays as it was.
   const bool buffer = (c.sources >> kSrcPreviousBuffer & 1) != 0;
   if (buffer) put(t, "uniform vec4 pica_buffer;\n");
@@ -377,7 +369,7 @@ uint32_t combiner_glsl(const Combiner& c, const VshConfig& v, const char* textur
   if (lights) put(t, "uniform vec4 pica_light[%u];\n", 2 * kMaxLights);
   if (second) put(t, "uniform vec4 pica_spec[%u];\n", 2 * kMaxLights);
   // The D0 table (lighting_lut_at(), written the same way): four entries a vec4, each its 24-bit
-  // word as a float (exact in highp: below 2^24), decoded here.
+  // word as a float (exact in float32: below 2^24), decoded here.
   if (d0) {
     put(t, "uniform vec4 pica_lut_d0[64];\nfloat pica_d0(float x) {\n");
     if (shape & kLitAbs)
@@ -497,7 +489,7 @@ uint32_t combiner_glsl(const Combiner& c, const VshConfig& v, const char* textur
         else if (src == kSrcFragPrimary && c.lit) snprintf(name, sizeof name, "pica_src1");
         else if (src == kSrcFragSecondary && c.lit) snprintf(name, sizeof name, "pica_src2");
         else if (c.zeros >> src & 1)
-          snprintf(name, sizeof name, "vec4(0.0)");  // Combiner::zeros (round 238)
+          snprintf(name, sizeof name, "vec4(0.0)");  // Combiner::zeros
         else if (src == kSrcConstant) snprintf(name, sizeof name, "pica_const[%u]", i);
         else if (src == kSrcPrevious) snprintf(name, sizeof name, "prev");
         else if (src == kSrcPreviousBuffer) snprintf(name, sizeof name, "buf");
@@ -531,10 +523,8 @@ uint32_t combiner_glsl(const Combiner& c, const VshConfig& v, const char* textur
   else if (alpha_func != 1)
     put(t, "  if (!(floor(prev.a * 255.0 + 0.5) %s pica_alpha_ref)) discard;\n",
         kAlphaOps[alpha_func & 7]);
-  if (count == kCountTagged)
-    put(t, "  if (texelFetch(pica_tag_map, ivec2(gl_FragCoord.xy), 0).r < 0.5) discard;\n");
   if (zero_stage < 6) put(t, "  if (pica_zero) discard;\n");
-  put(t, "  pica_colour = %s;\n  pica_tag = vec4(pica_tag_value);\n}\n",
+  put(t, "  pica_colour = %s;\n}\n",
       c.fog ? "pica_fog(prev)" : "prev");
   *source = t.p;
   t.p = nullptr;
@@ -546,7 +536,7 @@ uint32_t combiner_glsl(const Combiner& c, const VshConfig& v, const char* textur
 //   0x0E0 TEXENV_UPDATE_BUFFER bits 0-2 the fog mode: off, or fog (mode 5) as fog_config()
 //         decodes it (card 076), which names the register to stop at for the rest (gas, S12 card
 //         12, among them); bits 8-15, the buffer inputs, act only through source 13, which
-//         combiner_config() decodes (round 145);
+//         combiner_config() decodes;
 //   0x100 COLOR_OPERATION bits 0-1 "Fragment operation mode" 0 "Default", bit 8 "Blend mode" 1
 //         "Blend", bits 16-25 "0x0E4"; logic ops, gas and shadow modes stop;
 //   0x101 BLEND_FUNC, 0x103 BLEND_COLOR, 0x104 FRAGOP_ALPHA_TEST: what fragment_config()
@@ -583,12 +573,12 @@ uint32_t fragment_ops(const Gpu& g) {
 // reads the colour buffer (a destination function, or a destination factor other than Zero)
 // then stops (A155).
 //
-// The equations 1-4 are GL's of the same names (the game's own material bind turns GL's FUNC_ADD,
+// The equations 1-4 follow the game material table. The game maps FUNC_ADD,
 // FUNC_SUBTRACT, FUNC_REVERSE_SUBTRACT, MIN and MAX into 0-4 through its table at 0x004EA360,
-// sub_004C34AC; tools/material-sweep.py). ASSUMPTION: Subtract is source x factor - destination x
-// factor, Reverse subtract the other way round, each clamped to 0 as GL's unsigned normalized
+// sub_004C34AC; see tools/material-sweep.py. ASSUMPTION: Subtract is source x factor - destination x
+// factor, Reverse subtract the other way round, each clamped to 0 as an unsigned normalized
 // buffer does; flips if a 3DS frame shows a result that wraps or keeps a sign. Neither page says
-// whether Minimum and Maximum apply the factors (GL's MIN and MAX ignore them), so they pass only
+// whether Minimum and Maximum apply the factors (Vulkan ignores them), so they pass only
 // with One and One on their half, where both readings agree; any other pair stops at BLEND_FUNC.
 // 5-7 stop: the page's "appear to behave the same as" Add is not relied on.
 uint32_t fragment_config(const Gpu& g, Fragment* f) {
@@ -613,7 +603,7 @@ uint32_t fragment_config(const Gpu& g, Fragment* f) {
   if (reads_dst && g.reg(0x112) != 0xF) return 0x112;
   for (uint32_t k = 0; k < 4; ++k) f->colour[k] = float(g.reg(0x103) >> (8 * k) & 0xFF) / 255.0f;
   // The game writes 0x104 in sub_00313EE4 (0x00313EE4) as enable | f << 4 | ref << 8, f the index
-  // its lookup at 0x00307DC8 finds for the GL compare function: it searches 16 halfwords where
+  // its lookup at 0x00307DC8 finds for the compare function: it searches 16 halfwords where
   // the table at 0x004EA36C copied to its stack holds 8, so a function the table lacks can match
   // past it and give f >= 8. The courtyard draw after the end credits writes 0x000000A0: the
   // test off, f 10, bit 7 set, which no page lists. ASSUMPTION: with bit 0 clear the function

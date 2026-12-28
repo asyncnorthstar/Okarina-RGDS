@@ -29,16 +29,15 @@ RG DSXX. All values below were read from the maintainer's unit over `adb`, unles
 | --- | --- |
 | System chip | Rockchip RK3568 |
 | CPU | 4x Cortex-A55, up to 2.0 GHz (`nproc` = 4) |
-| GPU | ARM Mali-G52 2EE (`ro.hardware.egl = mali`) |
-| Graphics API | OpenGL ES 3.2 (`ro.opengles.version = 196610`). `ro.hwui.use_vulkan = true`. |
+| GPU | ARM Mali-G52 2EE |
+| Graphics API | Vulkan 1.1 |
 | RAM | 3 027 716 kB total (2 952 MiB), about 1.9 GiB free when idle |
 | Java heap limit | `dalvik.vm.heapsize = 512m` |
 
 All four cores are Cortex-A55. There is no big core to move a heavy thread to. Single-thread speed
 is therefore the limit for the guest process and for the render thread.
 
-The renderer uses GLES, not Vulkan. The board's Mali Vulkan driver is version 1.1 and less tested.
-GLES is the path that Android's own UI renderer uses on this device.
+The Android player presents each panel through its own Vulkan swapchain.
 
 ### Clocks
 
@@ -103,9 +102,7 @@ look against a reference. A log does not settle it.
 
 ### Touch on display 2
 
-An earlier spike checked display 2 with an unprivileged app (2026-11-26). Display 2 took an EGL
-window surface of 640x480, and the Mali driver drew to it (`GL_RENDERER=Mali-G52`,
-`GL_VERSION=OpenGL ES 3.2`). Injected touches arrived in display 2's own 640x480 coordinates, with
+On 2026-11-26 an unprivileged app on display 2 received injected touches in its own 640x480 coordinates, with
 no offset: the presentation has no status bar or navigation bar.
 
 On display 0 the app window does not have the full height. `Display.getHeight` gives 432 because
@@ -197,7 +194,7 @@ The GPU driver of the device ships only as 64-bit libraries. A 32-bit process ca
 a 64-bit process cannot execute 32-bit code. This forces two processes:
 
 - The **guest process** (32-bit) runs the game code and our HLE of the 3DS kernel and services.
-- The **app process** (64-bit) draws with GLES, plays the sound and reads the input.
+- The **app process** (64-bit) draws with Vulkan, plays the sound and reads the input.
 
 A second spike, on 2026-11-25, proved that an installed app can start the 32-bit process:
 
@@ -296,7 +293,7 @@ over `adb` on 2026-12-19:
 | System chip | Qualcomm SG6275P (`pineapple`) | Rockchip RK3568 |
 | CPU | 8 cores: 3 up to 1.90 GHz, 4 up to 2.61 GHz, 1 up to 2.80 GHz | 4 cores up to 2.0 GHz |
 | 32-bit programs | none: `execve` fails with `ENOEXEC` | the kernel runs them |
-| GPU | Adreno (`GL_RENDERER` says `Adreno (TM) 22`), OpenGL ES 3.2 | Mali-G52 2EE, OpenGL ES 3.2 |
+| GPU | Adreno 22 | Mali-G52 2EE |
 | RAM | 7 508 240 kB | 3 027 716 kB |
 | Android | 16, SDK 36, SELinux enforcing | 14, SDK 34 |
 | Kernel | 6.1.162, pages of 4096 bytes | 6.1.141 |
@@ -326,7 +323,7 @@ with `Surface.setFrameRate` (`Main.java`).
 | A 32-bit `svc` runs an arbitrary Linux system call | Every kernel call site is rewritten before the game starts, with a seccomp filter as the safety net. |
 | ARMv8 has no VFP short-vector mode | Correct only because the game never sets `FPSCR.LEN`. |
 | 2.9 GiB RAM with a 3 GB Android image | Each measured run logs the RSS of both processes in the measurement log. The ship gate is below 900 MiB. |
-| Two 640x480 panels, two displays | A `Presentation` on display 2 and the activity on display 0, in one EGL share group. The 320x240 bottom screen is scaled 2.0x. The 400x240 top screen does not fit 640x480 at one scale factor, so the full-panel lever widens the game's view. |
+| Two 640x480 panels, two displays | A `Presentation` on display 2 and the activity on display 0, each with a Vulkan swapchain. The 320x240 bottom screen is scaled 2.0x. The 400x240 top screen does not fit 640x480 at one scale factor, so the full-panel lever widens the game's view. |
 | The firmware allows 32-bit programs, the exec from an app, and no app seccomp filter | The design rests on this firmware. A firmware update can break it. |
 
 ## Sources

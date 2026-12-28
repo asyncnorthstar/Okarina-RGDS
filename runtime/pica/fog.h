@@ -1,7 +1,7 @@
-// The fog of a draw (card 076; S12 card 12; ROADMAP D13, D16): fog mode 5 of
+// The fog of a draw (card 076; S12 card 12): fog mode 5 of
 // GPUREG_TEXENV_UPDATE_BUFFER, GPUREG_FOG_COLOR and the 128-entry fog table, decoded from the
-// registers, translated into GLSL ES that follows the combiner, and run on the CPU by a
-// reference evaluator, which the tests compare the GLSL with. No GL here.
+// registers, translated into Vulkan GLSL that follows the combiner, and run on the CPU by a
+// reference evaluator, which the tests compare the GLSL with.
 //
 // Pages: docs/reference/GPU_Internal Registers - 3dbrew.html (GPUREG_TEXENV_UPDATE_BUFFER,
 // GPUREG_FOG_COLOR, GPUREG_FOG_LINEAR_SLOPE, GPUREG_FOG_LUT_INDEX, GPUREG_FOG_LUT_DATAi and
@@ -29,7 +29,7 @@ struct Fog {
 // set; FOG_LUT_DATA0 (0x0E8) when fog is on and some table entry was never written (ledger A161).
 uint32_t fog_config(const Gpu& gpu, Fog* f);
 
-// The GLSL ES text of the fog, put before main() of the combiner's fragment shader when
+// The Vulkan GLSL text of the fog, put before main() of the combiner's fragment shader when
 // Combiner::fog is set: `uniform vec4 pica_fog_colour` (R, G, B, and 1.0 for Z flip else 0.0),
 // `uniform vec4 pica_fog_lut[64]` (entries 2n and 2n+1 as x, y and z, w: value, difference) and
 // `vec4 pica_fog(vec4 colour)`, which reads gl_FragCoord.z (ledger A135: the PICA's depth).

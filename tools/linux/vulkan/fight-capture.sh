@@ -20,6 +20,6 @@ test "$rc" = 4 && grep -q '^frame 7501$' "$d/state/meta.txt" || {
   tail -n 10 "$d/guest.log" >&2
   exit 1
 }
-LIBGL_ALWAYS_SOFTWARE=1 build/pica-replay digest "$d/cap" \
+build/pica-replay digest "$d/cap" \
   --save 7501 "$d/state/renderer.bin" >"$d/renderer.log"
 test -s "$d/state/renderer.bin"

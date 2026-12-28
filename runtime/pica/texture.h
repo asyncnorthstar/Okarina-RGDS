@@ -1,5 +1,5 @@
 // Texture decoders (card 073, S12 card 8): the PICA200's texture formats, from the memory layout
-// the texture units read to linear RGBA8. Pure functions on memory, no GL, no registers; the
+// the texture units read to linear RGBA8. Pure functions on memory, no registers; the
 // texture units (S12 card 9) choose the format, size and address and call texture_decode().
 // Pages: 3DS GPU - gbatek.html ("3DS GPU Texture Formats", "ETC1", "ETC1A4", "3DS Video Texture
 // Swizzling"), OES_compressed_ETC1_RGB8_texture - khronos.txt (the ETC1 block). Ledger A145-A147.
@@ -33,7 +33,7 @@ size_t texture_bytes(uint32_t format, uint32_t w, uint32_t h);
 // tiled_index() has it, for ETC1 and ETC1A4 the four 4x4 blocks in the same order (gbatek).
 // Writes w * h RGBA pixels to `dst`, bytes R, G, B, A, row 0 being the first row in memory (which
 // way the sampler counts rows is the texture unit's business), or the last one with `last_first`,
-// the order a GL upload wants (textures.cpp). Writes nothing unless it returns
+// the order used for Vulkan uploads. Writes nothing unless it returns
 // kOk. Formats: RGBA8 and RGB8 as 32 and 24 bit words, little endian, so the bytes in memory are
 // A, B, G, R and B, G, R; RGBA4, RGB565 and IA8 likewise as 16 bit words (IA8: alpha in bits
 // 0-7, intensity in bits 8-15); I8 is grey with alpha FF; A8 is black with the byte as alpha;

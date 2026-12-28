@@ -29,9 +29,7 @@
 # and save/, never in git; <scenes> is DM_SCENES, else build/scenes of this checkout, else of the main
 # checkout). The save goes to D/files/<fresh name>/, the input to D/files/<profile>.input; the run is
 # okarina-linux with the profile's --frames, --warmup and --measure and --profile 1 (the
-# app's extras of the same names) and --profile-off 1: the GPU timer queries left out, which on Panfrost
-# halved p5-scene2's rate (the on-time, WINDOW, LEDGER and MEASURE lines stay), its stderr the
-# log. After it: D's log and files/guest.log are copied
+# full profile, --profile-off 0). After it, the log and files/guest.log are copied
 # to <out>/<profile>-1.log and .guest.log, and tools/perf-attribute.py reads them. What could differ
 # between sessions (spike S39) is read on the device just before the run (after the governor is
 # set) and just after it, into <out>/<profile>-1.state-start and .state-end (uptime, the GPU's
@@ -58,16 +56,10 @@ esac
 HOST=${LM_HOST:-}; USER_=${LM_USER:-root}; KEY=${LM_KEY:-}; PORT=${LM_PORT:-22}
 DIR=${LM_DIR:-/data/okarina/run}; GOV=${LM_GPU_GOVERNOR:-performance}; KIT=${LM_KIT:-$here/../build/linux-kit}; ROMFS=${LM_ROMFS:-}
 OUT=; DRY=0; COLD=0; MESA=${LM_MESA_CACHE:-/data/okarina/mesa-cache}; APPARGS=${LM_APP_ARGS:-}
-legacy_cache() {
-  echo "linux-measure: $1 controls the old GLES cache and cannot isolate Vulkan caches" >&2
-  exit 2
-}
-[ -z "${LM_APP_CACHE:-}" ] || legacy_cache LM_APP_CACHE
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1; shift; continue ;;
     --cold-mesa) COLD=1; shift; continue ;;
-    --cold-shaders|--app-cache) legacy_cache "$1" ;;
     --host|--user|--key|--port|--dir|--kit|--romfs|--out|--gpu-governor|--app-args|--mesa-cache)
       [ $# -ge 2 ] || { echo "linux-measure: $1 needs a value" >&2; exit 2; } ;;
     *) echo "linux-measure: unknown option $1" >&2; exit 2 ;;
@@ -130,7 +122,7 @@ state_at() {  # $1: start or end; the state into <out>/<tag>.state-$1
   if [ "$DRY" -eq 1 ]; then echo "PLAN: ssh $SSH_OPTS $AT $STATE >$OUT/$TAG.state-$1"; return 0; fi
   ssh $SSH_OPTS "$AT" "$STATE" >"$OUT/$TAG.state-$1" || echo "linux-measure: the device's state ($1) not read" >&2
 }
-RUN="cd $DIR && MESA_SHADER_CACHE_DIR=$MESADIR timeout $((LEN + 120)) ./okarina-linux --files $DIR/files --libs $DIR/libs --image code.elf --romfs $ROMFS --save $SAVE --input $PROFILE.input --frames $FRAMES --profile 1 --profile-off 1 --warmup $WARMUP --measure $MEASURE${APPARGS:+ $APPARGS} 2>$DIR/$TAG.log; echo exit \$? >>$DIR/$TAG.log"
+RUN="cd $DIR && MESA_SHADER_CACHE_DIR=$MESADIR timeout $((LEN + 120)) ./okarina-linux --files $DIR/files --libs $DIR/libs --image code.elf --romfs $ROMFS --save $SAVE --input $PROFILE.input --frames $FRAMES --profile 1 --profile-off 0 --warmup $WARMUP --measure $MEASURE${APPARGS:+ $APPARGS} 2>$DIR/$TAG.log; echo exit \$? >>$DIR/$TAG.log"
 
 [ "$DRY" -eq 1 ] || { mkdir -p "$OUT"; echo "$MESASTATE" >"$OUT/$TAG.mesa-cache"; echo "$APPSTATE" >"$OUT/$TAG.app-cache"; }
 echo "linux-measure: mesa cache: $MESASTATE"

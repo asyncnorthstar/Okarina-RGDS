@@ -19,23 +19,20 @@ enum Part {
   kLoop,     // the loop outside every other part: skips, bookkeeping, the guest's frame check
   kWait,     // boundary::next: waiting for the guest's frame
   kReplay,   // session_frame: the replay (its profile stages are the WINDOW line's)
-  kTexture,  // session_screen_texture, per screen
-  kPresent,  // the present's own work: lock, make-current, clear, blit, clock bookkeeping
-  kRelease,  // eglMakeCurrent(no surface) after the screens' presents
+  kTexture,  // boss::game_texture, per screen
+  kPresent,  // the present's own work: lock, image acquisition, composition, clock bookkeeping
   kLog,      // the WINDOW line's own work (the previous line's LOG lands here)
-  kSwap,     // platform::swap outside the parts below (on Linux: Screens::present's own work)
-  kEgl,      // eglSwapBuffers (Linux)
+  kSwap,     // boss::flip outside the parts below (on Linux: Screens::present's own work)
   kHold,     // a flip held until its time: ops.sleep_until (Linux)
   kFlip,     // waiting for the page-flip event: ops.wait_event (Linux)
-  kGbm,      // gbm lock_front and release_buffer (Linux)
   kDrm,      // drmModeAddFB2, SetCrtc and PageFlip (Linux)
   kParts
 };
 
 inline const char* name(int p) {
   static const char* const n[kParts] = {"loop", "wait", "replay", "texture", "present",
-                                        "release", "log", "swap", "egl", "hold",
-                                        "flip-wait", "gbm", "drm"};
+                                        "log", "swap", "hold",
+                                        "flip-wait", "drm"};
   return n[p];
 }
 

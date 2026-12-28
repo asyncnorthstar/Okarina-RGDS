@@ -1,4 +1,4 @@
-// Nearest sampling with the same two strips and RGBA8 targets as gles.cpp.
+// Nearest sampling with two strips and RGBA8 targets.
 #include "fragment.h"
 #include "vertex.h"
 typedef struct {

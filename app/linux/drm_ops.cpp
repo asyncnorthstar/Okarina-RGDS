@@ -1,16 +1,12 @@
-// kms::Ops over libdrm and libgbm (drm_ops.h). The calls and their order:
+// kms::Ops over libdrm (drm_ops.h). The calls and their order:
 // `docs/reference/drm-kms.7 - libdrm.html` (resources, connectors, encoders, CRTCs, framebuffers,
 // drmModeSetCrtc, drmModePageFlip), `docs/reference/drmHandleEvent.3 - libdrm.html` (the flip's
-// event), `docs/reference/EGL_KHR_platform_gbm - Khronos.txt` (a gbm_surface per window, its
-// format the EGL config's native visual).
+// event).
 #include "drm_ops.h"
 
 #include <errno.h>
 #include <fcntl.h>
 #include <drm_fourcc.h>
-#ifndef OKARINA_VK_DISPLAY
-#include <gbm.h>
-#endif
 #include <linux/sync_file.h>
 #include <poll.h>
 #include <sys/ioctl.h>
@@ -26,9 +22,6 @@ namespace kms {
 
 struct Device {
   int fd = -1;
-#ifndef OKARINA_VK_DISPLAY
-  gbm_device* gbm = nullptr;
-#endif
   int nconn = 0, ncrtc = 0;
   Connector conn[kMaxConnectors];
   drmModeModeInfo modes[kMaxConnectors][kMaxModes];  // the modes as the kernel gave them
@@ -36,49 +29,6 @@ struct Device {
 };
 
 namespace {
-
-#ifndef OKARINA_VK_DISPLAY
-// A buffer's framebuffer, kept as the buffer's user data and removed with it.
-struct Fb {
-  int fd;
-  uint32_t id;
-};
-void fb_destroy(gbm_bo*, void* data) {
-  Fb* f = static_cast<Fb*>(data);
-  drmModeRmFB(f->fd, f->id);
-  delete f;
-}
-
-void* surface_create(void* ctx, uint32_t w, uint32_t h, uint32_t format) {
-  Device* d = static_cast<Device*>(ctx);
-  return gbm_surface_create(d->gbm, w, h, format, GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING);
-}
-void surface_destroy(void*, void* s) { gbm_surface_destroy(static_cast<gbm_surface*>(s)); }
-void* lock_front(void*, void* s) {
-  return gbm_surface_lock_front_buffer(static_cast<gbm_surface*>(s));
-}
-void release(void*, void* s, void* bo) {
-  gbm_surface_release_buffer(static_cast<gbm_surface*>(s), static_cast<gbm_bo*>(bo));
-}
-int framebuffer(void* ctx, void* p, uint32_t* fb) {
-  Device* d = static_cast<Device*>(ctx);
-  gbm_bo* bo = static_cast<gbm_bo*>(p);
-  if (Fb* f = static_cast<Fb*>(gbm_bo_get_user_data(bo)); f != nullptr) {
-    *fb = f->id;
-    return 0;
-  }
-  const uint32_t handles[4] = {gbm_bo_get_handle(bo).u32, 0, 0, 0};
-  const uint32_t pitches[4] = {gbm_bo_get_stride(bo), 0, 0, 0};
-  const uint32_t offsets[4] = {0, 0, 0, 0};
-  uint32_t id = 0;
-  if (drmModeAddFB2(d->fd, gbm_bo_get_width(bo), gbm_bo_get_height(bo), gbm_bo_get_format(bo),
-                    handles, pitches, offsets, &id, 0) != 0)
-    return -errno;
-  gbm_bo_set_user_data(bo, new Fb{d->fd, id}, fb_destroy);
-  *fb = id;
-  return 0;
-}
-#endif
 
 // PRIME imports a dedicated allocation into this card. AddFB2 retains the
 // GEM object, so the temporary handle can close even on the success path.
@@ -203,22 +153,11 @@ Device* device_open(const char* path, char* err, size_t err_size) {
     ++d->nconn;
   }
   drmModeFreeResources(res);
-#ifndef OKARINA_VK_DISPLAY
-  d->gbm = gbm_create_device(d->fd);
-  if (d->gbm == nullptr) {
-    snprintf(err, err_size, "kms: no GBM device on %s: %s", path, strerror(errno));
-    device_close(d);
-    return nullptr;
-  }
-#endif
   return d;
 }
 
 void device_close(Device* d) {
   if (d == nullptr) return;
-#ifndef OKARINA_VK_DISPLAY
-  if (d->gbm != nullptr) gbm_device_destroy(d->gbm);
-#endif
   if (d->fd >= 0) close(d->fd);
   delete d;
 }
@@ -231,16 +170,8 @@ const uint32_t* crtcs(const Device* d, int* n) {
   *n = d->ncrtc;
   return d->crtc;
 }
-#ifndef OKARINA_VK_DISPLAY
-void* gbm(Device* d) { return d->gbm; }
-#endif
 Ops ops(Device* d) {
   return Ops{d,
-#ifdef OKARINA_VK_DISPLAY
-             nullptr, nullptr, nullptr, nullptr, nullptr,
-#else
-             surface_create, surface_destroy, lock_front, release, framebuffer,
-#endif
              set_crtc, page_flip, wait_event, timestamp_monotonic, now, sleep_until,
              import_fb, remove_fb, sync_status};
 }

@@ -479,6 +479,4 @@ overridden in the game's own storage; the builder's values stay the defaults.
 ## Shader preparation
 
 Vulkan prepares shaders on the device and keeps its cache in private storage.
-Remove `--shader-cache DIR` from older build commands. The builder refuses
-that option before opening the ROM or changing the output APK. The old
-GLES programs cannot be used by Vulkan. See [Vulkan cache lifetimes](architecture/12-vulkan.md#separate-the-caches).
+See [Vulkan cache lifetimes](architecture/12-vulkan.md#separate-the-caches).

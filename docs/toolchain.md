@@ -4,17 +4,21 @@ Set up on Fedora 45 on 2026-12-13. Versions are what the tool prints.
 
 ```bash
 sudo dnf install cmake ninja-build gcc-c++ make binutils podman qemu-user qemu-user-static-aarch64 \
-  java-25-openjdk-devel libglvnd-devel mesa-libEGL-devel python3-cryptography zip tmux rsync
+  java-25-openjdk-devel vulkan-loader-devel vulkan-headers mesa-vulkan-drivers glslang python3-cryptography zip tmux rsync
 ```
 
-| Tool | Version | Needed by |
+On Debian or Ubuntu, install `libvulkan-dev libvulkan1 mesa-vulkan-drivers glslang-tools`
+for the graphics tests. Run `sh tests/run.sh pica` after building. No window system is required.
+
+| Tool | Version or requirement | Needed by |
 | --- | --- | --- |
 | `g++` | 16.2.1 (Red Hat 16.2.1-3) | `romtool`, the renderer, the host tests |
 | `cmake` / `ninja` | 4.3.0 / 1.13.2 | build |
 | `python3` with `cryptography` | 50.0.0 | fixtures, gates, the builder's signing |
 | `qemu-arm`, `qemu-aarch64` (`qemu-user`) | 11.1.3 | the guests on the host (`tools/run-guest.sh`) |
 | `podman` with `qemu-user-static-aarch64` | 6.2.1 | the arm64 container of `tools/linux/build.sh` (`--image` makes it once) |
-| Mesa EGL + GLES 3.2 (`libglvnd-devel`, `mesa-libEGL-devel`) | pkg-config `egl` 1.5, `glesv2` 3.2 | `pica-replay` and the renderer's tests; the build fails by name without them |
+| Vulkan loader and headers including Vulkan-Hpp | Graphics queue with D24S8 | Headless replay and renderer tests. CI uses Mesa Lavapipe. |
+| `glslangValidator` | Vulkan mode (`-V`) | Compile GLSL 450 to SPIR-V for host replay and player builds |
 | JDK (`java-25-openjdk-devel`) | `javac` 25.0.5 | the APKs (`app/build.sh`, `builder-apk/build.sh`; both compile with `--release 11`) |
 | Android build-tools | 35.0.0 | `aapt2`, `d8`, `zipalign`, `apksigner` |
 | Android platform | `android-34` | `android.jar` |
@@ -39,8 +43,7 @@ This builds the Vulkan player and its guest and writes one installer for RG DS a
 `build/linux-release/Okarina.sh`.
 Use `sh tools/linux/package.sh --bin build/linux-arm64` after a separate
 `sh tools/linux/build.sh`. The installer draws directly through DRM.
-The player links Vulkan, DRM and ALSA. EGL, GLES and GBM remain dependencies
-of the separate fixed benchmark.
+The player links Vulkan, DRM and ALSA. Vulkan writes linear DMA-BUFs for DRM/KMS.
 
 For Vulkan, the NDK's host Clang targets Linux using the arm64 image's
 headers. The first build fetches pinned Debian arm64 archives under

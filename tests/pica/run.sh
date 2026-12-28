@@ -3,11 +3,19 @@
 # Run by tests/run.sh, or alone: sh tests/pica/run.sh
 . "$(dirname "$0")/../lib.sh"
 
+# Prefer Mesa's CPU driver for reproducible headless draws. Respect an explicit ICD.
+if [ -z "${VK_DRIVER_FILES:-}${VK_ICD_FILENAMES:-}" ]; then
+  for driver in "/usr/share/vulkan/icd.d/lvp_icd.$(uname -m).json" /usr/share/vulkan/icd.d/lvp_icd.json; do
+    if [ -f "$driver" ]; then export VK_DRIVER_FILES="$driver"; break; fi
+  done
+fi
+# Several captures render concurrently.
+export LP_NUM_THREADS=${LP_NUM_THREADS:-2}
 
 # runtime/pica on command lists we wrote by hand (tests/pica/pica_test.h):
 # each tests/pica/t_<name>.cpp is built as $BUILD/pica/t_<name>; it must exit 0 with the last
-# line "PASS <name>" and no FAIL. No program at all is a failure too. tests/pica/g_<name>.cpp
-# (card 067-a) is the same with a headless GL context, on Mesa's software renderer.
+# line "PASS <name>" and no FAIL. No program at all is a failure too. tests/pica/v_<name>.cpp
+# also exercises the Vulkan renderer or its player-side caches.
 
 # The independent blocks below (each with its own files under $FIX) run at once as background jobs,
 # each one's output in $J/<name>.out and its exit code in $J/<name>.rc; they are printed and judged
@@ -23,12 +31,13 @@ pj_join() { # pj_join <name>: its lines in place; a failed block fails the area
   fi
 }
 { ( fail=0  # job tests
-npica=0
-for src in tests/pica/t_*.cpp tests/pica/g_*.cpp; do
+cpu=0; vk=0
+for src in tests/pica/t_*.cpp tests/pica/v_*.cpp; do
   [ -e "$src" ] || continue
-  tname=$(basename "$src" .cpp); short=${tname#?_}; npica=$((npica + 1))
+  tname=$(basename "$src" .cpp); short=${tname#?_}
+  case "$tname" in t_*) cpu=$((cpu + 1));; v_*) vk=$((vk + 1));; esac
   set +e
-  out=$(LIBGL_ALWAYS_SOFTWARE=1 "$BUILD/pica/$tname" 2>&1); prc=$?
+  out=$("$BUILD/pica/$tname" 2>&1); prc=$?
   set -e
   if [ "$prc" -eq 0 ] && [ "$(printf '%s\n' "$out" | tail -n 1)" = "PASS $short" ] &&
      ! printf '%s\n' "$out" | grep -q 'FAIL'; then
@@ -37,57 +46,35 @@ for src in tests/pica/t_*.cpp tests/pica/g_*.cpp; do
     echo "FAIL: pica test $short (exit $prc):"; printf '%s\n' "$out" | tail -5 | sed 's/^/      /'; fail=1
   fi
 done
-[ "$npica" -gt 0 ] || { echo "FAIL: no pica test ran (tests/pica/t_*.cpp)"; fail=1; }
 
-# Every test with a GL context again on an OpenGL ES 3.1 context
-# (OKARINA_GL_ES31=1, runtime/pica/replay/glcompat.h), where glCopyImageSubData, glEnablei,
-# glDisablei and glColorMaski are the extensions' (GL_EXT_copy_image, GL_EXT_draw_buffers_indexed).
-nes31=0
-for src in tests/pica/g_*.cpp; do
-  [ -e "$src" ] || continue
-  tname=$(basename "$src" .cpp); short=${tname#?_}; nes31=$((nes31 + 1))
-  set +e
-  out=$(OKARINA_GL_ES31=1 LIBGL_ALWAYS_SOFTWARE=1 "$BUILD/pica/$tname" 2>&1); prc=$?
-  set -e
-  if [ "$prc" -eq 0 ] && [ "$(printf '%s\n' "$out" | tail -n 1)" = "PASS $short" ] &&
-     ! printf '%s\n' "$out" | grep -q 'FAIL'; then
-    echo "ok:   pica test $short on OpenGL ES 3.1"
-  else
-    echo "FAIL: pica test $short on OpenGL ES 3.1 (exit $prc):"; printf '%s\n' "$out" | tail -5 | sed 's/^/      /'; fail=1
-  fi
-done
+[ "$cpu" -gt 0 ] && [ "$vk" -gt 0 ] || { echo "FAIL: missing PICA tests"; fail=1; }
 
-# Link the player's replay path without EGL or GLES, including the fast command decoder.
+# Link the player's replay path, including the fast command decoder.
 if c++ -std=c++20 -Wall -Wextra -Werror -fno-exceptions -fno-rtti \
-    -DBOSS_GAME -DBOSS_REPLAY -DPLUS_VULKAN -DLIVE_CATALOG -DOKARINA_VK_DISPLAY \
+    -DBOSS_GAME -DBOSS_REPLAY -DPLUS_VULKAN -DLIVE_CATALOG \
     -Itools/linux/vulkan -Iruntime/pica -Iruntime/pica/replay tests/pica/vulkan-session.cpp \
     runtime/pica/replay/pipeline.cpp runtime/pica/replay/replay.cpp \
     runtime/pica/replay/profile.cpp runtime/pica/replay/hud.cpp \
     runtime/pica/pica.cpp "$BUILD/libpica.a" -o "$FIX/vulkan-session" &&
     "$FIX/vulkan-session" "$FIX/vulkan-session.bin"; then
-  echo "ok:   Vulkan session, TextureCopy and panel restore without GLES"
+  echo "ok:   Vulkan session, TextureCopy and panel restore"
 else
   echo "FAIL: Vulkan session"
   fail=1
 fi
 
-# pica-replay's image path (card 060-a): the headless GLES context clears a 4x4
-# image, its top row in a second colour, on Mesa's software renderer llvmpipe, and the PNG equals
-# the committed synthetic golden at tolerance 0 (an exact 8-bit clear colour reads back exactly,
-# ledger A107). The compare fails one pixel past its tolerance and passes at it, and the reader
-# refuses a PNG it was not made to read. The golden and the test PNGs come from
-# tests/pica/make-png.py (Python's zlib), not from the code under test.
-PR="$BUILD/pica-replay"
 exit "$fail" ) >"$J/tests.out" 2>&1 && echo 0 >"$J/tests.rc.tmp" || echo $? >"$J/tests.rc.tmp"; mv "$J/tests.rc.tmp" "$J/tests.rc"; } &
 { ( fail=0  # job clear
+# Two exact clears in a Vulkan render pass. The independent golden and the
+# one-pixel tolerance probes come from make-png.py.
 rm -f "$FIX/replay-clear.png"
 set +e
-LIBGL_ALWAYS_SOFTWARE=1 "$PR" clear "$FIX/replay-clear.png" 4 4 336699FF CC9966FF >"$FIX/replay-clear.txt" 2>&1; prc=$?
+"$PR" clear "$FIX/replay-clear.png" 4 4 336699FF CC9966FF >"$FIX/replay-clear.txt" 2>&1; prc=$?
 "$PR" compare "$FIX/replay-clear.png" tests/pica/golden/clear-4x4.png 0 >"$FIX/replay-golden.txt" 2>&1; pgc=$?
 set -e
-if [ "$prc" -eq 0 ] && [ "$pgc" -eq 0 ] && grep -q '^pica-replay: GL_RENDERER llvmpipe' "$FIX/replay-clear.txt" &&
+if [ "$prc" -eq 0 ] && [ "$pgc" -eq 0 ] && grep -q '^pica-replay: Vulkan device .' "$FIX/replay-clear.txt" &&
    grep -qx 'pica-replay: SAME max difference 0 (tolerance 0)' "$FIX/replay-golden.txt"; then
-  echo "ok:   pica-replay clears an image on llvmpipe and it equals the synthetic golden"
+  echo "ok:   pica-replay clears an image on Vulkan and it equals the synthetic golden"
 else
   echo "FAIL: pica-replay clear (exit $prc) or its compare with the golden (exit $pgc):"
   cat "$FIX/replay-clear.txt" "$FIX/replay-golden.txt" | sed 's/^/      /'; fail=1
@@ -186,7 +173,7 @@ else
   echo "FAIL: pica-replay texcopy-alpha (exit $rc):"; sed 's/^/      /' "$FIX/rec-texcopy-alpha.got"; fail=1
 fi
 # The renderer's part of a savestate is refused by its own reason while
-# a colour buffer was drawn into since the last FRAMEBUFFER_FLUSH (Targets::save_refusal), before
+# a colour buffer was drawn into since the last FRAMEBUFFER_FLUSH (Pipeline::save_refusal), before
 # frame 3 of after-read (frame 2 draws after its FLUSH and ends with neither FLUSH nor
 # INVALIDATE). Without that check the save was still refused, but by finish()'s stop case, and
 # no test told the two apart; nothing is written either way.
@@ -202,50 +189,44 @@ if [ "$src" -eq 2 ] && [ ! -e "$FIX/rec-after-read.state" ] && [ ! -e "$FIX/rec-
 else
   echo "FAIL: pica-replay digest --save over an unflushed draw (exit $src):"; sed 's/^/      /' "$FIX/rec-after-read.save"; fail=1
 fi
-# A GL failure in a draw's bind() is a whole FAIL
-# line naming the call and GL's error (exit 2), not "STOP FRAMEBUFFER_FLUSH (0x111)". The failure
-# comes from tests/pica/glfail-shim.c, an LD_PRELOAD that leaves GL_INVALID_ENUM pending after
-# the first glBindFramebuffer, so the code under test has no hook. And a line longer than the old
-# 200 bytes is not cut: a capture directory whose path is 600 bytes long.
-exit "$fail" ) >"$J/savestate.out" 2>&1 && echo 0 >"$J/savestate.rc.tmp" || echo $? >"$J/savestate.rc.tmp"; mv "$J/savestate.rc.tmp" "$J/savestate.rc"; } &
-{ ( fail=0  # job glfail
-SHIMDIR=$(mktemp -d /tmp/glfail.XXXXXX)  # LD_PRELOAD cannot take a path with a space
-if cc -shared -fPIC -o "$SHIMDIR/glfail-shim.so" tests/pica/glfail-shim.c -ldl; then
-  rm -rf "$FIX/rec-glfail"
-  genfix "$FIX/rec-glfail" python3 tests/pica/make-capture.py "$FIX/rec-glfail" triangle >/dev/null
-  set +e
-  GLFAIL_NTH=1 LD_PRELOAD="$SHIMDIR/glfail-shim.so" "$PR" replay "$FIX/rec-glfail" >"$FIX/rec-glfail.got" 2>&1; grc=$?
-  set -e
-  longdir="$SHIMDIR"; seg=$(printf 'd%.0s' $(seq 1 100))
-  for i in 1 2 3 4 5 6; do longdir="$longdir/$seg"; done
-  set +e
-  "$PR" replay "$longdir" >"$FIX/rec-long.got" 2>&1; lrc=$?
-  set -e
-  # The same failure in the player's mode is a FAIL too, never a draw left out
-  # (tests/pica/g_leftout.cpp, its glfail block).
-  set +e
-  GLFAIL_NTH=1 LD_PRELOAD="$SHIMDIR/glfail-shim.so" LIBGL_ALWAYS_SOFTWARE=1 "$BUILD/pica/g_leftout" glfail >"$FIX/leftout-glfail.got" 2>&1; lgrc=$?
-  set -e
-  if [ "$lgrc" -eq 0 ] && [ "$(tail -n 1 "$FIX/leftout-glfail.got")" = "PASS leftout glfail" ]; then
-    echo "ok:   in the player's mode a GL failure in a draw ends the replay as a FAIL, not a draw left out (g_leftout glfail)"
-  else
-    echo "FAIL: g_leftout glfail (exit $lgrc):"; tail -n 3 "$FIX/leftout-glfail.got" | sed 's/^/      /'; fail=1
-  fi
-  if [ "$grc" -eq 2 ] && [ "$(tail -n 1 "$FIX/rec-glfail.got")" = "pica-replay: FAIL GL: bind 0x0500 frame 2: loading or binding the buffers failed in GL" ] &&
-     [ "$lrc" -eq 2 ] && [ "$(tail -n 1 "$FIX/rec-long.got")" = "pica-replay: FAIL $longdir: cannot open capture.bin and index.bin" ]; then
-    echo "ok:   pica-replay prints a GL failure in bind() as a whole FAIL GL line, and a 600-byte line uncut"
-  else
-    echo "FAIL: pica-replay GL failure line (exit $grc) or long line (exit $lrc):"
-    tail -n 2 "$FIX/rec-glfail.got" "$FIX/rec-long.got" | sed 's/^/      /'; fail=1
-  fi
+# A frame boundary alone does not write back a FLUSH. Saving does, so a transfer after
+# the next unflushed draw still sees the first triangle, including after a restore.
+rec="$FIX/rec-after-read"
+rc=0
+"$PR" digest "$rec/split" >"$rec.plain" || rc=$?
+if [ "$rc" -eq 3 ] && tail -n 1 "$rec.want" | cmp -s "$rec.plain" - &&
+   "$PR" digest "$rec/first" >"$rec.first" && grep -q '^frame 3 ' "$rec.first" &&
+   "$PR" digest "$rec/split" --save 3 "$rec.split.state" >"$rec.split" &&
+   "$PR" digest "$rec/resume" --load "$rec.split.state" >"$rec.resume" &&
+   tail -n 2 "$rec.split" | cmp -s "$rec.first" - &&
+   tail -n 2 "$rec.resume" | cmp -s "$rec.first" -; then
+  echo "ok:   the transfer reads the saved FLUSH before and after restoring"
 else
-  echo "FAIL: cannot build tests/pica/glfail-shim.c"; fail=1
+  echo "FAIL: transfer after saving between draws"; cat "$rec.plain" "$rec.first" "$rec.split" "$rec.resume"; fail=1
 fi
-rm -rf "$SHIMDIR"
+exit "$fail" ) >"$J/savestate.out" 2>&1 && echo 0 >"$J/savestate.rc.tmp" || echo $? >"$J/savestate.rc.tmp"; mv "$J/savestate.rc.tmp" "$J/savestate.rc"; } &
+
+{ ( fail=0; pj_need triangle  # job vkfail
+# No driver: an internal failure in a draw must never become an omitted draw or a guest STOP.
+longdir="$FIX"; seg=$(printf 'd%.0s' $(seq 1 100))
+for i in 1 2 3 4 5 6; do longdir="$longdir/$seg"; done
+set +e
+VK_DRIVER_FILES=/nonexistent VK_ICD_FILENAMES=/nonexistent "$PR" replay "$FIX/rec-triangle" >"$FIX/vkfail.got" 2>&1; vrc=$?
+VK_DRIVER_FILES=/nonexistent VK_ICD_FILENAMES=/nonexistent "$BUILD/pica/v_leftout" vkfail >"$FIX/player-fail.got" 2>&1; frc=$?
+"$PR" replay "$longdir" >"$FIX/rec-long.got" 2>&1; lrc=$?
+set -e
+if [ "$vrc" -eq 2 ] && grep -q '^pica-replay: FAIL Vulkan: frame 2: .' "$FIX/vkfail.got" &&
+   [ "$frc" -eq 0 ] && grep -qx 'PASS leftout vkfail' "$FIX/player-fail.got" &&
+   [ "$lrc" -eq 2 ] && [ "$(tail -n 1 "$FIX/rec-long.got")" = "pica-replay: FAIL $longdir: cannot open capture.bin and index.bin" ]; then
+  echo "ok:   missing Vulkan driver fails by name even in player mode; long paths are uncut"
+else
+  echo "FAIL: Vulkan failure (exit $vrc, player $frc) or long path (exit $lrc)"
+  cat "$FIX/vkfail.got" "$FIX/player-fail.got" "$FIX/rec-long.got"; fail=1
+fi
 # The screens (card 067-b): the game's three kinds of DisplayTransfer from tiled buffers we
 # filled, and the two screens' images at the end of frame 1 equal, at tolerance 0, the ones
 # tests/pica/make-capture.py computes on its own (D14: a synthetic golden, written at test time).
-exit "$fail" ) >"$J/glfail.out" 2>&1 && echo 0 >"$J/glfail.rc.tmp" || echo $? >"$J/glfail.rc.tmp"; mv "$J/glfail.rc.tmp" "$J/glfail.rc"; } &
+exit "$fail" ) >"$J/vkfail.out" 2>&1 && echo 0 >"$J/vkfail.rc.tmp" || echo $? >"$J/vkfail.rc.tmp"; mv "$J/vkfail.rc.tmp" "$J/vkfail.rc"; } &
 { ( fail=0  # job screens
 rm -rf "$FIX/rec-screens"
 genfix "$FIX/rec-screens" python3 tests/pica/make-capture.py "$FIX/rec-screens" screens >"$FIX/rec-screens.want"
@@ -262,7 +243,7 @@ else
   echo "FAIL: pica-replay screens (exit $rc, compares $ct $cb):"
   cat "$FIX/rec-screens.got" "$FIX/rec-top.txt" "$FIX/rec-bottom.txt" | sed 's/^/      /'; fail=1
 fi
-# Native resolution (runtime/pica/replay/targets.h, native_screens; PICA_REPLAY_NATIVE=1): the same
+# Native resolution (PICA_REPLAY_NATIVE=1): the same
 # recording's screens, from memory (no buffer is drawn), as presented: 640x384 and 640x480, each
 # the 1x golden taken up nearest (tests/pica/png-upscale.py checks every pixel on its own).
 set +e
@@ -282,7 +263,7 @@ else
   echo "FAIL: pica-replay native screens (exit $rc, checks $ct $cb):"
   cat "$FIX/rec-native.got" "$FIX/rec-native-top.txt" "$FIX/rec-native-bottom.txt" | sed 's/^/      /'; fail=1
 fi
-# Falsify item 111 (--ei native 2, targets.h twice_screens): PICA_REPLAY_NATIVE=2 holds the same
+# PICA_REPLAY_NATIVE=2 holds the same
 # recording's screens at twice their size, 800x480 and 640x480, each the 1x golden up nearest.
 set +e
 PICA_REPLAY_NATIVE=2 "$PR" replay "$FIX/rec-screens" 1 "$FIX/rec-screens/twice-top.png" \
@@ -320,7 +301,7 @@ fi
 # colours and one in a combiner constant, transferred and presented; the bottom screen at the end
 # of frame 3 equals, within 2 per channel, the one tests/pica/make-capture.py computes on its own
 # (pixel centres inside or outside, colours interpolated; llvmpipe measured 0), the top screen
-# (nothing drawn) exactly. The memory line is not compared: it holds GL's interpolated bytes.
+# (nothing drawn) exactly. The memory line is not compared: it holds the renderer's interpolated bytes.
 exit "$fail" ) >"$J/screens.out" 2>&1 && echo 0 >"$J/screens.rc.tmp" || echo $? >"$J/screens.rc.tmp"; mv "$J/screens.rc.tmp" "$J/screens.rc"; } &
 { ( fail=0  # job triangle
 rm -rf "$FIX/rec-triangle"
@@ -338,6 +319,19 @@ else
   echo "FAIL: pica-replay triangle (exit $rc, compares $cb $ct):"
   cat "$FIX/rec-triangle.got" "$FIX/rec-tri-b.txt" "$FIX/rec-tri-t.txt" | sed 's/^/      /'; fail=1
 fi
+# Both modes rasterize the lower screen at 2x. Replicating guest pixels
+# would put the constant triangle's sloping edges in the wrong places.
+for mode in 1 2; do
+  if PICA_REPLAY_NATIVE=$mode "$PR" replay "$FIX/rec-triangle" 3 \
+      "$FIX/rec-triangle/native-top.png" "$FIX/rec-triangle/native-bottom.png" \
+      >"$FIX/rec-tri-native-$mode.got" 2>&1 &&
+      python3 tests/pica/native-triangle.py "$FIX/rec-triangle/native-bottom.png"; then
+    echo "ok:   PICA_REPLAY_NATIVE=$mode rasterizes the triangle at 640x480"
+  else
+    echo "FAIL: pica-replay triangle at PICA_REPLAY_NATIVE=$mode"
+    cat "$FIX/rec-tri-native-$mode.got"; fail=1
+  fi
+done
 # Front-face culling (FACECULLING_CONFIG 1, "Front Face (Counter Clockwise)", GPU_Internal
 # Registers - 3dbrew.html; D14): the triangles above with the second one's winding reversed; the
 # counter-clockwise first is culled and the clockwise second drawn, so the bottom screen differs
@@ -400,25 +394,20 @@ else
 fi
 exit "$fail" ) >"$J/textured-tc.out" 2>&1 && echo 0 >"$J/textured-tc.rc.tmp" || echo $? >"$J/textured-tc.rc.tmp"; mv "$J/textured-tc.rc.tmp" "$J/textured-tc.rc"; } &
 # A texture that a TextureCopy of the bottom buffer lies in, drawn into that buffer before the
-# copy, after it and after a second one (the ending's sepia picture; Targets::texture_copy keeps
-# the copy in GL): the picture and the memory at the end are make-capture.py's own. Once with
-# GL_RGBA8 textures and once with them stored through a view, the RG DS Plus's way: only there did
-# the first version draw a wrong picture (2026-12-19, textures.h bind()).
+# copy, after it and after a second one. Compare both the picture and memory.
 { ( fail=0  # job textured-copy
 rm -rf "$FIX/rec-textured-copy"
 genfix "$FIX/rec-textured-copy" python3 tests/pica/make-capture.py "$FIX/rec-textured-copy" textured-copy >"$FIX/rec-textured-copy.want"
 set +e
-for view in 0 1; do
-  PICA_REPLAY_TEXVIEW=$view "$PR" replay "$FIX/rec-textured-copy" 3 "$FIX/rec-textured-copy/top.png" "$FIX/rec-textured-copy/bottom.png" \
-    >"$FIX/rec-textured-copy.got" 2>&1; rc=$?
-  "$PR" compare "$FIX/rec-textured-copy/bottom.png" "$FIX/rec-textured-copy/want-bottom.png" 0 >"$FIX/rec-tex-copy-b.txt" 2>&1; cb=$?
-  if [ "$rc" -eq 0 ] && cmp -s "$FIX/rec-textured-copy.want" "$FIX/rec-textured-copy.got" && [ "$cb" -eq 0 ]; then
-    echo "ok:   pica-replay draws a texture a render target was copied into, and memory holds the copy at the end (texture view $view)"
-  else
-    echo "FAIL: pica-replay textured-copy (texture view $view, exit $rc, compare $cb):"
-    cat "$FIX/rec-textured-copy.want" "$FIX/rec-textured-copy.got" "$FIX/rec-tex-copy-b.txt" | sed 's/^/      /'; fail=1
-  fi
-done
+"$PR" replay "$FIX/rec-textured-copy" 3 "$FIX/rec-textured-copy/top.png" "$FIX/rec-textured-copy/bottom.png" \
+  >"$FIX/rec-textured-copy.got" 2>&1; rc=$?
+"$PR" compare "$FIX/rec-textured-copy/bottom.png" "$FIX/rec-textured-copy/want-bottom.png" 0 >"$FIX/rec-tex-copy-b.txt" 2>&1; cb=$?
+if [ "$rc" -eq 0 ] && cmp -s "$FIX/rec-textured-copy.want" "$FIX/rec-textured-copy.got" && [ "$cb" -eq 0 ]; then
+  echo "ok:   pica-replay draws a texture a render target was copied into, and memory holds the copy at the end"
+else
+  echo "FAIL: pica-replay textured-copy (exit $rc, compare $cb):"
+  cat "$FIX/rec-textured-copy.want" "$FIX/rec-textured-copy.got" "$FIX/rec-tex-copy-b.txt" | sed 's/^/      /'; fail=1
+fi
 set -e
 # The fragment operations (card 075, D14): seven overlapping triangles with the depth test and
 # write, four kinds of blend with BLEND_COLOR, the alpha test keeping one triangle and discarding
@@ -429,12 +418,8 @@ exit "$fail" ) >"$J/textured-copy.out" 2>&1 && echo 0 >"$J/textured-copy.rc.tmp"
 { ( fail=0  # job fragment
 rm -rf "$FIX/rec-fragment"
 genfix "$FIX/rec-fragment" python3 tests/pica/make-capture.py "$FIX/rec-fragment" fragment >"$FIX/rec-fragment.want"
-# On llvmpipe, like the hosted runner: on this host's radeonsi the golden
-# lost one 4x4 block of triangle 2 in 4 of 504 runs under load (16 busy loops, 8 parallel lanes; 0 of
-# 504 on llvmpipe, the same block was missing): a depth-tested draw on the GPU
-# driver, not our inputs, which are deterministic.
 set +e
-LIBGL_ALWAYS_SOFTWARE=1 "$PR" replay "$FIX/rec-fragment" 3 "$FIX/rec-fragment/top.png" "$FIX/rec-fragment/bottom.png" \
+"$PR" replay "$FIX/rec-fragment" 3 "$FIX/rec-fragment/top.png" "$FIX/rec-fragment/bottom.png" \
   >"$FIX/rec-fragment.got" 2>&1; rc=$?
 "$PR" compare "$FIX/rec-fragment/bottom.png" "$FIX/rec-fragment/want-bottom.png" 2 >"$FIX/rec-frag-b.txt" 2>&1; cb=$?
 set -e
@@ -445,40 +430,23 @@ else
   echo "FAIL: pica-replay fragment (exit $rc, compare $cb):"
   cat "$FIX/rec-fragment.got" "$FIX/rec-frag-b.txt" | sed 's/^/      /'; fail=1
 fi
-# The renderer's repeats (pipeline.h): five blended draws that differ only in the vertex
-# uniforms c20 and c21 (position and colour) are drawn as instances of one call, each with its
-# own uniforms and in order: the picture equals the synthetic golden within 2 per channel
-# (llvmpipe, as the fragment check; drawn one by one before the repeats, it differed by at most
-# 1), and the draw count shows the instances.
+# Repeated geometry with five different uniforms, blended in order.
 exit "$fail" ) >"$J/fragment.out" 2>&1 && echo 0 >"$J/fragment.rc.tmp" || echo $? >"$J/fragment.rc.tmp"; mv "$J/fragment.rc.tmp" "$J/fragment.rc"; } &
 { ( fail=0  # job repeats
 rm -rf "$FIX/rec-repeats"
 genfix "$FIX/rec-repeats" python3 tests/pica/make-capture.py "$FIX/rec-repeats" repeats >"$FIX/rec-repeats.want"
 set +e
-LIBGL_ALWAYS_SOFTWARE=1 "$PR" replay "$FIX/rec-repeats" 3 "$FIX/rec-repeats/top.png" "$FIX/rec-repeats/bottom.png" \
+"$PR" replay "$FIX/rec-repeats" 3 "$FIX/rec-repeats/top.png" "$FIX/rec-repeats/bottom.png" \
   >"$FIX/rec-repeats.got" 2>&1; rc=$?
 "$PR" compare "$FIX/rec-repeats/bottom.png" "$FIX/rec-repeats/want-bottom.png" 2 >>"$FIX/rec-repeats.got" 2>&1; cb=$?
-LIBGL_ALWAYS_SOFTWARE=1 "$PR" frames "$FIX/rec-repeats" 0 3 >>"$FIX/rec-repeats.got" 2>&1; cf=$?
-k0=$(LIBGL_ALWAYS_SOFTWARE=1 "$PR" frames "$FIX/rec-repeats" 0 3 digest 2>&1 | grep -e '^frame ' -e '; arrays kept' | sed 's/^pica-replay.*; arrays/arrays/')
-k1=$(PICA_REPLAY_NO_KEEP=1 LIBGL_ALWAYS_SOFTWARE=1 "$PR" frames "$FIX/rec-repeats" 0 3 digest 2>&1 | grep -e '^frame ' -e '; arrays kept' | sed 's/^pica-replay.*; arrays/arrays/')
+"$PR" frames "$FIX/rec-repeats" 0 3 >>"$FIX/rec-repeats.got" 2>&1; cf=$?
 set -e
 if [ "$rc" -eq 0 ] && [ "$cb" -eq 0 ] && [ "$cf" -eq 0 ] &&
-   grep -q '^pica-replay: frames 0-3: draws 2 draws, .*; instances 3 in 1 calls; arrays kept 1$' "$FIX/rec-repeats.got"; then
-  echo "ok:   pica-replay draws repeats that differ only in vertex uniforms as instances, like the synthetic golden"
+   grep -q '^pica-replay: frames 0-3: ms .* (5 draws: ' "$FIX/rec-repeats.got"; then
+  echo "ok:   pica-replay draws five repetitions with independent vertex uniforms"
 else
   echo "FAIL: pica-replay repeats (exit $rc, compare $cb, frames $cf):"
   sed 's/^/      /' "$FIX/rec-repeats.got"; fail=1
-fi
-# The second of those two draw calls names the arrays of the first: the session draws them from the
-# streams (pipeline.h keep_arrays()), and copies them anew with PICA_REPLAY_NO_KEEP=1, bit 12 of the
-# lever. The pictures are the same.
-if [ "$(printf '%s\n' "$k0" | tail -n 1)" = "arrays kept 1" ] && [ "$(printf '%s\n' "$k1" | tail -n 1)" = "arrays kept 0" ] &&
-   [ "$(printf '%s\n' "$k0" | grep -c '^frame ')" -ge 1 ] &&
-   [ "$(printf '%s\n' "$k0" | grep '^frame ')" = "$(printf '%s\n' "$k1" | grep '^frame ')" ]; then
-  echo "ok:   pica-replay draws arrays the streams still hold from there, and copies them with PICA_REPLAY_NO_KEEP=1: the same pictures"
-else
-  echo "FAIL: pica-replay's kept arrays on rec-repeats, by default and with PICA_REPLAY_NO_KEEP=1:"
-  printf '%s\n--\n%s\n' "$k0" "$k1" | sed 's/^/      /'; fail=1
 fi
 # The blend equations (BLEND_FUNC bits 0-2 and 8-10, D14): Subtract, Reverse subtract (the
 # game's boss-room value among them), Minimum and Maximum, RGB and alpha apart, over a plain
@@ -491,7 +459,7 @@ exit "$fail" ) >"$J/repeats.out" 2>&1 && echo 0 >"$J/repeats.rc.tmp" || echo $? 
 rm -rf "$FIX/rec-equation"
 genfix "$FIX/rec-equation" python3 tests/pica/make-capture.py "$FIX/rec-equation" equation >"$FIX/rec-equation.want"
 set +e
-LIBGL_ALWAYS_SOFTWARE=1 "$PR" replay "$FIX/rec-equation" 3 "$FIX/rec-equation/top.png" "$FIX/rec-equation/bottom.png" \
+"$PR" replay "$FIX/rec-equation" 3 "$FIX/rec-equation/top.png" "$FIX/rec-equation/bottom.png" \
   >"$FIX/rec-equation.got" 2>&1; rc=$?
 "$PR" compare "$FIX/rec-equation/bottom.png" "$FIX/rec-equation/want-bottom.png" 2 >"$FIX/rec-eq-b.txt" 2>&1; cb=$?
 set -e
@@ -547,11 +515,7 @@ else
   echo "FAIL: pica-replay orient (exit $rc, compares $cb $ct):"
   cat "$FIX/rec-orient.got" "$FIX/rec-ori-b.txt" "$FIX/rec-ori-t.txt" | sed 's/^/      /'; fail=1
 fi
-# Native resolution with draws (targets.h, native_screens): the orientation recording's L and
-# texture lie on whole 1x pixels, so drawn at the bottom panel's 2/1 (480x640, the viewport at
-# the scale) the presented bottom screen is the 1x golden up nearest, and the memory line - the
-# render target reduced to 1x on the GPU and written back - is the 1x rasterizer's, byte for
-# byte; only the "wrote" lines (the PNGs' paths and sizes) differ.
+# These quads align with guest pixels. The memory checksums remain at guest resolution.
 set +e
 PICA_REPLAY_NATIVE=1 "$PR" replay "$FIX/rec-orient" 3 "$FIX/rec-orient/native-top.png" \
   "$FIX/rec-orient/native-bottom.png" >"$FIX/rec-ori-native.got" 2>&1; rc=$?
@@ -565,12 +529,12 @@ set -e
 if [ "$rc" -eq 0 ] && [ "$cb" -eq 0 ] && [ "$ct" -eq 0 ] && [ "$cl" -eq 0 ] &&
    grep -qx "png-upscale: SAME 640x480 from 320x240" "$FIX/rec-ori-native-b.txt" &&
    grep -qx "png-upscale: SAME 640x384 from 400x240" "$FIX/rec-ori-native-t.txt"; then
-  echo "ok:   PICA_REPLAY_NATIVE=1: the orientation's draws at 2/1 are the 1x golden up nearest, memory the 1x bytes"
+  echo "ok:   PICA_REPLAY_NATIVE=1: the orientation images at panel resolution are the 1x golden up nearest, memory the 1x bytes"
 else
   echo "FAIL: pica-replay native orient (exit $rc, checks $cb $ct, log $cl):"
   cat "$FIX/rec-ori-native.got" "$FIX/rec-ori-native-b.txt" "$FIX/rec-ori-native-t.txt" | sed 's/^/      /'; fail=1
 fi
-# Falsify item 111: the same draws with PICA_REPLAY_NATIVE=2 (the bottom at 2/1 as at native 1,
+# The same draws with PICA_REPLAY_NATIVE=2 (the bottom at 2/1 as at native 1,
 # the top at twice its size, 800x480): both the 1x goldens up nearest, memory the 1x bytes.
 set +e
 PICA_REPLAY_NATIVE=2 "$PR" replay "$FIX/rec-orient" 3 "$FIX/rec-orient/twice-top.png" \
@@ -584,146 +548,70 @@ set -e
 if [ "$rc" -eq 0 ] && [ "$cb" -eq 0 ] && [ "$ct" -eq 0 ] && [ "$cl" -eq 0 ] &&
    grep -qx "png-upscale: SAME 640x480 from 320x240" "$FIX/rec-ori-twice-b.txt" &&
    grep -qx "png-upscale: SAME 800x480 from 400x240" "$FIX/rec-ori-twice-t.txt"; then
-  echo "ok:   PICA_REPLAY_NATIVE=2: the orientation's draws at twice the size are the 1x golden up nearest, memory the 1x bytes"
+  echo "ok:   PICA_REPLAY_NATIVE=2: the orientation images at double resolution are the 1x golden up nearest, memory the 1x bytes"
 else
   echo "FAIL: pica-replay twice orient (exit $rc, checks $cb $ct, log $cl):"
   cat "$FIX/rec-ori-twice.got" "$FIX/rec-ori-twice-b.txt" "$FIX/rec-ori-twice-t.txt" | sed 's/^/      /'; fail=1
 fi
-# DrawChanges in profile.h: `pica-replay frames` counts per draw what changed
-# since the draw before. The fragment recording's seven draws: the first counts as all changed
-# (7F); each sends a uniform (its combiner constant), three change program and uniforms (60), two
-# also the fixed state (64: blend, masks), one only uniforms (20); the orientation recording's
-# three: the first all changed, the next two the same in everything but their vertex range (00),
-# triangles after triangles from the same arrays; the textured recording's thirteen each read
-# another texture (08). The mask recording's three draws differ only in glColorMask's red and
-# green bits (DEPTH_COLOR_MASK): 40 twice, the colour mask being the only item sent. The equation
-# recording's eight draws: each blend changes its equation or turns the blend on or off (60),
-# but its seventh draw keeps the sixth's whole blend and sends only its constant (20): the blend
-# equation is state sent on a change, not per draw. Times are the host's and left out.
 exit "$fail" ) >"$J/orient.out" 2>&1 && echo 0 >"$J/orient.rc.tmp" || echo $? >"$J/orient.rc.tmp"; mv "$J/orient.rc.tmp" "$J/orient.rc"; } &
 { ( fail=0  # job mask
 rm -rf "$FIX/rec-mask"
 genfix "$FIX/rec-mask" python3 tests/pica/make-capture.py "$FIX/rec-mask" mask >"$FIX/rec-mask.want"
-exit "$fail" ) >"$J/mask.out" 2>&1 && echo 0 >"$J/mask.rc.tmp" || echo $? >"$J/mask.rc.tmp"; mv "$J/mask.rc.tmp" "$J/mask.rc"; } &
-{ ( fail=0; pj_need fragment equation mask textured orient  # job changes
-for case in "rec-fragment|7 draws, changed: pass 1 target 1 program 3 texture 1 format 1 uniform 7 state 6; none 0, mergeable 0, same arrays 0; masks 60:3 64:2 20:1 7F:1; sends c 0 (vec4 0 span 0) b 0 depth 1 const 7 sampler0 0 sampler1 0 sampler2 0 bias 0 fog-colour 0 fog-lut 0 alpha-ref 2 tag-value 2 tag-map 0 buffer 0 squash 0 lit 0 light 0 spec 0 lut-d0 0; instances 0 in 0 calls; arrays kept 0" \
-            "rec-equation|8 draws, changed: pass 1 target 1 program 1 texture 1 format 1 uniform 8 state 7; none 0, mergeable 0, same arrays 0; masks 60:6 20:1 7F:1; sends c 0 (vec4 0 span 0) b 0 depth 1 const 8 sampler0 0 sampler1 0 sampler2 0 bias 0 fog-colour 0 fog-lut 0 alpha-ref 0 tag-value 1 tag-map 0 buffer 0 squash 0 lit 0 light 0 spec 0 lut-d0 0; instances 0 in 0 calls; arrays kept 0" \
-            "rec-mask|3 draws, changed: pass 1 target 1 program 1 texture 1 format 1 uniform 1 state 3; none 0, mergeable 0, same arrays 0; masks 40:2 7F:1; sends c 0 (vec4 0 span 0) b 0 depth 1 const 1 sampler0 0 sampler1 0 sampler2 0 bias 0 fog-colour 0 fog-lut 0 alpha-ref 0 tag-value 1 tag-map 0 buffer 0 squash 0 lit 0 light 0 spec 0 lut-d0 0; instances 0 in 0 calls; arrays kept 0" \
-            "rec-textured|13 draws, changed: pass 1 target 1 program 4 texture 13 format 1 uniform 3 state 2; none 0, mergeable 0, same arrays 0; masks 08:8 2C:2 0C:1 48:1 7F:1; sends c 0 (vec4 0 span 0) b 0 depth 1 const 0 sampler0 2 sampler1 0 sampler2 1 bias 3 fog-colour 0 fog-lut 0 alpha-ref 0 tag-value 3 tag-map 0 buffer 0 squash 0 lit 0 light 0 spec 0 lut-d0 0; instances 0 in 0 calls; arrays kept 0" \
-            "rec-orient|3 draws, changed: pass 1 target 1 program 1 texture 1 format 1 uniform 1 state 1; none 2, mergeable 2, same arrays 2; masks 00:2 7F:1; sends c 0 (vec4 0 span 0) b 0 depth 1 const 0 sampler0 1 sampler1 0 sampler2 0 bias 1 fog-colour 0 fog-lut 0 alpha-ref 0 tag-value 1 tag-map 0 buffer 0 squash 0 lit 0 light 0 spec 0 lut-d0 0; instances 0 in 0 calls; arrays kept 0"; do
-  rec=${case%%|*}; want="pica-replay: frames 0-3: draws ${case#*|}"
-  # The counts are the separable programs' (a pipeline object, one uniform record per stage
-  # program); the default's linked programs keep one record per pair, so a draw after a program
-  # change sends the depth range again (run just below).
-  set +e
-  PICA_REPLAY_SEPARABLE=1 LIBGL_ALWAYS_SOFTWARE=1 "$PR" frames "$FIX/$rec" 0 3 >"$FIX/$rec.changes" 2>&1; rc=$?
-  set -e
-  got=$(grep '^pica-replay: frames 0-3: draws ' "$FIX/$rec.changes" |
-        sed -E 's/ \([0-9.]+ us\)//g; s/(:[0-9]+)\/[0-9.]+/\1/g; s/; call us [0-9.]+//')
-  if [ "$rc" -eq 0 ] && [ "$got" = "$want" ]; then
-    echo "ok:   pica-replay frames counts what changed between draws ($rec)"
-  else
-    echo "FAIL: pica-replay frames' draw changes on $rec (exit $rc), want [$want]:"; echo "      got [$got]"; fail=1
-  fi
-done
-# The same two recordings with the default's linked programs: only the depth range sends differ
-# (the fragment recording's three program changes send it twice, the textured recording's four
-# three times); the changed-state counts and every other send are the separable ones.
-for case in "rec-fragment|depth 1|depth 2" "rec-textured|depth 1|depth 3"; do
-  rec=${case%%|*}; rest=${case#*|}; from=${rest%%|*}; to=${rest#*|}
-  LIBGL_ALWAYS_SOFTWARE=1 "$PR" frames "$FIX/$rec" 0 3 >"$FIX/$rec.linked" 2>&1 || true
-  want=$(grep '^pica-replay: frames 0-3: draws ' "$FIX/$rec.changes" | sed -E 's/ \([0-9.]+ us\)//g; s/(:[0-9]+)\/[0-9.]+/\1/g; s/; call us [0-9.]+//; s/'"$from"' /'"$to"' /')
-  got=$(grep '^pica-replay: frames 0-3: draws ' "$FIX/$rec.linked" | sed -E 's/ \([0-9.]+ us\)//g; s/(:[0-9]+)\/[0-9.]+/\1/g; s/; call us [0-9.]+//')
-  if [ -n "$got" ] && [ "$got" = "$want" ]; then
-    echo "ok:   pica-replay frames with the linked programs ($rec): one more depth sends, the rest as separable"
-  else
-    echo "FAIL: pica-replay frames with the linked programs on $rec, want [$want]:"; echo "      got [$got]"; fail=1
-  fi
-done
-# The deferral (the default) and the direct path (PICA_REPLAY_DIRECT=1, bit 0 of the lever) draw the
-# same pictures: the digests of each frame are equal on the synthetic recordings.
-exit "$fail" ) >"$J/changes.out" 2>&1 && echo 0 >"$J/changes.rc.tmp" || echo $? >"$J/changes.rc.tmp"; mv "$J/changes.rc.tmp" "$J/changes.rc"; } &
-{ ( fail=0; pj_need fragment equation mask textured orient triangle  # job digest-direct
-same=1
-for rec in rec-fragment rec-equation rec-mask rec-textured rec-orient rec-triangle; do
-  d0=$(LIBGL_ALWAYS_SOFTWARE=1 "$PR" digest "$FIX/$rec" 2>&1 | grep '^frame ')
-  d1=$(PICA_REPLAY_DIRECT=1 LIBGL_ALWAYS_SOFTWARE=1 "$PR" digest "$FIX/$rec" 2>&1 | grep '^frame ')
-  if [ -z "$d0" ] || [ "$d0" != "$d1" ]; then echo "FAIL: pica-replay digests of $rec differ between the deferral and PICA_REPLAY_DIRECT=1"; same=0; fail=1; fi
-done
-[ "$same" -eq 1 ] && echo "ok:   pica-replay's digests are equal on the deferral and the direct path (6 synthetic recordings)"
-# The slots (the default) and the single held draw (PICA_REPLAY_SINGLE=1, bit 6 of the lever) draw
-# the same pictures on the synthetic recordings (no depth ties there).
-exit "$fail" ) >"$J/digest-direct.out" 2>&1 && echo 0 >"$J/digest-direct.rc.tmp" || echo $? >"$J/digest-direct.rc.tmp"; mv "$J/digest-direct.rc.tmp" "$J/digest-direct.rc"; } &
-{ ( fail=0; pj_need fragment equation mask textured orient triangle  # job digest-single
-same=1
-for rec in rec-fragment rec-equation rec-mask rec-textured rec-orient rec-triangle; do
-  d0=$(LIBGL_ALWAYS_SOFTWARE=1 "$PR" digest "$FIX/$rec" 2>&1 | grep '^frame ')
-  d1=$(PICA_REPLAY_SINGLE=1 LIBGL_ALWAYS_SOFTWARE=1 "$PR" digest "$FIX/$rec" 2>&1 | grep '^frame ')
-  if [ -z "$d0" ] || [ "$d0" != "$d1" ]; then echo "FAIL: pica-replay digests of $rec differ between the slots and PICA_REPLAY_SINGLE=1"; same=0; fail=1; fi
-done
-[ "$same" -eq 1 ] && echo "ok:   pica-replay's digests are equal on the slots and the single held draw (6 synthetic recordings)"
-# The slots with separable programs (bit 5 of the lever, the RG DS Plus): the slots' own cases.
-for t in slots slots_edges; do
-  set +e
-  out=$(PICA_TEST_SEPARABLE=1 LIBGL_ALWAYS_SOFTWARE=1 "$BUILD/pica/g_$t" 2>&1); prc=$?
-  set -e
-  if [ "$prc" -eq 0 ] && printf '%s\n' "$out" | grep -qx 'the programs are separable' &&
-     [ "$(printf '%s\n' "$out" | tail -n 1)" = "PASS $t" ] && ! printf '%s\n' "$out" | grep -q 'FAIL'; then
-    echo "ok:   pica test $t with separable programs"
-  else
-    echo "FAIL: pica test $t with separable programs (exit $prc):"; printf '%s\n' "$out" | tail -5 | sed 's/^/      /'; fail=1
-  fi
-done
-# The four 3.2 calls are made only through glcompat (the extension's on 3.1).
-# pipeline.cpp's glCopyImageSubData is in a path no draw reaches any more (nothing sets
-# Combiner::unknown_alpha), so no test could tell its revert; this does.
-exit "$fail" ) >"$J/digest-single.out" 2>&1 && echo 0 >"$J/digest-single.rc.tmp" || echo $? >"$J/digest-single.rc.tmp"; mv "$J/digest-single.rc.tmp" "$J/digest-single.rc"; } &
-{ ( fail=0; pj_need fragment equation mask textured orient triangle  # job ring
-# The streams as persistent rings (persist.h; the RG DDS's path): the repeats' cases, one of which
-# fills the instances' uniform buffer past its end, the kept arrays', one of which fills the vertex
-# stream, and the synthetic recordings' digests.
-for t in repeats kept; do
-  set +e
-  out=$(PICA_TEST_RING=1 LIBGL_ALWAYS_SOFTWARE=1 "$BUILD/pica/g_$t" 2>&1); prc=$?
-  set -e
-  if [ "$prc" -eq 0 ] && printf '%s\n' "$out" | grep -qx 'the streams are rings' &&
-     [ "$(printf '%s\n' "$out" | tail -n 1)" = "PASS $t" ] && ! printf '%s\n' "$out" | grep -q 'FAIL'; then
-    echo "ok:   pica test $t with the streams as rings"
-  else
-    echo "FAIL: pica test $t with the streams as rings (exit $prc):"; printf '%s\n' "$out" | tail -5 | sed 's/^/      /'; fail=1
-  fi
-done
-same=1
-for rec in rec-fragment rec-equation rec-mask rec-textured rec-orient rec-triangle; do
-  d0=$(LIBGL_ALWAYS_SOFTWARE=1 "$PR" digest "$FIX/$rec" 2>&1 | grep '^frame ')
-  d1=$(PICA_REPLAY_RING=1 LIBGL_ALWAYS_SOFTWARE=1 "$PR" digest "$FIX/$rec" 2>&1 | grep '^frame ')
-  if [ -z "$d0" ] || [ "$d0" != "$d1" ]; then echo "FAIL: pica-replay digests of $rec differ with PICA_REPLAY_RING=1"; same=0; fail=1; fi
-done
-[ "$same" -eq 1 ] && echo "ok:   pica-replay's digests are equal with and without the streams as rings (6 synthetic recordings)"
-exit "$fail" ) >"$J/ring.out" 2>&1 && echo 0 >"$J/ring.rc.tmp" || echo $? >"$J/ring.rc.tmp"; mv "$J/ring.rc.tmp" "$J/ring.rc"; } &
-{ ( fail=0  # job glcompat
-direct=$(grep -nE '\bgl(CopyImageSubData|Enablei|Disablei|ColorMaski|IsEnabledi)\b' runtime/pica/replay/*.cpp |
-         grep -v '^runtime/pica/replay/glcompat.cpp:' || true)
-if [ -z "$direct" ] && grep -q 'glcompat::copy_image_sub_data' runtime/pica/replay/pipeline.cpp; then
-  echo "ok:   runtime/pica/replay makes glCopyImageSubData, glEnablei, glDisablei and glColorMaski only through glcompat"
+
+if "$PR" replay "$FIX/rec-mask" 3 "$FIX/rec-mask/top.png" "$FIX/rec-mask/bottom.png" >"$FIX/rec-mask.got" &&
+   "$PR" compare "$FIX/rec-mask/bottom.png" "$FIX/rec-mask/want-bottom.png" 0; then
+  echo "ok:   colour write masks match the synthetic golden"
 else
-  echo "FAIL: a 3.2 call outside glcompat (OpenGL ES 3.1 has the extensions' only):"; echo "$direct" | sed 's/^/      /'; fail=1
+  echo "FAIL: mask"; cat "$FIX/rec-mask.got"; fail=1
 fi
-# An OpenGL ES 3.1 context (OKARINA_GL_ES31=1) draws the same pictures as 3.2:
-# the digests of each frame are equal, on the deferral and on the direct path (listed calls and
-# GL's at once), on the synthetic recordings.
-exit "$fail" ) >"$J/glcompat.out" 2>&1 && echo 0 >"$J/glcompat.rc.tmp" || echo $? >"$J/glcompat.rc.tmp"; mv "$J/glcompat.rc.tmp" "$J/glcompat.rc"; } &
-{ ( fail=0; pj_need fragment equation mask textured textured-copy orient triangle texcopy-alpha  # job digest-es31
-same=1
-for rec in rec-fragment rec-equation rec-mask rec-textured rec-textured-copy rec-orient rec-triangle rec-texcopy-alpha; do
-  for lever in 0 1; do
-    d0=$(PICA_REPLAY_DIRECT=$lever LIBGL_ALWAYS_SOFTWARE=1 "$PR" digest "$FIX/$rec" 2>&1 | grep '^frame ')
-    d1=$(OKARINA_GL_ES31=1 PICA_REPLAY_DIRECT=$lever LIBGL_ALWAYS_SOFTWARE=1 "$PR" digest "$FIX/$rec" 2>&1 | grep '^frame ')
-    if [ -z "$d0" ] || [ "$d0" != "$d1" ]; then echo "FAIL: pica-replay digests of $rec differ between ES 3.2 and OKARINA_GL_ES31=1 (PICA_REPLAY_DIRECT=$lever)"; same=0; fail=1; fi
-  done
+exit "$fail" ) >"$J/mask.out" 2>&1 && echo 0 >"$J/mask.rc.tmp" || echo $? >"$J/mask.rc.tmp"; mv "$J/mask.rc.tmp" "$J/mask.rc"; } &
+
+{ ( fail=0; pj_need fragment equation mask textured textured-copy orient triangle texcopy-alpha repeats fog textured-tc cull  # job digest
+# Draw counts and Vulkan shader reuse. A change of fixed state alone (blend or mask)
+# keeps the stages. Switching alpha tests and texture units changes fragment code.
+check_draws() {
+  rec=$1; draws=$2; fragments=$3; flushes=$4
+  pairs="$FIX/$rec.pairs"; log="$FIX/$rec.frames"
+  : >"$pairs"
+  if PICA_REPLAY_PAIR_LOG="$pairs" PICA_REPLAY_LINK_LOG=1 "$PR" frames "$FIX/rec-$rec" 0 3 >"$log" 2>&1 &&
+     grep -Fxq "pica-replay: frames 0-3: draws $draws Vulkan draws, 1 loads, $flushes flushes" "$log" &&
+     [ "$(grep -c '^pica-replay: link vert ' "$log")" -eq 1 ] &&
+     [ "$(grep -c '^pica-replay: link frag ' "$log")" -eq "$fragments" ] &&
+     [ "$(grep -Ec '^pair [0-9a-f]{16} instances 0 fragment [0-9a-f]{16} in ' "$pairs")" -eq "$draws" ] &&
+     [ "$(sort -u "$pairs" | wc -l)" -eq "$fragments" ]; then
+    echo "ok:   Vulkan draw counts and shader reuse ($rec)"
+  else
+    echo "FAIL: Vulkan draw counts or shaders ($rec)"; cat "$log" "$pairs"; fail=1
+  fi
+}
+check_draws fragment 7 2 1
+check_draws equation 8 1 1
+check_draws mask 3 1 1
+check_draws textured 13 3 2
+check_draws orient 3 1 1
+check_draws repeats 5 1 1
+
+# Match frame digests across the fast and word-by-word command decoders.
+for rec in fragment equation mask textured textured-copy orient triangle texcopy-alpha repeats fog textured-tc cull; do
+  if PICA_REPLAY_WORDS=0 "$PR" digest "$FIX/rec-$rec" >"$FIX/$rec.digest" &&
+     PICA_REPLAY_WORDS=1 "$PR" digest "$FIX/rec-$rec" >"$FIX/$rec.words" &&
+     grep -q '^frame 3 top [0-9A-F]\{8\} bottom [0-9A-F]\{8\}$' "$FIX/$rec.digest" &&
+     cmp -s "$FIX/$rec.digest" "$FIX/$rec.words"; then
+    echo "ok:   Vulkan frame digests agree for both decoders ($rec)"
+  else
+    echo "FAIL: frame digests ($rec)"; cat "$FIX/$rec.digest" "$FIX/$rec.words"; fail=1
+  fi
 done
-[ "$same" -eq 1 ] && echo "ok:   pica-replay's digests are equal on OpenGL ES 3.2 and 3.1 (8 synthetic recordings, deferral and direct)"
-exit "$fail" ) >"$J/digest-es31.out" 2>&1 && echo 0 >"$J/digest-es31.rc.tmp" || echo $? >"$J/digest-es31.rc.tmp"; mv "$J/digest-es31.rc.tmp" "$J/digest-es31.rc"; } &
+# Save after the draws and resume for the final transfer.
+if "$PR" digest "$FIX/rec-orient" --save 3 "$FIX/orient.state" >"$FIX/orient.save" &&
+   "$PR" digest "$FIX/rec-orient/resume" --load "$FIX/orient.state" >"$FIX/orient.load" &&
+   grep '^frame 3 ' "$FIX/orient.digest" >"$FIX/orient.last" &&
+   grep '^frame ' "$FIX/orient.load" | cmp -s "$FIX/orient.last" -; then
+  echo "ok:   restored Vulkan session reproduces the final screen digests"
+else
+  echo "FAIL: renderer state round trip"; cat "$FIX/orient.save" "$FIX/orient.load"; fail=1
+fi
+exit "$fail" ) >"$J/digest.out" 2>&1 && echo 0 >"$J/digest.rc.tmp" || echo $? >"$J/digest.rc.tmp"; mv "$J/digest.rc.tmp" "$J/digest.rc"; } &
 { ( fail=0; pj_need replays  # job capture-check
 if python3 tests/capture-check.py "$FIX/rec-end" | grep -qx 'CAPTURE CHECK: PASS 4 frames, 19 records'; then
   echo "ok:   the synthetic recording passes the capture's first reader"
@@ -818,7 +706,7 @@ exit "$fail" ) >"$J/tail-lint.out" 2>&1 && echo 0 >"$J/tail-lint.rc.tmp" || echo
 if echo 'int main() { return 0; }' | c++ -x c++ -fsanitize=address,undefined - -o "$FIX/asan-probe" >/dev/null 2>&1; then
   # Start with an empty output tree. Only compiler outputs can come from ccache.
   rm -rf "$FIX/asan"; mkdir -p "$FIX/asan/obj"; nsan=0; bsan=""
-  # runtime/pica/replay/shaderlist.cpp is GL-free and reads RomFS bytes: t_shaderlist runs it
+  # runtime/pica/replay/shaderlist.cpp reads RomFS bytes: t_shaderlist runs it
   # under the sanitizers too.
   SANFLAGS="-std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-exceptions -fno-rtti -I runtime/pica -I runtime/pica/replay -I tests/pica"
   SANSRC="runtime/pica/*.cpp runtime/pica/replay/shaderlist.cpp"
@@ -938,7 +826,7 @@ pj_join clear
 pj_join replays
 pj_join texcopy-alpha
 pj_join savestate
-pj_join glfail
+pj_join vkfail
 pj_join screens
 pj_join triangle
 pj_join cull
@@ -951,12 +839,7 @@ pj_join equation
 pj_join fog
 pj_join orient
 pj_join mask
-pj_join changes
-pj_join digest-direct
-pj_join digest-single
-pj_join ring
-pj_join glcompat
-pj_join digest-es31
+pj_join digest
 pj_join capture-check
 pj_join names
 pj_join png-crc

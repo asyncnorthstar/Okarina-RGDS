@@ -62,9 +62,9 @@ bool Snapshot::restore(Reader r) {
     while (count--) {
       uint32_t length, words;
       if (!r.take(&length, 4) || !r.take(&words, 4) ||
-          length < 16 || length > r.left || words < 5 ||
+          length < ShaderVersion.size() || length > r.left || words < 5 ||
           words > (r.left - length) / 4 ||
-          memcmp(r.p, "#version 310 es\n", 16) || memchr(r.p, 0, length))
+          memcmp(r.p, ShaderVersion.data(), ShaderVersion.size()) || memchr(r.p, 0, length))
         return false;
       Stage stage;
       stage.source.assign(reinterpret_cast<const char *>(r.p), length);

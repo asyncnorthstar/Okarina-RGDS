@@ -4,6 +4,7 @@
 #include <string>
 #include <string_view>
 
+inline constexpr std::string_view ShaderVersion = "#version 450\n";
 inline constexpr char InstanceMarker[] = "\n// Vulkan vertex instances\n";
 
 inline constexpr std::string_view SamplerMarker = "\n// Vulkan sampler bias\n";
@@ -21,7 +22,7 @@ inline void sampler_source(std::string &fragment, bool enabled) {
   else fragment.resize(fragment.size() - SamplerMarker.size());
 }
 
-// The GLES translator declares every mapped output in both stages. A Vulkan
+// The PICA translator declares every mapped output in both stages. A Vulkan
 // pair only needs the ones its fragment shader reads. Keep the others as
 // private vertex variables: any of them can still contribute to gl_Position.
 inline void trim_varyings(std::string &vertex, std::string &fragment) {
@@ -51,7 +52,7 @@ inline void trim_varyings(std::string &vertex, std::string &fragment) {
 inline std::string play_glsl(const char *text, bool vertex) {
   const bool sampler = !vertex && std::string_view(text).ends_with(SamplerMarker);
   const bool instanced = vertex && std::string_view(text).ends_with(InstanceMarker);
-  std::string body = "#version 450\n";
+  std::string body(ShaderVersion);
   body += instanced ? "struct " : "layout(std140, binding=3) uniform ";
   body += R"(DrawData {
   vec4 c[96], pica_const[6], pica_fog_lut[64], pica_fog_colour;
@@ -74,8 +75,8 @@ inline std::string play_glsl(const char *text, bool vertex) {
 #define pica_squash draws[pica_record].pica_squash
 )";
   }
-  TEST(!strncmp(text, "#version 310 es\n", 16));
-  for (const char *p = text + 16; *p;) {
+  TEST(std::string_view(text).starts_with(ShaderVersion));
+  for (const char *p = text + ShaderVersion.size(); *p;) {
     // combiner_glsl clamps every stage. Only this exact block copies both
     // halves without a buffer update. Keep the original text as the key.
     constexpr char copy[] =
@@ -91,8 +92,6 @@ inline std::string play_glsl(const char *text, bool vertex) {
     const char *end = strchr(p, '\n');
     std::string line(p, end ? size_t(end - p) : strlen(p));
     p += line.size() + (end != nullptr);
-    if (line.find("pica_tag") != std::string::npos)
-      continue;
     if (line.starts_with("uniform sampler2D pica_sampler")) {
       TEST(line.ends_with(";") && line.size() == 32);
       body += "layout(binding=" + line.substr(30, 1) + ") ";

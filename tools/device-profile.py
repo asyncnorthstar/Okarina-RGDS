@@ -28,7 +28,7 @@
                                                     thread's samples): events_by_part()'s lines; last
       events: <dso> parts <k> samples <n>, or events: ERROR <what> (exit 1)
   device-profile.py dfuncs <lib.so> <out.txt>       a stripped library's functions from its .eh_frame,
-                                                    named by its exports, else fn_<start> (the GL
+                                                    named by its exports, else fn_<start> (the Vulkan
                                                     driver's; dfuncs())
   device-profile.py tree <profile> <dir> <dfuncs.txt> [<min us a draw>]   the callee tree below each
                                                     call out of liboot3d.so of an app profile with
@@ -314,7 +314,7 @@ def summary(profile, d):
 
 # Round 166 (ROADMAP item 107, D37): the app's render thread. Parts by the dso of the leaf frame.
 APP_DSO = "liboot3d.so"
-DRIVER_RE = re.compile(r"mali|GLES|EGL|libgsl|vulkan|libhardware|gralloc|libui|libnativewindow", re.I)
+DRIVER_RE = re.compile(r"mali|libgsl|vulkan|libhardware|gralloc|libui|libnativewindow", re.I)
 LIBC_RE = re.compile(r"^(libc|libm|libdl|ld-android|liblog|libbase)\b|^libc\+\+")
 APP_PARTS = ("ours", "driver", "libc", "kernel", "other")
 TOPN = 10
@@ -422,7 +422,7 @@ def call_sites(lib, vaddrs):
 def load_app(profile, d, watch):
     """The window of an app profile (summary_app's inputs, read and checked): the render thread's
     tid, the shown frames and the window's seconds of `MEASURE interval 1`, the draws a frame and
-    the draw and gl ms of the stages line, the thread's task-clock ms, and its samples - each a
+    the draw and vk ms of the stages line, the thread's task-clock ms, and its samples - each a
     list of frames, leaf first, (ip, in kernel, dso, symbol, function address, address in the file;
     0 for the leaf, whose file address the extraction does not give)."""
     m = re.search(r"^tid (\d+)", watch, re.M)
@@ -433,14 +433,14 @@ def load_app(profile, d, watch):
         raise Missing("the app's log has no `MEASURE interval 1` line")
     frames, win_s = int(m.group(1)), int(m.group(2))
     m = re.search(r"MEASURE stages, profile \d+, mean ms per frame over (\d+) frames: .*?"
-                  r" draw ([0-9.]+) \(arrays [0-9.]+ config [0-9.]+ gl ([0-9.]+) rest [0-9.]+, "
+                  r" draw ([0-9.]+) \(arrays [0-9.]+(?: config [0-9.]+)? vk ([0-9.]+) rest [0-9.]+, "
                   r"([0-9.]+) draws\)", alog)
     # the stages line's means are over the frames the app read (worked) in the window, which are
     # not its shown frames (two read frames a shown one in a hit): the window's draws are its draws
     # a read frame times its read frames
     draws = float(m.group(4)) if m else 0.0
     wdraws = draws * int(m.group(1)) if m else 0.0
-    draw_ms, gl_ms = (float(m.group(2)), float(m.group(3))) if m else (0.0, 0.0)
+    draw_ms, vk_ms = (float(m.group(2)), float(m.group(3))) if m else (0.0, 0.0)
     stat = read(os.path.join(d, "stat.txt"), "stat.txt")
     m = re.search(r"^\s*([0-9,.]+)\(ms\)\s+task-clock\b", stat, re.M)
     if not m:
@@ -504,7 +504,7 @@ def load_app(profile, d, watch):
         raise Missing(f"no sample of the render thread (tid {tid}) in samples.tsv"
                       + (" of cpu-cycles" if ev_rows else ""))
     events = events_by_part(ev_rows) if ev_rows else []
-    return dict(events=events, tid=tid, frames=frames, win_s=win_s, draws=draws, wdraws=wdraws, draw_ms=draw_ms, gl_ms=gl_ms,
+    return dict(events=events, tid=tid, frames=frames, win_s=win_s, draws=draws, wdraws=wdraws, draw_ms=draw_ms, vk_ms=vk_ms,
                 task_ms=task_ms, cycles=counts["cpu-cycles"], instructions=counts["instructions"],
                 samples=samples, foreign=foreign, chains=chains, source=source)
 
@@ -514,7 +514,7 @@ TREE_FLAT = 30
 
 
 def dfuncs(lib_path, out_path):
-    """The functions of a stripped library (the GL driver): one per FDE of its .eh_frame (the NDK's
+    """The functions of a stripped library (the Vulkan driver): one per FDE of its .eh_frame (the NDK's
     llvm-dwarfdump --eh-frame, or DP_DWARFDUMP), "0x%x 0x%x\t<name>" sorted by start, <name> the
     exported function (.dynsym: llvm-nm -D --defined-only, or DP_NM) that starts in it (several: joined
     by '/'), else fn_<start in hex>. The first line is `# <the library's file name>`: the frames of
@@ -661,7 +661,7 @@ def summary_app(profile, d, watch):
     counted, give its GHz and IPC), <profile>-1.log (the app's log:
     `MEASURE interval 1: <n> frames`, `MEASURE stages ... (<d> draws`).
     Every sample is one leaf part: ours (liboot3d.so: runtime/pica ... by source file and function),
-    driver (libGLES_mali, libmali, the EGL/GLES loader), libc, kernel, other. A sample of the
+    driver (vulkan.mali, libmali, the Vulkan loader), libc, kernel, other. A sample of the
     driver, libc or kernel is also given to the nearest frame of liboot3d.so in its chain (empty
     without a call graph): the function of ours that called it, so the driver's time is read by
     its caller. A kernel sample with no user frame is counted apart. ms a frame = the part's share
@@ -669,8 +669,8 @@ def summary_app(profile, d, watch):
     task-clock / the window's draws (the stages line's draws a frame x the frames it is a mean over:
     the frames the app read, not the ones it showed)."""
     w = load_app(profile, d, watch)
-    tid, frames, win_s, draws, wdraws, draw_ms, gl_ms, task_ms = (w[k] for k in (
-        "tid", "frames", "win_s", "draws", "wdraws", "draw_ms", "gl_ms", "task_ms"))
+    tid, frames, win_s, draws, wdraws, draw_ms, vk_ms, task_ms = (w[k] for k in (
+        "tid", "frames", "win_s", "draws", "wdraws", "draw_ms", "vk_ms", "task_ms"))
     samples, foreign, chains, source = w["samples"], w["foreign"], w["chains"], w["source"]
     n = len(samples)
 
@@ -720,7 +720,7 @@ def summary_app(profile, d, watch):
            f"{chains} with a call chain"]
     out.append(f"profile: task-clock {task_ms:.0f} ms over a {win_s} s window, {frames} frames shown: "
                f"{per_frame:.2f} ms CPU a frame; draws a frame {draws:.1f}, {wdraws:.0f} in the window (the app's stages: draw "
-               f"{draw_ms:.3f} ms, of it gl {gl_ms:.3f} ms a frame)")
+               f"{draw_ms:.3f} ms, of it vk {vk_ms:.3f} ms a frame)")
     cyc, ins = w["cycles"], w["instructions"]
     if cyc and ins is not None and task_ms > 0:
         out.append(f"profile: the thread's clock {cyc / task_ms / 1e6:.2f} GHz (cpu-cycles / task-clock), IPC "

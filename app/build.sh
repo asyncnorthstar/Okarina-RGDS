@@ -82,7 +82,7 @@ VK=tools/linux/vulkan
 for stage in vert frag; do
   glslangValidator --quiet -V "$VK/compose.$stage" --vn "compose_$stage" -o "$OUT/compose.$stage.inc"
 done
-VKFLAGS="-DOKARINA_VK_DISPLAY -DBOSS_GAME -DBOSS_REPLAY -DPLUS_VULKAN -DVK_USE_PLATFORM_ANDROID_KHR
+VKFLAGS="-DBOSS_GAME -DBOSS_REPLAY -DPLUS_VULKAN -DVK_USE_PLATFORM_ANDROID_KHR
          -DPLAY_PREPARE -DLIVE_CATALOG -I$VK -Iapp/jni -Ibuild/android-shaderc/include"
 NDK=$SDK/ndk/27.2.12479018
 SHADERC=$PWD/build/android-shaderc

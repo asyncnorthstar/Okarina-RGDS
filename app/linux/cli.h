@@ -9,32 +9,8 @@
 
 namespace cli {
 
-// The MemAvailable okarina-linux's preload of linked pairs leaves to the run (core::Start::
-// preload_reserve_mb). On the RG DS Plus (1 GB, no swap) a preload of all 256 listed pairs got it
-// OOM-killed before play; with 64 preloaded, p5-scene2's play after the preload took 253 MB of
-// MemAvailable (the guest ~86 MB, the app's own growth, the kernel's), its lowest 362 MB
-// (docs/perf.md, round 318). 400 MB is that plus ~150 MB for the pairs a run draws that were not
-// preloaded (~4 MB each; a warm rerun loaded 26, S45).
-// ASSUMPTION: a run needs at most 400 MB of MemAvailable after the preload; flips if a run whose
-// preload stopped at the reserve is OOM-killed, or its MemAvailable falls under ~50 MB in play.
-constexpr int kPreloadReserveMb = 400;
-
-// The lever mask of a start without --lever: the core's ship layout (the top on its whole panel
-// and its 2D draws 1:1, app.cpp resolve_lever: bits 3 and 4) with each draw's two shaders as
-// separable programs (pipeline.h kLeverSeparable, bit 5) instead of one linked pair.
-// Measured on the RG DS Plus (981 MB, no swap) on 2026-12-13 with tools/linux/play.sh replay on
-// a played boss fight of 13184 frames: with linked pairs the app grew by about 3.5 MB a pair to
-// 544 MB and Panfrost's buffer allocation failed at frame 9777 (a played run was OOM-killed);
-// with separable programs and no preload the run ended at 76 MB. In play a fragment program's
-// binary loaded in 1-2 ms, a linked pair's in 110-135 ms on the render thread.
-// ASSUMPTION: on Panfrost a draw with a program pipeline object costs no more than the device
-// can afford (the linked pairs were chosen for the RG DS's Mali driver, 40 against 21 us a draw);
-// flips if a scene that held 30 pictures a second with --lever 24 does not with this mask.
-constexpr int kShipLever = (1 << 3) | (1 << 4) | (1 << 5);
-// True when a start with this --lever (-1: none given) draws with separable programs. Such a
-// start preloads no linked pairs (cli.cpp start). The first start's list (prelink.h) is linked
-// either way: its programs are the single stages, which the separable programs load.
-constexpr bool separable(int lever) { return ((lever < 0 ? kShipLever : lever) & (1 << 5)) != 0; }
+// Top panel filled, with its HUD corrected to 1:1.
+constexpr int kShipLever = (1 << 3) | (1 << 4);
 
 struct Options {
   const char* card = "/dev/dri/card0";
@@ -72,25 +48,14 @@ struct Options {
   // MEASURE lines), the warm-up and the measure window in seconds (0: none).
   const char* input = "";
   int profile = 0, warmup = 0, measure = 0;
-  // The profile's parts left out (core::Start::profile_off, core::ProfileOff bits). Default: the
-  // GPU timer queries. On the RG DS Plus (BananaOS, Panfrost) they kept the render thread asleep
-  // outside every ledger part for ~260 ms a second and halved p5-scene2 to 15 fps; without them it
-  // ran at 30 fps as without --profile, the on-time lines kept (round 298's screening, docs/perf.md
-  // rows of 2026-12-11). ASSUMPTION: a TIME_ELAPSED query's begin, end or availability check waits
-  // for the GPU on Panfrost; flips if a run with --profile-off 0 there keeps its frame rate.
-  int profile_off = core::kProfileOffGpuTimer;
+  int profile_off = 0;  // core::ProfileOff bits
   // The sound (audio_alsa.cpp): 1 the guest's sound to the ALSA PCM
   // `audio_device`, its reading pacing the guest in real time (D24); 0 none, the guest then runs
   // unpaced. "default" is the output BananaOS has chosen (its /etc/asound.conf).
   int audio = 1;
   const char* audio_device = "default";
   // PAN_MESA_DEBUG for the Panfrost driver, set before it loads (main.cpp); "-" (the default)
-  // leaves the environment's. noafbc turns Mesa's AFBC off, which also removed the 20 s freezes
-  // of a cold Mesa shader cache in the first texture upload after a draw with a vertex program
-  // (prelink.h; RG DS Plus, a played run's replay, 2026-12-13: two with AFBC, none with noafbc).
-  // Not the default: on the boss replay (seconds 150-215) noafbc had the bottom on time 94.7 %
-  // against 97.6 %, and 922 top pictures queued "later" against 333 (2026-12-13, one A/B pair).
-  // prelink pays those waits before play instead.
+  // leaves the environment's value unchanged.
   const char* pan_debug = "-";
   // The sound's slack against a stall of the guest (a screening lever): the ring's
   // high-water mark in audio frames of 4.9 ms (the core's audio_hw, 1-32) and the ALSA buffer
@@ -136,13 +101,11 @@ core::Start start(const Options& o, char* source, size_t source_size);
 // the ship lever, 1024x614 for the top without the panel bit. --render's sizes replace them.
 void screens(core::Start* a, const Options& o, const uint32_t panel_w[2], const uint32_t panel_h[2]);
 
-// Mesa's on-disk shader cache for this run (spike S44, docs/spikes/S44-texture-stall.md): on the
-// RG DS Plus Panfrost compiles its AFBC staging blit inside glTexSubImage2D, 3-5 s on the render
-// thread, whenever the cache lacks it; Mesa's default ($HOME/.cache) cannot be created under
+// The default cache directory may be unavailable on
 // BananaOS. `env` is the value of MESA_SHADER_CACHE_DIR (nullptr or "" when unset): a set value
 // wins and nothing is done (returns 0). Otherwise `<files>/mesa-cache` is created if missing (one
 // level, `files` exists) and put in `dir`: returns 1, the caller sets the variable before the
-// first EGL/GBM call. A directory that cannot be created returns 2 with one line in `note`; Mesa
+// first Vulkan call. A directory that cannot be created returns 2 with one line in `note`; Mesa
 // then runs without a disk cache.
 int mesa_cache(const char* files, const char* env, char* dir, size_t dir_size, char* note,
                size_t note_size);

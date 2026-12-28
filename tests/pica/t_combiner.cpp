@@ -263,7 +263,7 @@ int main() {
     }
   }
 
-  // The combine modes (GL ES 1.1's table; A140 for 8, 9), sources 0 primary, 3 texture 0, 14
+  // The combine modes (A140 for 8, 9), sources 0 primary, 3 texture 0, 14
   // constant: constant 0.2, 0.4, 0.6, 0.8; texture 0 0.1, 0.2, 0.3, 0.4; primary 0.5, 0.25, 1, 0.
   CHECK(rgba_is(run(0x0EE00EE0, 0, 0, 0), 0.5f, 0.25f, 1, 0));                  // Replace
   CHECK(rgba_is(run(0x0E0E0E0E, 0, 0x00010001, 0), 0.1f, 0.1f, 0.6f, 0));       // Modulate

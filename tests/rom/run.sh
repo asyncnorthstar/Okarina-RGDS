@@ -4,10 +4,10 @@
 # game's bytes or frames (AGENTS.md §1; every frame stays under build/).
 #
 #   1. the real program, 60 frames: exit 4 and `guest: END after 60 frames`
-#   2. tools/golden-check.sh against the accepted host set (build/golden/title-host/)
+#   2. tools/golden-check.sh against $HOST_SET (default build/golden/title-host/)
 #   3. tools/golden-check.sh --device: the RG DS's frames in $DEVICE_FRAMES against the device set
-#      ($DEVICE_SET, default the accepted build/golden/title-device-d33/, D35); without DEVICE_FRAMES a skip
-#   4. the run checks (ROADMAP item 79): every tests/rom/checks/<name>.sh. A check gets the paths
+#      ($DEVICE_SET, default build/golden/title-device-d33/). Both need Vulkan renderer.txt.
+#   4. the run checks: every tests/rom/checks/<name>.sh. A check gets the paths
 #      in its environment (ELF, GUEST, ROM, OUT: its own empty directory) and prints, last, the
 #      line its first `# expect: <line>` comment names; anything else is a FAIL. A check that
 #      cannot run (an input outside the repository is missing) exits 0 with the last line
@@ -118,7 +118,7 @@ fi
 #    a named skip (golden-check says why), never a pass.
 rc=0
 if [ "$REGION" = usa ]; then
-  BUILD=$BUILD PICA_REPLAY=$BUILD/pica-replay sh tools/golden-check.sh >"$W/golden-host.txt" 2>&1 || rc=$?
+  BUILD=$BUILD PICA_REPLAY=$BUILD/pica-replay sh tools/golden-check.sh "${HOST_SET:-}" >"$W/golden-host.txt" 2>&1 || rc=$?
 else
   echo "golden: ERROR missing golden for the $REGION title (the set is the USA title's frames)" >"$W/golden-host.txt"; rc=2
 fi
@@ -133,8 +133,7 @@ esac
 # 3. The device goldens: the RG DS's frames, brought by a device round, against the device set.
 if [ -n "${DEVICE_FRAMES:-}" ]; then
   rc=0
-  # shellcheck disable=SC2086
-  BUILD=$BUILD PICA_REPLAY=$BUILD/pica-replay sh tools/golden-check.sh --device "$DEVICE_FRAMES" ${DEVICE_SET:-} \
+  BUILD=$BUILD sh tools/golden-check.sh --device "$DEVICE_FRAMES" "${DEVICE_SET:-}" \
     >"$W/golden-device.txt" 2>&1 || rc=$?
   last=$(tail -n 1 "$W/golden-device.txt")
   if [ "$rc" -eq 0 ]; then echo "ok:   device goldens: ${last#golden: }"; else echo "FAIL: device goldens (exit $rc): $last"; fail=1; fi

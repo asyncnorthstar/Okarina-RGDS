@@ -77,7 +77,7 @@ def branch(src, mask, bits):
     # The first branch compares c93.x/y against c89.w. Bit zero holds
     # this predicate. The other bits describe PICA boolean uniforms.
     if mask & 1:
-        prefix = "draws[gl_InstanceID]." if "draws[gl_InstanceID]" in src else ""
+        prefix = "draws[gl_InstanceIndex]." if "draws[gl_InstanceIndex]" in src else ""
         predicate = (f"  r[0].xy = ({prefix}c[89].wwww).xy;\n"
                      "  {\n"
                      f"    vec4 s = {prefix}c[93].xyyy;\n"
@@ -96,7 +96,7 @@ def branch(src, mask, bits):
         if not (bit & mask):
             return m[0]
         return "true" if bits & bit else "false"
-    return re.sub(r"\((?:draws\[gl_InstanceID\]\.)?pica_b & (\d+)\) != 0", replace, src)
+    return re.sub(r"\((?:draws\[gl_InstanceIndex\]\.)?pica_b & (\d+)\) != 0", replace, src)
 
 
 def vary(src, frag):
@@ -121,7 +121,7 @@ def address(src):
     calls = re.findall(r"r\[1\]\.xy = [^;]*\.wwww\) \* \(v6\.(xxxx|yyyy|zzzz|wwww)\)\)\.xy;\n  r\[1\]\.w = [^;]+;\n  f266_9\(\);", src)
     if len(calls) != 5 or src.count("  f266_9();") != len(calls):
         raise ValueError("unexpected address inputs")
-    prefix = "draws[gl_InstanceID]." if "draws[gl_InstanceID]" in src else ""
+    prefix = "draws[gl_InstanceIndex]." if "draws[gl_InstanceIndex]" in src else ""
     src = once(src, f"return k > 95 ? vec4(1.0) : {prefix}c[k];",
                f"return mix({prefix}c[min(k, 95)], vec4(1.0), bvec4(k > 95));")
     for row in (20, 21, 22):
@@ -148,10 +148,8 @@ compiled = {}
 
 def compile_stage(src, stage, target):
     if stage == "vert":
-        src = src.replace("gl_InstanceID", "gl_InstanceIndex")
         src = once(src, "void main()", "void guest_main()")
         src += "\nvoid main(){ guest_main(); gl_Position.z = 0.5*(gl_Position.z+gl_Position.w); }\n"
-    src = once(src, "#version 310 es", "#version 450")
     if src not in compiled:
         subprocess.run(["glslangValidator", "--quiet", "--stdin", "-S", stage,
                         "-V", "-o", str(target)], input=src, text=True, check=True)
@@ -175,7 +173,7 @@ def narrow(src, frag):
 
 
 def fold(src, constants):
-    prefix = "draws[gl_InstanceID]." if "draws[gl_InstanceID]" in src else ""
+    prefix = "draws[gl_InstanceIndex]." if "draws[gl_InstanceIndex]" in src else ""
     for reg, data in constants.items():
         if data is not None:
             words = ", ".join(f"0x{v:08x}u" for v in struct.unpack("<4I", data))
@@ -195,7 +193,7 @@ with (out / ("constants.txt" if extra else "guards.txt")).open("w") as log:
         else:
             print(program, mask, value, file=log)
         for tag in ("", ".inst"):
-            vert, frag = [(root / f"{program}.{stage}{tag}.gl").read_text()
+            vert, frag = [(root / f"{program}.{stage}{tag}.glsl").read_text()
                           for stage in ("vert", "frag")]
             vert = branch(vert, mask, value)
             for mode in ("branch", "vary", "address", "math", "uv", "fold", "both"):

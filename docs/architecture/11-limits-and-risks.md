@@ -168,9 +168,8 @@ What we do about it:
    `romtool cfg`) is no longer in the tree; the git history has it up to commit `ceead00`, and the
    work would restart there.
 
-A spike also ran the unchanged guest natively under a Linux firmware for the RG DS (BananaOS,
-Mesa Panfrost, GLES 3.1): 433 of 433 guest test programs passed and the game reached its main
-loop. A Linux host for the app is not built.
+An early guest test under BananaOS on the RG DS passed 433 of 433 programs and reached
+the main game loop. See [Vulkan](12-vulkan.md) for the Linux player.
 
 ## The risk register
 
@@ -186,7 +185,7 @@ Ranked as in the plan. "State" is the state on 2026-12-09.
 | R12 | two processes | latency or stutter from the boundary | closed. About 65 µs one way; only bulk data crosses. |
 | R14 | a rewritten word that was data, or a call that was not rewritten | a corrupted constant, or a call through the slow path | guarded. Patterns need at least 20 fixed bits; the one ambiguous shape, a conditional `svc 0`, is the float 0.5 and is left alone; a missed call reaches the safety net, which reports each site once. |
 | R3 | Mobiclip video | black or broken cutscene videos | open but quiet. The game's player runs as game code; one vision plays; no decoder of ours needed yet. |
-| R5 | quality of the Mali driver | GL bugs, display quirks | handled where found: our own program cache, depth and stencil read back through a shader pass. Other drivers (GLES 3.1) untested in the app. |
+| R5 | quality of the GPU driver | rendering bugs, display quirks | check Vulkan format support, compare reference pictures and verify presentation on each handheld |
 | R6 | memory: 2.9 GiB of RAM, a 32-bit guest address space | out of memory | closed so far. The RomFS is read from the file, never loaded whole; no asset cache; RSS far under the 900 MiB budget. |
 | R7 | legal exposure of a public repository | takedown | open. The repository is not public; no game data in it; a clean-room audit of `docs/reference/` comes before any publication. |
 | R8 | effort | scope creep | open. Left: the rest of the game, lighting, other regions, the product shell. |

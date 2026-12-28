@@ -15,8 +15,8 @@ OUT=${1:?usage: check-core-portable.sh <scratch dir> [<core source>]}
 SRC=${2:-app/jni/app.cpp}
 CXX=${CXX:-c++}
 mkdir -p "$OUT"
-FLAGS="-std=c++20 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -DROMTOOL_NO_MAIN \
--I app/jni -I runtime/pica -I runtime/pica/replay -I romtool/src"
+FLAGS="-std=c++20 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -DROMTOOL_NO_MAIN -DBOSS_REPLAY -DPLUS_VULKAN \
+-I app/jni -I app/linux -I tools/linux/vulkan -I runtime/pica -I runtime/pica/replay -I romtool/src"
 
 # shellcheck disable=SC2086
 if ! $CXX $FLAGS -M -MT core "$SRC" >"$OUT/core.d" 2>"$OUT/core-deps.txt"; then

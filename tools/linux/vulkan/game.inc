@@ -3,46 +3,23 @@
 // to swap, scales to the panels and measures the KMS page flips.
 static void (*play_callback)(void *);
 static void *play_data;
-#ifndef OKARINA_VK_DISPLAY
-static GLuint panel[2][MaxPanelImages];
-static int writing[2];
-#endif
 static bool in_flight, defer_idle, check_images, direct;
 static uint32_t idle_records;
 static unsigned upper_hits;
-#ifndef PLUS_VULKAN
-struct CpuRecord {
-  double ms;
+struct TrialRecord {
+  uint32_t frame;
+  double cpu;
   int upper, lower, reused;
 };
-static CpuRecord work_cpu[FightRecords];
-#endif
-static uint32_t first_record;
-#ifndef PLUS_VULKAN
-static uint32_t last_record;
-#endif
+static bool trial;
+static std::vector<TrialRecord> work_cpu;
 static unsigned frames, top_frames, bottom_frames, calls[2];
 
 void with_game(void (*play)(void *), void *arg) {
-#ifndef OKARINA_VK_DISPLAY
-  if (!play_option("DUAL_SCREEN")) {
-    fprintf(stderr, "renderer: GLES\n");
-    play(arg);
-    return;
-  }
-#endif
   TEST(!play_callback);
   play_callback = play;
   play_data = arg;
   dual = true;
-#ifndef PLUS_VULKAN
-  const bool fight = getenv("FULL_FIGHT") != nullptr;
-  first_record = fight ? (getenv("LATE_FIGHT") ? 15301 : FightFirst) : 9901;
-  last_record = fight ? FightLast : 10079;
-  variant = getenv("VS_BENCH");
-  TEST(variant && !strcmp(variant, "both"));
-  read_guards();
-#endif
 #ifdef __ANDROID__
   // Native IDs index this session's stage pairs. A second Activity can
   // restore a different snapshot in the same process.
@@ -70,25 +47,16 @@ static void drain_game() {
 }
 
 static bool panel_pixels(int screen, int slot, std::vector<uint8_t> &pixels) {
-#ifdef OKARINA_VK_DISPLAY
   memcpy(pixels.data(), read_screen(screen, slot), pixels.size());
   return true;
-#else
-  return try_read_pixels(panel[screen][slot], Width, pixels.size() / (Width * 4), pixels);
-#endif
 }
 
-#ifdef PLUS_VULKAN
 bool live_lists() { return dual; }
 
 void reset_game() {
   if (!dual) return;
   drain_game();
-#ifdef OKARINA_VK_DISPLAY
   wait_display();
-#else
-  glFinish();
-#endif
   // A failed first record can leave uploads and a partial screen pass.
   if (frames || buffers->frame->textures) play_clear_textures();
   debts.clear();
@@ -146,13 +114,12 @@ void load_panels(PanelState &state, const uint8_t *address[2][ScreenSlots]) {
       cropped[i][j] = state.crop[i][j];
     }
 }
-#endif
 
 static void play_game(ReplayBuffers *b) {
-#ifdef PLUS_VULKAN
   play_trace_live();
-#endif
   configure(b);
+  count_gpu = getenv("COUNT_GPU") != nullptr;
+  if (count_gpu) discover_clients();
   if (getenv("STAGE_MESH")) {
     TEST(!mixed && !refit);
     b->shadow = new uint8_t[b->capacity];
@@ -163,15 +130,14 @@ static void play_game(ReplayBuffers *b) {
   page_filter = play_option("TEXTURE_PAGES") != nullptr;
   TEST(!state_table || reuse_state);
   fprintf(stderr, "STATE_TABLE %d\n", state_table);
-  TEST(!reuse_state || (native_keys && !compare_keys));
   pica::quick_store = play_option("QUICK_STORE") != nullptr;
   fprintf(stderr, "QUICK_STORE %d\n", pica::quick_store);
   stable = getenv("STABLE_MESH") != nullptr;
   section_times = getenv("PASS_TIMES") != nullptr;
+  trial = section_times || getenv("VK_TRIAL");
+  work_cpu.clear();
+  if (trial) work_cpu.reserve(FightRecords);
   TEST(dual && early && !refit);
-#ifndef OKARINA_VK_DISPLAY
-  TEST(!shared_texture);
-#endif
   overlap = play_option("OVERLAP") != nullptr;
   record_ahead = play_option("RECORD_AHEAD") != nullptr;
   TEST(!record_ahead || (overlap && keep_commands && play_option("SECOND_COMMAND")));
@@ -179,82 +145,52 @@ static void play_game(ReplayBuffers *b) {
   defer_idle = play_option("DEFER_IDLE") != nullptr;
   TEST(!defer_idle || overlap);
   check_images = getenv("BOSS_PATTERN") || getenv("VK_CHECK_IMAGES");
-#ifdef OKARINA_VK_DISPLAY
   direct = true;
-#else
-  direct = play_option("DIRECT_PANEL") != nullptr;
-#endif
   lower_cache.enabled = getenv("LOWER_CACHE") != nullptr;
   TEST(!lower_cache.enabled || (overlap && direct && !mixed));
   fprintf(stderr, "DEFER_IDLE %d\n", defer_idle);
-#ifdef OKARINA_VK_DISPLAY
   VK_LOG("renderer: Vulkan dual display, overlap %d\n", overlap);
-#else
-  for (int i = 0; i < 2; ++i)
-    for (int j = 0; j < panel_images(i); ++j) {
-      export_screen(i, j, b);
-      panel[i][j] = import_color(*b, i ? int(BottomHeight) : int(Height));
-      TEST(panel[i][j]);
-    }
-  fprintf(stderr, "renderer: Vulkan dual DMA-BUF, player blit, overlap %d\n", overlap);
-#endif
   play_callback(play_data);
   drain_game();
-#ifdef OKARINA_VK_DISPLAY
   close_display();
-#else
-  glFinish();
-#endif
   fprintf(stderr, "TEXTURE_PAGES %d skipped %u of %u\n", page_filter,
           skipped_scans, writes);
   fprintf(stderr, "REUSE_STATE %d hits %u of %u\n", reuse_state, state_hits,
           state_total);
-#ifndef OKARINA_VK_DISPLAY
-  for (int i = 0; i < 2; ++i)
-    glDeleteTextures(panel_images(i), panel[i]);
-#endif
   fprintf(stderr, "LOWER_CACHE %d hits %u of %u\n", lower_cache.enabled,
           lower_cache.hits, lower_cache.lookups);
   fprintf(stderr, "renderer: frames %u transfers %u %u calls %u %u\n", frames,
           top_frames, bottom_frames, calls[0], calls[1]);
   fprintf(stderr, "STABLE_MESH %d hits %u of %u\n", stable, upper_hits,
           top_frames);
-#ifndef PLUS_VULKAN
-  for (unsigned j = 0; j < frames && j < FightRecords; ++j) {
+  for (size_t j = 0; j < work_cpu.size(); ++j) {
     auto &c = work_cpu[j];
-    fprintf(stderr, "DRAWCPU %u %.5f %d %d %d\n", j + first_record, c.ms, c.upper,
-            c.lower, c.reused);
-  }
-  if (section_times)
-    for (unsigned j = 0; j < frames && j < FightRecords; ++j) {
-      fprintf(stderr, "PASSES %u", j + first_record);
+    fprintf(stderr, "DRAWCPU %u %.5f %d %d %d\n", c.frame, c.cpu, c.upper, c.lower, c.reused);
+    if (section_times) {
+      fprintf(stderr, "PASSES %u", c.frame);
       for (auto v : sections[j])
         fprintf(stderr, " %.4f %.4f", v.wall, v.cpu);
       fprintf(stderr, "\n");
     }
-#endif
-#ifdef PLUS_VULKAN
+  }
   VK_LOG("Vulkan: colour reads %u prefix %u panel\n", prefix_reads, panel_reads);
   play_pixels.reset();
   pixel_bytes = 0;
   b->textures = nullptr;
-#endif
   delete[] b->shadow;
   b->shadow = nullptr;
   buffers = nullptr;
 }
 
 int game_frame(Session *s, const uint8_t *record, uint32_t size, uint32_t k) {
-  if (k == first_record && getenv("PIN_PAIR")) {
+  if (!frames && getenv("PIN_PAIR")) {
     cpu_set_t set;
     CPU_ZERO(&set);
     CPU_SET(3, &set);
     TEST(!sched_setaffinity(0, sizeof set, &set));
     fprintf(stderr, "render: cpu 3\n");
   }
-  if (!dual)
-    return session_frame(s, record, size, k, nullptr);
-#ifdef PLUS_VULKAN
+  TEST(dual);
   // Bound retained resources across scene changes. Evict only before the
   // first draw, never while a deferred screen is still using a slot.
   // Leave room for a full record of new materials, including changes
@@ -280,25 +216,26 @@ int game_frame(Session *s, const uint8_t *record, uint32_t size, uint32_t k) {
     meshes.new_store();
     used = end = 0;
   }
-#else
-  TEST(k == first_record + frames && k <= last_record);
-#endif
   // Sample only the renderer. KMS presentation, the producer and the
   // audio thread are outside this interval. Log after the final flip.
-#ifndef PLUS_VULKAN
-  const double start_cpu = Measure::read().cpu;
-#endif
-  section = sections[frames % FightRecords];
+  const double start_cpu = trial ? Measure::read().cpu : 0;
+  if (trial) TEST(work_cpu.size() < FightRecords);
+  if (section_times) {
+    section = sections[work_cpu.size()];
+    std::fill_n(section, StageCount, Stamp{});
+  }
   // With two banks the CPU can decode while the GPU reads the other
   // bank. expand() protects geometry from this frame and the last.
   // display_transfer waits before reusing commands or output images.
   if (!overlap) {
     drain_game();
-#ifndef OKARINA_VK_DISPLAY
-    glFinish();
-#endif
   }
   begin_frame(buffers, k);
+  if (count_gpu) {
+    drain_game();
+    wait_display();
+    sample_gpu(nullptr, 0);
+  }
   // Geometry lifetimes and alternating uniforms use the submission
   // sequence. A record without draws must not age out a live mesh.
   if (defer_idle)
@@ -333,19 +270,12 @@ int game_frame(Session *s, const uint8_t *record, uint32_t size, uint32_t k) {
     TEST(!in_flight);
     Measure measure(Queue);
     submit_screens(destination, shown, initial);
-#ifndef OKARINA_VK_DISPLAY
-    writing[0] = destination[0];
-    writing[1] = destination[1];
-#endif
     in_flight = true;
   }
-#ifndef OKARINA_VK_DISPLAY
-  // An idle record can still change FBINFO. Check both panels against
-  // the last pending writes, even when this record submitted nothing.
-  if (in_flight && (initial[0] || initial[1] || shown[0] == writing[0] ||
-                    shown[1] == writing[1]))
+  if (count_gpu) {
     drain_game();
-#endif
+    sample_gpu("frame", 0);
+  }
   if (check_images) {
     drain_game();
     // Read the two selected attachments before the final blit.
@@ -372,10 +302,15 @@ int game_frame(Session *s, const uint8_t *record, uint32_t size, uint32_t k) {
       fprintf(stderr, "IMAGE %u %d %016llx\n", k, i, (unsigned long long)hash);
     }
   }
-#ifndef PLUS_VULKAN
-  work_cpu[frames] = {Measure::read().cpu - start_cpu, int(times.calls),
-                      int(lower.calls), int(times.reused)};
-#endif
+  if (trial)
+    work_cpu.push_back({k, Measure::read().cpu - start_cpu, times.calls,
+                        lower.calls, times.reused});
+  if (profile) {
+    fprintf(stderr, "DRAWPROFILE %u", k);
+    for (auto v : elapsed)
+      fprintf(stderr, " %.4f %.4f", v.wall, v.cpu);
+    fprintf(stderr, " %d %zu\n", pairs, decoded);
+  }
   upper_hits += times.reused;
   ++frames;
   top_frames += times.calls != 0;
@@ -393,15 +328,9 @@ uint32_t game_texture(int i, uint32_t *rows, uint32_t *width,
   const bool half = PanelUnscaled || (shown[i] < ScreenSlots && cropped[i][shown[i]]);
   *width = half ? (PanelWidth(i) + 1) / 2 : PanelWidth(i);
   *height = PanelHeight(i);
-#ifdef OKARINA_VK_DISPLAY
   return shown[i] + 1; // Zero means no picture. The slot stays with the renderer.
-#else
-  TEST(panel[i][shown[i]]);
-  return panel[i][shown[i]];
-#endif
 }
 
-#ifdef OKARINA_VK_DISPLAY
 bool compose(int index, const Composition &picture) {
   uint32_t rows, width, height;
   if (!game_texture(index, &rows, &width, &height)) return false;
@@ -416,9 +345,7 @@ void wait_game() {
   drain_game();
   wait_display();
 }
-#endif
 
-#ifdef PLUS_VULKAN
 const char *copy_colour(uint8_t *vram, uint32_t src, uint32_t bytes,
                         uint32_t dst, uint32_t out_bytes, bool gaps) {
   auto overlaps = [](uint32_t a, uint32_t n, uint32_t lo, uint32_t hi) {
@@ -471,4 +398,3 @@ const char *copy_colour(uint8_t *vram, uint32_t src, uint32_t bytes,
   }
   return nullptr;
 }
-#endif

@@ -9,44 +9,18 @@
 #ifndef APP_JNI_APP_CORE_H
 #define APP_JNI_APP_CORE_H
 
-#ifndef OKARINA_VK_DISPLAY
-#include <EGL/egl.h>
-#endif
 #include <stdint.h>
 
 namespace menu { enum Finger : int; }
 
 namespace platform {
 
-#ifndef OKARINA_VK_DISPLAY
-// --- The EGL display and the presents ------------------------------------------------------
-// The EGL display the run's context and surfaces are made on (once per run, on the render
-// thread): Android's default display; on Linux the display of the GBM device the panels' surfaces
-// come from (EGL_PLATFORM_GBM_KHR).
-EGLDisplay egl_display();
-// Shows what was drawn to surface s of window i: eglSwapBuffers, and on a platform that scans
-// the window's buffers out itself (Linux KMS) the page flip to the swapped buffer. On the render
-// thread, on the core's present lock. False (logged by the platform when it is not EGL's) when
-// the picture cannot be shown; the core logs eglGetError() and fails the present.
-bool swap(int i, EGLDisplay display, EGLSurface s);
-
-// --- The two windows: 0 the 3DS top screen, 1 the bottom screen ---------------------------
-// Each is called on the core's present lock (g_present_mu: the render thread at its start, the
-// core's pause() and resume()), never at the same time as another of them.
-
-// Whether window i is there to make a surface on.
-bool has_window(int i);
-// A window surface on window i (which is there) for `config`; EGL_NO_SURFACE when none can be
-// made (the core logs eglGetError()).
-EGLSurface window_surface(int i, EGLDisplay display, EGLConfig config);
-#endif
 // Window i is released (nothing when it is not there); its surface was destroyed before.
 void release_window(int i);
 
 // --- The display's clock: when the presented pictures reach the display --------------------
 // All on the render thread. Times are CLOCK_MONOTONIC nanoseconds. Vulkan uses
-// a null display and an opaque panel identity. The reference renderer uses
-// its native display and window surface handles.
+// a null display and an opaque panel identity.
 // The core paces and measures its presents on these (DisplayClock in
 // app.cpp: the queue to a refresh, the MEASURE and LATE lines); a platform without them returns
 // frames false and the presents are shown as soon as they are ready, uncounted.
@@ -72,8 +46,8 @@ struct DisplayTimes {
   bool compositor;    // compositor_timing
   bool presentation;  // present_at
 };
-// Once per run, before the first surface is used, with the display extensions or null for Vulkan.
-DisplayTimes display_times(const char* egl_ext);
+// Once per run, before the first surface is used.
+DisplayTimes display_times();
 // Collection of the times on for surface s (a new surface: each once, before its first frame).
 bool frame_times_on(ClockDisplay display, ClockSurface s);
 // Whether surface s reports `name` (a time not supported is never asked for).
@@ -110,12 +84,12 @@ namespace core {
 struct Start {
   int top_display, bottom_display;  // the display ids, for the log
   const char *files, *libs;
-  int frames, interval, warmup_s, measure_s, wait_ms, depthcheck, profile, audio, audio_hw;
+  int frames, interval, warmup_s, measure_s, wait_ms, profile, audio, audio_hw;
   const char *image, *romfs, *save, *input, *fault;
   int quiet_ms, skip, counter_on, place, lever, native_res;
   int vulkan;  // Android: 1 prepares a catalogue, 2 compiles during play
   // With native_res 1: the size each screen (0 top, 1 bottom) is rendered at, as it stands on its
-  // panel, width x height (targets.h screen_size). 0: the RG DS's 640x384 and 640x480. Android
+  // panel, width x height. 0: the RG DS's 640x384 and 640x480. Android
   // gives the place each screen has on its window (app_android.cpp), okarina-linux the one on its
   // panel (cli.cpp panels).
   int screen_w[2], screen_h[2];
@@ -130,24 +104,14 @@ struct Start {
   const char *apk_romfs, *source_dir, *shared_save, *game_romfs, *language;
   int stop_frame, pica_stop_frame;
   // Parts of a measured run's profile (profile 1 or 2) left out, ProfileOff bits (0: all of them).
-  // Android gives 0; okarina-linux kProfileOffGpuTimer unless asked (cli.h).
   int profile_off;
   // 1: a new picture is queued as many refreshes after the one before it as the guest's VBlanks
   // between them, 0: at the cadence's fixed spacing (2; one refresh apart as with 1). Android gives 0 (its guest is
   // paced by the audio stream, D24), okarina-linux 1 (no sink yet: cli.cpp).
   int pace;
-  // 1: the linked pairs of the shader cache's preload.keys are loaded before the guest starts
-  // (preload_keys.h, fshader.h preload), 0: each when a draw first needs it. Android gives 0 (on
-  // its Mali a binary loads in ~1 ms), okarina-linux 1 (cli.cpp: Panfrost's take 75-154 ms).
-  int preload;
-  // With preload: the pairs are loaded only while /proc/meminfo's MemAvailable is at least this
-  // many MB (preload_keys.h preload_room), 0: every listed pair. Android gives 0, okarina-linux
-  // cli.cpp's kPreloadReserveMb.
-  int preload_reserve_mb;
   // 1: `files` lies on a disk whose writes can hold the writer up, so none of the run's threads
   // writes to it while the game runs: the boundary is shared memory without a file
   // (boundary.h create_in_memory), the guest's log and recording go through pipes (guest_file.h);
-  // and the shader cache is read ahead (read_ahead.h), so that a draw does not wait for it.
   // 0: they are files in `files`, read when needed. Android gives 0, okarina-linux 1 (BananaOS's /data is an exFAT
   // card).
   int slow_files;
@@ -156,7 +120,6 @@ struct Start {
 // The parts of a measured run's profile (Start::profile, 1 or 2) that Start::profile_off leaves
 // out. The display's on-time counts, the WINDOW, LEDGER and MEASURE lines stay with every mask.
 enum ProfileOff : int {
-  kProfileOffGpuTimer = 1,  // the GpuTimer's TIME_ELAPSED queries per replayed frame
   kProfileOffStages = 2,    // the replay's stage times (profile::on; the WINDOW line's stages read 0)
   kProfileOffGuest = 4,     // the guest's own stage log (its --measure 100, guest.log)
   kProfileOffLate = 8,      // the LATE lines' bookkeeping: schedstat reads, the stages per interval

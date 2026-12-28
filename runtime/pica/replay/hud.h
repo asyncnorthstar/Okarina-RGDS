@@ -3,11 +3,11 @@
 // view covers 1.25 times more along the top's vertical axis and the app stretches the 400x240 top
 // onto the 4:3 panel (docs/spikes/S23-full-panel-top.md); the game's 2D layout (HUD, text boxes,
 // menus) keeps its 400x240 placement and comes out 1.25 times too tall. This finds those draws
-// and the half of the screen each sits in, so the vertex shader's pica_squash (vshader.h) can
+// and the half of the screen each sits in, so the vertex shader's pica_squash can
 // bring it back to 1:1 at its own edge.
 //
 // The top's vertical axis is clip x: the shown top's row y is the colour buffer's pixel 239 - y
-// along its 240 axis (replay.cpp screen_shown), GL window x, so clip x = -1 is the screen's
+// along its 240 axis (replay.cpp screen_shown), window x, so clip x = -1 is the screen's
 // bottom edge and +1 its top (S24 section 1, checked on the game's minimap and text boxes).
 //
 // The rule (S24 verdict):
@@ -56,7 +56,7 @@ enum class Class : uint8_t {
   kCentre,  // across the middle: squashed about it
 };
 
-// pica_squash of the class (vshader.h, pica::vsh_glsl): (a - 1, b) of x' = a x + b w.
+// pica_squash of the class (pica::vsh_glsl): (a - 1, b) of x' = a x + b w.
 void squash_of(Class c, float squash[2]);
 
 // A draw into a colour buffer of FRAMEBUFFER_DIM `width` x `height` with the vertex shader
@@ -72,7 +72,7 @@ bool top_2d(uint32_t width, uint32_t height, const float c3[4]);
 // The class of a box of clip x / w, [x0, x1] (not clamped).
 Class of_box(float x0, float x1);
 
-// A draw's vertex memory as the pipeline read it (synced with the render targets, pipeline.cpp):
+// A draw's vertex memory as the pipeline read it (synced with the render targets, reference.cpp):
 // its `count` 16-bit indices at `indices` (the game's memory: no alignment), the smallest `lo`
 // and largest `hi` of them, and per vertex buffer b the bytes from vertex lo on, `bytes[b]` of
 // them at `array[b]` (nullptr where the draw uses no such buffer).

@@ -1,7 +1,7 @@
 // The vertex shader of a draw (docs/architecture/06-graphics.md): its
-// configuration decoded, its program translated into GLSL ES 3.10 source, and the same program
+// configuration decoded, its program translated into Vulkan GLSL 450 source, and the same program
 // run on the CPU by a reference interpreter, which the tests compare the GLSL with. Both take
-// only the instructions runtime/pica implements; any other stops by name. No GL here.
+// only the instructions runtime/pica implements; any other stops by name.
 //
 // Pages: docs/reference/GPU_Shader Instruction Set - 3dbrew.html (instruction formats, opcodes,
 // operand descriptors, relative addressing, comparison, conditions, control flow, registers) and
@@ -49,7 +49,8 @@ constexpr uint32_t vsh_stop(uint32_t word, uint32_t opcode) {
 // The opcode's name on the 3dbrew page ("ADD", "MAD", ...), or nullptr for one it lists as "???".
 const char* vsh_opcode_name(uint32_t opcode);
 
-// The program from the entry point as GLSL ES 3.10 source, into `*source` (malloc'd, the caller
+// The program from the entry point as a Vulkan GLSL 450 template. play_glsl() adds
+// bindings, locations and the final clip depth conversion. Written to `*source` (malloc'd, the caller
 // frees it; nullptr on a stop): input register vN at attribute location N, output k written to
 // `out vec4 pica_o<k>`, the position to gl_Position with the depth map of `uniform vec2
 // pica_depth` (scale, offset) and the 2D squash of `uniform vec2 pica_squash` (a - 1, b):

@@ -2,7 +2,7 @@
 // way the game sets up its own (8-byte aligned base, 16-bit indices, a triangle list with
 // GEOSTAGE bit 8, the RESTART_PRIMITIVE before it), decoded into a pica::Draw and handed to a
 // renderer; every register draw_config() stops at; the fixed attributes and float24; the
-// rules of RESTART_PRIMITIVE, VTX_FUNC, FIXEDATTRIB_INDEX and _DATAi. No GL, no memory.
+// rules of RESTART_PRIMITIVE, VTX_FUNC, FIXEDATTRIB_INDEX and _DATAi. No renderer or memory required.
 #include "pica_test.h"
 
 namespace {

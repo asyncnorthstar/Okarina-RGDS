@@ -1,6 +1,6 @@
 // runtime/pica - the PICA200 command processor. It reads the command lists
 // the game submits, stores every register write under its byte mask, and ends processing with
-// a named stop at any write it has no implementation for. Host code (64-bit); no GL here.
+// a named stop at any write it has no implementation for. Host code (64-bit).
 //
 // Command format: docs/reference/GPU_Internal Registers - 3dbrew.html, "Overview", "Command
 // Header" and "Parameter masking".
@@ -151,7 +151,7 @@ struct Draw {
 uint32_t draw_config(const Gpu& gpu, Draw* d);
 
 // What runtime/pica hands to the renderer that holds the colour and depth buffers (the replay's
-// GL targets, runtime/pica/replay/targets.h): GPUREG_FRAMEBUFFER_FLUSH and _INVALIDATE, and the
+// Vulkan targets): GPUREG_FRAMEBUFFER_FLUSH and _INVALIDATE, and the
 // draws (card 068-b). Each returns false when it meets something it has no implementation for,
 // with `*stop` the register to name. Without a renderer these registers stop; a renderer that
 // does not draw stops at DRAWELEMENTS.

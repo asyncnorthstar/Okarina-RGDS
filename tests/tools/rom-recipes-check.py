@@ -41,7 +41,7 @@ assert tool['template_state'](read, 0x1000) == (
     4, 0, 519, 0, 1, 770, 771, 770, 771, 32774, 32774, 15)
 mesh = defaultdict(set)
 mesh['/actor/a', 'model', 0].add(1)
-src = {'key': '#version 310 es\n// fragment\n'}
+src = {'key': '#version 450\n// fragment\n'}
 rows = '\n'.join(f'key\t/actor/a\tmodel\t0\t{override}\t1\t1\t1\t513\t{blend}\t0\t0'
                  for override, blend in enumerate([0x01010000, 0x01760000]))
 origins, normal, baseline, expanded, rank, archives = tool['candidates'](rows, mesh, src, read)
@@ -51,7 +51,7 @@ assert all(p == 1 for _, p, _ in rank)
 assert {s[3] for s, _, _ in rank if s[4]} == {0, 1}
 with tempfile.TemporaryDirectory() as work:
     path = Path(work)/'boot.bin'
-    vertex = '#version 310 es\n// vertex\n'
+    vertex = '#version 450\n// vertex\n'
     tool['write_jobs'](path, rank, vertex, src)
     assert list(tool['recipes'](path)) == [(s, p, (vertex, src[k])) for s, p, k in rank]
     captured = Path(work)/'live.bin'
@@ -95,6 +95,14 @@ with tempfile.TemporaryDirectory() as work:
     args = snapshot, vertex, {src['key']: 'key'}, rank, set()
     info = score(*args)
     assert info['catalog'] == 1 and not info['resident'] and not info['missing']
+    stale = body.replace(b'#version 450', b'#version 400', 1)
+    snapshot.write_bytes(struct.pack('<I', zlib.crc32(stale)) + stale)
+    try:
+        score(*args)
+    except ValueError as error:
+        assert 'invalid cached shader' in str(error)
+    else:
+        raise AssertionError('stale shader snapshot accepted')
     snapshot.write_bytes(snapshot.read_bytes()[:-1])
     try:
         score(*args)
@@ -102,14 +110,14 @@ with tempfile.TemporaryDirectory() as work:
         assert 'CRC' in str(error)
     else:
         raise AssertionError('truncated snapshot accepted')
-    # Different original sources can share Vulkan code after tag removal.
+    # Different original sources can share Vulkan code when only comments differ.
     if shutil.which('glslangValidator'):
-        vertex = '#version 310 es\nvoid main() { gl_Position = vec4(0.0); }\n'
-        prefix = '#version 310 es\nlayout(location = 0) out vec4 pica_colour;\n'
+        vertex = '#version 450\nvoid main() { gl_Position = vec4(0.0); }\n'
+        prefix = '#version 450\nlayout(location = 0) out vec4 pica_colour;\n'
         fragments = {}
         for i, (enabled, colour) in enumerate([(False, 1), (True, 1), (False, 0)]):
-            tag = 'uniform float pica_tag_value;\n' if enabled else ''
-            fragments[f'{i:016x}'] = (prefix + tag +
+            comment = '// same colour\n' if enabled else ''
+            fragments[f'{i:016x}'] = (prefix + comment +
                 'void main() {\n  vec4 prev = vec4(%d.0);\n  pica_colour = prev;\n}\n' % colour)
         (root/'sources.bin').write_bytes((vertex + '\0' + ''.join(
             k + v + '\0' for k, v in fragments.items())).encode())

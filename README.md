@@ -144,7 +144,7 @@ To update, replace `Okarina.sh`, open **Okarina**, check the version change and 
 
 </details>
 
-Linux uses Vulkan at every resolution for all three regions. You can load older GLES save states. For Vulkan states, choose the resolution you used when saving. Later starts reuse the shader cache. An effect outside the prepared set can still pause the game briefly.
+Linux uses Vulkan at every resolution for all three regions. You can load older version 1 save states. For version 2 states, choose the resolution you used when saving. Later starts reuse the shader cache. An effect outside the prepared set can still pause the game briefly.
 
 ## Controls
 
@@ -235,7 +235,7 @@ For Android, you can build the game APK on a Linux computer. Then you install it
    adb install -r okarina.apk
    ```
 
-Vulkan builds its caches on the device. Remove `--shader-cache` from older build commands. The builder no longer accepts GLES program caches.
+Vulkan builds its caches on the device. The first launch prepares shaders for the handheld’s GPU.
 
 The options of the `build` command and the signing key: [docs/development.md](docs/development.md#build-the-game-apk-with-the-cli).
 

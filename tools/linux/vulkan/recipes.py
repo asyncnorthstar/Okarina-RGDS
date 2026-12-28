@@ -9,6 +9,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+SHADER_VERSION = "#version 450\n"
+
 
 def compile_stages(out, sources, directory=None):
     """Compile the exact live conversion. Never populate a device snapshot here."""
@@ -56,7 +58,7 @@ def recipes(path):
             for _ in range(2):
                 size, = struct.unpack("<I", stream.read(4))
                 source = stream.read(size)
-                if (len(source) != size or not source.startswith(b"#version 310 es\n")
+                if (len(source) != size or not source.startswith(SHADER_VERSION.encode("ascii"))
                         or b"\0" in source):
                     raise ValueError("Invalid shader capture")
                 sources.append(material_source(source.decode("ascii")))
@@ -69,7 +71,7 @@ def catalogue(directory):
     if any(len(k) != 16 or k.strip("0123456789abcdef") for k in stages):
         raise ValueError("Invalid catalogue key")
     if end or len(stages) != len(parts) or not all(
-            t.startswith("#version 310 es\n") for t in (vertex, *stages.values())):
+            t.startswith(SHADER_VERSION) for t in (vertex, *stages.values())):
         raise ValueError("Invalid catalogue sources")
     jobs = json.loads((directory / "catalog.json").read_text())
     if not 1 <= len(jobs) <= 4096:

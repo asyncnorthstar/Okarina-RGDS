@@ -55,10 +55,10 @@ need "$bin/okarina-linux" aarch64
 need "$bin/okarina-import" aarch64
 need "$bin/okarina-ui" aarch64
 need "$guest" arm32
-# --bin can point at an earlier dual-renderer build. Never ship its root player.
-dynamic=$(LC_ALL=C readelf -d "$bin/okarina-linux")
-if ! printf '%s\n' "$dynamic" | grep -Fq '[libvulkan.so.1]' ||
-   printf '%s\n' "$dynamic" | grep -Eq 'NEEDED.*\[lib(EGL|GLES|gbm)'; then
+# Accept the cross-built player and its platform dependencies only.
+needed=$(LC_ALL=C readelf -d "$bin/okarina-linux" | sed -n 's/.*(NEEDED).*\[\([^]]*\)\].*/\1/p')
+if ! printf '%s\n' "$needed" | grep -Fxq 'libvulkan.so.1' ||
+   printf '%s\n' "$needed" | grep -Evq '^(lib(vulkan|drm|asound|c|m|pthread|dl|rt)|ld-linux-aarch64)\.so\.[0-9]+$'; then
   echo "package: expected a Vulkan-only player in $bin" >&2
   exit 1
 fi
