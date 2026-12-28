@@ -34,6 +34,17 @@
 #include "ipc.h"
 #include "svc_handlers.h"
 
+bool state_finish_write(int fd, bool ok) {
+  if (fd < 0) return false;
+  if (ok) ok = TEMP_FAILURE_RETRY(fsync(fd)) == 0;
+  const int saved = errno;
+  // Bionic hides EINTR from close (tests/guest/save_late.sh under qemu-arm).
+  // Check the kernel result once. A retry could close another thread's file.
+  const long result = syscall(SYS_close, fd);
+  if (!ok) errno = saved;
+  return ok && result == 0;
+}
+
 namespace {
 
 constexpr char kMagic[8] = {'O', 'O', 'T', '3', 'D', 'S', 'S', 'T'};
@@ -316,24 +327,24 @@ class SlicedFile {
   bool put(const uint8_t* p, size_t n) {
     while (ok_ && n != 0) {
       const size_t room = size_t(synced_ + kSlice - at_), take = n < room ? n : room;
-      const ssize_t w = ::write(fd_, p, take);
+      const ssize_t w = TEMP_FAILURE_RETRY(::write(fd_, p, take));
       ok_ = w > 0;
       if (!ok_) break;
       p += w, n -= size_t(w), at_ += w;
       if (at_ == synced_ + kSlice) {
-        // Its result is not needed: a file system without it leaves the work to end().
-        (void)sync_file_range(fd_, synced_, kSlice, SYNC_FILE_RANGE_WAIT_BEFORE | SYNC_FILE_RANGE_WRITE |
-                                                        SYNC_FILE_RANGE_WAIT_AFTER);
+        constexpr unsigned flags = SYNC_FILE_RANGE_WAIT_BEFORE | SYNC_FILE_RANGE_WRITE |
+                                   SYNC_FILE_RANGE_WAIT_AFTER;
+        // Only a missing operation can defer all writeback to the final fsync.
+        if (TEMP_FAILURE_RETRY(sync_file_range(fd_, synced_, kSlice, flags)) != 0)
+          ok_ = errno == ENOSYS || errno == EOPNOTSUPP;
         synced_ = at_;
       }
     }
     return ok_;
   }
   bool end() {   // written through and closed; false: errno says why
-    ok_ = ok_ && fsync(fd_) == 0;
-    const int saved = errno;
-    if (fd_ >= 0) close(fd_), fd_ = -1;
-    errno = saved;
+    ok_ = state_finish_write(fd_, ok_);
+    fd_ = -1;
     return ok_;
   }
 
@@ -647,21 +658,20 @@ bool copy_file(const char* from, const char* to) {
   bool ok = out >= 0;
   char buf[65536];
   while (ok) {
-    const ssize_t n = read(in, buf, sizeof buf);
+    const ssize_t n = TEMP_FAILURE_RETRY(read(in, buf, sizeof buf));
     if (n <= 0) {
       ok = n == 0;
       break;
     }
     for (ssize_t done = 0; ok && done < n;) {
-      const ssize_t w = write(out, buf + done, size_t(n - done));
+      const ssize_t w = TEMP_FAILURE_RETRY(write(out, buf + done, size_t(n - done)));
       ok = w > 0;
       done += w > 0 ? w : 0;
     }
   }
-  ok = ok && fsync(out) == 0;
+  ok = state_finish_write(out, ok);
   const int saved = errno;
   close(in);
-  if (out >= 0) close(out);
   errno = saved;
   return ok;
 }
@@ -730,9 +740,7 @@ bool keep_saves(Save& save, char* why, size_t size) {
 bool sync_dir(const char* dir) {
   const int fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
   if (fd < 0) return false;
-  const bool ok = fsync(fd) == 0;
-  close(fd);
-  return ok;
+  return state_finish_write(fd, true);
 }
 
 // Where renameat2 has no RENAME_EXCHANGE - Android's shared storage, a FUSE
@@ -849,13 +857,12 @@ bool write_state(Save& save, char* why, size_t size) {
     return false;
   }
   const int mfd = open(marker, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
-  if (mfd < 0 || fsync(mfd) != 0) {
+  if (!state_finish_write(mfd, true)) {
     snprintf(why, size, "cannot write %s: %s", marker, strerror(errno));
-    if (mfd >= 0) close(mfd);
+    if (mfd >= 0) unlink(marker);
     rmdir(tmp);
     return false;
   }
-  close(mfd);
   // With --boundary the state is whole only with the renderer's part (docs/savestate.md).
   if (!write_files(save, tmp, why, size) ||
       (save.part && !write_renderer(tmp, why, size)) || !sync_dir(tmp) ||
@@ -911,6 +918,18 @@ bool write_state(Save& save, char* why, size_t size) {
   else snprintf(parent, sizeof parent, ".");
   if (!sync_dir(parent)) {
     snprintf(why, size, "cannot sync %s: %s", parent, strerror(errno));
+    // Undo publication before the next load. In the two-rename case a kill
+    // between the reverse renames leaves .old for recover_old().
+    bool restored;
+    if (old && old_at == tmp) {
+      restored = renameat2(AT_FDCWD, tmp, AT_FDCWD, dir, RENAME_EXCHANGE) == 0;
+    } else {
+      restored = rename(dir, tmp) == 0 && (!old || rename(aside, dir) == 0);
+    }
+    if (!restored || !sync_dir(parent))
+      fprintf(stderr, "guest: STATE cannot roll back %s: %s\n", dir, strerror(errno));
+    else
+      remove_dir(tmp);
     return false;
   }
   if (old) remove_dir(old_at);

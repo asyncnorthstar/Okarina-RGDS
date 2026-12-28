@@ -27,6 +27,7 @@ case $2 in
     st "$FIX/state-fuse.txt" "$FIX/state-fuse" tests/guest/state_fuse.sh "$FIX/guest/guest" "$FIX/guest"
     st "$FIX/save-kill-first.txt" "$FIX/save-kill-first" tests/guest/save_kill_first.sh "$FIX/guest/guest" "$FIX/guest"
     st "$FIX/save-quit.txt" "$FIX/save-quit" tests/guest/save_quit.sh "$FIX/save-quit" "$FIX/guest" "$BUILD/app/t_app"
+    st "$FIX/save-late.txt" "$FIX/save-late" tests/guest/save_late.sh "$FIX/guest/guest" "$FIX/guest"
     st "$FIX/save-order.txt" "$FIX/save-order" tests/guest/save_order.sh "$FIX/guest/guest" "$FIX/guest"
     st "$FIX/save-stop-drain.txt" "$FIX/save-stop-drain" tests/guest/save_stop_drain.sh "$FIX/guest/guest" "$FIX/guest"
     ;;

@@ -198,9 +198,11 @@ const char* dsp_state_check(const StateDsp& s, const StateDspInput* inputs, cons
                             uint32_t n);
 void dsp_state_load(const StateDsp& s, const StateDspInput* inputs, KObject* const* objects);
 bool dsp_state_memory(const StateDsp& s, uint32_t* addr, uint32_t* len);   // mapped: DSP memory
-// state.cpp's host file steps, shared with the save archive's commit (ipc_fs.cpp): one file
-// copied anew and fsynced (false: errno says why); a directory fsynced; every entry of a directory
-// of files unlinked, then the directory removed.
+// Host file steps shared with the save archive's commit (ipc_fs.cpp).
+// Sync a successful write and close once. On failure keep the first errno, including
+// the caller's if the write already failed. A negative fd means open failed.
+bool state_finish_write(int fd, bool ok);
+// Copy to a new file and sync it. On failure errno says why.
 bool state_copy_file(const char* from, const char* to);
 bool state_sync_dir(const char* dir);
 void state_remove_files(const char* dir);
