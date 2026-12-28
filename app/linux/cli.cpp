@@ -210,7 +210,9 @@ core::Start start(const Options& o, char* source, size_t source_size) {
   a.smooth = o.smooth;
   a.shot = o.shot;
   a.state = o.state;
-  a.gyro = 0, a.gyro_sens = 100, a.gyro_invert = 0;
+  a.gyro = o.input[0] == 0;
+  a.gyro_sens = 100;
+  a.gyro_invert = 0;
   a.shared_save = "", a.game_romfs = "", a.language = o.language;
   a.stop_frame = 0, a.pica_stop_frame = o.pica_stop_frame;
   source[0] = '\0';

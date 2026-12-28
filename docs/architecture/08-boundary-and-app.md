@@ -411,9 +411,24 @@ off the image is no touch, because a 3DS has no touch outside its screen.
 ### Aiming by motion
 
 The game aims in first person with the 3DS gyroscope, which `hid:USER` reports in a ring of its
-shared memory. Linux supplies zero rotation on both models (`app/linux/standins.cpp`).
-On Android a thread of the app process reads the device's gyroscope and accelerometer
-through an `ASensorEventQueue` with its own looper. It integrates the turn and writes three
+shared memory. On the RG DS, BananaOS exposes the ICM-42607P at I²C bus 2, address 0x68.
+On 2026-12-27 both IIO devices reported a mount matrix of diag(-1, 1, -1) and the gyro
+reported 100 Hz. The Linux thread (`app/linux/motion_iio.cpp`) polls the raw axes at that
+rate and applies each sensor's scale. In RG DS recording 20261228-004609, pitch inversion
+alone made gyro and gravity disagree. One turn measured +18.7 degrees by gyro and
+-18.6 degrees from the change in atan2(Y,Z) over 45 samples with gravity delayed by
+three samples. Rotate both sensors by 180 degrees about Z after the mount transform,
+giving (+X,-Y,-Z) from raw axes with pitch inversion off. With the hinge raised on
+the RG DS on 2026-12-28, eight samples averaged Y = +6.20 and Z = +7.47 m/s² in screen
+coordinates, confirming positive pitch (39.7 degrees).
+The maintainer confirmed bow aiming in play that day. The Linux thread timestamps
+samples with a monotonic clock. In a standalone RG DS test on 2026-12-27 it delivered
+290 samples in three seconds, none during a one-second pause and 198 in the next
+two seconds. Scripted runs skip the thread.
+The RG DS Plus has no IMU and supplies zero rotation.
+
+On Android a thread reads the sensors through an `ASensorEventQueue` with its own looper.
+On both platforms `motion::Core` integrates the turn and the thread writes three
 accumulated angles (yaw, pitch, roll) and a low-passed gravity vector into the input sample:
 
 | Field | Unit | Note |
@@ -441,7 +456,7 @@ accelerometer keeps the game's own "up" correction true.
 
 The render thread pauses motion when it stops taking frames for the menu. The Activity
 also pauses motion when it leaves the screen. Under `g_present_mu`, either may resume motion
-only when both pauses have ended and the run is still active. The sensor thread turns off
+only when both pauses have ended and the run is still active. Linux suspends polling and Android turns off
 both sensors. Event publication and pause share a lock so even a batch already being read
 cannot write a turn after pause returns. On resume we discard events older than the resume
 time (Android sensor timestamps and `CLOCK_BOOTTIME` include suspend). The first fresh gyro

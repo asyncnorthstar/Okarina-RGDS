@@ -1,6 +1,6 @@
 // okarina-linux's command line on the host (app/linux/cli.cpp): the options, their defaults (the
 // connectors DSI-2 top and DSI-1 bottom, the ship layout's -1s), each refusal by name, and the
-// core's Start it makes - a player's run with sound and without gyro, a RomFS by absolute path as the
+// core's Start it makes - a player's run with sound and motion, a RomFS by absolute path as the
 // core's packaged RomFS with its file as the source (apk_romfs.h's shape), a RomFS name as a file
 // in --files. Usage: t_linux_cli; prints "PASS linux_cli" last.
 #include <stdio.h>
@@ -14,6 +14,7 @@
 #include "cli.h"
 #include "evdev.h"
 #include "message.h"
+#include "motion_iio.h"
 
 namespace {
 int g_fail = 0;
@@ -59,9 +60,15 @@ int main() {
   check(a.audio == 1 && a.audio_hw == 16 && o.audio_buffer_ms == 40 &&
             strcmp(o.audio_device, "default") == 0 && strcmp(o.pan_debug, "-") == 0,
         "a player's run with sound on the system's ALSA output (\"default\"), high-water 16, 40 ms");
-  check(a.gyro == 0 && a.measure_s == 0 && a.profile == 0 && a.input[0] == '\0' &&
+  check(a.gyro == 1 && a.measure_s == 0 && a.profile == 0 && a.input[0] == '\0' &&
             a.state[0] == '\0' && a.shared_save[0] == '\0' && a.game_romfs[0] == '\0',
-        "a player's run without gyro, measurement, script, state or shared folder");
+        "a player's run with motion and without measurement, script, state or shared folder");
+  check(a.gyro_invert == 0 && a.gyro_sens == 100, "no second inversion after IIO rotation");
+  float rate[] = {1, 2, -3}, gravity[] = {0, -6, -8};
+  motion_iio::to_screen(rate);
+  motion_iio::to_screen(gravity);
+  check(rate[0] == 1 && rate[1] == -2 && rate[2] == 3 && gravity[1] == 6 && gravity[2] == 8,
+        "raising the hinge gives positive pitch and positive screen Y gravity");
   check(a.lever == 56 && cli::kShipLever == 56 && a.native_res == -1 && a.frames == 0 &&
             a.quiet_ms == 5000 && a.skip == 4 && a.wait_ms == 1000 && a.interval == 1 &&
             a.place == 3,
@@ -156,7 +163,7 @@ int main() {
                "--measure", "38"}, &o, err, sizeof err) == 0,
         "a measured scene's options parse");
   a = cli::start(o, source, sizeof source);
-  check(strcmp(a.input, "p5-scene1.input") == 0 && a.frames == 3100 && a.profile == 1 &&
+  check(a.gyro == 0 && strcmp(a.input, "p5-scene1.input") == 0 && a.frames == 3100 && a.profile == 1 &&
             a.warmup_s == 13 && a.measure_s == 38 && a.interval == 1,
         "the scene's script, profile and window passed on");
   check(a.pace == 1, "okarina-linux queues a new picture by its distance in guest VBlanks (pace 1)");

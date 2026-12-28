@@ -317,7 +317,7 @@ else
 fi
 [ -z "$LC_RETRIED" ] || echo "note: t_linux_core run a second time after a first failure (host load?):$LC_RETRIED"
 if [ "$tlc" -eq 0 ] && [ "$(tail -n 1 "$FIX/t_linux_cli.txt")" = "PASS linux_cli" ]; then
-  echo "ok:   okarina-linux's command line: the defaults (card0, DSI-2 top, DSI-1 bottom, the ship layout), every option, each refusal by name; the core's Start a player's run with sound (--audio, --audio-device) and without gyro, an absolute RomFS as the packaged one with its file as the source, a name as a file in --files (t_linux_cli)"
+  echo "ok:   okarina-linux's command line: the defaults (card0, DSI-2 top, DSI-1 bottom, the ship layout), every option, each refusal by name; the core's Start a player's run with sound (--audio, --audio-device) and live motion input, an absolute RomFS as the packaged one with its file as the source, a name as a file in --files (t_linux_cli)"
 else
   echo "FAIL: t_linux_cli (exit $tlc):"; sed 's/^/      /' "$FIX/t_linux_cli.txt" | tail -n 12; fail=1
 fi

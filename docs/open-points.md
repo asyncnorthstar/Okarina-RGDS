@@ -9,7 +9,8 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
 
 - **Check the release on RG DS.** Install the same `Okarina.sh` used on RG DS Plus.
   Verify both 640×480 panels, touch, buttons, sound and save loading.
-  The Linux player currently has no gyro input, even on the RG DS.
+  The maintainer confirmed bow aiming on the RG DS with BananaOS on 2026-12-28
+  after applying the [same rotation to both sensors](architecture/08-boundary-and-app.md#aiming-by-motion).
 - **Check the remaining launcher controls.** The maintainer tested the
   clean Install & Play flow on the Plus on 2026-12-25. On 2026-12-27 an
   isolated US installation on the Plus reached the first frame both after

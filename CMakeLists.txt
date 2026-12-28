@@ -264,10 +264,10 @@ target_link_libraries(app_t_guest_file PRIVATE pthread)
 set_target_properties(app_t_guest_file PROPERTIES OUTPUT_NAME t_guest_file
                       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/app")
 # The core on okarina-linux's platform over a fake DRM device (tests/app/t_linux_core.cpp): app.cpp
-# with platform_linux.cpp, kms.cpp and the Linux stand-ins, EGL and the replay the fakes' as t_app's.
+# with platform_linux.cpp, kms.cpp and the Linux sensor thread, EGL and the replay the fakes' as t_app's.
 add_executable(app_t_linux_core tests/app/t_linux_core.cpp tests/app/fake_platform.cpp
                tests/app/fake_audio.cpp app/jni/app.cpp app/jni/motion_core.cpp
-               app/linux/platform_linux.cpp app/linux/kms.cpp app/linux/standins.cpp
+               app/linux/platform_linux.cpp app/linux/kms.cpp app/linux/motion_iio.cpp
                app/linux/audio_alsa.cpp app/jni/input_core.cpp app/linux/text.cpp)
 target_include_directories(app_t_linux_core PRIVATE tests/app/fake tests/app app/jni app/linux
                            runtime/pica runtime/pica/replay)

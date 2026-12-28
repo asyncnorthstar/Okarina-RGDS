@@ -6,7 +6,7 @@
 // own (log_ring.h); the run is the core's, started from the command line (cli.h) and ended by its
 // own end, SIGINT, SIGTERM or the home key. The sound goes to an ALSA PCM (audio_alsa.cpp); the
 // input comes from evdev (evdev.h; its reader thread is the input thread of app/jni/input.h); the
-// gyro is a stand-in (standins.cpp).
+// gyro and accelerometer come from IIO (motion_iio.cpp).
 //
 // This loop is okarina-linux's UI thread (app_core.h: the core's entry points): it ends the run on
 // the home key held for 1.5 s and pauses it while the lid is closed.

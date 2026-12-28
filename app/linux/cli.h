@@ -123,7 +123,7 @@ int parse(int argc, char** argv, Options* o, char* err, size_t err_size);
 const char* usage();
 
 // The core's Start for `o`: a player's run unless a measurement or an input script is given, with
-// sound unless --audio 0, no gyro (Linux uses standins.cpp on both models). A RomFS
+// sound unless --audio 0, IIO motion for live input. A RomFS
 // file given with an absolute path goes as the core's packaged RomFS ("<file>:<offset>:<size>" with that file as the
 // source, apk_romfs.h's exact shape: both numbers decimal, the core refuses any other by name); a
 // name goes as the RomFS in `files` (the guest checks its numbers).

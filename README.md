@@ -37,7 +37,7 @@ All three regions support interpolation. Choose **Pictures a second** in the in-
 
 - Both screens. The bottom screen is a touch screen.
 - The top screen uses the full panel. On the RG DS and the RG DS Plus the view is widened to 4:3; the RG DDS's top panel has the 3DS screen's own shape.
-- Motion aiming works on Android. The Linux player has no gyro input, even on the RG DS.
+- Motion aiming works on Android. On Linux the RG DS uses its IIO sensors. The RG DS Plus has no gyro.
 - Item slots I and II on L2 and R2, and the Iron and Hover Boots on the D-pad. You can change these buttons in the in-game menu.
 - Save states. A state loads only on the kind of device that saved it: the RG DS and the RG DDS cannot load each other's.
 - On Android, saves and save states are in the `Okarina-RGDS` folder. They stay when you remove the game. On Linux, saves are in `/data/okarina`.

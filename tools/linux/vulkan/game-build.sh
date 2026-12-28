@@ -21,7 +21,7 @@ if [[ ${TUNE_PLUS:-0} == 1 ]]; then
   GAME_LDFLAGS="-flto=thin ${GAME_LDFLAGS:-}"
 fi
 files=("$src/replay-native.cpp" app/jni/{app,motion_core,input_core,shader_link}.cpp
-       app/linux/{evdev,main,kms,platform_linux,log_ring,drm_ops,cli,standins,audio_alsa,alsa_ops,text,message,message_show,prelink,prelink_run}.cpp
+       app/linux/{evdev,main,kms,platform_linux,log_ring,drm_ops,cli,motion_iio,audio_alsa,alsa_ops,text,message,message_show,prelink,prelink_run}.cpp
        runtime/pica/*.cpp runtime/pica/replay/*.cpp)
 if [[ ${PLUS_VULKAN:-0} == 1 ]]; then
   flags+=(-DPLUS_VULKAN)

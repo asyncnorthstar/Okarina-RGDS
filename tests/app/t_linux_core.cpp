@@ -1,8 +1,8 @@
 // The app's core (app/jni/app.cpp) on okarina-linux's platform (app/linux/platform_linux.cpp,
 // kms.cpp) over a fake DRM device whose panels refresh at 60 Hz on the real CLOCK_MONOTONIC and
 // whose page flips complete at the first vblank after their submit, with that vblank's time in
-// the event; EGL, GLES and the replay are tests/app/fake_platform.cpp's, sound, input and the gyro
-// the stand-ins of app/linux/standins.cpp, the guest tests/app/fake_guest.cpp ("paced": a frame
+// the event. EGL, GLES and replay use tests/app/fake_platform.cpp, motion is disabled and
+// the guest is tests/app/fake_guest.cpp ("paced": a frame
 // every refresh, a new picture every second one, the skip rule 4) - t_app's present-queue-run on
 // Android's fake display, here on the panels' flips. A measured run (profile 1): the core's
 // MEASURE and WINDOW lines come from the flip events - every new picture's present time known
