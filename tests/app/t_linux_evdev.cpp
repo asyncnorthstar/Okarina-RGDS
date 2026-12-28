@@ -60,6 +60,11 @@ std::atomic<int> g_counter{0};
 std::atomic<bool> g_menu{false};
 std::mutex g_menu_mu;
 std::vector<int> g_menu_keys;
+struct TouchEvent {
+  menu::Finger what;
+  int x, y;
+};
+std::vector<TouchEvent> g_touches;
 namespace core {
 void counter() { ++g_counter; }
 bool menu_toggle(int shortcut) {
@@ -72,10 +77,9 @@ void menu_key(int key) {
   std::lock_guard<std::mutex> l(g_menu_mu);
   g_menu_keys.push_back(key);
 }
-void menu_touch(menu::Finger what, float x, float y) {  // a touch as 100000 + x * 1000 + y, a lift as -1
+void menu_touch(menu::Finger what, float x, float y) {
   std::lock_guard<std::mutex> l(g_menu_mu);
-  const bool down = what == menu::kFingerDown || what == menu::kFingerMove;
-  g_menu_keys.push_back(down ? 100000 + int(x) * 1000 + int(y) : -1);
+  g_touches.push_back({what, int(x), int(y)});
 }
 }  // namespace core
 
@@ -179,6 +183,56 @@ int fake(evdev::Reader& r, const char* name, const evdev::Caps& caps, int role) 
   check(r.add(p[0], name, caps, role, 1024, 768), "a fake device added");
   return p[1];
 }
+// Feed the same panel events to both occupied-slot prompts without accessing any saves.
+void interrupted_confirmation(bool drop) {
+  const menu::Canvas panel{nullptr, 1024, 768};
+  const auto yes = menu::confirm_button(panel, 1);
+  evdev::Caps caps;
+  caps.set_abs(ABS_X, 0, panel.w - 1, yes.x + 1);
+  caps.set_abs(ABS_Y, 0, panel.h - 1, yes.y + 1);
+  evdev::Reader reader;
+  const int fd = fake(reader, drop ? "overrun" : "disconnect", caps, evdev::kTouch);
+  g_menu = true;
+  check(reader.start(), "start the confirmation reader");
+  auto finger = [&](int value) {
+    send(fd, EV_KEY, BTN_TOUCH, value);
+    syn(fd);
+  };
+  finger(1);
+  if (drop) {
+    send(fd, EV_SYN, SYN_DROPPED, 0);
+    finger(0);  // ignored packet, then the state read on the pipe fails
+    send(fd, EV_ABS, ABS_X, yes.x + 2);
+    finger(2);  // a repeat cannot start a gesture
+    finger(0);
+    finger(1);  // a fresh tap
+    finger(0);
+    syn(fd);
+  }
+  close(fd);
+  const char* eof = drop ? "overrun (bottom touchscreen) gone" : "disconnect (bottom touchscreen) gone";
+  check(until([&] { return logged(eof); }), "touchscreen EOF");
+  reader.stop();
+  g_menu = false;
+  if (drop) check(logged("bottom touchscreen: its state cannot be read"), "failed touch state read");
+  check(g_touches.size() == (drop ? 4u : 2u) && g_touches[0].what == menu::kFingerDown &&
+            g_touches[1].what == menu::kFingerCancel,
+        drop ? "overrun cancels the gesture before the next tap" : "disconnect cancels the gesture");
+  for (int item : {menu::kSaveState, menu::kLoadState}) {
+    menu::State state;
+    state.open = true;
+    state.sel = item;
+    menu::check_slot(state, true);
+    const auto expected = item == menu::kSaveState ? menu::kSave : menu::kLoad;
+    for (size_t i = 0; i < g_touches.size(); ++i) {
+      const auto& e = g_touches[i];
+      const auto action = menu::touch(state, {}, e.what, e.x, e.y, panel);
+      check(action == (drop && i == 3 ? expected : menu::kNone),
+            "only lifting a fresh tap can confirm a save or load");
+    }
+  }
+  g_touches.clear();
+}
 }  // namespace
 
 int main() {
@@ -237,6 +291,8 @@ int main() {
   // The ship layout's bottom image: 320x240 at 2x, centred on the 1024x768 panel.
   input_place(192, 144, 640, 480, 320);
 
+  interrupted_confirmation(false);
+  interrupted_confirmation(true);
   menu_stick();
   input_triggers(kTriggerSlot1, kTriggerSlot2);
   input::touch(true, 512, 384);
@@ -393,7 +449,8 @@ int main() {
   syn(t);
   check(until([] {
           std::lock_guard<std::mutex> lk(g_menu_mu);
-          return g_menu_keys.size() == 4 && g_menu_keys[2] == 100000 + 300 * 1000 + 200 && g_menu_keys[3] == -1;
+          return g_touches.size() == 2 && g_touches[0].what == menu::kFingerDown &&
+                 g_touches[0].x == 300 && g_touches[0].y == 200 && g_touches[1].what == menu::kFingerUp;
         }) && sample().touch_down == 0,
         "under the menu a touch and its lift are the menu's, none the game's");
   // One still down when the menu closes is nobody's until it is lifted.
@@ -401,7 +458,7 @@ int main() {
   syn(t);
   check(until([] {
           std::lock_guard<std::mutex> lk(g_menu_mu);
-          return g_menu_keys.size() == 5;
+          return g_touches.size() == 3 && g_touches[2].what == menu::kFingerDown;
         }), "a second touch under the menu");
   // The core closes the menu itself ("Resume") while A is still down: A stays up for the game
   // until it is released; another button is the game's at once.
