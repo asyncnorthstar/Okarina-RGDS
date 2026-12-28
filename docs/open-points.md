@@ -63,8 +63,10 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   adaptive play without the readback.
 - **Check pauses while saving on the Plus.** Faster [page checks](architecture/09-performance.md#a-savestate-on-the-rg-ds-plus)
   reduced the copy at 9779 from 319–345 to 197–217 ms. All eight
-  quick saves still lost sound. Trace first presentation after the
-  copy separately from the wait for the background writer on exit.
+  quick saves still lost sound. The [hold on menu saves](architecture/07-audio.md#resuming-after-save-state)
+  needs an already paused sink and does not cover quick saves. Trace first
+  presentation after the copy separately from the wait for the background
+  writer on exit.
 - **Reduce Vulkan startup time.** Measure cold and warm starts separately and
   check for shader compilation on first visits. Cold preparation took 183.52 s
   in the [played run](open-points-history.md#19-interpolation-and-vulkan).

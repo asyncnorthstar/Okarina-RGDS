@@ -324,8 +324,8 @@ inline bool frame_slot_free(const Control& c, uint32_t k, uint32_t limit = kFram
 }
 
 // futex(2): FUTEX_WAKE of every waiter; FUTEX_WAIT with a relative CLOCK_MONOTONIC timeout.
-inline void wake(uint32_t& word) {
-  syscall(SYS_futex, &word, FUTEX_WAKE, 0x7FFFFFFF, nullptr, nullptr, 0);
+inline bool wake(uint32_t& word) {
+  return syscall(SYS_futex, &word, FUTEX_WAKE, 0x7FFFFFFF, nullptr, nullptr, 0) > 0;
 }
 inline void signal(uint32_t& word) {
   __atomic_fetch_add(&word, 1, __ATOMIC_ACQ_REL);
@@ -804,8 +804,11 @@ inline bool renderer_ask_open(const Control& c) {
 // frame k; kTimeout after one wait ended by its timeout (counted), so the caller can check that
 // the guest process is alive and call again. A slot whose header does not name frame k, or whose
 // record does not, is a broken protocol: *why says so and kStopped is returned with *bad set.
+// A caller that also watches another queue can request a shorter sleep in
+// milliseconds (zero for no check). These checks share one frame wait.
+template <typename Check>
 inline Next next(Map& m, uint32_t k, const uint8_t** record, uint32_t* size, bool* bad,
-                 const char** why) {
+                 const char** why, Check check) {
   Control& c = *m.control;
   *bad = false;
   for (;;) {
@@ -846,11 +849,22 @@ inline Next next(Map& m, uint32_t k, const uint8_t** record, uint32_t* size, boo
     // app asked it to stop, the stop ends the ask and the app waits for the end instead.
     if (!stopped && renderer_ask_open(c) && load(c.app_request) != kStop) return Next::kAsk;
     if (stopped) return Next::kStopped;
-    if (!wait(c.guest_signal, seen, c.wait_ms)) {
+    uint32_t left = c.wait_ms;
+    for (;;) {
+      const uint32_t interval = check();
+      const uint32_t ms = interval && interval < left ? interval : left;
+      if (wait(c.guest_signal, seen, ms)) break;
+      left -= ms;
+      if (left) continue;
       store(c.app_timeouts, c.app_timeouts + 1);
       return Next::kTimeout;
     }
   }
+}
+
+inline Next next(Map& m, uint32_t k, const uint8_t** record, uint32_t* size, bool* bad,
+                 const char** why) {
+  return next(m, k, record, size, bad, why, [] { return 0u; });
 }
 
 // When the guest published frame `k` (CLOCK_MONOTONIC ns, SlotHeader::publish_ns), read

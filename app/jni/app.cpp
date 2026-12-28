@@ -2262,19 +2262,20 @@ struct Run {
   uint64_t lower_content = 0;
   uint32_t lower_holds = 0;
 #endif
-  // Round 151 (ontime.h): the game's own new pictures - the replay's count of screen changes at
+  // The game's own new pictures (ontime.h) - the replay's count of screen changes at
   // the last frame that changed them, and that frame.
   uint32_t changes_seen = 0, game_frame = 0;
-  // Round 144: the sound after the last resume (wake_audio): its phase, when the resume was,
-  // and the presents in the 3 s after it - shown, and left out by the guard.
+  // Sound recovery and presentation counts after the last resume (wake_audio).
   int wake = 0;  // WakePhase, kWakeOff
+  enum class SaveHold { Off, Renderer, Guest };
+  SaveHold save_hold = SaveHold::Off;
   uint32_t wake_streak = 0, wake_underruns = 0;
   audio::Counts wake_from;  // the sink's counts at the resume
   uint64_t resumed_ns = 0;
   uint32_t wake_shown = 0, wake_skipped = 0;
-  uint32_t wake_held = 0;  // round 148: presents left out because a display held its pictures
+  uint32_t wake_held = 0;  // presents left out because a display held its pictures
   bool wake_counted = true;  // the 3 s count logged (true: no resume yet)
-  // Round 148: the render thread's nice value before the wake raised it (wake_nice), and
+  // The render thread's nice value before the wake raised it (wake_nice), and
   // whether it is raised now.
   int nice_before = 0;
   bool nice_raised = false;
@@ -2366,7 +2367,7 @@ void state_want(uint32_t kind) {
     g_refused.fetch_or(save ? 1u : 2u);
 }
 
-// Round 144 (ROADMAP item 100, docs/spikes/S18-wake-sound-gap.md): the sound after a pause.
+// Sound after a pause (docs/architecture/07-audio.md).
 // Measured on the RG DS: for 0.5 to more than 1.5 s around a power off/on the system makes the
 // replay 1.3-2 times slower and keeps the render thread and the guest waiting to run, so the
 // guest made audio at ~113 frames a second where 204 are played, and 0.4-0.6 s of sound was lost.
@@ -2374,17 +2375,15 @@ void state_want(uint32_t kind) {
 //   fill   the stream stays paused and the guest may fill the whole ring (audio_high_water =
 //          kAudioRingFrames, which the guest reads at every wait: boundary.h write_audio). It
 //          starts once kWakeFillTarget frames are in the ring, or kWakeFillCapNs after the
-//          resume (a guest that makes no sound). Round 148: the target was the whole ring (156
-//          ms of sound in hand, round 144); with no present waiting for a held display after a
-//          wake (DisplayClock::backed_up) the guest keeps up after the start, and the fill's
-//          silence was the most of what was left (docs/perf.md, round 148). The guest never
-//          waits at the mark in the fill (target < ring), so no frame is needed to end it.
+//          resume (a guest that makes no sound). A menu save can defer this decision
+//          while the app and guest copy the state (wake_step). The threshold leaves
+//          room for the guest to write more audio while the app takes another frame.
 //   drain  the stream plays; the mark stays at the ring's size, so the guest goes on making
 //          sound while the cushion is played, until the ring is below the app's mark
 //          (audiohw): then the mark is the app's again.
 //   guard  the cushion is gone; it ends as soon as the sound has recovered: kWakeRecovered steps
 //          in a row (one step per frame read, ~0.6 s) with no underrun and the ring at least half
-//          its mark (a run that keeps up has 4-8 of 8 unread in round 144's device logs).
+//          its mark (4-8 of 8 unread in the RG DS wake tests).
 // Audio first, in all three phases: while the ring is below its mark a frame is replayed (every
 // record must be, D24) but not presented when a newer frame is published, since a present costs
 // the render thread 6-12 ms in the slow phase, time the replay and the guest are short of.
@@ -2401,7 +2400,7 @@ struct WakeStep {
 };
 // ASSUMPTION: 20 frames (98 ms; with the stream's own buffer of ~80 ms filled from them at the
 // start) carry the sound over the RG DS's slow phase once presents do not wait for a held display
-// (round 148: 0-8 underruns in N wakes); flips if underruns after the start come back.
+// (RG DS wake tests). Revisit if underruns after the start come back.
 constexpr uint32_t kWakeFillTarget = 20, kWakeRecovered = 30;
 constexpr uint64_t kWakeFillCapNs = 500000000ull, kWakeCapNs = 3000000000ull;
 // `unread`: audio frames written and not read; `ring`: kAudioRingFrames; `mark`: the app's
@@ -2613,6 +2612,7 @@ void state_answer(Run& r, const boundary::Control& c) {
     toast("%s refused. The game goes on.", save ? "Save" : "Load");
   }
   r.state_req = 0;
+  r.save_hold = Run::SaveHold::Off;  // refusal can precede the renderer request
   r.state_told = false;
 }
 
@@ -2649,7 +2649,7 @@ void close_requests(Run* run = nullptr) {
 // behind the game (seconds on the RG DS Plus's card), and is refused here while a load is open.
 // A refusal never ends the run (D43); a load the guest took ends this guest (exit 7), and the
 // frame loop's end takes it (play(), kStopped).
-void state_step(Run& r, boundary::Control& c) {
+void state_step(Run& r, boundary::Control& c, bool resumed) {
   state_answer(r, c);
   if (save_open(r)) {
     if (g_pending.load() != Pending::Empty && !r.state_told) {
@@ -2677,10 +2677,14 @@ void state_step(Run& r, boundary::Control& c) {
                 boundary::kStatePathBytes - 1);
   r.picture = std::move(request.picture);
   r.state_req = __atomic_load_n(&c.app_state, __ATOMIC_RELAXED);  // the app's own word
+  // Only a menu save sent on this resume can hold the paused sink. A request
+  // queued behind another writer must not keep the menu silent until disk sync.
+  if (resumed && r.wake == kWakeFill && slot != 0 && save_open(r) && r.part_fd >= 0)
+    r.save_hold = Run::SaveHold::Renderer;
   LOG("state: %s of %s asked after frame %u", what, r.state_dir, r.k);
 }
 
-// Round 148 (ROADMAP item 100, docs/perf.md round 148): while the sound after a wake is at risk,
+// While the sound after a wake is at risk,
 // the threads it depends on - this render thread, which replays every frame the guest waits on,
 // and every thread of the guest - run at nice kWakeNice instead of the -10 they inherit from the
 // activity's thread. Measured on the RG DS: in the 0.5-1.5 s slow phase after a power wake both
@@ -2810,12 +2814,20 @@ void guest_cores(Run& r) {
       kCores - 2, e != 0 ? ", failed for the guest: " : "", e != 0 ? strerror(e) : "");
 }
 
-// Round 144: one step of the sound after a resume (wake_audio), at the top of the frame loop and
-// when a wait for a frame timed out: the mark set, the stream started, each change logged.
+// One step of sound recovery (wake_audio) between frames or while waiting
+// for the guest. Keep the raised mark while a menu save holds the sink.
 void wake_step(Run& r, boundary::Control& c) {
-  if (r.wake == kWakeOff) return;
+  if (r.wake == kWakeOff || g_quit) return;
   const uint32_t unread = boundary::load(c.audio_written) - boundary::load(c.audio_read);
   const uint64_t since = now_ns() - r.resumed_ns;
+  if (r.save_hold != Run::SaveHold::Off) {
+    // The guest can copy with exactly 32 unread blocks. Only write_audio
+    // waits on audio_signal. If we wake it, it will recheck the full ring
+    // and needs the sink to make room before it can publish another frame.
+    if (since < kWakeFillCapNs && (unread < boundary::kAudioRingFrames || !boundary::wake(c.audio_signal)))
+      return;
+    r.save_hold = Run::SaveHold::Off;
+  }
   const audio::Counts a = audio::counts();
   const WakeStep w = wake_audio(r.wake, unread, boundary::kAudioRingFrames,
                                 uint32_t(g_opt.audio_hw), since, r.wake_streak,
@@ -3951,29 +3963,29 @@ void play(Run& r, const Display& out, Screen* screen, DisplayClock& clock) {
       boundary::store(c.app_busy_us, uint32_t(uint64_t(cpu.tv_sec) * 1000000ull + uint64_t(cpu.tv_nsec) / 1000));
       busy_due = false;
     }
-    // Round 107: paused (the app has left the screen) the thread waits here; review 197 N6: the
-    // quiet time is CLOCK_MONOTONIC, which also runs while the app is paused or frozen, so a wait
-    // for a frame that began before the pause starts again after it.
+    // CLOCK_MONOTONIC also runs while the app is paused or frozen. Start
+    // the quiet time for a pending frame again after the pause.
     // Rule 4: back from a pause the surfaces are new, so the next frame is shown whatever it holds.
     // The in-game menu holds the run the same way, on the surfaces it has (menu_hold).
-    if (park(r, sound, c) || menu_hold(r, sound, c, out, screen, clock)) {
+    const bool resumed = park(r, sound, c) || menu_hold(r, sound, c, out, screen, clock);
+    if (resumed) {
       waiting_since = 0, r.must_show = true;
-      if (sound && !g_quit) {  // round 144: the ring is filled before the stream starts
+      if (sound && !g_quit) {  // refill before starting the stream
         r.wake = kWakeFill, r.resumed_ns = now_ns(), r.wake_streak = 0;
         r.wake_from = audio::counts(), r.wake_underruns = r.wake_from.underruns;
         r.wake_shown = r.wake_skipped = r.wake_held = 0, r.wake_counted = false;
         boundary::set_audio_high_water(c, boundary::kAudioRingFrames);
-        wake_nice(r, true);  // round 148
+        wake_nice(r, true);
       }
     }
     if (g_quit) break;
-    wake_step(r, c);
     title_step(r);
-    state_step(r, c);
+    state_step(r, c, resumed);
+    wake_step(r, c);
     report_refusals();
     if (!r.wake_counted && now_ns() - r.resumed_ns >= 3000000000ull) {
       r.wake_counted = true;
-      wake_nice(r, false);  // round 148
+      wake_nice(r, false);
       const audio::Counts a = audio::counts();
       LOG("AUDIO after the pause: in the 3 s after the resume %u pictures presented, %u left out "
           "for the sound, %u while a display held its pictures; underruns %u (%llu frames of "
@@ -4005,13 +4017,22 @@ void play(Run& r, const Display& out, Screen* screen, DisplayClock& clock) {
       }
     }
 #endif
-    const uint8_t* record;
-    uint32_t size;
+    const uint8_t* record = nullptr;
+    uint32_t size = 0;
     bool bad;
     ledger::render().enter(ledger::kWait);
     const uint64_t wait0 = now_ns();
     if (waiting_since == 0) waiting_since = wait0;
-    const boundary::Next got = boundary::next(m, k, &record, &size, &bad, &why);
+    const boundary::Next got = boundary::next(m, k, &record, &size, &bad, &why, [&] {
+      // A full audio ring does not signal the frame queue. Recheck once
+      // per DSP block within the usual queue timeout, also on a refusal.
+      if (r.save_hold == Run::SaveHold::Off || g_quit) return 0u;
+      state_answer(r, c);
+      wake_step(r, c);
+      constexpr uint32_t block_ms =
+          (1000 * boundary::kAudioFrameSamples + boundary::kAudioRate - 1) / boundary::kAudioRate;
+      return r.save_hold == Run::SaveHold::Off ? 0u : block_ms;
+    });
     ledger::render().enter(ledger::kLoop);
     if (got == boundary::Next::kTimeout) {
       wake_step(r, c);
@@ -4053,7 +4074,7 @@ void play(Run& r, const Display& out, Screen* screen, DisplayClock& clock) {
         continue;
       }
       // next() reads renderer_ask after frame_seq, so an ask may show before the last frame
-      // published ahead of it (review of round 185): a state ahead of the session is not
+      // published ahead of it. A state ahead of the session is not
       // answered yet - the next turn reads the frames before it, then sees the ask again.
       if (frame > k) continue;
       snprintf(bin, sizeof bin, "%s/renderer.bin", dir);
@@ -4082,6 +4103,10 @@ void play(Run& r, const Display& out, Screen* screen, DisplayClock& clock) {
         if (!ok) unlink(bin);
       }
       boundary::renderer_answer(m, count, r.ask_why[0] == '\0');
+      // The guest copies its own state in parallel. Only the next
+      // publication proves both copies finished, regardless of disk sync.
+      if (r.save_hold == Run::SaveHold::Renderer)
+        r.save_hold = r.ask_why[0] ? Run::SaveHold::Off : Run::SaveHold::Guest;
       if (part && r.ask_why[0] == '\0') {
         LOG("state: the renderer's part for frame %u copied in %.0f ms", frame, double(now_ns() - copy0) / 1e6);
         if (!r.picture.empty()) LOG("state: the slot's picture %dx%d copied", r.picture.w, r.picture.h);
@@ -4110,8 +4135,12 @@ void play(Run& r, const Display& out, Screen* screen, DisplayClock& clock) {
       break;
     }
     const uint64_t w0 = now_ns();
+    if (r.save_hold == Run::SaveHold::Guest) {
+      r.save_hold = Run::SaveHold::Off;
+      wake_step(r, c);
+    }
     busy_due = true;
-    window.got(k, boundary::published_ns(m, k));  // round 153
+    window.got(k, boundary::published_ns(m, k));
     if (k == r.first) r.first_wait_ns = w0 - waiting_since;
     else if (w0 - waiting_since > r.longest_wait_ns) r.longest_wait_ns = w0 - waiting_since;
     waiting_since = 0;

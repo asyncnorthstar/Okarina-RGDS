@@ -30,8 +30,13 @@
 //           state's directory, as where the app has no shared memory
 //   states-behind  as states, but a save is on the disk and answered only 2 s after its copy, frames
 //           going on meanwhile; a guest that ends waits for it first
+//   states-audio  as states-behind, with a paced audio writer and a delayed renderer request
+//   states-audio-refuse, -stall  refuse before the copy, promptly or after the refill limit
+//   states-audio-guest  hold back progress after the renderer has already answered
+//   states-audio-packed  make the same slow guest copy at exactly 32 unread blocks
+//   states-audio-full  fill the ring on the way to the save point
 //   states-refuse  as states, but every save is refused as the guest refuses a module in use
-//   states-slow  falsify round 186: as states, but a load request is answered only 1.5 s after it
+//   states-slow  as states, but a load request is answered only 1.5 s after it
 //           is taken, publishing nothing meanwhile (the app's turns go on by their timeouts)
 //   stop    item 126: as frames, then, instead of exit 4, the guest's STOP as hle_stop ends it:
 //           "guest: STOP forced at frame N (test)" (--stop-at-frame's text), kStopped, exit 3
@@ -294,11 +299,16 @@ int main(int argc, char** argv) {
   const bool quiet = strcmp(mode, "quiet") == 0 || stubborn, slow = strcmp(mode, "slow") == 0;
   const bool paced = strcmp(mode, "paced") == 0;
   const bool threads = strcmp(mode, "sound-threads") == 0;
-  const bool sound = strcmp(mode, "sound") == 0 || threads;
-  const bool refuse = strcmp(mode, "states-refuse") == 0;
+  const bool save_audio = strncmp(mode, "states-audio", 12) == 0;
+  const bool fill = strcmp(mode, "states-audio-full") == 0;
+  const bool packed = strcmp(mode, "states-audio-packed") == 0;
+  const bool guest_copy = packed || strcmp(mode, "states-audio-guest") == 0;
+  const bool stall = strcmp(mode, "states-audio-stall") == 0;
+  const bool sound = strcmp(mode, "sound") == 0 || threads || save_audio;
+  const bool refuse = strcmp(mode, "states-refuse") == 0 || stall || strcmp(mode, "states-audio-refuse") == 0;
   const bool slow_load = strcmp(mode, "states-slow") == 0;
   const bool load_exit3 = strcmp(mode, "states-load-exit3") == 0;
-  if (strcmp(mode, "states-behind") == 0) g_slow_save = 2;
+  if (strcmp(mode, "states-behind") == 0 || save_audio) g_slow_save = 2;
   const bool states = strcmp(mode, "states") == 0 || strcmp(mode, "states-path") == 0 ||
                       g_slow_save != 0 || refuse || slow_load || load_exit3;
   uint32_t answered = 0;
@@ -319,7 +329,10 @@ int main(int argc, char** argv) {
     if (states) {
       usleep(20000);
       behind_step(m, false);
+      const bool saving = save_audio && (boundary::load(m.control->app_state) >> 8) != answered;
+      if (saving && !fill && !guest_copy) usleep(stall ? 850000 : 180000);
       if (const int code = state_request(m, k, &answered, refuse, slow_load, load_exit3); code != 0) return code;
+      if (saving && guest_copy) usleep(180000);
     }
     if (slow) usleep(150000);  // longer than the 100 ms wait: the app times out between frames
     if (paced) {
@@ -330,13 +343,18 @@ int main(int argc, char** argv) {
       while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &t, nullptr) != 0) {
       }
     }
-    if (sound) usleep(10000);
-    for (int i = 0; sound && m.control->audio_consumer != 0 && i < 4; ++i) {
+    if (sound && !save_audio) usleep(10000);
+    // With no callbacks the fourth group stops at the 22-block mark.
+    // On wake it finishes at 24, or needs a read to get past 32.
+    int blocks = save_audio ? 6 : 4;
+    if (k == 3 && (fill || packed)) blocks = packed ? 14 : 16;
+    for (int i = 0; sound && m.control->audio_consumer != 0 && i < blocks; ++i) {
       switch (boundary::write_audio(m, writer, silence)) {
         case boundary::Audio::kWritten:
         case boundary::Audio::kDropped:
           continue;
         case boundary::Audio::kStop:
+          behind_step(m, true);
           boundary::set_state(m, boundary::kStopped, 5);
           return 5;
         case boundary::Audio::kGone:

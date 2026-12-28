@@ -560,7 +560,9 @@ After a power off and on, the RG DS lost about 0.4-0.6 s of sound. A spike measu
 
 After a menu or Activity pause, the app raises the mark to 32 and signals the guest. The stream
 is still paused, so a writer asleep at the previous mark would otherwise wait for a timeout.
-The app starts the stream when it sees at least 20 frames or observes that 500 ms have elapsed.
+On an ordinary resume the app starts the stream when it sees at least 20 frames or
+observes that 500 ms have elapsed. A [menu save](#resuming-after-save-state)
+can keep 22 blocks queued with the sink paused while both processes copy the state.
 The high-water mark stays at 32 while that reserve plays. Meanwhile the
 app replays every frame but leaves out a present when the ring is low and a newer frame is ready.
 This ends when the sound has recovered, or after 3 s at most.
@@ -587,6 +589,73 @@ the time from submission to sound at the speaker.
 
 The first two resumes raised the mark from 16 to 32 in both runs. With the wake, the last
 two found 32 frames already queued at a mark of 32.
+
+### Resuming after Save state
+
+The Plus normally has 22 blocks queued when the menu closes. Starting
+the sink immediately spends that reserve during the synchronous copy.
+When the app sends a menu save on resume, it still raises the mark and
+wakes the audio writer. It consumes the queued video frames and answers the
+renderer request with the sink paused. The guest copies its part in
+parallel, so the renderer's answer alone cannot establish that both
+copies finished. The first frame published after that answer can.
+The app then applies the usual refill rule. It never waits for the
+background writer to finish before starting sound.
+
+A refusal or renderer failure releases the hold. So does reaching the
+500 ms refill limit or finding the guest blocked on a full ring.
+The guest can still copy after writing the last free block. Only a
+further write would block it before the next frame. On a full ring the
+app checks whether a futex wake on the audio signal woke a writer.
+It checks once per DSP block while waiting on the frame queue.
+The checks share the normal queue timeout. A quick
+save, a load, a second request waiting behind a writer and a save
+without shared memory do not arm the hold.
+
+In the host test `menu-save-audio-guest` the guest waits another 180 ms
+after a successful renderer copy. Starting on the renderer answer
+produced 12 underruns and 2,769 silent frames in one run. Waiting for
+the next guest frame kept playback clean beyond the initial reserve.
+At exactly 32 blocks, treating a full ring as a blocked writer produced
+8 underruns and 1,852 silent frames in `menu-save-audio-packed`.
+Checking for a waiting writer instead kept this case clean too.
+The 500 ms escape still allows underruns if the guest stalls longer.
+
+On 2026-12-28 the Plus replayed the same input from frame 9641 through
+10740 with Vulkan, lever 1080, a 22-block target and a 40 ms ALSA buffer.
+Opening the menu at 9776 first left only 19 blocks at close. Both builds
+waited for the copy and stayed clean in all four measured runs.
+To reproduce the immediate restart, both instrumented builds paused ALSA
+at 9774, with two frames already published, and consumed those frames
+before opening the menu at 9776. This added 79–80 ms to the pause.
+The probe selected Save state with the normal menu keys. All four saves
+had 22 blocks ready at selection and close and saved frame 9779.
+The shipping code has no early pause.
+
+After warming both players we ran `ecd3258` (A) and the hold (B) in the
+order below. Times in ms include the early pause, the menu and the
+preview unless marked from close. Sound is the first completed ALSA
+write containing a nonzero sample, excluding speaker latency. Pictures
+are the first upper-panel flip after menu close and the first flip of a
+frame published after the copy. The guest copy time includes waiting
+for the renderer. Logs are in `build/plus-runs/i24/c/logs`.
+
+| Run | Guest / renderer copy | Sound from pause / from close | First / post-copy picture | Underruns / silent frames | Saved from close |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A1 | 183 / 150.8 | 306.9 / 0.9 | 340.9 / 540.9 | 12 / 5,395 | 9,194 |
+| B1 | 185 / 153.4 | 505.5 / 199.9 | 340.9 / 540.9 | 0 / 0 | 8,794 |
+| B2 | 191 / 159.7 | 511.2 / 205.3 | 340.9 / 540.9 | 0 / 0 | 7,978 |
+| A2 | 189 / 156.1 | 306.5 / 1.0 | 340.9 / 541.0 | 13 / 5,875 | 8,911 |
+
+Both B runs restarted with 29 blocks. The first nonzero writes came
+8.5–8.9 ms after the renderer copy. The extra initial silence kept
+playback continuous without delaying either measured flip by a refresh.
+There were no xruns, dropped blocks or timeouts in either queue.
+Both B slots loaded at 9779 and ran through 10082, each playing all
+1,033 blocks without an underrun. All four guest files and previews
+matched byte for byte. Only A2's renderer file differed, in the four
+bytes of tail padding of `pica::Gpu` (AArch64 data size 35,388,
+object size 35,392).
 
 ## Tracing the voices
 

@@ -255,6 +255,8 @@
 //   end-log-refused, end-log-file  item 126: <files>/logs a symlink or a file: no log, a line
 //                 says so, the end as before
 //   state-unasked  refuse a shared renderer copy without an open save
+//   menu-save-audio  hold playback through the copy, with separate cases for a full ring,
+//                    guest and renderer refusals, a stalled guest and stopping during the hold
 //   state-path  a guest without the shared memory: the renderer's part into the state's directory
 //   state-behind  a save written for 2 s behind the game: frames go on, a load meanwhile waits
 //   state-behind-menu  the waiting slot keeps its picture through further chords and menu saves
@@ -291,6 +293,7 @@
 
 #include "../../runtime/shared/boundary.h"
 
+#include "audio.h"
 #include "blit.h"
 #include "fake.h"
 #include "menu.h"
@@ -422,16 +425,17 @@ struct Args {
   int audio_hw = -1, vulkan = 0;
   const char* fault = "";
   int quiet = 5000;
+  int wait_ms = 100;
   int depthcheck = 0;
-  int warmup = 0, measure = 0, profile = 0;  // round 111
-  int skip = 0;                              // round 115
-  int interval = 1;                          // falsify round 130
-  const char* input = "";                    // round 150: the input script's name; "" = none
-  int counter = 0;                           // round 150: --ei counter
-  int place = 0;                             // round 155: --ei place
-  int lever = 0;                             // --ei lever (ROADMAP D39); -1: not given (Main.java)
-  int native = 0;                            // --ei native (ROADMAP item 109); -1: not given
-  const char* state = "";                    // --es state (ROADMAP item 131)
+  int warmup = 0, measure = 0, profile = 0;
+  int skip = 0;
+  int interval = 1;
+  const char* input = "";                    // the input script's name; "" = none
+  int counter = 0;                           // --ei counter
+  int place = 0;                             // --ei place
+  int lever = 0;                             // --ei lever, -1 if not given (Main.java)
+  int native = 0;                            // --ei native, -1 if not given
+  const char* state = "";                    // --es state
   int gyro = 1, gyrosens = 100, gyroinvert = 0;  // --ei gyro, gyrosens, gyroinvert (item 128)
   const char* romfs = "";                    // item 138: --es romfs (a name in files)
   const char* apk_romfs = "";                // item 138: Main.java's packaged RomFS spec
@@ -452,7 +456,7 @@ jlong start(const Args& a) {
   g_run = Java_dev_okarina_app_Main_start(
       &g_env, nullptr, reinterpret_cast<jobject>(&g_surface[0]),
       reinterpret_cast<jobject>(&g_surface[1]), 2, 0, js(g_files), js(g_libs), a.frames, a.interval, a.warmup, a.measure,
-      100, a.depthcheck, a.profile, a.audio, a.audio_hw, js(a.image), js(a.romfs), js("save"), js(a.input), js(a.fault),
+      a.wait_ms, a.depthcheck, a.profile, a.audio, a.audio_hw, js(a.image), js(a.romfs), js("save"), js(a.input), js(a.fault),
       a.quiet, a.skip, a.counter, a.place, a.lever, a.native, js(a.state), a.gyro, a.gyrosens,
       a.gyroinvert, js(a.apk_romfs), js(a.source_dir), js(a.shared_save), js(a.game_romfs), js(a.language),
       a.vulkan, a.stop_frame, a.pica_stop_frame);
@@ -4772,6 +4776,84 @@ int main(int argc, char** argv) {
     check(fake::log_lines("input: mark") == 0 && fake::log_lines("counter:") == 0,
           "a chord's clicks marked or toggled the counter");
     check(fake::log_lines("guest started:") == 1, "a save started another guest");
+  } else if (strncmp(g_case, "menu-save-audio", 15) == 0) {
+    // The Plus starts a menu save with enough sound to pass the normal
+    // refill test. Leave the guest asleep on the mark until the menu closes.
+    const bool full = strcmp(g_case, "menu-save-audio-full") == 0;
+    const bool packed = strcmp(g_case, "menu-save-audio-packed") == 0;
+    const bool guest_copy = packed || strcmp(g_case, "menu-save-audio-guest") == 0;
+    const bool refuse = strcmp(g_case, "menu-save-audio-refuse") == 0;
+    const bool failed = strcmp(g_case, "menu-save-audio-fail") == 0;
+    const bool timeout = strcmp(g_case, "menu-save-audio-timeout") == 0;
+    const bool quit = strcmp(g_case, "menu-save-audio-stop") == 0;
+    fake::renderer_save_fails(failed);
+    Args a;
+    a.image = "states-audio";
+    if (full) a.image = "states-audio-full";
+    if (guest_copy) a.image = "states-audio-guest";
+    if (packed) a.image = "states-audio-packed";
+    if (refuse) a.image = "states-audio-refuse";
+    if (timeout || quit) a.image = "states-audio-stall";
+    a.audio_hw = 22;
+    // Let a stalled guest outlast a real queue wait, including on quit.
+    a.wait_ms = timeout || quit ? 600 : 1000;
+    a.frames = 10000;
+    start(a);
+    check(fake::log_wait("first frame shown", 5000) != nullptr, "no first frame");
+    constexpr off_t written = offsetof(boundary::Control, audio_written);
+    Java_dev_okarina_app_Input_menu(&g_env, nullptr, jboolean(1));
+    Java_dev_okarina_app_Input_menu(&g_env, nullptr, jboolean(0));
+    check(fake::log_wait("AUDIO requestPause", 2000) != nullptr, "menu did not pause audio");
+    check(audio_word(written) == 22, "wrong initial reserve");
+    g_playing = true;
+    pthread_t t;
+    pthread_create(&t, nullptr, player, nullptr);
+    pad(0x80);
+    pad(0);
+    pad(1);
+    pad(0);
+    check(fake::log_wait("state: save of ", 2000), "no menu save request");
+    if (!quit) {
+      int resumed = 0, answered = 0;
+      const char* line = fake::log_wait("AUDIO after the pause: the stream starts", 2000, 0, &resumed);
+      check(ring_at_start(line) >= 22, "did not resume with the initial reserve");
+      unsigned ms = 0;
+      check(line && sscanf(line, "AUDIO after the pause: the stream starts %u ms", &ms) == 1 &&
+                (timeout ? ms >= 500 : ms < 500), "wrong refill deadline");
+      if (guest_copy) check(ms >= 180, "sound resumed during the guest copy");
+      if (packed) check(ring_at_start(line) == 32, "guest did not copy with a full ring");
+      const char* marker = refuse || timeout ? "state: save refused: " : "state: the renderer's part";
+      check(fake::log_wait(marker, 2000, 0, &answered), "no answer to the save");
+      if (timeout || full) {
+        check(resumed < answered, "waited for the copy despite a blocked guest");
+        if (full) check(ring_at_start(line) == 32, "did not let the ring fill");
+      } else {
+        check(resumed > answered, "sound restarted before the menu save copied or refused");
+        if (failed) check(fake::log_wait("state: save refused:", 1000), "renderer failure was lost");
+      }
+      if (!timeout) {
+        // Play past the entire initial ring. A late guest copy can leave
+        // the first callbacks intact and still starve the next ones.
+        for (int i = 0; i < 1000 && audio::counts().read <= boundary::kAudioRingFrames; ++i) usleep(1000);
+        const auto counts = audio::counts();
+        check(counts.read > boundary::kAudioRingFrames && !counts.underruns && !counts.silent,
+              "missing or starved playback");
+      }
+      if (!refuse && !failed && !timeout) {
+        check(fake::log_lines("state: saved: ") == 0, "resume waited for disk");
+        check(fake::log_wait("state: saved: ", 4000), "background save did not finish");
+      }
+      check(audio_word(offsetof(boundary::Control, audio_timeouts)) == 0 &&
+                audio_word(offsetof(boundary::Control, audio_dropped)) == 0, "audio writer blocked");
+      check(audio_word(offsetof(boundary::Control, app_timeouts)) == (timeout ? 1u : 0u),
+            "wrong frame wait timeout count");
+    }
+    g_playing = false;
+    pthread_join(t, nullptr);
+    stop();
+    check(fake::log_lines("AUDIO requestStart after the pause") == (quit ? 0 : 1), "wrong restart count");
+    check(fake::log_wait("END ok:", 0), "shutdown failed");
+    check_released("after menu save");
   } else if (strcmp(g_case, "menu-save") == 0) {
     // The in-game menu's save: A on "Save state" closes the menu, the slot's directory gets the top
     // screen's picture beside the renderer's part, and a second save, made with the finger, replaces

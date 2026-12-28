@@ -196,6 +196,9 @@ ever crossed between the two processes: every wait ended at its 100 ms timeout.
 
 Every wait has a timeout, 100 ms by default (`wait_ms`). A wait that ends by its timeout is
 counted (`guest_timeouts`, `app_timeouts`), and a test fails on any.
+While [resuming a menu save](07-audio.md#resuming-after-save-state), the app checks
+the audio ring between shorter sleeps in the same frame wait. Only expiry of
+the full wait counts as a timeout and triggers the child liveness check.
 
 ### Quitting during a save
 
