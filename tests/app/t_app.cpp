@@ -832,8 +832,9 @@ int main(int argc, char** argv) {
     check((fake::log_wait("guest: the 32-bit guest does not execute here", 0) != nullptr) == (foreign || missing),
           "the try's line");
   } else if (strcmp(g_case, "timing-grow") == 0 || strcmp(g_case, "timing-grow-fails") == 0) {
-    // The unpaced guest outgrows the initial one-second window before the route ends.
     Args a;
+    // Disable display pacing so the guest can fill the sample buffer and finish within the window.
+    a.interval = 0;
     a.measure = 1;
     a.frames = 100;
     if (strcmp(g_case, "timing-grow-fails") == 0) fail_timing = 3;
