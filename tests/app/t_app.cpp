@@ -1206,7 +1206,7 @@ int main(int argc, char** argv) {
     start(a);
     check(fake::log_wait("first frame shown", 5000) != nullptr, "no first frame");
     usleep(300000);
-    check(high_water() == 8, "the mark is not the app's 8 before the pause");
+    check(high_water() == 16, "expected the 60 FPS audio target before the pause");
     int at = 0;
     // 0: a second pause at once after the resume (in the fill or the drain); 1: the ring kept
     // full until the 3 s cap; 2: the player drains the ring for 300 ms after the stream starts,
@@ -1267,12 +1267,12 @@ int main(int argc, char** argv) {
         check(fake::log_lines("AUDIO after the pause: the cushion is gone") >= 1, "no guard phase");
       }
       usleep(50000);
-      check(high_water() == 8, "the app's mark did not come back after the wake");
+      check(high_water() == 16, "the 60 FPS audio target did not return after the wake");
       check(fake::log_lines("AUDIO after the pause: the stream starts") == starts,
             "the stream started twice for one fill");
     }
     // A menu pause fills to 32, then returns to the newly selected rate's target.
-    for (unsigned target : {16u, 8u}) {
+    for (unsigned target : {8u, 16u}) {
       const int from = fake::log_count();
       Java_dev_okarina_app_Input_menu(&g_env, nullptr, jboolean(1));
       Java_dev_okarina_app_Input_menu(&g_env, nullptr, jboolean(0));
@@ -1989,6 +1989,10 @@ int main(int argc, char** argv) {
       check(high_water() == expected, "wrong audio target for the selected picture rate");
       stop();
     };
+    audio_mark(1, 0, -1, 16);
+    char settings[1300];
+    snprintf(settings, sizeof settings, "%s/settings.txt", g_files);
+    put_file(settings, "fps=30\n");
     audio_mark(1, 0, -1, 8);
     audio_mark(1, 1024, -1, 16);
     audio_mark(1, 1024, 8, 8);

@@ -136,8 +136,9 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   Check game selection by touch and buttons, import, the animation
   on both panels, automatic start and recovery after a cancelled import.
   Verify the existing shared saves with the previous app fully closed.
-  Check 2x and motion aiming on first start, 4:3 on RG DS, and persistence
-  of the in-game screen size and frame counter after restarting.
+  Check 60 FPS and motion aiming on first start, 2x in 4:3 on RG DS and 3x in
+  5:3 on RG DDS. Check that the selected frame rate, screen size and frame
+  counter persist after restarting.
 
 - **RG DS Vulkan at 2×.** Extend the [78-second sword test](open-points-history.md#26-android-vulkan)
   to longer gameplay. Investigate the audio underrun, compare upper-screen

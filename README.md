@@ -24,10 +24,10 @@ If the game uses a graphics effect that the port does not have yet, the port lea
 
 Choose the operating system installed on your handheld. **The RG DS can run either version.**
 
-| Operating system | Download | Handhelds | Default at 2× |
+| Operating system | Download | Handhelds | Default settings |
 | --- | --- | --- | --- |
-| [Android](#android) | [Okarina.apk](https://github.com/asyncnorthstar/Okarina-RGDS/releases) | RG DS, RG DDS | 30 FPS on RG DS, up to 60 FPS on RG DDS |
-| [Linux (BananaOS)](#linux-bananaos) | [Okarina.sh](https://github.com/asyncnorthstar/Okarina-RGDS/releases) | RG DS, RG DS Plus | 30 FPS |
+| [Android](#android) | [Okarina.apk](https://github.com/asyncnorthstar/Okarina-RGDS/releases) | RG DS, RG DDS | 60 FPS, 2× on RG DS and 3× on RG DDS |
+| [Linux (BananaOS)](#linux-bananaos) | [Okarina.sh](https://github.com/asyncnorthstar/Okarina-RGDS/releases) | RG DS, RG DS Plus | 60 FPS, 2× |
 
 ## Frame rate and resolution
 
@@ -185,7 +185,7 @@ The game goes on while a state is saved. Leave the device on until the bottom sc
 
 Press the **Anbernic key** during play to change controls, game language or frame rate and to save or load states. You can also turn on **Frame counter** here.
 
-On Android, Okarina starts at 2× with motion aiming enabled. The RG DS uses 4:3 and the RG DDS keeps its 5:3 panel shape. Use left or right on **Top screen size** to choose a resolution and screen shape. Restart the game to apply the change. **Game language** is independent of the launcher language.
+Motion aiming is enabled by default on Android. The RG DS starts at 2× in 4:3 and the RG DDS at 3× in 5:3. Use left or right on **Top screen size** to choose a resolution and screen shape. Restart the game to apply the change. **Game language** is independent of the launcher language.
 
 ## Problems
 

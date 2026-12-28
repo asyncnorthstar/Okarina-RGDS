@@ -1,6 +1,7 @@
 # Performance
 
-The original 30 FPS gate below measures the game's own cadence. Results and options in dated runs belong
+Linux and Android request 60 FPS by default. The original 30 FPS gate below
+still measures the game's own cadence. Results and options in dated runs belong
 to those builds. The measurements through 2026-12-20 predate the Vulkan player.
 For current controls see [Vulkan comparisons](12-vulkan.md#run-a-controlled-comparison).
 

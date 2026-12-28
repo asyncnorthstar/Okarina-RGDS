@@ -78,7 +78,8 @@ constexpr AndroidView kAndroidViews[] = {
     {"2x 5:3", 2, false}, {"Panel 5:3", 1, false}, {"1x 5:3", 0, false}};
 constexpr int kAndroidViewsCount = sizeof kAndroidViews / sizeof *kAndroidViews;
 inline int android_view(int index, bool dds) {
-  if (index < 0 || index >= kAndroidViewsCount) index = 0;
+  // The RG DDS panel is exactly 3x. Keep saved 2x views distinct.
+  if (index < 0 || index >= kAndroidViewsCount) return dds ? 4 : 0;
   return dds ? 3 + index % 3 : index;
 }
 
@@ -129,8 +130,7 @@ struct Settings {
   int counter = 0;     // the counter of new pictures a second shown
   int dead_zone = 10;  // the stick's dead zone in percent of its range (input.h): 0..30 by 5
   int language = 0;    // the game's language at the next start (language_name): 0 Auto, 1..5
-  int fps60 = -1;      // the pictures in between (app.cpp interp_default): 1 on, 0 off, -1 not
-                       // chosen, the device's default; switched at once, while the game runs
+  int fps60 = -1;      // -1 uses the 60 FPS default, 0 selects 30, 1 selects 60
   int trigger[3] = {kTriggerSlot1, kTriggerSlot2, kTriggerQuickSave};  // L2, R2, L3
   int vertical[2] = {kTriggerView, kTriggerOcarina};  // D-pad up and down
   int boots[2] = {boundary::kBootsIron, boundary::kBootsHover};  // the d-pad's left and right
@@ -217,7 +217,6 @@ struct State {
   bool sizes = true;     // the platform takes Settings::render at its start (Android: the APK's own)
   bool confirm = false;  // "Quit game" was chosen once: the next A ends the run
   int region = -1;       // the game's cfg region (languages()); -1 until the guest's title line
-  int fps60_default = 0; // Settings::fps60's meaning at -1: the device's (app.cpp interp_default)
   char message[64] = ""; // one line for the player on the top screen ("" none)
   // The finger (touch()): whether one that went down in the menu is still there, where it was last,
   // and the row that was the chosen one before it came and has been since (-1: none).
@@ -249,7 +248,7 @@ inline Action check_slot(State& s, bool occupied) {
 }
 
 // Whether the pictures in between are on as the menu now has them.
-inline bool fps60_on(const State& s) { return s.set.fps60 >= 0 ? s.set.fps60 == 1 : s.fps60_default == 1; }
+inline bool fps60_on(const State& s) { return s.set.fps60 != 0; }
 
 inline int step(int v, int by, int lo, int hi) {
   v += by;
@@ -541,8 +540,10 @@ inline void value(const State& s, const View& v, int item, char* out, size_t siz
       break;
     }
     case kRender:
-      if (s.standalone) snprintf(out, size, "< %s >", kAndroidViews[s.set.view].name);
-      else if (!s.sizes) snprintf(out, size, "not available");
+      if (s.standalone) {
+        const auto& view = kAndroidViews[s.set.view];
+        snprintf(out, size, "< %s >", s.dds && view.resolution == 1 ? "3x 5:3" : view.name);
+      } else if (!s.sizes) snprintf(out, size, "not available");
       else snprintf(out, size, "< %s >", kRenderList[s.set.render].name);
       break;
     case kCounter: snprintf(out, size, "< %s >", s.set.counter ? "on" : "off"); break;

@@ -109,8 +109,8 @@ The release embeds neither the catalogue nor game-specific SPIR-V.
 On the Plus, unpack each package in a fresh replay directory, import the
 same USA Rev 1 image, copy the initial save and play.input from
 `20261213-165552-kokiri` and launch through BananaOS. Use
-`--input play.input --frames 1800 --profile 1 --measure 60`. Leave
-settings at default for 30 FPS. Use `fps=60` in the isolated settings
+`--input play.input --frames 1800 --profile 1 --measure 60`. Set
+`fps=30` in the isolated settings for the control runs and `fps=60`
 for the adaptive runs. The cold runs each started without vulkan.bin or
 a Mesa cache in their files directory. The warm run reused both. The
 preparation timer excludes import. The maximum is from MEASURE interval
@@ -1298,7 +1298,7 @@ For the isolated harness put the developer okarina-linux in
 /data/okarina/replay/vk21/sequence/live-libs. Use a matching guest, input,
 code.elf and savestate under the game directory. Run game.sh TAG TRIAL...
 from the shelf. Prefix each trial with vk for serial execution or ov
-for overlap. Leave the default 30 FPS for base trials.
+for overlap. The base suffix requires fps=30 in the isolated settings.
 Use fps=60 for adaptive trials. timed adds pass timing. Use game-report.py
 for short trials and fight-report.py for the full encounter.
 

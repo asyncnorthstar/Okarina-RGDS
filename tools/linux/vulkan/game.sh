@@ -110,11 +110,20 @@ trial() (
     *) exit 2 ;;
   esac
   case "$name" in ov*) export OVERLAP=1 ;; esac
-  # Leave interpolation at the Plus default in the 30 Hz trials.
   case "$name" in *keep*) export KEEP_CHANGED=1 ;; esac
   case "$name" in *keepfixed*) export FIXED_SPACING=1 ;; esac
   lever=1048
-  case "$name" in *base*) lever=24 ;; esac
+  case "$name" in
+    *base*)
+      lever=24
+      # These controls need 30 FPS even when the player defaults to 60.
+      if test ! -e "$R/settings.txt"; then
+        printf 'fps=30\n' >"$R/settings.txt"
+        trap 'rm -f "$R/settings.txt"' EXIT
+      fi
+      grep -qx 'fps=30' "$R/settings.txt" || { echo "base trial requires fps=30" >&2; exit 1; }
+      ;;
+  esac
   shot=0
   case "$name" in *shot) shot=9981 ;; esac
   high_water=16

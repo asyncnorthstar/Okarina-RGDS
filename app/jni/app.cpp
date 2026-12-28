@@ -540,7 +540,7 @@ int64_t pause_refresh(int64_t due, int64_t earliest, int64_t period) {
 // boundary.h app_interp). Pictures go one refresh apart while they are on and the guest has them:
 // with bit 10 it has (it ends the run otherwise), offered only once it says so (g_interp_word).
 constexpr unsigned kGuestLeverDivider1 = 1u << 2, kGuestLeverInterp = 1u << 10;
-std::atomic<bool> g_interp_on{true};      // interp_default's at each start
+std::atomic<bool> g_interp_on{true};      // set at each start
 std::atomic<bool> g_interp_offered{false};  // this run's Options::interp_offer
 // The boots on the d-pad (runtime/hle/boots.cpp): the menu's choice for the guest (boundary.h
 // app_boots), and the guest's word on them (guest_boots). Offered with the pictures in between.
@@ -605,16 +605,6 @@ int resolve_lever(int given, bool synthetic = false, bool dds = false) {
   if (given >= 0) return given;
   return synthetic || dds ? 0 : int(kGuestLeverPanel | pipeline::kLeverHud);
 }
-// Whether the pictures in between are on at a start: an explicit mask with bit 10 asks for them;
-// else the menu's choice (menu::Settings::fps60, -1 none); else the device's default, the
-// maintainer's of 2026-12-17: on on the RG DDS, off on the RG DS and the RG DS Plus (whose render
-// threads do not hold 60 pictures a second in every scene, docs/architecture/09-performance.md).
-bool interp_default(int given_lever, int fps60, bool dds) {
-  if (given_lever >= 0 && (unsigned(given_lever) & kGuestLeverInterp) != 0) return true;
-  if (fps60 >= 0) return fps60 == 1;
-  return dds;
-}
-
 // The RG DS Vulkan boss replay (07-audio.md) needs the reserve check in
 // boundary::interp_audio for extra pictures. Keep the shorter queue at 30 Hz.
 void set_interp(bool on) {
@@ -4252,10 +4242,10 @@ uint64_t start(const Start& a) {
   g_menu.set.view = menu::android_view(g_menu.set.view, dds);
 #endif
   g_menu.set.counter = a.counter_on == 1 ? 1 : 0;
-  g_menu.fps60_default = dds ? 1 : 0;
   g_opt.audio_hw = a.audio_hw == -1 ? int(boundary::kAudioHighWater) : a.audio_hw;
   g_opt.audio_follows_interp = a.audio_hw == -1 && !dds;
-  set_interp(interp_default(a.lever, g_menu.set.fps60, dds));
+  const bool force_interp = a.lever >= 0 && (unsigned(a.lever) & kGuestLeverInterp) != 0;
+  set_interp(force_interp || menu::fps60_on(g_menu));
   // The game, not the synthetic program, has the hooks offered for the menu (guest --interp-offer).
   g_opt.interp_offer = !(g_opt.image[0] == '\0' && g_opt.game_romfs[0] == '\0');
   g_interp_offered.store(g_opt.interp_offer);

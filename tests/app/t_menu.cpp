@@ -217,7 +217,12 @@ int main(int argc, char** argv) {
     s.dds = true;
     EXPECT(press(s, kKeyRight) == kSetting && s.set.view == 3);
     EXPECT(press(s, kKeyLeft) == kSetting && s.set.view == 5);
-    EXPECT(android_view(-1, true) == 3 && android_view(99, false) == 0);
+    s.set.view = android_view(-1, true);
+    EXPECT(s.set.view == 4 && kAndroidViews[s.set.view].resolution == 1);
+    char label[32];
+    value(s, View{}, kRender, label, sizeof label);
+    EXPECT(strcmp(label, "< 3x 5:3 >") == 0);
+    EXPECT(android_view(3, true) == 3 && android_view(99, false) == 0);
   }
   {  // the settings: each change is told as kSetting; the ranges hold
     State s = opened();
@@ -347,11 +352,9 @@ int main(int argc, char** argv) {
     snprintf(path, sizeof path, "%s/none.txt", argv[1]);
     EXPECT(!load(path, &b) && b.render == 0 && b.dead_zone == 10);
   }
-  {  // pictures a second: the device's default until chosen, switched at once, kept as fps=30/60
+  {  // pictures a second: 60 by default, switched at once, kept as fps=30/60
     State s = opened();
     s.sel = kFps60;
-    EXPECT(!fps60_on(s));                       // the RG DS and the Plus: 30
-    s.fps60_default = 1;                        // the RG DDS: 60
     EXPECT(fps60_on(s) && s.set.fps60 == -1);
     EXPECT(press(s, kKeyRight) == kSetting && s.set.fps60 == 0 && !fps60_on(s));
     EXPECT(press(s, kKeyAccept) == kSetting && s.set.fps60 == 1 && fps60_on(s));

@@ -513,7 +513,7 @@ so the A that chose "Resume" does not also act in the game.
 | --- | --- |
 | Resume | closes the menu; B and the menu key do the same |
 | Save state, Load state | `states/quick` and `states/slot1` through `slot99`. Left and right step by one, L and R by ten. X opens the grid |
-| Pictures a second | 30 or 60, at once while the game runs: 60 draws a picture between two steps of the game's logic ([Native execution](04-native-execution.md#picture-in-between-lever)). The default is 60 on the RG DDS and 30 on the RG DS and the RG DS Plus (the maintainer, 2026-12-17); a choice is kept as `fps=30` or `fps=60`. All three supported regions offer both settings |
+| Pictures a second | 30 or 60, at once while the game runs: 60 draws a picture between two steps of the game's logic ([Native execution](04-native-execution.md#picture-in-between-lever)). Linux and Android default to 60 FPS. The menu saves a choice as `fps=30` or `fps=60`. All three supported regions offer both settings |
 | Top screen size | Linux supports 800x480, 1024x576 or 1024x768. Standalone Android offers resolution and screen shape. Changes take effect at the next start. |
 | Frame counter | Toggle the counter immediately |
 | Controls | L2, R2, L3, D-pad up and down as above, left and right (off, Iron Boots, Hover Boots) and the stick's dead zone (0 to 30 %). Each applies at once |
@@ -558,8 +558,7 @@ narrower panel with black margins. Only one RGB row and its filter byte are need
 split a pixel. The writer updates the checksums as it goes and renames the temporary file
 only after a successful close. The slot preview still uses its own PPM writer.
 
-The settings live in `settings.txt` in the run's folder. Without an `fps` line the device's default
-holds, so a choice made on one device is not carried as a default to another. `okarina-linux` reads it at the
+The settings live in `settings.txt` in the run's folder. Without an `fps` line the player requests 60 FPS. `okarina-linux` reads it at the
 start; an explicit `--native` or `--render` wins over the file's size.
 
 The game asks cfg:u for its language once, at its start, so the menu's choice waits for the
@@ -816,8 +815,8 @@ one reinstall.
 The standalone Okarina.apk offers storage selection and launcher language before play. Its manifest omits
 SettingsScreen. Motion aiming stays on at 100% without inversion. Before Vulkan setup,
 Launcher.displaySettings reads the menu's view and counter from files/settings.txt.
-The first view is 2x full panel (4:3 on RG DS). The RG DS offers 2x, Panel and 1x for both
-4:3 and 5:3. The RG DDS offers those resolutions at 5:3 only. Old settings.properties files
+The RG DS starts at 2x in 4:3 and offers 2x, Panel and 1x in both 4:3 and 5:3.
+The RG DDS starts at 3x (panel size) and offers 2x, 3x and 1x in 5:3. Old settings.properties files
 do not affect this app.
 
 A builder-generated game APK carries its settings in `assets/settings.properties`: resolution (2x, panel size,
