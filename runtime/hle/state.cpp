@@ -1193,6 +1193,9 @@ const char* save_in_check(const char* dir, bool live) {
   }
   if (d != nullptr) closedir(d);
   if (!ok) return "the state's savedata/ holds something OpenFile could not have made";
+  // The next guest opens the last commit. Finish queued commits before checking
+  // its files, since the current guest discards savedata.work on exit.
+  if (live && g_fs_file_count != 0) fs_save_drain();
   for (uint32_t k = 0; k < g_fs_file_count; ++k) {
     char a[4600];
     struct stat64 st;
@@ -1203,7 +1206,7 @@ const char* save_in_check(const char* dir, bool live) {
     g_save_sizes[k] = uint64_t(st.st_size);
     if (!live) continue;
 
-    snprintf(a, sizeof a, "%s%s", fs_savedata_dir(), name);
+    snprintf(a, sizeof a, "%s/savedata%s", fs_save_dir(), name);
     if (lstat64(a, &st) != 0)
       snprintf(g_load_why, sizeof g_load_why, "--state-saves live: %s: missing or inaccessible", name);
     else if (!S_ISREG(st.st_mode))
