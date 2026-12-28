@@ -6,6 +6,7 @@
 //   unconfigured  open() before configure(): refused by name
 //   open-fails    the device refuses to open: open() false, the device named, nothing started
 //   bad-params    a device that opens with a buffer below its period: refused, the device closed
+//   retry         stop, pause, reopen and clock fallback when writes make no progress
 //   prime         experimental player only, wait for the reserve and finish the final block
 //   batch         same samples and read positions as one block at a time, fewer wakes
 //   pace          the guest writes as fast as the ring lets it: the sink reads it at the DSP's real
@@ -34,6 +35,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
@@ -101,9 +103,11 @@ struct Fake {
   double level = 0;       // frames in the buffer
   uint64_t last = 0;      // when `level` was last brought up to date
   std::vector<int16_t> left;  // every frame written, its left channel
+  int retries = 0, retry_result = 0;  // negative count repeats forever
   int epipe = 0;          // writes still to fail with -EPIPE
   bool broken = false;    // every write fails with -EIO
   int recover_result = 0;
+  int drains = 0, drain_retries = 0;
   int writes = 0, recovers = 0, drops = 0, prepares = 0, closes = 0;
   unsigned long max_write = 0;  // the most frames one write was given
   size_t played_at_drop = 0;    // frames of `left` played (not discarded) at the last drop
@@ -138,6 +142,10 @@ long f_write(void*, const int16_t* data, unsigned long frames) {
       ++g_fake.writes;
       g_fake.max_write = std::max(g_fake.max_write, frames);
       if (!g_fake.open) return -EBADFD;
+      if (g_fake.retries) {
+        if (g_fake.retries > 0) --g_fake.retries;
+        return g_fake.retry_result;
+      }
       if (g_fake.broken) return -EIO;
       if (g_fake.epipe > 0) {
         --g_fake.epipe;
@@ -175,6 +183,10 @@ int f_prepare(void*) {
   ++g_fake.prepares;
   return 0;
 }
+int f_drain(void*) {
+  ++g_fake.drains;
+  return g_fake.drains <= g_fake.drain_retries ? -EAGAIN : 0;
+}
 void f_close(void*) {
   std::lock_guard<std::mutex> l(g_fake.mu);
   ++g_fake.closes;
@@ -185,6 +197,8 @@ const char* f_text(int err) { return strerror(-err); }
 void fake_reset() {
   std::lock_guard<std::mutex> l(g_fake.mu);
   g_fake.open_result = 0, g_fake.give = pcm::Params();
+  g_fake.drains = g_fake.drain_retries = 0;
+  g_fake.retries = 0;
   g_fake.epipe = 0, g_fake.broken = false, g_fake.recover_result = 0;
   g_fake.writes = g_fake.recovers = g_fake.drops = g_fake.prepares = g_fake.closes = 0;
   g_fake.max_write = 0, g_fake.played_at_drop = 0;
@@ -343,7 +357,7 @@ int main(int argc, char** argv) {
     return 2;
   }
   const char* dir = argv[1];
-  const pcm::Ops ops = {nullptr, f_open, f_write, f_recover, f_drop, f_prepare, f_close, f_text};
+  const pcm::Ops ops = {nullptr, f_open, f_write, f_recover, f_drop, f_prepare, f_close, f_text, f_drain};
 
   g_case = "unconfigured";
   check(!audio::open() && logged("AUDIO FAIL no output device configured"),
@@ -368,7 +382,92 @@ int main(int argc, char** argv) {
         "a buffer below its period refused by name");
   check(g_fake.closes == 1, "the refused device closed");
 
+  g_case = "retry";
+  for (int result : {-EAGAIN, 0, -EINTR, -EPIPE}) {
+    fake_reset();
+    g_fake.retries = -1;
+    g_fake.retry_result = result;
+    const auto name = "retry-" + std::to_string(-result);
+    Run r(dir, name.c_str());
+    check(audio::open() && audio::start(&r.m), "start stalled PCM");
+    for (int i = 0; i < 200 && fake_writes() < 5; ++i) sleep_ms(1);
+    check(fake_writes() >= 5, "repeated writes");
+    alarm(2);
+    audio::stop();
+    alarm(0);
+    check(g_fake.closes == 1 && (result != -EPIPE || g_fake.recovers > 1),
+          "stop closes even after repeated successful recovery");
+  }
+  {
+    fake_reset();
+    g_fake.retries = -1;
+    g_fake.retry_result = -EPIPE;
+    Run r(dir, "stalled-pause");
+    check(audio::open() && audio::start(&r.m), "open before reload");
+    r.guest_start();
+    for (int i = 0; i < 200 && fake_writes() < 5; ++i) sleep_ms(1);
+    alarm(2);
+    audio::pause();
+    const int writes = fake_writes();
+    const auto paused = audio::counts();
+    sleep_ms(30);
+    check(!logged("the wait's cap") && audio::counts().callbacks == paused.callbacks,
+          "pause acknowledged while stalled");
+    audio::resume();
+    sleep_ms(100);
+    check(audio::counts().read > paused.read && audio::counts().silent > paused.silent &&
+              fake_writes() == writes, "silent clock paces the guest without more writes");
+    r.end();
+    alarm(0);
+    std::lock_guard<std::mutex> l(g_log_mu);
+    check(std::count_if(g_log.begin(), g_log.end(), [](const std::string& line) {
+      return line.find("AUDIO FAIL no PCM progress") != std::string::npos;
+    }) == 1, "one diagnostic for the stalled stream");
+  }
+  for (int result : {0, -EAGAIN, -EINTR, -EPIPE}) {
+    fake_reset();
+    g_fake.retries = 3;
+    g_fake.retry_result = result;
+    const auto name = "reloaded-" + std::to_string(-result);
+    Run r(dir, name.c_str());
+    check(audio::open() && audio::start(&r.m), "start with a new boundary");
+    for (int i = 0; i < 200 && fake_left().empty(); ++i) sleep_ms(1);
+    audio::stop();
+    check(!fake_left().empty() && !g_fake.retries, "transient retries reach the PCM");
+  }
+
 #ifdef BOSS_GAME
+  g_case = "stalled-tail";
+  {
+    fake_reset();
+    Run r(dir, "stalled-tail");
+    boundary::AudioWriter writer;
+    int16_t block[boundary::kAudioFrameSamples * 2] = {};
+    for (int i = 0; i < 8; ++i)
+      check(boundary::write_audio(r.m, writer, block) == boundary::Audio::kWritten, "DSP block");
+    boundary::set_state(r.m, boundary::kStopped, 4);
+    g_fake.retries = -1;
+    g_fake.retry_result = -EAGAIN;
+    check(audio::open() && audio::start(&r.m), "start with a queued tail");
+    alarm(2);
+    audio::stop();
+    alarm(0);
+    check(fake_writes() > 1 && g_fake.drops == 1 && !g_fake.drains && g_fake.closes == 1,
+          "abandon stalled tail without draining a failed device");
+  }
+  g_case = "stalled-drain";
+  {
+    fake_reset();
+    Run r(dir, "stalled-drain");
+    g_fake.drain_retries = 100000;
+    check(audio::open() && audio::start(&r.m), "start before stalled drain");
+    for (int i = 0; i < 200 && !fake_writes(); ++i) sleep_ms(1);
+    alarm(2);
+    audio::stop();
+    alarm(0);
+    check(g_fake.drains > 1 && g_fake.drops == 1 && g_fake.closes == 1 && logged("AUDIO FAIL drain"),
+          "drop and close when buffered samples never finish");
+  }
   g_case = "prime";
   setenv("PRIME_AUDIO", "1", 1);
   {
@@ -382,6 +481,7 @@ int main(int argc, char** argv) {
   {
     fake_reset();
     Run r(dir, "prime");
+    g_fake.drain_retries = 3;
     boundary::set_audio_high_water(*r.m.control, 22);
     boundary::AudioWriter writer;
     int16_t block[boundary::kAudioFrameSamples * 2];
@@ -402,6 +502,7 @@ int main(int argc, char** argv) {
     check(audio::counts().read == 22 && audio::counts().silent == 0 && logged("pending 0"),
           "all blocks consumed without inserting silence");
     const auto out = fake_left();
+    check(g_fake.drains == 4 && !g_fake.drops, "wait for buffered samples to play");
     check(out.size() >= 5100 && out[4800] == kLevel, "last block reaches the PCM");
   }
   unsetenv("PRIME_AUDIO");

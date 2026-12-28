@@ -84,14 +84,16 @@ long write(void* ctx, const int16_t* data, unsigned long frames) {
 int recover(void* ctx, int err) { return snd_pcm_recover(static_cast<Alsa*>(ctx)->h, err, 1); }
 int drop(void* ctx) { return snd_pcm_drop(static_cast<Alsa*>(ctx)->h); }
 int prepare(void* ctx) { return snd_pcm_prepare(static_cast<Alsa*>(ctx)->h); }
+int drain(void* ctx) {
+  auto* h = static_cast<Alsa*>(ctx)->h;
+  const auto state = snd_pcm_state(h);
+  if (state == SND_PCM_STATE_DRAINING) return -EAGAIN;
+  if (state != SND_PCM_STATE_RUNNING) return 0;
+  const int rc = snd_pcm_nonblock(h, 1);
+  return rc < 0 ? rc : snd_pcm_drain(h);
+}
 void close(void* ctx) {
   Alsa* a = static_cast<Alsa*>(ctx);
-#ifdef BOSS_GAME
-  if (a->h && snd_pcm_state(a->h) == SND_PCM_STATE_RUNNING) {
-    const int rc = snd_pcm_drain(a->h);
-    if (rc < 0) fprintf(stderr, "AUDIO FAIL drain: %s\n", snd_strerror(rc));
-  }
-#endif
   if (a->h != nullptr) snd_pcm_close(a->h);
   a->h = nullptr;
 }
@@ -99,6 +101,6 @@ const char* text(int err) { return snd_strerror(err); }
 
 }  // namespace
 
-Ops alsa() { return Ops{&g_alsa, open, write, recover, drop, prepare, close, text}; }
+Ops alsa() { return Ops{&g_alsa, open, write, recover, drop, prepare, close, text, drain}; }
 
 }  // namespace pcm
