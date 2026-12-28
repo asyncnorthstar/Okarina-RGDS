@@ -474,14 +474,69 @@ The data callback reads the ring and resamples from 32728 Hz to the stream's rat
 callback and not a thread of our own, because the callback runs on a high-priority thread that
 the device's mixer drives. That makes it the real-time clock that the pacing needs.
 
-The callback must not lock, allocate, sleep or write files. `read_audio` meets that. It does an acquire load, a copy of 640 bytes per entry, a release store
-and one futex wake of the guest process. The wake does not block. The callback writes no log lines. It counts in atomic counters, and the render thread
-logs them.
+The callback must not lock, allocate, sleep or write files. Each successful
+`read_audio` does an acquire load, copies 640 bytes per entry, then issues a
+release store and one futex wake of the guest process. The wake does not
+block. The callback updates atomic counters and the render thread logs them.
+
+ALSA and AAudio share a reader (`app/jni/audio_ring.h`). It uses any samples
+left from the previous call first. For the remaining `n` output frames,
+the last interpolation needs `owed + floor((frac + (n - 1) × in_rate) / out_rate)`
+input frames to reach its left sample and one more for the right. Even at an
+integer position the resampler requires both. The reader rounds this demand
+up to whole blocks and fetches at most eight at once into a fixed buffer.
+It resamples what arrived before trying again. An empty ring ends the call.
+During a pause only the remaining fade counts towards demand. Given the
+same available sound, each callback frees exactly the blocks that the
+single-block reader would have freed.
+Set `AUDIO_SINGLE_BLOCK=1` before opening the stream to compare the
+same reader with a limit of one block per read.
+
+On the Plus, `RESERVE_WAKE` also asks the reader to wake `app_signal`
+once after a successful read leaves fewer than 14 blocks. With
+`STEP_WAKE` that hint is sent only at an even frame sequence number.
+It lets a guest waiting to publish a picture recheck the reserve.
+Raising the high-water mark and requesting a stop still wake the
+audio writer independently of reads.
 
 When the route changes, for example when headphones are connected, AAudio calls the error
 callback. That callback must not close the stream itself. It starts a thread that closes the
 stream and opens a new one. When the app leaves the screen, it pauses the stream, and no callback
 reads the ring.
+
+### Reading a period at a time on the Plus
+
+On 2026-12-28 one instrumented build of `ecd3258` selected the original
+ALSA loop (A) or the shared reader (B) at startup. After one warm-up run
+we replayed `short27/host232/old2` from frame 11601 through 13600 in order
+A1 B1 B2 A2 A3 B3. Each run used the same warm Vulkan snapshot, 2×,
+lever 1080, a 22-block target and a 40 ms ALSA buffer. Each period was
+480 stereo frames at 48 kHz. Logs are in
+`build/plus-runs/i25-ring-20261228-150844/series`.
+
+We timed the fill before the blocking write, with the thread CPU clock
+and the monotonic clock. For each run we skipped 200 periods and measured
+the next 3000 (30 s, guest sequences 11726–13526). Ranges cover three runs.
+
+| Per run | Single block | Batched |
+| --- | ---: | ---: |
+| Successful reads and audio wakes, including start and tail | 6815 | 3332 |
+| Audio wakes/s in the window | 204.53 | 100.00 |
+| Mean CPU per fill, µs | 34.79–35.11 | 34.08–34.74 |
+| p95 elapsed per fill, µs | 44.92–49.58 | 46.38–49.58 |
+| Minimum unread blocks after a fill in the window | 13 | 13 |
+| Longest top / bottom flip gaps in the window, ms | 33.34–33.40 / 33.42–50.01 | 33.38–33.46 / 33.41 |
+
+Across 9000 fills per mode, mean CPU fell from 34.90 to 34.48 µs and
+p95 elapsed moved from 47.54 to 47.83 µs. Every period including the tail
+had the same stereo PCM hash and cumulative block count in all six runs.
+Both modes reached a minimum of 11 blocks during startup and had zero
+silent frames, xruns, drops and guest timeouts. The app timed out twice
+in B1 and once in B2 waiting for the first picture, before the first
+audio read. All later picture waits were below 1 ms. Over each whole run
+the top had 9–10 gaps over 25 ms in both modes. The bottom had 1–2 gaps
+over 41.67 ms in A and 0–1 in B. Keep batching for the 51% fewer wakes.
+It adds no period of buffering.
 
 ### The resampler
 
