@@ -18,6 +18,7 @@ mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 javac --release 11 -Xlint:-options -d "$OUT" app/src/dev/okarina/app/GameStore.java tests/app/GameStoreTest.java
 java -cp "$OUT" dev.okarina.app.GameStoreTest "$OUT"
+sh tests/app/check-launcher.sh
 SDK=${ANDROID_SDK:-$HOME/Tools/android-sdk}
 BT=$SDK/build-tools/35.0.0
 if [ ! -x "$SDK/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android34-clang++" ] ||
