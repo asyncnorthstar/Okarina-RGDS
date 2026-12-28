@@ -4,10 +4,12 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <linux/magic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/vfs.h>
 #include <unistd.h>
 
 #include "sha256.h"
@@ -17,7 +19,7 @@ namespace import_cache {
 namespace {
 
 // The stamp's first line; a stamp of another version is an import to redo.
-constexpr const char kStampHead[] = "okarina-import 2";
+constexpr const char kStampHead[] = "okarina-import 3";
 
 // One line for the player: what is wrong in words, then romcore's detail. A detail that quotes
 // hashes read from the dump ("expected <hex> got <hex>") is cut there, as app/jni/import.cpp
@@ -45,19 +47,48 @@ std::string words(const romcore::Check& c) {
   return d.empty() ? std::string(w) : std::string(w) + " (" + d + ")";
 }
 
-struct Stat {
+struct Source {
   uint64_t size = 0;
-  int64_t sec = 0, nsec = 0;
-  bool operator==(const Stat& o) const { return size == o.size && sec == o.sec && nsec == o.nsec; }
+  std::string stamp;
+  bool has_identity = false;
 };
 
-bool stat_of(const char* path, Stat* s) {
+bool source_of(const std::string& path, Source* source) {
   struct stat st;
-  if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) return false;
-  s->size = uint64_t(st.st_size);
-  s->sec = int64_t(st.st_mtim.tv_sec);
-  s->nsec = int64_t(st.st_mtim.tv_nsec);
+  if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return false;
+  source->has_identity = st.st_ino != 0 && (st.st_ctim.tv_sec || st.st_ctim.tv_nsec);
+  source->size = uint64_t(st.st_size);
+  // Encode the canonical path so even a newline cannot add a field to rom.txt.
+  std::string header = std::string(kStampHead) + "\npath ";
+  constexpr char hex[] = "0123456789abcdef";
+  for (unsigned char b : path) {
+    header += hex[b >> 4];
+    header += hex[b & 15];
+  }
+  using std::to_string;
+  source->stamp = header + "\nfile " + to_string(st.st_dev) + " " + to_string(st.st_ino) +
+                  "\nsize " + to_string(st.st_size) +
+                  "\nmtime " + to_string(st.st_mtim.tv_sec) + " " + to_string(st.st_mtim.tv_nsec) +
+                  "\nctime " + to_string(st.st_ctim.tv_sec) + " " + to_string(st.st_ctim.tv_nsec) + "\n";
   return true;
+}
+
+// ASSUMPTION: On the listed file systems a replacement or rewrite changes
+// device, inode or ctime. Remove a type if different contents can retain all
+// three after restoring mtime. Always recheck on BananaOS exFAT cards.
+bool reliable_metadata(const std::string& path) {
+  struct statfs fs;
+  if (statfs(path.c_str(), &fs) != 0) return false;
+  switch (fs.f_type) {
+    case EXT4_SUPER_MAGIC:
+    case BTRFS_SUPER_MAGIC:
+    case XFS_SUPER_MAGIC:
+    case F2FS_SUPER_MAGIC:
+    case TMPFS_MAGIC:
+      return true;
+    default:
+      return false;
+  }
 }
 
 // Hash only the ELF on a hit. Reject a size mismatch before reading file data.
@@ -102,21 +133,19 @@ bool sync_fd_path(const std::string& path, int flags) {
 }
 
 // The stamp's fields; false when it is missing, of another version or malformed.
-bool matches(const std::string& path, const Stat& dump, const std::string& elf,
+bool matches(const std::string& path, const Source& dump, const std::string& elf,
              uint64_t* off, uint64_t* size) {
   FILE* f = fopen(path.c_str(), "re");
   if (f == nullptr) return false;
-  char head[64] = "", expected[65] = "";
-  unsigned long long sz = 0, o = 0, n = 0, bytes = 0;
-  long long sec = 0, nsec = 0;
-  const bool ok = fgets(head, sizeof head, f) != nullptr &&
-                  strncmp(head, kStampHead, sizeof kStampHead - 1) == 0 &&
-                  head[sizeof kStampHead - 1] == '\n' &&
-                  fscanf(f, "size %llu\nmtime %lld %lld\nromfs %llu %llu\n"
-                            "elf %llu %64[0-9a-f]", &sz, &sec, &nsec, &o, &n, &bytes, expected) == 7 &&
+  std::string header(dump.stamp.size(), '\0');
+  char expected[65] = "";
+  unsigned long long o = 0, n = 0, bytes = 0;
+  const bool ok = fread(header.data(), 1, header.size(), f) == header.size() &&
+                  header == dump.stamp &&
+                  fscanf(f, "romfs %llu %llu\nelf %llu %64[0-9a-f]", &o, &n, &bytes, expected) == 4 &&
                   n > 0 && bytes > 0 && strlen(expected) == 64 && fgetc(f) == '\n';
   fclose(f);
-  if (!ok || !(Stat{sz, sec, nsec} == dump) || o > sz || n > sz - o) return false;
+  if (!ok || o > dump.size || n > dump.size - o) return false;
   uint64_t length = bytes;
   std::string digest;
   if (!elf_digest(elf, &length, &digest) || digest != expected) return false;
@@ -158,8 +187,8 @@ Result prepare(const char* rom_in, const char* root, romcore::ProgressFn progres
     r.why = "the dump's path holds a ':'; rename the file or its folder";
     return r;
   }
-  Stat before;
-  if (!stat_of(rom.c_str(), &before)) {
+  Source before;
+  if (!source_of(rom, &before)) {
     r.why = "the file cannot be read (not a regular file)";
     return r;
   }
@@ -170,19 +199,22 @@ Result prepare(const char* rom_in, const char* root, romcore::ProgressFn progres
   r.dir = std::string(root) + "/" + r.build;
   const std::string stamp = r.dir + "/rom.txt", elf = r.dir + "/code.elf";
   uint64_t off = 0, size = 0;
-  if (matches(stamp, before, elf, &off, &size)) {
+  const bool hit = matches(stamp, before, elf, &off, &size);
+  if (hit && before.has_identity && reliable_metadata(rom)) {
     r.ok = r.reused = true;
     r.romfs = spec(rom, off, size);
     return r;
   }
-  if (mkdir(r.dir.c_str(), 0755) != 0 && errno != EEXIST) {
-    r.why = "the import could not be written (" + r.dir + ": " + strerror(errno) + ")";
-    return r;
-  }
-  // From here the cache is not complete until the new stamp is renamed in.
-  if (unlink(stamp.c_str()) != 0 && errno != ENOENT) {
-    r.why = "the import could not be written (" + stamp + ": " + strerror(errno) + ")";
-    return r;
+  if (!hit) {
+    if (mkdir(r.dir.c_str(), 0755) != 0 && errno != EEXIST) {
+      r.why = "the import could not be written (" + r.dir + ": " + strerror(errno) + ")";
+      return r;
+    }
+    // From here the cache is not complete until the new stamp is renamed in.
+    if (unlink(stamp.c_str()) != 0 && errno != ENOENT) {
+      r.why = "the import could not be written (" + stamp + ": " + strerror(errno) + ")";
+      return r;
+    }
   }
   const romcore::Check c = romcore::check(rom.c_str(), progress, ctx);
   if (c.kind != romcore::Kind::ok) {
@@ -191,6 +223,18 @@ Result prepare(const char* rom_in, const char* root, romcore::ProgressFn progres
   }
   if (c.build != r.build) {  // the file was replaced between the two reads
     r.why = "the dump changed while it was imported; start it again";
+    return r;
+  }
+  // With weak metadata only the ELF can be reused. The checked dump
+  // supplies the RomFS range even if the cached range looked valid.
+  if (hit) {
+    Source after;
+    if (!source_of(rom, &after) || after.stamp != before.stamp) {
+      r.why = "the dump changed while it was imported; start it again";
+      return r;
+    }
+    r.ok = r.reused = true;
+    r.romfs = spec(rom, c.romfs_offset, c.romfs_size);
     return r;
   }
   // code.elf: written into a directory of its own, then renamed over the old one.
@@ -214,18 +258,16 @@ Result prepare(const char* rom_in, const char* root, romcore::ProgressFn progres
     return r;
   }
   rmdir(part.c_str());
-  Stat after;
-  if (!stat_of(rom.c_str(), &after) || !(after == before)) {
+  Source after;
+  if (!source_of(rom, &after) || after.stamp != before.stamp) {
     r.why = "the dump changed while it was imported; start it again";
     return r;
   }
   const std::string stamp_part = stamp + ".part";
   FILE* f = fopen(stamp_part.c_str(), "we");
   bool wrote = f != nullptr &&
-               fprintf(f, "%s\nsize %llu\nmtime %lld %lld\nromfs %llu %llu\n"
-                          "elf %llu %s\nregion %s\n", kStampHead,
-                       (unsigned long long)before.size, (long long)before.sec,
-                       (long long)before.nsec, (unsigned long long)c.romfs_offset,
+               fprintf(f, "%sromfs %llu %llu\nelf %llu %s\nregion %s\n", before.stamp.c_str(),
+                       (unsigned long long)c.romfs_offset,
                        (unsigned long long)c.romfs_size, (unsigned long long)length, digest.c_str(),
                        c.region.c_str()) > 0;
   if (f != nullptr) {
