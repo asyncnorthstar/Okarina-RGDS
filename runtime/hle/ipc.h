@@ -43,6 +43,7 @@ void ndm_request(uint32_t* cmd);           // the network daemon manager ndm:u; 
 void y2r_request(uint32_t* cmd);           // the YUV-to-RGB converter y2r:u; ipc_y2r.cpp
 void err_request(uint32_t* cmd);           // the error display port err:f; ipc_err.cpp
 struct KObject;
+void fs_file_close(KObject* file);   // FSFile Close or release of the final session reference
 void fs_file_request(KObject* file, uint32_t* cmd);   // a file fs:USER opened; ipc_fs.cpp
 // When no guest thread can run: queue the pending completions of GX commands (ledger A72) or,
 // with none pending, the VBlank of both screens for the game, and return the event to signal,

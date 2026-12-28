@@ -15,6 +15,9 @@ rm -f "$FIX/guest-$tname.rc"
 run() { sh tools/run-guest.sh "$FIX/guest/$tname.elf" 30 "$FIX/guest/guest" --title usa "$@" >"$out" 2>&1; }
 inp=
 [ -e "tests/guest/$tname.input" ] && inp=tests/guest/$tname.input
+if [ "$tname" = t_fs_save_handles ]; then
+  ulimit -n 64 || exit 1
+fi
 case $tname in
   t_*)
     run --romfs "$ROMFS" --save-dir "$(save_dir "$tname" "$src")"; rc=$? ;;

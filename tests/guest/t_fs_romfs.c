@@ -1,6 +1,6 @@
 #include "guest_test.h"
 
-// Round 029: the file OpenFileDirectly opened (the RomFS level-3 image) answers Read and Close.
+// The file OpenFileDirectly opened (the RomFS level-3 image) answers Read and Close.
 // tests/run.sh passes --romfs romfs.bin:0x1000:0x1800; romfs.bin is synthetic, byte p of the
 // file is (p ^ (p >> 8)) & 0xFF (tests/guest/build.sh), so byte o of the image is that of
 // p = 0x1000 + o.
@@ -63,7 +63,11 @@ void test_main(void) {
   CHECK(r.r[0] == 0);
   const uint32_t fs = cmd[3];
 
+  // Dropping another session must leave the shared image readable.
   const uint32_t file = open_romfs(fs);
+  struct Regs drop = {{open_romfs(fs)}};
+  svc_call(0x23, &drop);
+  CHECK(drop.r[0] == 0);
   for (uint32_t i = 0; i < 0x40; ++i) buf[i] = 0xA5;
   CHECK(read_into_buf(file, 0, 0x28) == 0x28);        // the game's first read: the header
   for (uint32_t i = 0; i < 0x28; ++i) CHECK(buf[i] == image_byte(i));

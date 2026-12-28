@@ -1018,7 +1018,7 @@ void fs_request(uint32_t* cmd) {
         hle_stop("OpenFile: %s is not a file", path);
       }
       // Its name, "/" and the name, for a savestate: a load reopens the file by it (KObject::p,
-      // freed by Close).
+      // freed by fs_file_close).
       char* kept = strdup(name);
       if (kept == nullptr) hle_stop("OpenFile: out of memory");
       KObject* file = object_new(ObjKind::session);
@@ -1067,6 +1067,16 @@ void fs_request(uint32_t* cmd) {
     default:
       hle_stop("service fs:USER command 0x%08x", unsigned(cmd[0]));
   }
+}
+
+// A closed save session keeps a nonzero c for savestates, but no longer owns
+// the descriptor. RomFS sessions share the image and never own a descriptor.
+void fs_file_close(KObject* file) {
+  if ((file->b & 1) != 0) return;
+  file->b |= 1;
+  if (file->c != 0) close(int(file->c - 1));
+  free(file->p);
+  file->p = nullptr;
 }
 
 // A file session: from OpenFileDirectly the RomFS level-3 image (KObject::c 0), from OpenFile a
@@ -1182,10 +1192,7 @@ void fs_file_request(KObject* file, uint32_t* cmd) {
       return;
     }
     case 0x08080000:  // Close (docs/reference/FSFile_Close - 3dbrew.html): header and result
-      file->b |= 1;
-      if (file->c != 0) close(int(file->c - 1));   // a save file's host descriptor
-      free(file->p);
-      file->p = nullptr;
+      fs_file_close(file);
       cmd[0] = ipc_header(0x808, 1, 0);
       cmd[1] = 0;   // result
       return;
