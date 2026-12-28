@@ -64,12 +64,8 @@ bool compositor_timing(ClockDisplay display, ClockSurface s, int64_t v[3]);
 // The next swap on s is shown no earlier than `t`.
 bool present_at(ClockDisplay display, ClockSurface s, int64_t t);
 
-// --- What the in-game menu shows and sets (menu.h) -----------------------------------------
-// All on the render thread. A platform that has none of it returns -1 and does nothing.
-// The battery's charge in percent, or -1.
+// The render thread reads the battery charge for the menu, in percent or -1 if unavailable.
 int battery();
-// Whether the platform's start reads the menu's size of the top screen (menu.h, Settings::render).
-bool chooses_size();
 
 }  // namespace platform
 

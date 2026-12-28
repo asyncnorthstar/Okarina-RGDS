@@ -513,8 +513,7 @@ so the A that chose "Resume" does not also act in the game.
 | --- | --- |
 | Resume | closes the menu; B and the menu key do the same |
 | Save state, Load state | `states/quick` and `states/slot1` through `slot99`. Left and right step by one, L and R by ten. X opens the grid |
-| Pictures a second | 30 or 60, at once while the game runs: 60 draws a picture between two steps of the game's logic ([Native execution](04-native-execution.md#picture-in-between-lever)). Linux and Android default to 60 FPS. The menu saves a choice as `fps=30` or `fps=60`. All three supported regions offer both settings |
-| Top screen size | Linux supports 800x480, 1024x576 or 1024x768. Standalone Android offers resolution and screen shape. Changes take effect at the next start. |
+| Frames per Second | 30 or 60, at once while the game runs: 60 draws a picture between two steps of the game's logic ([Native execution](04-native-execution.md#picture-in-between-lever)). Linux and Android default to 60 FPS. The menu saves a choice as `fps=30` or `fps=60`. All three supported regions offer both settings |
 | Frame counter | Toggle the counter immediately |
 | Controls | L2, R2, L3, D-pad up and down as above, left and right (off, Iron Boots, Hover Boots) and the stick's dead zone (0 to 30 %). Each applies at once |
 | Game language | Auto or one of the languages the version has (USA English, French, Spanish; Europe English, French, German, Italian, Spanish; Japan only Japanese); takes effect at the next start |
@@ -558,8 +557,11 @@ narrower panel with black margins. Only one RGB row and its filter byte are need
 split a pixel. The writer updates the checksums as it goes and renames the temporary file
 only after a successful close. The slot preview still uses its own PPM writer.
 
-The settings live in `settings.txt` in the run's folder. Without an `fps` line the player requests 60 FPS. `okarina-linux` reads it at the
-start; an explicit `--native` or `--render` wins over the file's size.
+The settings live in `settings.txt` in the run's folder.
+The menu keeps the `render` and `view` values from previous versions.
+Without an `fps` line the player requests 60 FPS.
+On BananaOS the `render` presets are `800x480`, `1024x576` and `1024x768` for the Plus.
+The `--native` and `--render` options override the saved resolution.
 
 The game asks cfg:u for its language once, at its start, so the menu's choice waits for the
 next start. The menu learns the version from the guest's `guest: title <US|EUR|JPN>` line and
@@ -577,7 +579,6 @@ and joystick events to the activity. Before, that window refused the focus and t
 were dead after every second press of the key.
 
 The Android builder and developer shell use a separate settings screen for size.
-The standalone APK uses the same menu row as the Linux player, with Android presets instead.
 The menu had a "Brightness" entry on the Plus until 2026-12-19. The maintainer had it taken out on
 every device that day. An app could not have offered it for both panels everywhere: on the RG DS
 no window and no setting an app may write moves the top panel's backlight (a test app, 2026-12-19:
@@ -834,9 +835,8 @@ one reinstall.
 The standalone Okarina.apk offers storage selection and launcher language before play. Its manifest omits
 SettingsScreen. Motion aiming stays on at 100% without inversion. Before Vulkan setup,
 Launcher.displaySettings reads the menu's view and counter from files/settings.txt.
-The RG DS starts at 2x in 4:3 and offers 2x, Panel and 1x in both 4:3 and 5:3.
-The RG DDS starts at 3x (panel size) and offers 2x, 3x and 1x in 5:3. Old settings.properties files
-do not affect this app.
+Without a saved `view`, the RG DS starts at 2× in 4:3 and the RG DDS at 3× in 5:3.
+The RG DDS always uses 5:3. The app ignores `settings.properties`.
 
 A builder-generated game APK carries its settings in `assets/settings.properties`: resolution (2x, panel size,
 1x), the 4:3 top screen, aiming by motion with sensitivity and inversion, and the fps counter.

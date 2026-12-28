@@ -35,12 +35,12 @@ Choose the operating system installed on your handheld. **The RG DS can run eith
 
 ## Frame rate and resolution
 
-All three regions support interpolation. Choose **Pictures a second** in the in-game menu to switch between 30 and 60 FPS. The top screen can show an extra frame between game updates. The game still runs at its original speed. On Linux, adaptive interpolation skips extra frames to protect audio playback. For steadier pacing in demanding scenes, choose 30 FPS.
+All three regions support interpolation. Select 30 or 60 FPS in the [in-game menu](#settings). The top screen can show an extra frame between game updates. The game still runs at its original speed. On Linux, adaptive interpolation skips extra frames to protect audio playback. For steadier pacing in demanding scenes, choose 30 FPS.
 
 ## Features
 
 - Both screens. The bottom screen is a touch screen.
-- The top screen uses the full panel. On the RG DS and the RG DS Plus the view is widened to 4:3; the RG DDS's top panel has the 3DS screen's own shape.
+- The default view uses the full top panel. On the RG DS and the RG DS Plus the view is widened to 4:3; the RG DDS's top panel has the 3DS screen's own shape.
 - Motion aiming works on Android. On Linux the RG DS uses its IIO sensors. The RG DS Plus has no gyro.
 - Configurable shortcuts on L2, R2, L3 and the D-pad. The in-game menu has 99 save state slots and a separate Quick slot.
 - Save states. A state loads only on the kind of device that saved it: the RG DS and the RG DDS cannot load each other's.
@@ -108,7 +108,7 @@ With SD storage, the large game files go into the app folder on the card. The ex
 
 </details>
 
-Android uses Vulkan at every resolution for all three regions. To load a Vulkan save state, choose the resolution you used when saving.
+Android uses Vulkan at every resolution for all three regions.
 
 ### Linux (BananaOS)
 
@@ -152,7 +152,7 @@ To uninstall, press **Y** in the launcher before automatic start and confirm wit
 
 </details>
 
-Linux uses Vulkan at every resolution for all three regions. You can load older version 1 save states. For version 2 states, choose the resolution you used when saving. Later starts reuse the shader cache. An effect outside the prepared set can still pause the game briefly.
+Linux uses Vulkan at every resolution for all three regions. You can load older version 1 save states. Later starts reuse the shader cache. An effect outside the prepared set can still pause the game briefly.
 
 ## Controls
 
@@ -175,6 +175,8 @@ If you open the menu while touching the lower screen or holding a shortcut, the 
 
 ### Save states
 
+For version 2, Okarina can load the state only at the [resolution](#settings) you used to save it.
+
 In **Save state** or **Load state**, choose **Quick** or a numbered slot from 1 to 99. Quick save and Quick load always use Quick and leave the numbered selection alone. You can also load Quick from the menu without assigning a button.
 
 - Press left or right to step by one, or L or R to jump by ten. The top screen shows the selected state's picture and time when available.
@@ -191,9 +193,21 @@ The game goes on while a state is saved. Leave the device on until the bottom sc
 
 ## Settings
 
-Press the **Anbernic key** during play to change controls, game language or frame rate and to save or load states. You can also turn on **Frame counter** here.
+Press the **Anbernic key** during play to change controls, game language or frame rate and to save or load states.
 
-Motion aiming is enabled by default on Android. The RG DS starts at 2× in 4:3 and the RG DDS at 3× in 5:3. Use left or right on **Top screen size** to choose a resolution and screen shape. Restart the game to apply the change. **Game language** is independent of the launcher language.
+Motion aiming is enabled by default on Android. The RG DS starts at 2× in 4:3 and the RG DDS at 3× in 5:3. **Game language** is independent of the launcher language.
+
+| Setting | Function |
+| --- | --- |
+| **Frames per Second** (**Pictures a second** in v0.0.6) | Select 30 or 60 FPS for the top screen. |
+| **Frame counter** | Show or hide the frame rate. |
+
+In v0.0.6, select **Top screen size**. Press the left or right D-pad button to change the resolution.
+On the RG DS with Android, you can also select 4:3 or 5:3.
+Start the game again to use the new setting.
+
+The development version keeps your saved resolution and aspect ratio.
+You cannot change them in the in-game menu.
 
 ## Problems
 

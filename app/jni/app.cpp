@@ -219,7 +219,6 @@ constexpr int kMenuCapacity = 16;
 MenuInput g_menu_keys[kMenuCapacity + 1];
 int g_menu_nkeys = 0;  // under g_menu_mu
 menu::State g_menu;
-int g_menu_render_now = 0;  // the menu::kRenderList entry this run renders at; -1 none of them
 int g_menu_language_now = 0;  // menu::Settings::language as this run started with it
 constexpr const char* kMenuQuit = "the player ended the game from the menu";
 // A line shown over the game for kToastNs after a savestate's answer or a left-out draw (the
@@ -2412,8 +2411,7 @@ bool menu_pop(MenuInput* key) {
 
 void menu_settings_path(char* path, size_t size) { snprintf(path, size, "%s/settings.txt", g_opt.files); }
 
-// The menu's settings as they now are, into the run. The top screen's size is only kept: the
-// render targets are made at a run's start.
+// Apply the settings that can change during play.
 void menu_apply(const menu::State& s) {
   g_counter.store(s.set.counter != 0);
   set_interp(menu::fps60_on(s));
@@ -2438,7 +2436,6 @@ void menu_view(const Run& r, const Screen* screen, menu::View* v) {
   struct tm tm;
   if (now > 0 && localtime_r(&now, &tm) != nullptr) strftime(v->clock, sizeof v->clock, "%H:%M", &tm);
   v->battery = platform::battery();
-  v->render_now = g_menu_render_now;
   v->language_now = g_menu_language_now;
   v->fps60 = (unsigned(g_opt.lever) & kGuestLeverInterp) != 0 ? int(boundary::kInterpAvailable)
              : !g_opt.interp_offer ? int(boundary::kInterpUnavailable)
@@ -2506,7 +2503,6 @@ bool menu_hold(Run& r, bool sound, const boundary::Control& c, const Display& ou
   s.open = true, s.page = menu::kList, s.sel = menu::kResume, s.confirm = false, s.message[0] = '\0';
   s.set.counter = g_counter.load() ? 1 : 0;  // R3 may have changed it
   s.finger = false;
-  s.sizes = platform::chooses_size();
   const uint64_t t0 = now_ns();
   const uint32_t gt = boundary::load(c.guest_timeouts), at = boundary::load(c.audio_timeouts);
   LOG("MENU opened after frame %u: no frame is read until it closes; the guest waits on the full "
@@ -4223,9 +4219,7 @@ uint64_t start(const Start& a) {
   g_quit_why.store("the activity ended");
   g_end_text[0] = '\0';
   g_ended.store(false);
-  // The in-game menu: its settings file gives the stick's dead zone and the top screen's size the
-  // player chose for the next start; the counter is this run's as the platform started it
-  // (okarina-linux reads the same file for it, main.cpp).
+  // Load the menu settings and use the platform's initial counter state.
   {
     std::lock_guard<std::mutex> l(g_menu_mu);
     g_menu_open.store(false);
@@ -4236,11 +4230,6 @@ uint64_t start(const Start& a) {
   menu_settings_path(settings, sizeof settings);
   g_menu = menu::State();
   menu::load(settings, &g_menu.set);
-#ifdef OKARINA_LAUNCHER
-  g_menu.standalone = true;
-  g_menu.dds = dds;
-  g_menu.set.view = menu::android_view(g_menu.set.view, dds);
-#endif
   g_menu.set.counter = a.counter_on == 1 ? 1 : 0;
   g_opt.audio_hw = a.audio_hw == -1 ? int(boundary::kAudioHighWater) : a.audio_hw;
   g_opt.audio_follows_interp = a.audio_hw == -1 && !dds;
@@ -4254,12 +4243,6 @@ uint64_t start(const Start& a) {
                  g_menu.set.vertical[0], g_menu.set.vertical[1]);
   g_boots_want.store(boundary::boots_word(uint32_t(g_menu.set.boots[0]), uint32_t(g_menu.set.boots[1])));
   g_menu_language_now = g_menu.set.language;
-  g_menu_render_now = g_opt.native == 2 ? 0 : -1;
-  for (int i = 0; i < menu::kRenders && g_opt.native == 1; ++i) {
-    const menu::Render& m = menu::kRenderList[i];
-    const int w = m.render[0] != 0 ? m.render[0] : 1024, h = m.render[1] != 0 ? m.render[1] : 768;
-    if (m.native == 1 && g_opt.screen_w[0] == w && g_opt.screen_h[0] == h) g_menu_render_now = i;
-  }
   {
     std::lock_guard<std::mutex> l(g_note_mu);
     g_note[0] = '\0';

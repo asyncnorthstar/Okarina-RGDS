@@ -27,7 +27,7 @@ and hands on only notes in its own words (`docs/architecture/10-method.md`).
   savestates (`docs/savestate.md`).
 - **30 fps** in three measured scenes on the RG DS, accepted on the device on 2026-12-02.
 - **Vulkan** supports 30 FPS and interpolated 60 FPS on Linux and Android.
-  Players can change the frame rate and screen size in the menu.
+  Players can change the frame rate in the menu.
 - **Two ways to install on Android** (`docs/builder.md`): a builder on the player's computer packages
   their own dump into an APK (command line only for now), or the shell APK imports the dump on
   the device.
