@@ -209,7 +209,7 @@ Two things are load-bearing, and both were measured rather than assumed:
    silent 1 as a harness bug.
 
 It had one caller, the frozen recompiler's differential test (`recomp/diff_test`, in the git
-history up to commit `ceead00`); nothing in the tree calls it today.
+history up to commit `5a2bb03`); nothing in the tree calls it today.
 
 What the oracle does **not** settle: it emulates a Linux ARM user process, so its
 syscall surface is Linux, not the 3DS's. It is an oracle for instruction

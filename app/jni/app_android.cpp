@@ -40,11 +40,8 @@ void release_window(int i) {
   if (g_window[i] != nullptr) ANativeWindow_release(g_window[i]);
   g_window[i] = nullptr;
 }
-// The in-game menu's battery: only Java reaches it on Android, so Main.java's poll brings it
-// (menuStatus). The resolution is the APK's setting
-// (docs/architecture/08-boundary-and-app.md, "Settings").
+// Main.java polls the battery and sends the charge through menuStatus.
 int battery() { return g_battery.load(); }
-bool chooses_size() { return false; }
 }  // namespace platform
 
 extern "C" JNIEXPORT void JNICALL Java_dev_okarina_app_Main_menuStatus(JNIEnv*, jclass, jint battery) {

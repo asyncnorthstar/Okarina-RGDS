@@ -6,9 +6,9 @@
 // Unlike Android's import the RomFS is not copied: the guest reads it from the dump itself
 // (--romfs <dump>:<offset>:<size>), so the cache holds only what the dump does not:
 //   <root>/<build>/code.elf   romtool elf's image of the dump's .code (the guest's --image)
-//   <root>/<build>/rom.txt    the stamp: dump size, mtime and RomFS range,
-//                             ELF size and SHA-256. Written last (a .part file renamed), so a cache
-//                             without it is an import that did not finish and is redone.
+//   <root>/<build>/rom.txt    the stamp: canonical path, device, inode, size, mtime, ctime,
+//                             RomFS range, ELF size and SHA-256. Written last by rename.
+//                             A missing stamp forces a new import.
 // <root>/<build> is also the run's --files directory (saves, shader caches, logs of the core).
 // BananaOS's /data is exFAT: no symlinks or hard links are made, only files and renames.
 #ifndef APP_LINUX_IMPORT_CACHE_H
@@ -24,7 +24,7 @@ namespace import_cache {
 
 struct Result {
   bool ok = false;
-  bool reused = false;   // verified ELF, no full dump check
+  bool reused = false;   // reused the verified ELF
   std::string build;     // D62 identifier (64 hex digits)
   std::string region;    // USA, EUR or JPN
   std::string dir;       // <root>/<build>
@@ -36,10 +36,10 @@ struct Result {
 // BananaOS's pick hook (it must answer within 3 s). ok with build and region, or why.
 Result identify(const char* rom);
 
-// The cache of `rom` under `root` (which must exist): reused when its stamp names the dump's
-// current size and mtime and code.elf matches its size and digest. Otherwise run romcore::check
-// over the whole dump, then write code.elf and the stamp. `progress` as romcore's. A dump
-// that changes during import is refused and its stamp is not written.
+// The cache of `rom` under `root` (which must exist): reuse the verified ELF only for a
+// matching source stamp. On file systems without reliable identity and change times,
+// check the whole dump even on a hit. On a miss, check the dump and write both files.
+// `progress` as romcore's. Refuse changes detected during import.
 Result prepare(const char* rom, const char* root, romcore::ProgressFn progress = nullptr,
                void* ctx = nullptr);
 

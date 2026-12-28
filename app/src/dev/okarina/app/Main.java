@@ -740,6 +740,12 @@ public final class Main extends Activity {
     }
 
     @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (launcher != null && requestCode == Launcher.INSTALL_ACCESS) launcher.installAccessResult();
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         resumed = true;

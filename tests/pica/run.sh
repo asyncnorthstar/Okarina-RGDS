@@ -1,6 +1,11 @@
 #!/bin/sh
 # tests/pica: runtime/pica and pica-replay on command lists and recordings we wrote.
 # Run by tests/run.sh, or alone: sh tests/pica/run.sh
+. "$(dirname "$0")/jobs.sh"
+if [ "${1:-}" != --workers ]; then
+  pj_supervise 30m sh "$0" --workers
+  exit $?
+fi
 . "$(dirname "$0")/../lib.sh"
 
 # Prefer Mesa's CPU driver for reproducible headless draws. Respect an explicit ICD.
@@ -17,20 +22,12 @@ export LP_NUM_THREADS=${LP_NUM_THREADS:-2}
 # line "PASS <name>" and no FAIL. No program at all is a failure too. tests/pica/v_<name>.cpp
 # also exercises the Vulkan renderer or its player-side caches.
 
-# The independent blocks below (each with its own files under $FIX) run at once as background jobs,
-# each one's output in $J/<name>.out and its exit code in $J/<name>.rc; they are printed and judged
-# at the end in the order of the file. A block that reads another's recording waits for its
-# .rc first (pj_need).
+# Start independent blocks together. Start readers after joining their producers.
 PR="$BUILD/pica-replay"
-J=$FIX/par; rm -rf "$J"; mkdir -p "$J"
-pj_need() { for n in "$@"; do while [ ! -e "$J/$n.rc" ]; do sleep 0.1; done; done; }
-pj_join() { # pj_join <name>: its lines in place; a failed block fails the area
-  pj_need "$1"; cat "$J/$1.out"; pj_rc=$(cat "$J/$1.rc")
-  if [ "$pj_rc" -ne 0 ]; then
-    fail=1; grep -q '^FAIL' "$J/$1.out" || echo "FAIL: tests/pica block $1 exited $pj_rc"
-  fi
-}
-{ ( fail=0  # job tests
+J=$FIX/par
+mkdir "$J"
+
+( fail=0  # job tests
 cpu=0; vk=0
 for src in tests/pica/t_*.cpp tests/pica/v_*.cpp; do
   [ -e "$src" ] || continue
@@ -63,8 +60,9 @@ else
   fail=1
 fi
 
-exit "$fail" ) >"$J/tests.out" 2>&1 && echo 0 >"$J/tests.rc.tmp" || echo $? >"$J/tests.rc.tmp"; mv "$J/tests.rc.tmp" "$J/tests.rc"; } &
-{ ( fail=0  # job clear
+exit "$fail" ) >"$J/tests.out" 2>&1 &
+pj_track tests "$!"
+( fail=0  # job clear
 # Two exact clears in a Vulkan render pass. The independent golden and the
 # one-pixel tolerance probes come from make-png.py.
 rm -f "$FIX/replay-clear.png"
@@ -106,8 +104,9 @@ fi
 # line from its own image of VRAM and the linear heap, and the last line. Each recording's last
 # line is pinned here as well, with its exit: END 0, STOP 3, a malformed recording 2 (a named
 # FAIL, never a crash).
-exit "$fail" ) >"$J/clear.out" 2>&1 && echo 0 >"$J/clear.rc.tmp" || echo $? >"$J/clear.rc.tmp"; mv "$J/clear.rc.tmp" "$J/clear.rc"; } &
-{ ( fail=0  # job replays
+exit "$fail" ) >"$J/clear.out" 2>&1 &
+pj_track clear "$!"
+( fail=0  # job replays
 nrep=0; brep=""; kinds=""
 for case in "end|0|pica: END after 4 frames" \
             "draw|3|pica: STOP COLOR_OPERATION (0x100) frame 2" \
@@ -159,8 +158,9 @@ fi
 # whose alpha a draw with lighting off left unknown stopped by name (A292). With
 # lighting off source 1 is (0, 0, 0, 0) (ORACLE-NOTE: docs/oracle/combiner-sources-disabled.md
 # section 1), the alpha is written and known, and the same recording replays to its END.
-exit "$fail" ) >"$J/replays.out" 2>&1 && echo 0 >"$J/replays.rc.tmp" || echo $? >"$J/replays.rc.tmp"; mv "$J/replays.rc.tmp" "$J/replays.rc"; } &
-{ ( fail=0  # job texcopy-alpha
+exit "$fail" ) >"$J/replays.out" 2>&1 &
+pj_track replays "$!"
+( fail=0  # job texcopy-alpha
 rm -rf "$FIX/rec-texcopy-alpha"
 genfix "$FIX/rec-texcopy-alpha" python3 tests/pica/make-capture.py "$FIX/rec-texcopy-alpha" texcopy-alpha >/dev/null
 set +e
@@ -177,8 +177,9 @@ fi
 # frame 3 of after-read (frame 2 draws after its FLUSH and ends with neither FLUSH nor
 # INVALIDATE). Without that check the save was still refused, but by finish()'s stop case, and
 # no test told the two apart; nothing is written either way.
-exit "$fail" ) >"$J/texcopy-alpha.out" 2>&1 && echo 0 >"$J/texcopy-alpha.rc.tmp" || echo $? >"$J/texcopy-alpha.rc.tmp"; mv "$J/texcopy-alpha.rc.tmp" "$J/texcopy-alpha.rc"; } &
-{ ( fail=0; pj_need replays  # job savestate
+exit "$fail" ) >"$J/texcopy-alpha.out" 2>&1 &
+pj_track texcopy-alpha "$!"
+pj_savestate() { fail=0  # job savestate
 rm -f "$FIX/rec-after-read.state" "$FIX/rec-after-read.state.tmp"
 set +e
 "$PR" digest "$FIX/rec-after-read" --save 3 "$FIX/rec-after-read.state" >"$FIX/rec-after-read.save" 2>&1; src=$?
@@ -204,9 +205,10 @@ if [ "$rc" -eq 3 ] && tail -n 1 "$rec.want" | cmp -s "$rec.plain" - &&
 else
   echo "FAIL: transfer after saving between draws"; cat "$rec.plain" "$rec.first" "$rec.split" "$rec.resume"; fail=1
 fi
-exit "$fail" ) >"$J/savestate.out" 2>&1 && echo 0 >"$J/savestate.rc.tmp" || echo $? >"$J/savestate.rc.tmp"; mv "$J/savestate.rc.tmp" "$J/savestate.rc"; } &
+exit "$fail"
+}
 
-{ ( fail=0; pj_need triangle  # job vkfail
+pj_vkfail() { fail=0  # job vkfail
 # No driver: an internal failure in a draw must never become an omitted draw or a guest STOP.
 longdir="$FIX"; seg=$(printf 'd%.0s' $(seq 1 100))
 for i in 1 2 3 4 5 6; do longdir="$longdir/$seg"; done
@@ -226,8 +228,9 @@ fi
 # The screens (card 067-b): the game's three kinds of DisplayTransfer from tiled buffers we
 # filled, and the two screens' images at the end of frame 1 equal, at tolerance 0, the ones
 # tests/pica/make-capture.py computes on its own (D14: a synthetic golden, written at test time).
-exit "$fail" ) >"$J/vkfail.out" 2>&1 && echo 0 >"$J/vkfail.rc.tmp" || echo $? >"$J/vkfail.rc.tmp"; mv "$J/vkfail.rc.tmp" "$J/vkfail.rc"; } &
-{ ( fail=0  # job screens
+exit "$fail"
+}
+( fail=0  # job screens
 rm -rf "$FIX/rec-screens"
 genfix "$FIX/rec-screens" python3 tests/pica/make-capture.py "$FIX/rec-screens" screens >"$FIX/rec-screens.want"
 set +e
@@ -302,8 +305,9 @@ fi
 # of frame 3 equals, within 2 per channel, the one tests/pica/make-capture.py computes on its own
 # (pixel centres inside or outside, colours interpolated; llvmpipe measured 0), the top screen
 # (nothing drawn) exactly. The memory line is not compared: it holds the renderer's interpolated bytes.
-exit "$fail" ) >"$J/screens.out" 2>&1 && echo 0 >"$J/screens.rc.tmp" || echo $? >"$J/screens.rc.tmp"; mv "$J/screens.rc.tmp" "$J/screens.rc"; } &
-{ ( fail=0  # job triangle
+exit "$fail" ) >"$J/screens.out" 2>&1 &
+pj_track screens "$!"
+( fail=0  # job triangle
 rm -rf "$FIX/rec-triangle"
 genfix "$FIX/rec-triangle" python3 tests/pica/make-capture.py "$FIX/rec-triangle" triangle >"$FIX/rec-triangle.want"
 set +e
@@ -336,8 +340,9 @@ done
 # Registers - 3dbrew.html; D14): the triangles above with the second one's winding reversed; the
 # counter-clockwise first is culled and the clockwise second drawn, so the bottom screen differs
 # from the golden when neither, both or the other one is culled (or the value stops).
-exit "$fail" ) >"$J/triangle.out" 2>&1 && echo 0 >"$J/triangle.rc.tmp" || echo $? >"$J/triangle.rc.tmp"; mv "$J/triangle.rc.tmp" "$J/triangle.rc"; } &
-{ ( fail=0  # job cull
+exit "$fail" ) >"$J/triangle.out" 2>&1 &
+pj_track triangle "$!"
+( fail=0  # job cull
 rm -rf "$FIX/rec-cull"
 genfix "$FIX/rec-cull" python3 tests/pica/make-capture.py "$FIX/rec-cull" cull >"$FIX/rec-cull.want"
 set +e
@@ -357,8 +362,9 @@ fi
 # one by a DisplayTransfer and both drawn again (the texture cache dropping them, A153); the bottom
 # screen at the end of frame 3 equals, within 1 per channel, the one tests/pica/make-capture.py
 # computes with its own decoders (nearest filters at texel centres; llvmpipe measured 0).
-exit "$fail" ) >"$J/cull.out" 2>&1 && echo 0 >"$J/cull.rc.tmp" || echo $? >"$J/cull.rc.tmp"; mv "$J/cull.rc.tmp" "$J/cull.rc"; } &
-{ ( fail=0  # job textured
+exit "$fail" ) >"$J/cull.out" 2>&1 &
+pj_track cull "$!"
+( fail=0  # job textured
 rm -rf "$FIX/rec-textured"
 genfix "$FIX/rec-textured" python3 tests/pica/make-capture.py "$FIX/rec-textured" textured >"$FIX/rec-textured.want"
 set +e
@@ -376,8 +382,9 @@ fi
 # The same with frame 3's texture overwritten by a TextureCopy with gaps
 # instead of a DisplayTransfer; the texture cache drops it as well, and the quad drawn again shows
 # the copied texels where make-capture.py's own byte-by-byte copy put them.
-exit "$fail" ) >"$J/textured.out" 2>&1 && echo 0 >"$J/textured.rc.tmp" || echo $? >"$J/textured.rc.tmp"; mv "$J/textured.rc.tmp" "$J/textured.rc"; } &
-{ ( fail=0  # job textured-tc
+exit "$fail" ) >"$J/textured.out" 2>&1 &
+pj_track textured "$!"
+( fail=0  # job textured-tc
 rm -rf "$FIX/rec-textured-tc"
 genfix "$FIX/rec-textured-tc" python3 tests/pica/make-capture.py "$FIX/rec-textured-tc" textured-texcopy >"$FIX/rec-textured-tc.want"
 set +e
@@ -392,10 +399,11 @@ else
   echo "FAIL: pica-replay textured-texcopy (exit $rc, compare $cb):"
   cat "$FIX/rec-textured-tc.got" "$FIX/rec-tex-tc-b.txt" | sed 's/^/      /'; fail=1
 fi
-exit "$fail" ) >"$J/textured-tc.out" 2>&1 && echo 0 >"$J/textured-tc.rc.tmp" || echo $? >"$J/textured-tc.rc.tmp"; mv "$J/textured-tc.rc.tmp" "$J/textured-tc.rc"; } &
+exit "$fail" ) >"$J/textured-tc.out" 2>&1 &
+pj_track textured-tc "$!"
 # A texture that a TextureCopy of the bottom buffer lies in, drawn into that buffer before the
 # copy, after it and after a second one. Compare both the picture and memory.
-{ ( fail=0  # job textured-copy
+( fail=0  # job textured-copy
 rm -rf "$FIX/rec-textured-copy"
 genfix "$FIX/rec-textured-copy" python3 tests/pica/make-capture.py "$FIX/rec-textured-copy" textured-copy >"$FIX/rec-textured-copy.want"
 set +e
@@ -414,8 +422,9 @@ set -e
 # another (whose depth would hide a later one), and the colour write mask; the bottom screen at
 # the end of frame 3 equals, within 2 per channel, the one tests/pica/make-capture.py computes on
 # its own (llvmpipe measured 0).
-exit "$fail" ) >"$J/textured-copy.out" 2>&1 && echo 0 >"$J/textured-copy.rc.tmp" || echo $? >"$J/textured-copy.rc.tmp"; mv "$J/textured-copy.rc.tmp" "$J/textured-copy.rc"; } &
-{ ( fail=0  # job fragment
+exit "$fail" ) >"$J/textured-copy.out" 2>&1 &
+pj_track textured-copy "$!"
+( fail=0  # job fragment
 rm -rf "$FIX/rec-fragment"
 genfix "$FIX/rec-fragment" python3 tests/pica/make-capture.py "$FIX/rec-fragment" fragment >"$FIX/rec-fragment.want"
 set +e
@@ -431,8 +440,9 @@ else
   cat "$FIX/rec-fragment.got" "$FIX/rec-frag-b.txt" | sed 's/^/      /'; fail=1
 fi
 # Repeated geometry with five different uniforms, blended in order.
-exit "$fail" ) >"$J/fragment.out" 2>&1 && echo 0 >"$J/fragment.rc.tmp" || echo $? >"$J/fragment.rc.tmp"; mv "$J/fragment.rc.tmp" "$J/fragment.rc"; } &
-{ ( fail=0  # job repeats
+exit "$fail" ) >"$J/fragment.out" 2>&1 &
+pj_track fragment "$!"
+( fail=0  # job repeats
 rm -rf "$FIX/rec-repeats"
 genfix "$FIX/rec-repeats" python3 tests/pica/make-capture.py "$FIX/rec-repeats" repeats >"$FIX/rec-repeats.want"
 set +e
@@ -454,8 +464,9 @@ fi
 # the end of frame 3 equals, within 2 per channel, the one tests/pica/make-capture.py computes on
 # its own (llvmpipe measured 0). Every equation as Add, or the RGB equation on both halves,
 # changes it.
-exit "$fail" ) >"$J/repeats.out" 2>&1 && echo 0 >"$J/repeats.rc.tmp" || echo $? >"$J/repeats.rc.tmp"; mv "$J/repeats.rc.tmp" "$J/repeats.rc"; } &
-{ ( fail=0  # job equation
+exit "$fail" ) >"$J/repeats.out" 2>&1 &
+pj_track repeats "$!"
+( fail=0  # job equation
 rm -rf "$FIX/rec-equation"
 genfix "$FIX/rec-equation" python3 tests/pica/make-capture.py "$FIX/rec-equation" equation >"$FIX/rec-equation.want"
 set +e
@@ -475,8 +486,9 @@ fi
 # FOG_LUT_INDEX and two of the DATA ids; the bottom screen at the end of frame 3 equals, within 2
 # per channel, the one tests/pica/make-capture.py computes on its own (the table read at each
 # pixel centre's depth, ledger A158, A159; llvmpipe measured 1), the top screen exactly.
-exit "$fail" ) >"$J/equation.out" 2>&1 && echo 0 >"$J/equation.rc.tmp" || echo $? >"$J/equation.rc.tmp"; mv "$J/equation.rc.tmp" "$J/equation.rc"; } &
-{ ( fail=0  # job fog
+exit "$fail" ) >"$J/equation.out" 2>&1 &
+pj_track equation "$!"
+( fail=0  # job fog
 rm -rf "$FIX/rec-fog"
 genfix "$FIX/rec-fog" python3 tests/pica/make-capture.py "$FIX/rec-fog" fog >"$FIX/rec-fog.want"
 set +e
@@ -498,8 +510,9 @@ fi
 # (the L upright, the texture upright and unmirrored, memory row 0 at the top), and the memory
 # line equals the one its own rasterizer gives (window row y in memory row 319 - y): a mirror,
 # turn or transposition anywhere from the vertices to the PNG changes one or the other.
-exit "$fail" ) >"$J/fog.out" 2>&1 && echo 0 >"$J/fog.rc.tmp" || echo $? >"$J/fog.rc.tmp"; mv "$J/fog.rc.tmp" "$J/fog.rc"; } &
-{ ( fail=0  # job orient
+exit "$fail" ) >"$J/fog.out" 2>&1 &
+pj_track fog "$!"
+( fail=0  # job orient
 rm -rf "$FIX/rec-orient"
 genfix "$FIX/rec-orient" python3 tests/pica/make-capture.py "$FIX/rec-orient" orient >"$FIX/rec-orient.want"
 set +e
@@ -553,8 +566,9 @@ else
   echo "FAIL: pica-replay twice orient (exit $rc, checks $cb $ct, log $cl):"
   cat "$FIX/rec-ori-twice.got" "$FIX/rec-ori-twice-b.txt" "$FIX/rec-ori-twice-t.txt" | sed 's/^/      /'; fail=1
 fi
-exit "$fail" ) >"$J/orient.out" 2>&1 && echo 0 >"$J/orient.rc.tmp" || echo $? >"$J/orient.rc.tmp"; mv "$J/orient.rc.tmp" "$J/orient.rc"; } &
-{ ( fail=0  # job mask
+exit "$fail" ) >"$J/orient.out" 2>&1 &
+pj_track orient "$!"
+( fail=0  # job mask
 rm -rf "$FIX/rec-mask"
 genfix "$FIX/rec-mask" python3 tests/pica/make-capture.py "$FIX/rec-mask" mask >"$FIX/rec-mask.want"
 
@@ -564,9 +578,10 @@ if "$PR" replay "$FIX/rec-mask" 3 "$FIX/rec-mask/top.png" "$FIX/rec-mask/bottom.
 else
   echo "FAIL: mask"; cat "$FIX/rec-mask.got"; fail=1
 fi
-exit "$fail" ) >"$J/mask.out" 2>&1 && echo 0 >"$J/mask.rc.tmp" || echo $? >"$J/mask.rc.tmp"; mv "$J/mask.rc.tmp" "$J/mask.rc"; } &
+exit "$fail" ) >"$J/mask.out" 2>&1 &
+pj_track mask "$!"
 
-{ ( fail=0; pj_need fragment equation mask textured textured-copy orient triangle texcopy-alpha repeats fog textured-tc cull  # job digest
+pj_digest() { fail=0  # job digest
 # Draw counts and Vulkan shader reuse. A change of fixed state alone (blend or mask)
 # keeps the stages. Switching alpha tests and texture units changes fragment code.
 check_draws() {
@@ -611,8 +626,9 @@ if "$PR" digest "$FIX/rec-orient" --save 3 "$FIX/orient.state" >"$FIX/orient.sav
 else
   echo "FAIL: renderer state round trip"; cat "$FIX/orient.save" "$FIX/orient.load"; fail=1
 fi
-exit "$fail" ) >"$J/digest.out" 2>&1 && echo 0 >"$J/digest.rc.tmp" || echo $? >"$J/digest.rc.tmp"; mv "$J/digest.rc.tmp" "$J/digest.rc"; } &
-{ ( fail=0; pj_need replays  # job capture-check
+exit "$fail"
+}
+pj_capture_check() { fail=0  # job capture-check
 if python3 tests/capture-check.py "$FIX/rec-end" | grep -qx 'CAPTURE CHECK: PASS 4 frames, 19 records'; then
   echo "ok:   the synthetic recording passes the capture's first reader"
 else
@@ -625,8 +641,9 @@ fi
 # same table with one name changed must differ, so that the comparison can fail.
 # The generator reads the saved 3dbrew page, which the public mirror does not carry
 # (tools/publish/public-paths.txt); there both checks are a named skip.
-exit "$fail" ) >"$J/capture-check.out" 2>&1 && echo 0 >"$J/capture-check.rc.tmp" || echo $? >"$J/capture-check.rc.tmp"; mv "$J/capture-check.rc.tmp" "$J/capture-check.rc"; } &
-{ ( fail=0  # job names
+exit "$fail"
+}
+( fail=0  # job names
 if [ ! -f "docs/reference/GPU_Internal Registers - 3dbrew.html" ]; then
   echo "skip pica-names: the saved page docs/reference/GPU_Internal Registers - 3dbrew.html is not in this checkout"
 else
@@ -643,8 +660,9 @@ else
 fi
 # (2) The PNG reader refuses a wrong chunk CRC (each critical chunk) and a
 # wrong Adler-32, by name. The damaged files come from tests/pica/corrupt-png.py.
-exit "$fail" ) >"$J/names.out" 2>&1 && echo 0 >"$J/names.rc.tmp" || echo $? >"$J/names.rc.tmp"; mv "$J/names.rc.tmp" "$J/names.rc"; } &
-{ ( fail=0  # job png-crc
+exit "$fail" ) >"$J/names.out" 2>&1 &
+pj_track names "$!"
+( fail=0  # job png-crc
 genfix "$FIX/png-base.png" python3 tests/pica/make-png.py "$FIX/png-base.png" 4 4 336699FF CC9966FF
 nbad=0; bbad=""
 for kind in crc-ihdr crc-idat crc-iend adler; do
@@ -667,8 +685,9 @@ fi
 # (3) A MEMORY record that starts before, crosses or lies past the end of VRAM or
 # of the linear heap is a named STOP (a weakened bound would overflow the replay's image).
 # tests/pica/make-capture-edge.py writes it and prints what the replay must print.
-exit "$fail" ) >"$J/png-crc.out" 2>&1 && echo 0 >"$J/png-crc.rc.tmp" || echo $? >"$J/png-crc.rc.tmp"; mv "$J/png-crc.rc.tmp" "$J/png-crc.rc"; } &
-{ ( fail=0  # job edge
+exit "$fail" ) >"$J/png-crc.out" 2>&1 &
+pj_track png-crc "$!"
+( fail=0  # job edge
 nedge=0; bedge=""
 for kind in vram-over vram-past vram-below linear-over linear-past linear-below; do
   rm -rf "$FIX/edge-$kind"
@@ -691,8 +710,9 @@ fi
 # (4) The FAIL branches of the test scripts (tests/run.sh, tests/lib.sh, tests/*/run.sh) print
 # with `tail -n 2 a b`: the old form `tail -2 a b` is refused by this host's tail, and then
 # `set -e` ended the suite at the first FAIL it reported.
-exit "$fail" ) >"$J/edge.out" 2>&1 && echo 0 >"$J/edge.rc.tmp" || echo $? >"$J/edge.rc.tmp"; mv "$J/edge.rc.tmp" "$J/edge.rc"; } &
-{ ( fail=0  # job tail-lint
+exit "$fail" ) >"$J/edge.out" 2>&1 &
+pj_track edge "$!"
+( fail=0  # job tail-lint
 if grep -nE 'tail -[0-9]+ +"[^"]*" +"' tests/run.sh tests/lib.sh tests/*/run.sh >/dev/null; then
   echo "FAIL: a test script has a multi-file 'tail -N a b' (use tail -n N)"; fail=1
 else
@@ -701,8 +721,9 @@ fi
 # (5) runtime/pica's tests also run built with AddressSanitizer and UBSan, so that a
 # read one word past a list (which a plain build only notices at a page boundary) is a failure.
 # A host whose compiler has no sanitizer runtime says so; it does not pass silently.
-exit "$fail" ) >"$J/tail-lint.out" 2>&1 && echo 0 >"$J/tail-lint.rc.tmp" || echo $? >"$J/tail-lint.rc.tmp"; mv "$J/tail-lint.rc.tmp" "$J/tail-lint.rc"; } &
-{ ( fail=0  # job asan
+exit "$fail" ) >"$J/tail-lint.out" 2>&1 &
+pj_track tail-lint "$!"
+( fail=0  # job asan
 if echo 'int main() { return 0; }' | c++ -x c++ -fsanitize=address,undefined - -o "$FIX/asan-probe" >/dev/null 2>&1; then
   # Start with an empty output tree. Only compiler outputs can come from ccache.
   rm -rf "$FIX/asan"; mkdir -p "$FIX/asan/obj"; nsan=0; bsan=""
@@ -751,8 +772,9 @@ fi
 # screen's AB with a right framebuffer of its own, AB on the bottom screen, DMA size 2 and 3, a
 # framebuffer that fits for one row or for all 400/320, and a screenshot of the last frame, of the
 # frame after it and of one far past it. Exit 0 for END, 3 for a STOP, 2 for a FAIL.
-exit "$fail" ) >"$J/asan.out" 2>&1 && echo 0 >"$J/asan.rc.tmp" || echo $? >"$J/asan.rc.tmp"; mv "$J/asan.rc.tmp" "$J/asan.rc"; } &
-{ ( fail=0  # job guards
+exit "$fail" ) >"$J/asan.out" 2>&1 &
+pj_track asan "$!"
+( fail=0  # job guards
 GK=$FIX/guards; rm -rf "$GK"; mkdir -p "$GK"
 ngk=0; bgk=""; kinds=""; nstart=0
 for kind in $(python3 tests/pica/make-capture-guards.py list); do
@@ -802,8 +824,9 @@ fi
 # (3) The check of this file's FAIL branches saw only
 # double-quoted file arguments. This one sees any two or more arguments of a `tail -N` (quoted
 # or not) outside comments; its control lines must be seen, and the legal forms must not be.
-exit "$fail" ) >"$J/guards.out" 2>&1 && echo 0 >"$J/guards.rc.tmp" || echo $? >"$J/guards.rc.tmp"; mv "$J/guards.rc.tmp" "$J/guards.rc"; } &
-{ ( fail=0  # job tail-multi
+exit "$fail" ) >"$J/guards.out" 2>&1 &
+pj_track guards "$!"
+( fail=0  # job tail-multi
 t=tail
 tail_multi() { grep -vE '^[[:space:]]*#' | sed -E 's/[0-9]*[<>]+&?[^ ]*//g' | grep -E 'tail -[0-9]+( +("[^"]*"|[^ "|;&<>()]+)){2,}'; }
 tm_ok=1
@@ -819,33 +842,23 @@ else
   echo "FAIL: a test script has a multi-file 'tail -N' (use tail -n N), or the check cannot see one"; fail=1
 fi
 
-exit "$fail" ) >"$J/tail-multi.out" 2>&1 && echo 0 >"$J/tail-multi.rc.tmp" || echo $? >"$J/tail-multi.rc.tmp"; mv "$J/tail-multi.rc.tmp" "$J/tail-multi.rc"; } &
-wait
-pj_join tests
-pj_join clear
+exit "$fail" ) >"$J/tail-multi.out" 2>&1 &
+pj_track tail-multi "$!"
+
 pj_join replays
-pj_join texcopy-alpha
-pj_join savestate
-pj_join vkfail
-pj_join screens
+pj_savestate >"$J/savestate.out" 2>&1 &
+pj_track savestate "$!"
+pj_capture_check >"$J/capture-check.out" 2>&1 &
+pj_track capture-check "$!"
 pj_join triangle
-pj_join cull
-pj_join textured
-pj_join textured-tc
-pj_join textured-copy
-pj_join fragment
-pj_join repeats
-pj_join equation
-pj_join fog
-pj_join orient
-pj_join mask
-pj_join digest
-pj_join capture-check
-pj_join names
-pj_join png-crc
-pj_join edge
-pj_join tail-lint
-pj_join asan
-pj_join guards
-pj_join tail-multi
+pj_vkfail >"$J/vkfail.out" 2>&1 &
+pj_track vkfail "$!"
+for block in texcopy-alpha cull textured textured-tc textured-copy fragment repeats equation fog orient mask; do
+  pj_join "$block"
+done
+pj_digest >"$J/digest.out" 2>&1 &
+pj_track digest "$!"
+for block in tests clear savestate vkfail screens digest capture-check names png-crc edge tail-lint asan guards tail-multi; do
+  pj_join "$block"
+done
 area_done pica

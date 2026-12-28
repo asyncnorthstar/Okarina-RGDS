@@ -1,31 +1,25 @@
-# Native execution
+# Native execution of ARM11 game code
 
-This chapter explains how the guest process starts the game code and keeps it running on the
-CPU of the device. It covers the address space, the rewritten instructions and the path of a
-kernel call into our C++ code. It also covers the safety net, the title patches and the CPU
-differences. Read it before you change anything in `runtime/guest/`.
+[Porting wiki](README.md) · [Execution experiments](../experiments/04-native-execution.md)
+
+The Cortex-A55 on the RG DS and RG DS Plus can execute the game's 32-bit ARM instructions.
+The [kernel and user space](03-rg-ds.md#cpu-and-operating-system) still differ from the 3DS.
+The guest must reproduce the memory map and redirect operations that would use the host operating system.
 
 ## Why the game code runs natively
 
-The game code is 32-bit ARM code for the ARM11 (ARMv6K) of the 3DS. The CPU of the RG DS is a
-Cortex-A55. It executes 32-bit ARM user code (AArch32 at EL0), and the device kernel has
-`CONFIG_COMPAT=y`. So the guest process maps the game image at the 3DS addresses, and the CPU
-executes the game code directly. No program reads or translates the instructions.
+The game uses ARMv6K instructions in ARM state and scalar VFP operations.
+The native guest runs in AArch32 user mode. It preserves the game's addresses and leaves ordinary instructions in place.
+This approach depends on the specific instruction set and memory layout of the program.
 
-We first planned a recompiler: ARM11 code translated to C, then compiled for ARM64. A spike on
-2026-11-25 ran a 32-bit test program at the 3DS text address on the device. Its results were
-identical to `qemu-arm -cpu arm11mpcore` on every word tested. A second spike showed that an
-installed app can start such a process. We then chose native execution and froze the recompiler
-work (`recomp/`, in the git history up to commit `ceead00`).
+```text
+Decoded ARM ELF → reserve address space → map segments → identify build
+    → rewrite system instructions → initialize services → protect pages
+    → apply verified title patches → start or resume guest threads
+```
 
-Native execution removes instruction decoding, block recovery and the indirect-jump problem. In
-their place we need a loader and three kinds of rewritten instruction. The price is two
-processes: the GPU driver of the device is 64-bit only, so a 32-bit process cannot draw. The guest
-process runs the game code and the HLE. The app process draws, plays the sound and reads the input.
-[Boundary and app](08-boundary-and-app.md) explains how the two processes work together.
-
-The guest process is a static 32-bit ARM Linux executable, built with the Android NDK. It uses no
-Android library. Its program is `runtime/guest`, and its main files are:
+[The native guest build](../../tools/build-guest.sh) uses the Android NDK to produce a statically linked 32-bit ARM executable.
+It needs no 32-bit shared libraries on the device.
 
 | File | What it does |
 | --- | --- |
@@ -38,30 +32,27 @@ Android library. Its program is `runtime/guest`, and its main files are:
 
 ## Start sequence
 
-`main()` in `runtime/guest/main.cpp` does these steps in this order. Each step that fails prints
-a `guest: FAIL …` line and ends the process with exit code 2.
+[The guest entry point](../../runtime/guest/main.cpp) uses this order for a normal run.
 
-1. `load_image()` reserves `0x00100000`–`0x40000000` with `PROT_NONE`.
-2. `load_image()` maps each loadable segment of the game image at its address, writable for now.
-3. `load_image()` maps the main-thread stack, the thread-local blocks and the two system pages.
-4. `apply_patches()` scans the executable segment and rewrites the three instruction kinds.
-5. `hle_init()` writes the system pages, maps VRAM and starts the thread table.
-6. `protect_image()` gives each segment its final protection and makes the system pages read-only.
-7. `install_svc_net()` installs the safety net. With the app and a known
-   title the guest then [warms the file cache](05-hle-kernel-and-services.md#fsuser)
-   for two actor archives used during scene changes.
-8. `poll_patch()` changes the polling loop of the movie thread into a yield (see [Title patches](#title-patches)).
-9. The levers that the command line asks for change their words of the game code.
-10. The save directory is locked, and a commit that a killed run left open is undone.
-11. `fault_stop_install()` installs the fault handler.
-12. `guest_enter()` starts the main thread at the entry point, `0x00100000`, with `sp` = `0x10000000`.
+1. `load_image()` reserves `0x00100000`–`0x40000000`. It maps the segments, stack, thread-local blocks and two system pages.
+2. `title_by_hash()` identifies the unmodified image. `cfg_title_set()` sets the region and language.
+3. `apply_patches()` rewrites the three instruction classes in the native guest.
+4. `hle_init()` fills the system pages, maps VRAM and initializes the threads. `protect_image()` sets the final access rights.
+5. The native guest installs the safety net. The log shows `seccomp=on` or `seccomp=off`.
+6. With a boundary, RomFS and known title, the guest [reads two actor archives](05-hle-kernel-and-services.md#fsuser) into the file cache.
+   On a fresh start it also requests read-ahead for `/sound/QueenSound.bcsar`.
+7. For savestates, `state_image_set()` records the image identity after instruction rewrites and before title patches.
+8. The guest applies the poll yield and requested levers. It reports whether the optional interpolation and boots hooks are available.
+9. The guest locks the save directory and recovers any interrupted commit. If requested, it loads the savestate.
+10. The guest installs the fault handler before it sets up capture or the boundary. The write tracker can then forward unrelated faults.
+11. On a load, `state_run_loaded()` resumes the saved threads. Otherwise `guest_enter()` starts the game at `0x00100000` with `sp = 0x10000000`.
 
-The title patches and levers come after the savestate code has hashed the game image. So a
-savestate has the same image hash with and without a lever.
+The unmodified program hash selects the region. The [savestate identity](../savestate.md) includes the instruction rewrites.
+The guest computes it before title patches so that a camera setting does not change the image identity.
 
 ## Address space
 
-The guest process copies the 3DS user address space one to one. The game code uses absolute
+The guest process maps each 3DS region at its original virtual address. The game code uses absolute
 addresses, so every region must be at its 3DS address. The loader itself is linked at
 `0x60000000`, so nothing of ours is below `0x40000000`.
 
@@ -69,6 +60,9 @@ The first action of the loader is one `mmap` of the whole range `0x00100000`–`
 `PROT_NONE`, `MAP_NORESERVE` and `MAP_FIXED_NOREPLACE`. After that, the C library and the kernel
 cannot put an allocation into the guest range. If something is there already, the `mmap` fails and
 the loader stops with "the guest address range 0x00100000-0x40000000 is not free".
+
+The image and stack ranges below show the USA Rev 1 layout. Use the ELF headers for other builds.
+The heap and linear heap ranges describe potential mappings. The guest commits individual pages on request.
 
 | Range | Contents | Mapped by | Game access |
 | --- | --- | --- | --- |
@@ -88,7 +82,7 @@ the loader stops with "the guest address range 0x00100000-0x40000000 is not free
 The constants are in `runtime/guest/guest.h` (`kGuestBase`, `kStubBase`, `kStackTop`,
 `kConfigPage`, `kSharedPage`, `kTlsBase`). Code uses these names and never an address literal.
 
-Notes on the table:
+### Address and access constraints
 
 - The stub area is inside the 3DS code region on purpose. An ARM branch reaches ±32 MiB, so a
   branch in the game code at `0x00100000`–`0x005C8000` reaches `0x01000000` directly.
@@ -99,9 +93,6 @@ Notes on the table:
   The date is a fixed start date, measured against the virtual clock.
 - Each game thread has one thread-local block. The request buffer of service requests is at
   `+0x80` in the block, 0x100 bytes.
-
-All these regions map at their exact addresses on the device. The spike measured this on
-2026-11-25.
 
 ## Loading the game image
 
@@ -131,18 +122,11 @@ Three kinds of instruction cannot run unchanged in a Linux process. `apply_patch
 `runtime/guest/patch.cpp` scans the executable segment word by word, once, at load time. A word
 scan is necessary because no complete list of the code exists.
 
-| Kind | Bit test on the word `w` | Sites in the game | Replacement |
-| --- | --- | --- | --- |
-| `svc N`: unconditional with `N < 0x80`, or conditional with `0 < N < 0x80` | `(w & 0x0FFFFF80) == 0x0F000000`, `w >> 28 != 15`, and (`w >> 28 == 14` or `(w & 0x7F) != 0`) | 326 (322 unconditional, 4 conditional) | `b<cond>` to a stub that enters `svc_common` |
-| Thread-register read `mrc p15, 0, Rt, c13, c0, 3`, any condition | `(w & 0x0FFF0FFF) == 0x0E1D0F70` and `w >> 28 != 15` | 221 (53 conditional) | `b<cond>` to a stub that loads the game's thread-local address into `Rt` |
-| CP15 barrier `mcr p15, 0, Rt, c7, c10, 4` or `…, 5`, any condition | `(w & 0x0FFF0FDF) == 0x0E070F9A` and `w >> 28 != 15` | 61 (1 conditional) | in place: `DSB SY` (`0xF57FF04F`) or `DMB SY` (`0xF57FF05F`) |
-
-The counts were measured on the whole code segment of the game image on 2026-11-25. The guest
-prints them at each start:
-
-```
-guest: patch svc=326 tls=221 barrier=61 cond_svc_like=1261 stub_bytes=10484
-```
+| Kind | Bit test on the word `w` | Replacement |
+| --- | --- | --- |
+| `svc N`: unconditional with `N < 0x80`, or conditional with `0 < N < 0x80` | `(w & 0x0FFFFF80) == 0x0F000000`, `w >> 28 != 15`, and (`w >> 28 == 14` or `(w & 0x7F) != 0`) | `b<cond>` to a stub that enters `svc_common` |
+| Thread-register read `mrc p15, 0, Rt, c13, c0, 3`, any condition | `(w & 0x0FFF0FFF) == 0x0E1D0F70` and `w >> 28 != 15` | `b<cond>` to a stub that loads the game's thread-local address into `Rt` |
+| CP15 barrier `mcr p15, 0, Rt, c7, c10, 4` or `…, 5`, any condition | `(w & 0x0FFF0FDF) == 0x0E070F9A` and `w >> 28 != 15` | in place: `DSB SY` (`0xF57FF04F`) or `DMB SY` (`0xF57FF05F`) |
 
 ### Why each kind is rewritten
 
@@ -153,8 +137,7 @@ guest: patch svc=326 tls=221 barrier=61 cond_svc_like=1261 stub_bytes=10484
   thread-local block. In the guest process, the C library owns this register for its own
   thread-local storage. We cannot give it to the game.
 - **CP15 barriers.** ARMv8 still accepts the ARMv6 barrier encodings, but the kernel traps and
-  emulates each one (`abi.cp15_barrier=1`). The spike measured about 0.4 µs per barrier (359 ns).
-  The ARMv7 `DSB` and `DMB` do the same work and run natively.
+  emulates each one (`abi.cp15_barrier=1`). The ARMv7 `DSB` and `DMB` do the same work and run natively.
 
 A conditional barrier becomes an unconditional `DSB` or `DMB`. A barrier only orders memory
 accesses, so one extra barrier has no effect on the results.
@@ -165,23 +148,16 @@ branch is skipped exactly when the original instruction was skipped.
 ### What is left alone on purpose
 
 - **Conditional `svc 0` words.** The word `0x3F000000` is `svclo #0`, and it is also the float
-  `0.5`. The word `0xBF000000` is `svclt #0` and also `-0.5`. The literal pools of the game hold
-  1261 such words and no other word of that shape. The 3DS has no kernel call 0. So the patcher
+  `0.5`. The word `0xBF000000` is `svclt #0` and also `-0.5`. The literal pools contain both values. The patcher
   counts these words as `cond_svc_like` and does not change them.
 - **Thumb code.** The game image has no Thumb `svc`. The patcher scans ARM words only.
 
-The patcher trusts a pattern only when enough bits are fixed that a data word cannot match by
-chance. An unconditional `svc` has 25 fixed bits, a conditional one 21, a thread-register read
-20 and a barrier 23. On the game image, each of the four conditional `svc` words with `N != 0` is
-an instruction in a recovered code block.
-
-Three rewritten words are outside every block that our block recovery finds: two `svc` and one
-barrier. An independent review judged them to be code in functions that the block recovery does
-not reach. No run has executed them so far.
+Instruction masks reduce the chance of a match in a literal pool. They cannot establish that a word is an instruction.
+Before applying a mask to another build, inspect the matching sites and the data that the surrounding code references.
 
 ## Stubs
 
-The stubs are our own code. The patcher writes them into the stub area at `0x01000000` while the
+The patcher writes them into the stub area at `0x01000000` while the
 area is read-write, then makes the area R+X and clears the instruction cache.
 
 The first stub, at `0x01000000`, is the return trap (see [Thread start](#thread-start)):
@@ -218,9 +194,6 @@ stub+0x08  b    site + 4
 pointer is a constant that the linker fixes. The patcher measures it once, and the loader stops if
 it does not fit into a 12-bit load offset. Each game thread reads its own `g_cpu.guest_tls`, which
 holds the address of its own thread-local block.
-
-The synthetic test program `tests/guest/smoke.s` has one instruction of each kind and checks the
-results itself. `tests/guest/run.sh` checks the counts `svc=7 tls=3 barrier=2 cond_svc_like=1`.
 
 ## How a kernel call travels
 
@@ -273,10 +246,7 @@ with its log output needs more. During the call, at most 12 bytes of the game st
 for a short time.
 
 A handler changes only the result registers of its call, usually `r0` and `r1`. All other
-registers, the flags, `FPSCR` and `d0`–`d15` come back as the game left them. A 3DS kernel call
-behaves the same way, and the game code depends on it. Tests prove this for the core registers
-and the flags: a build that skips either restore fails. For `d0`–`d15` the restore exists, but no
-test proves it, because no current handler changes these registers.
+registers, the flags, `FPSCR` and `d0`–`d15` come back as the game left them. The game relies on this register preservation.
 
 After a savestate load, the same restore tail continues a thread that waited in a kernel call
 (`guest_resume` in `entry.s`). [Kernel and services](05-hle-kernel-and-services.md)
@@ -298,8 +268,7 @@ returns instead of calling `ExitThread` reaches it, and the process stops with
 `guest: STOP guest thread returned from its entry 0x…`.
 
 The return address is fixed at `0x01000000`, not the address of `guest_return_trap` in the
-loader. The game pushes `lr` onto its stacks, and some thread stacks are in the linear heap. A
-frame recording contains the linear heap. With the loader's own address, every new guest build
+loader. The game pushes `lr` onto its stacks, and some thread stacks are in the linear heap. Frame records can include that memory. With the loader's own address, every new guest build
 would change the heap contents in every recording. With the fixed address, the heap contents are
 identical across guest builds.
 
@@ -326,22 +295,12 @@ the result is the same as on the fast path: only the result registers change.
 
 The handler runs on its own 64 KiB signal stack, never on the game stack.
 
-| Path | Cost per call on the device | Source |
-| --- | --- | --- |
-| Rewritten site (branch to stub) | about 6 ns (5.84 ns) | spike, 2026-11-25 |
-| Safety net (`SIGSYS`) | about 6 µs (6055 ns) | spike, 2026-11-25 |
-
-The safety net is a thousand times slower. It is a net for correctness, not a path that the game
-should use. Each `slow path` line names a site that the patcher should rewrite.
-
-`qemu-arm` does not implement seccomp. On the host the guest prints `guest: net seccomp=off`, and
-the device prints `seccomp=on`. So a host test must never execute an unrewritten `svc`. A run that
-prints a `slow path` line on the device is a run that the host cannot repeat.
+A `slow path` line identifies a site that the patcher missed. Determine the instruction and its calling convention before extending the rewrite.
+Check that the safety net is active on the target firmware. The host runner cannot provide the same protection.
 
 ## The fault handler
 
-A wrong pointer in the game code or in our code causes `SIGSEGV` or `SIGBUS`. Without help, the
-process ends with exit code 139 and no information. `fault_stop_install()` in
+A wrong pointer in the game code or in our code causes `SIGSEGV` or `SIGBUS`. `fault_stop_install()` in
 `runtime/hle/svc.cpp` installs a handler for both signals. It writes one line, with `write(2)`
 only, because a signal handler must not call `printf`:
 
@@ -357,77 +316,33 @@ guest: STOP data abort at pc 0x… (guest code|host code), address 0x…, lr 0x�
 | `thread slot` | the slot of the game thread that held the guest lock; 0 is the main thread |
 
 After the line, the handler puts the default action back and returns. The instruction faults
-again, and the process ends by the signal as before (exit 139 or 135). The exit code stays the
-same, so tests that expect a crash still work.
+again, and the process ends by the signal as before (exit 139 or 135).
 
 With `--capture` or `--boundary` there is a second `SIGSEGV` handler. It write-protects pages of
 the linear heap and catches the first write to each one. It gives every fault that is not its own
 to the fault handler. [Boundary and app](08-boundary-and-app.md) explains why.
 
-## The 64-bit guest: translated code
-
-The CPU of the RG DDS (Snapdragon SG6275P) has no 32-bit state, so it cannot execute the game code.
-For it there is a second guest process, `tools/build-guest64.sh`: the same loader, HLE and title
-patches, with `runtime/guest64/jit.cpp` in the place of `entry.s`, `patch.cpp` and `trap.cpp`. It
-translates ARMv6K and VFPv2 code to AArch64 when the game first reaches it, one block at a time,
-and keeps the result. The head of `jit.cpp` lists which host register holds what.
-
-- **Nothing is patched for calls.** A `svc`, the thread register and the barriers are translated.
-  The title patches still write into the image and the stub area, before anything is translated.
-- **The addresses are the same.** The process is linked above 4 GB, so the game's whole address
-  space is free and a guest address is a host address.
-- **Unknown code ends the run by name** when the game reaches it, not when a block is translated up
-  to it: `guest: STOP jit: <what> at 0x<address> word 0x<word>`. Data can follow a block's exits.
-  Thumb, `SWP`, `MSR` with a constant, the `QADD` family, and FPSCR vectors and traps are not
-  built. The .text of the USA image has none of them (searched on 2026-12-16); the other titles'
-  images were not searched.
-- **The CPU needs FlagM** (ARMv8.4); the guest refuses to start without it.
-- **A data abort names the game's address**, as on the 32-bit guest. There is no safety net for
-  calls (`seccomp=off` in the log): no untranslated `svc` can run.
-- **Savestates** work, but not across the two guests: the image's bytes differ, and the load is
-  refused by name.
-
-The 32-bit guest of the RG DS and the RG DS Plus is not touched by this. The shared sources have
-`#if defined(__aarch64__)` in three files, and its stripped binary was byte for byte the same
-before and after (2026-12-16).
-
-`tests/guest64` runs every synthetic program, random code and the savestate scripts under both
-guests and compares them. Measured on the RG DDS on 2026-12-16 with 6000 frames of the boss
-recording: 0.69 to 0.94 ms a frame, the mean of each 600.
-
 ## Title patches
 
-The table gives USA Rev 1 addresses. Each title has a row in `runtime/guest/title.cpp`. Each patch first
-checks the original word at its address. A game image with another word there is refused by name:
-`guest: FAIL patch: …` or `guest: FAIL lever: …`. An image with no code at that address, such as a
-synthetic test program, is left alone.
+The addresses in this example apply to USA Rev 1. [Each build](../../runtime/guest/title.cpp) has its own row.
+Each patch checks the original instruction at the target address.
+If a required patch fails, the guest reports `guest: FAIL patch: …` or `guest: FAIL lever: …`.
+With `--interp-offer 1` or `--boots`, the guest reports an unavailable hook and continues without the feature.
 
 | Title patch | Address | When | What it does |
 | --- | --- | --- | --- |
-| Poll yield | `0x00494BE4` | always | A polling loop calls into the scheduler on each pass |
+| Poll yield | `0x00494BE4` | Known image with a matching site | A polling loop calls into the scheduler on each pass |
 | Frame divider (lever 4) | `0x0041AF74`, `0x003FD3C4` | `--lever 4` | The game draws at each VBlank instead of each second one |
 | Full panel (lever 8) | `0x00478F30`, `0x00478FD8`, `0x0047905C` | `--lever 8` | The camera shows more of the scene above and below |
-| Picture in between (lever 1024) | `0x00416398` and four places in the draw `0x00418B88` | `--lever 1024` | An optional extra picture per step in all three regions |
-| Boots on the d-pad | `0x0034D1F4` | `--boots <n>` (the app's game run) | A d-pad press uses the Iron or Hover Boots; USA Rev 1 only |
+| Picture in between (lever 1024) | `0x00416398` and four places in the draw `0x00418B88` | `--interp-offer 1` or `--lever 1024` | An optional extra picture per step in all three regions |
+| Boots on the d-pad | `0x0034D1F4` | `--boots <n>` when available | A d-pad press uses the Iron or Hover Boots; USA Rev 1 only |
 
 ### The boots on the d-pad
 
-The guest's `--boots` places one hook, in the player's button routine (`0x0034CC78`). The routine
-returns early wherever the game takes no item. Its loop looks for a newly pressed item button; with
-none, and the d-pad's left or right newly down, the stub at `0x010FF400` gives item 69 (Iron Boots)
-or 70 (Hover Boots) to the game's own use of an item, `0x0034D688`. That function puts the boots on,
-or takes them off when they are worn, with their sound. The d-pad's boots keep the rules of a slot:
-not for a child, only boots that are owned, and not while one of the four state bits is set that
-keep a slot with boots greyed out (`0x00476C24`). `runtime/hle/boots.cpp` has the addresses.
-
-Checked on the host with the 100 % save (2026-12-18), on both guests: left puts the Iron Boots on,
-right changes to the Hover Boots, the same key takes them off. The game ignores a second press that
-comes too soon: 51 frames after the first it did nothing, 55 frames after it did, the same for the
-d-pad and for a touch on slot I.
-
-Which boots is the app's word (`app_boots`), read at each press. EUR and JPN have no address for the
-hook yet; the guest says `guest: boots not offered: <why>` and plays on. A recording holds the d-pad
-but not the choice, so a replay needs the settings it was played with.
+This optional patch redirects a D-pad press through the game's item-use function.
+The game still checks whether the player owns the item, whether the character can wear it and whether the current state permits it.
+The app supplies the mapping in `app_boots`. The [handler](../../runtime/hle/boots.cpp) reads the mapping on each press.
+Only the USA Rev 1 image has verified hook addresses. The other builds can continue without this feature.
 
 ### Poll yield
 
@@ -435,13 +350,13 @@ When the player watches a vision at a Sheikah stone, the game starts a movie thr
 0x34. Its state loop (`sub_004946B4`) reads a state byte under a lock. While the byte is above 1,
 it branches back with `bhi` at `0x00494BE4`. It makes no kernel call in that wait.
 
-The thread that changes the byte is the main thread at priority 0x30. It sleeps on the virtual
-clock, and the virtual clock moves only when no thread can run. The poller can always run, so the
-clock never moves and the run hangs.
+The main thread changes the byte. It has priority 0x30 and sleeps until a virtual wake time.
+The polling loop makes no calls, so it advances no ticks. It also keeps the scheduler from reaching idle.
+Without a yield, the main thread cannot wake.
 
-`poll_patch()` changes the `bhi` into a `bhi` to a stub with the layout of a kernel-call stub. The
-stub carries the number `0x100` (`kSvcPollYield`), which no `svc` instruction can have. Its
-"site + 4" word is the original branch target `0x004946D8`. The handler `threads_poll_yield()`
+`poll_patch()` redirects the branch to a stub. In the native guest its literal table contains the private
+call number `0x100` (`kSvcPollYield`) and the original branch target `0x004946D8`.
+The handler `threads_poll_yield()`
 gives the CPU to the best ready thread. If no other thread is ready, the clock moves to the next
 idle event, and the poller is ready again after that. The loop end (state 0 or 1) is unchanged.
 [Kernel and services](05-hle-kernel-and-services.md#threads) explains the parked poller.
@@ -456,202 +371,86 @@ constant 2. The frame start at `0x0041AF74` sets the earliest VBlank for the pre
 2". The present at `0x003FD3C4` adds 2 to a frame counter. The lever changes both constants
 to 1.
 
-A spike showed that the game logic steps once per picture. So with this lever the game draws 60
-pictures a second and also runs twice as fast. The lever is a measuring tool, not a way to play.
-It prints `guest: lever divider 1`.
+The game runs one logic step per regular draw. Halving the divider also doubles the speed of the game.
+Keep the divider in place for normal play. Use [an intermediate draw](#picture-in-between-lever) to change picture cadence independently.
 
 ### Full-panel lever
 
-The top screen is 400×240 (5:3). The upper panel of the RG DS is 640×480 (4:3). Without this
-lever, the app shows the top screen with black bars above and below.
+The top screen is 400×240 (5:3). Both handhelds have 4:3 panels, 640×480 on the RG DS and 1024×768 on the Plus.
+Without this lever, the app shows the top screen with black bars above and below.
 
-The camera update of the game (`0x00478DEC`) computes three perspective matrices from a vertical
-angle and the aspect 400/240. It stores the vertical scale with one store instruction at three
-addresses. The lever changes each store into a `bl` to one stub. The stub stores 0.8 times the
-value instead. The view then covers 1.25 times more vertically and the same horizontally: 4:3
-instead of 5:3. The game draws this wider view squashed into the same 400×240, and the app
-stretches the top screen by 1.25 vertically. Everything that the game computes from these
-matrices, the stereo pair included, sees the wider view.
+The game's camera update (`0x00478DEC`) computes three perspective matrices from a vertical angle and the aspect ratio 400/240.
+The patch replaces the store of the vertical scale at each site with a `bl` to a common stub.
+The stub multiplies the scale by 0.8. Each view, including the stereo pair, then covers 25% more height at the same width.
+The game draws this taller view into the original 400×240 image. When the app fits the picture to a 4:3 panel,
+the vertical scale is 1.25 times the horizontal scale. The two scale factors cancel and preserve the shapes in the scene.
 
 The stub is in the last page of the stub area, at `0x010FF000`. It keeps every register except
 `lr`, and saves `s15` on the stack.
 
-The maintainer accepted the full panel on the device on 2026-12-03, and it is part of the app's
-default since then. Since 2026-12-04 the default lever mask is 24: the full panel (8) plus a
-renderer lever (16). The renderer lever keeps the 2D layer of the top screen at 1:1. [Graphics](06-graphics.md)
-explains the renderer side. The guest prints `guest: lever panel` when the full panel is on.
+The app combines the camera change with a correction for the 2D layer.
+The guest gets the camera bit. The renderer gets the HUD bit.
+See [screen geometry](03-rg-ds.md#screen-geometry) and [the full-panel view](06-graphics.md#the-full-panel-view).
 
 ### Picture-in-between lever
 
-Lever bit 10 (`--ei lever 1024` in the app, which then queues the pictures one refresh apart)
-asks for it, and a title without the hooks ends the run. The player's game has it offered
-instead: the app gives the guest `--interp-offer 1`, the guest places the hooks when the title has
-them (`guest: interp offered`, else `guest: interp not offered: <why>` and the game plays on at 30),
-and the in-game menu's "Pictures a second" switches the pictures in between on and off while the
-game runs (boundary.h `app_interp`, read at each step). The default is on on the RG DDS and off on
-the RG DS and the RG DS Plus. The logic still steps at 30 Hz. Each step
-is drawn twice: first with the camera and the model matrices half way between the last step and
-this one, then as the game draws it. The top screen gets a picture at every VBlank.
+The player passes `--interp-offer 1`. The guest reports `guest: interp offered` when it can install the hooks.
+Otherwise it reports `guest: interp not offered: <why>` and the game continues at 30 FPS.
+An explicit `--lever 1024` requires the hooks and fails if they are unavailable.
 
-In all three decoded images, the main loop calls the draw at `0x00418B88` with a
-`bl` at `0x00416398` (checked on 2026-12-24). The sort call at draw offset
-`0x28` targets `0x0041AC64` (USA), `0x0041AC88` (EUR) or `0x0041AC3C` (JPN).
-`interp_patch()` follows the branch in each image. The other draw offsets and
-checked instructions match.
+All supported devices default to 60 FPS. The menu can change `app_interp` at run time.
+The game logic still advances at 30 Hz. When the checks below permit it, the guest draws the upper view twice.
+The intermediate picture uses the camera and model poses halfway between the preceding step and the current step.
+The regular picture uses the current values. Only the regular draw updates the bottom screen.
 
-To locate the top VBlank counter, start at each row's `divider_frame`.
-The load 12 bytes before it reads the pointer at `divider_frame + 0x10`.
-The game reads the word at that pointer plus 8, adds two and stores the
-earliest presentation time at renderer offset `0x8C`. This gives the same
-counter address, `0x0054CC3C`, in all three images.
+The patch intercepts the call to the draw routine. It also redirects selected calls inside that routine.
+[The interpolation code](../../runtime/hle/interp.cpp) keeps the last real camera and pose in memory that the game does not use.
 
-The lever sends the main loop's call to a stub, and four
-places inside the draw to four more (`interp_patch()`; the stubs are at `0x010FF200`). They carry
-numbers from `0x101` on, like the poll yield's. The work is in `runtime/hle/interp.cpp`:
+```text
+                 One game step
+                       │
+        Can the guest draw an extra view?
+             ┌── yes ──┴── no ──────────┐
+             ▼                          │
+     Save the current pose              │
+     Blend the camera and bones         │
+     Draw the intermediate upper view   │
+     Restore the current pose           │
+             └──────────────────────────┤
+                                        ▼
+                       Draw the regular upper and lower views
+```
 
-- **Blend.** The draw queue names the models. Their world matrices (one per bone) and the camera
-  (eye, projections, view) are kept from step to step in the loader's own memory. A rotation is
-  blended as a quaternion, so a fast turn keeps its size. After the picture in between, the true
-  values go back.
-- **Once a step.** The draw also sorts the queue and runs seven updates (the HUD's, texture
-  animations). These run in the picture in between and are left out of the true one. Run twice,
-  the game crashed at a scene change. The bottom screen is drawn with the true picture only.
-- **Circular wipe.** The transition at a shop door writes nine pairs of texture coordinates
-  into the next vertex buffer once per step (USA Rev 1, call at `0x45F958` to `0x317D1C`).
-  The pointer at `0x531274` is shared by the three images. The buffer index at offset
-  `0x124` advances during the draw. Restore it after the extra draw so both pictures use
-  the updated coordinates. Otherwise one buffer keeps its initial values throughout the wipe.
-- **No blend.** At a camera cut, without a camera, or when a VBlank has passed already, the step has
-  one picture. A model that was put somewhere else is drawn where it is now.
-- **Load.** An app that falls behind slows the guest's VBlanks, which the VBlank check misses.
-  Three occupied frame slots (`capture_backlog`) or a render thread using at least 90 % of a
-  CPU over four steps (`app_busy_us`) start a recovery period. On Linux the guest also
-  checks the audio reserve. With the usual target of 16 blocks, ten or fewer unread blocks
-  start recovery even with frame slots free. Eight consecutive clear steps restore the full rate.
-  During recovery the Linux player can draw an extra picture on alternate game steps if 11–16 blocks
-  remain and the CPU check is clear. A busy CPU or low reserve always rules that picture out.
-  Without active playback at the tested target, recovery uses one picture per step throughout.
-  For comparison, bit 14 of `--lever` disables the alternate pictures during recovery. Bit 13
-  disables both uses of the reserve. The audio target, DSP and game clock stay the same.
-- **Savestates.** None is made while blended values are in memory. A request waits for the next
-  VBlank pair. Format 5 preserves the last real camera and pose so the next draw can blend
-  immediately. Formats 3 and 4 start with a camera cut. The new player measures queue and
-  sound levels afresh, so it may still skip a picture at a different step.
+| Constraint | Implementation |
+| --- | --- |
+| Preserve rotations | Interpolate bone rotations as quaternions. A linear blend of matrix elements could shrink a rotating model. |
+| Run each update once | Sort the queue and update HUD and texture state once per step. If the intermediate draw ran these updates, skip them in the regular draw. |
+| Keep draw buffers consistent | Restore side effects that select the next buffer. For example, a circular door wipe must use the updated texture coordinates for both draws. |
+| Avoid blending across a discontinuity | Omit the intermediate picture at a camera cut, without a previous camera or after the expected VBlank. Keep a relocated model at its new position. |
+| Prevent overload | Use the [frame queue and audio reserve](09-performance.md#adaptive-60-fps) to decide when to omit the optional draw. |
+| Preserve savestates | Save only after restoring the real values. The previous pose lets the next step interpolate after a load. |
 
-The 3D scene of a step reaches the screen one present after the bottom screen's picture. With a
-second present in each step the true pictures come one VBlank earlier than without the lever, and
-the pictures in between take their old place. Over the boss recording (13184 frames, 2026-12-17, on
-the host) all 6402 true top pictures are the same to the pixel: 6375 one VBlank earlier, and 27,
-after a step with one picture, at the old place. The bottom screen's picture is the same at each
-frame, and so are the save files.
-
-On 2026-12-28 the Plus replayed `20261228-194958-transition60` from frame 5131 at 2×
-with adaptive 60 FPS. Separate runs captured adjacent upper panel pictures. At frames
-5316–5317 the absolute change in mean RGB (0–255) fell from 78.30 to 0.03. At 5761–5762
-it fell from 79.45 to 0.02. Over the complete fades in the host Vulkan replay
-(5300–5389 and 5740–5829), the largest changes fell from 80.56 and 81.66 to 6.24
-and 6.41. The same input at 30 FPS gave 6.27 and 6.40.
-
-What is drawn from vertices that the game computes itself (particles, some effects), texture
-animations and the HUD are not blended: they change every second picture. [Performance](09-performance.md)
-has the cost. The guest prints `guest: lever interp`, and `guest: interp …` at the end of a
-`--frames` run.
+Particles generated by the game, texture animations and the HUD can remain at the logic rate.
+For a different title, identify which work the draw routine performs before attempting to execute it twice.
 
 ## Differences between the ARM11 and the device CPU
 
-The game was written for an ARM11 MPCore (ARMv6K with VFPv2). The Cortex-A55 runs ARMv6K user
-code in AArch32 state with the same results, with one exception.
+Kernel support for deprecated instructions depends on the firmware. The guest can avoid that dependency for the barriers it rewrites.
 
-| Item | ARM11 (3DS) | Cortex-A55 (device) | Effect on the game |
+| Item | ARM11 (3DS) | Cortex-A55 in AArch32 | Effect on the game |
 | --- | --- | --- | --- |
 | VFPv2 short-vector mode (`FPSCR.LEN`, `FPSCR.STRIDE`) | supported | not supported; the field reads back 0 | none: the game writes `FPSCR` once, with vector length 0 |
-| CP15 barriers | native | trapped and emulated by the kernel | rewritten to `DSB`/`DMB` |
-| `SWP` | native | trapped and emulated by the kernel (`abi.swp=1`) | none: the game has no `SWP` |
+| CP15 barriers | native | can trap into the kernel | rewritten to `DSB`/`DMB` |
+| `SWP` | native | requires kernel support for the legacy instruction | The game does not use `SWP`. |
 | Thread register (`c13, c0, 3`) | the kernel sets it for the game | owned by the C library | rewritten to a stub |
 | `svc` | 3DS kernel call | Linux system call in `r7` | rewritten to a stub |
 
-The spike compared 32 CPU result words between the device and `qemu-arm -cpu arm11mpcore`. The
-words covered VFPv2 arithmetic, flush-to-zero and default-NaN mode, conversions and compare flags.
-They also covered `SWP`, `LDREX`/`STREX`, the ARMv6 media instructions, long multiply, unaligned
-loads, the carry chain and ARM-Thumb interworking. All 32 words were identical in three runs.
+Preserve the floating-point environment across every handler. The guest restores `FPSCR` and `d0`–`d15`.
+A title that relies on short vectors needs a separate solution. The absence of a fault does not establish correct arithmetic.
 
-The single `FPSCR` write of the game sets flush-to-zero and default-NaN with a vector length of 0.
-If a future game version requested short-vector mode, the results would be wrong without any
-error. We have no check that would catch that.
+## Implementation
 
-The handlers must keep `FPSCR` and `d0`–`d15` unchanged, and `runtime/` is never compiled with
-`-ffast-math`. The game's floating-point state is the game's.
-
-## Running on the host
-
-On the development PC, the guest process runs under `qemu-arm`. Always start it through
-`tools/run-guest.sh`:
-
-```
-sh tools/run-guest.sh <image.elf> <seconds> <guest-binary> [guest arguments]
-```
-
-The script does three things:
-
-- It starts `qemu-arm` in a private pid namespace (`unshare -Urpf --mount-proc`). The 32-bit C
-  library refuses process ids above 65535, and a desktop Linux gives out larger ones. In the
-  namespace, the ids start at 1.
-- It ends a guest that runs longer than the time limit. The exit code is then 137, with no named line.
-- It prevents core files. A core file of the guest would hold the game memory.
-
-On the device the process id limit is 32768, so the guest runs there without a namespace.
-
-The host and the device give the same log lines for the same run. The first measured runs on
-2026-11-25 were identical on both. The only difference is `seccomp=off` on the host. The virtual
-clock makes this possible: see [Kernel and services](05-hle-kernel-and-services.md#the-virtual-clock).
-
-## Output contract
-
-The tests read these lines, so their wording is fixed. `docs/guest-process.md` §3 has the full
-contract. The most important lines:
-
-| Line | Meaning |
-| --- | --- |
-| `guest: image exec 0x…+0x… end 0x… entry 0x… stack 0x…` | The game image is mapped |
-| `guest: patch svc=N tls=N barrier=N cond_svc_like=N stub_bytes=N` | The counts of rewritten instructions |
-| `guest: net seccomp=on\|off` | Whether the safety net is active |
-| `guest: enter pc=0x… sp=0x…` | The first game instruction is next |
-| `svc 0xNN Name r0=… r1=… r2=… r3=… r4=… lr=… site=…` | One kernel call, with the registers that the game set |
-| `guest: STOP unimplemented svc 0xNN Name at site 0x…` | A kernel call with no handler |
-| `guest: STOP <reason>` | A handler met a request that we did not make |
-| `guest: STOP data abort at pc …` | A fault, see [The fault handler](#the-fault-handler) |
-| `guest: END after <n> frames` | `--frames <n>` ended the run |
-| `guest: EXIT ExitProcess` | The game ended itself |
-| `guest: FAIL <what>: …` | The image or a command-line argument was refused |
-
-The first STOP line of a run names the next work. Implement that request, run again, and read the
-next STOP line.
-
-| Exit code | Meaning |
-| --- | --- |
-| 0 | The game called `ExitProcess` |
-| 2 | Load or patch failure, a refused argument, or a frame recording that could not be written |
-| 3 | `STOP`: a request with no handler |
-| 4 | `END`: `--frames` ended the run |
-| 5 | `END`: the app asked the guest to stop |
-| 6 | `END`: the app is gone |
-| 7 | `END`: the app asked for a savestate load; it starts a new guest |
-| 137 | The time limit of `tools/run-guest.sh` killed the guest |
-| 139, 135 | `SIGSEGV`, `SIGBUS` after a `data abort` line |
-
-A run of the real game must always pass `--frames`. Without it, only the time limit ends the run,
-with exit code 137 and no named line.
-
-## Sources
-
-- `docs/guest-process.md` §1–§9: address space, rewritten instructions, stubs, safety net, call path, output contract
-- `runtime/guest/guest.h`: address constants, `GuestCpu` layout and offsets
-- `runtime/guest/loader.cpp`: reservation, image checks, mapping order, guest range table
-- `runtime/guest/patch.cpp`: bit tests, fixed-bit counts, stub encodings, return trap
-- `runtime/guest/entry.s`: `guest_enter`, `svc_common`, `guest_return_trap`, `guest_resume`
-- `runtime/guest/trap.cpp`: seccomp filter, `SIGSYS` handler, signal stack size
-- `runtime/guest/main.cpp`: start sequence, poll yield, the divider, panel and picture-in-between levers
-- `runtime/hle/svc.cpp`: fault handler and its line, `hle_init()` system page fields
-- `runtime/hle/interp.cpp`: the picture in between
-- `runtime/hle/ipc.h`: lever bits 4, 8 and 1024
-- `tools/run-guest.sh`: pid namespace, time limit, no core files
+- [Loader](../../runtime/guest/loader.cpp), [address constants](../../runtime/guest/guest.h) and [title table](../../runtime/guest/title.cpp)
+- [Instruction rewriter](../../runtime/guest/patch.cpp), [assembly entry points](../../runtime/guest/entry.s) and [safety net](../../runtime/guest/trap.cpp)
+- [Dispatcher](../../runtime/hle/svc.cpp) and [thread scheduler](../../runtime/hle/threads.cpp)
+- [Title patches](../../runtime/guest/main.cpp), [interpolation](../../runtime/hle/interp.cpp) and [renderer flags](../../runtime/pica/replay/pipeline.h)

@@ -64,12 +64,16 @@ constexpr u32 oCPSR = offsetof(GuestCpu, cpsr), oFPSCR = offsetof(GuestCpu, fpsc
 void e(u32 w) { *g_p++ = w; }
 // A block is translated past a conditional exit, and what follows two exits with opposite
 // conditions can be data (the game, 0x003D9A78: a float after popeq, beq). So an unknown word that
-// is not the first of its block ends the block before it, and stops the run by name only when the
-// game gets there. g_not_first: the word being translated is such a one.
+// is not the first of its block ends the block before it. At block entry a conditional word
+// still needs a runtime flag check. In both cases discard any code emitted for the word.
 jmp_buf g_before_word;
-bool g_not_first = false;
+bool g_defer_stop = false;
+const char* g_stop_reason = nullptr;  // a string literal, also valid when the block runs
 [[noreturn]] void stop(u32 pc, u32 w, const char* what) {
-  if (g_not_first) longjmp(g_before_word, 1);
+  if (g_defer_stop) {
+    g_stop_reason = what;
+    longjmp(g_before_word, 1);
+  }
   fprintf(stderr, "guest: STOP jit: %s at 0x%08x word 0x%08x\n", what, pc, w);
   exit(3);
 }
@@ -240,6 +244,11 @@ void put_fpscr() {
   imm(T2, 0x9F); alu(AND, T2, T2, T1); e(0xD51B4420u | T2);
   imm(T2, 0xF000009Fu); alu(BIC, T1, T1, T2); ldst(2, 0, T1, CPU, oFPSCR);
   ubfx(T1, T1, 22, 4); alu(ORR, T1, ZR, T1, LSL, 22); e(0xD51B4400u | T1);
+}
+void address(u32 rd, const void* ptr) {
+  const u64 a = u64(ptr);
+  for (u32 i = 0; i < 4; ++i)
+    e((i ? 0xF2800000u : 0xD2800000u) | (i << 21) | (u32(a >> (16 * i)) & 0xFFFF) << 5 | rd);
 }
 void call(const void* fn);
 extern "C" [[noreturn]] void jit_stop_fpscr(u32 pc, u32 value) {
@@ -911,13 +920,24 @@ void translate_block(u32 start) {
   volatile u32 pc = start, n = 0, origins = 0;
   u32* volatile word = g_p;
   if (setjmp(g_before_word) != 0) {
-    g_not_first = false;
+    g_defer_stop = false;
     g_p = word; g_origins = origins;
-    jump(pc);
+    if (pc != start) {
+      jump(pc);
+    } else {
+      // Only a conditional STOP is deferred at block entry. Test NZCV on every visit.
+      const u32 w = rdw(start);
+      g_origin[g_origins++] = {u32(g_p - g_code), start};
+      u32* h = hole();
+      imm(0, start); imm(1, w); address(2, g_stop_reason);
+      call(reinterpret_cast<const void*>(&stop));
+      bcond_to(h, (w >> 28) ^ 1, g_p);
+      jump(start + 4);
+    }
   } else {
     for (;;) {
       if (pc >= end || n >= 200) { jump(pc); break; }
-      word = g_p; origins = g_origins; g_not_first = n != 0;
+      word = g_p; origins = g_origins;
       Tr t; t.pc = pc; t.w = rdw(pc);
       const u32 c = pc == kStubBase ? 14 : t.w >> 28;
       const bool sets = c != 15 && (((t.w >> 25) & 7) <= 1 || ((t.w >> 25) & 7) == 7);
@@ -925,8 +945,9 @@ void translate_block(u32 start) {
       u32 skip = 0;
       g_origin[g_origins++] = {u32(g_p - g_code), pc};
       u32* h = c < 14 ? hole() : nullptr;
+      g_defer_stop = n != 0 || h != nullptr;
       t.body(live, &skip);
-      g_not_first = false;
+      g_defer_stop = false;
       if (h) bcond_to(h, c ^ 1, g_p);
       n = n + 1;
       pc = pc + 4 + 4 * skip;
@@ -968,8 +989,7 @@ void fill() {   // NZCV of the FPSCR (w21) is not the call's to change
   ldst(2, 1, 14, CPU, 0x38);
 }
 void call(const void* fn) {
-  const u64 a = u64(fn);
-  for (u32 i = 0; i < 4; ++i) e((i ? 0xF2800000u : 0xD2800000u) | (i << 21) | (u32(a >> (16 * i)) & 0xFFFF) << 5 | T1);
+  address(T1, fn);
   e(0xD63F0000u | (T1 << 5));
 }
 void entry_code(void (**enter)(u64 pc, void* cpu, void* tab, void* code)) {

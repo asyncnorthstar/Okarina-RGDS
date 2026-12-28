@@ -34,7 +34,7 @@ enum Finger : int { kFingerDown = kKeys, kFingerMove, kFingerUp, kFingerCancel }
 // end the run, or take State::set as it now is.
 enum Action : int { kNone, kRedraw, kClose, kCheckSlot, kSave, kLoad, kShot, kQuit, kSetting };
 enum Item : int {
-  kResume, kSaveState, kLoadState, kFps60, kRender, kCounter, kControls, kLanguage,
+  kResume, kSaveState, kLoadState, kFps60, kCounter, kControls, kLanguage,
   kScreenshot, kInfo, kQuitGame, kItems
 };
 
@@ -47,35 +47,27 @@ constexpr int kSlots = 99;  // slot1..slot99. Zero is the separate quick state.
 constexpr int kGridSide = 10;
 static_assert(kGridSide * kGridSide == kSlots + 1);
 
-// The sizes the top screen can be rendered at, by okarina-linux's options (cli.h): the default
-// (800x480 and 640x480, scaled onto the panels), the size the maintainer played on 2026-12-14
-// (--native 1 --render 1024x576:640x480) and the panels' own (--native 1). They are the RG DS
-// Plus's: its panels are 1024x768. A choice takes effect at the next start (the render targets
-// are made once a run).
+// Keep the preset indices from older settings.txt files. Savestates depend on the
+// render sizes that Linux and standalone Android select at startup.
 struct Render {
   const char* name;
   int native;     // cli::Options::native
   int render[4];  // cli::Options::render
-  bool costs;     // it can show fewer pictures a second (docs/architecture/09-performance.md,
-                  // "A higher resolution on the RG DS Plus"): hint() says so
 };
 constexpr int kRenders = 3;
 constexpr Render kRenderList[kRenders] = {
-    {"800x480", -1, {0, 0, 0, 0}, false},
-    {"1024x576", 1, {1024, 576, 640, 480}, true},
-    {"1024x768", 1, {0, 0, 0, 0}, true},
+    {"800x480", -1, {0, 0, 0, 0}},
+    {"1024x576", 1, {1024, 576, 640, 480}},
+    {"1024x768", 1, {0, 0, 0, 0}},
 };
 
-// Standalone Android uses the same row for resolution and top-screen shape.
-// The RG DDS has a 5:3 panel, so only the resolution changes there.
+// Android stored 2x, panel size and 1x for each aspect ratio (4:3, then 5:3).
 struct AndroidView {
-  const char* name;
   int resolution;
   bool full;
 };
 constexpr AndroidView kAndroidViews[] = {
-    {"2x 4:3", 2, true}, {"Panel 4:3", 1, true}, {"1x 4:3", 0, true},
-    {"2x 5:3", 2, false}, {"Panel 5:3", 1, false}, {"1x 5:3", 0, false}};
+    {2, true}, {1, true}, {0, true}, {2, false}, {1, false}, {0, false}};
 constexpr int kAndroidViewsCount = sizeof kAndroidViews / sizeof *kAndroidViews;
 inline int android_view(int index, bool dds) {
   // The RG DDS panel is exactly 3x. Keep saved 2x views distinct.
@@ -213,8 +205,6 @@ struct State {
   bool shortcut = false;
   bool proceed = false;  // confirmation starts on Cancel
   Settings set;
-  bool standalone = false, dds = false;
-  bool sizes = true;     // the platform takes Settings::render at its start (Android: the APK's own)
   bool confirm = false;  // "Quit game" was chosen once: the next A ends the run
   int region = -1;       // the game's cfg region (languages()); -1 until the guest's title line
   char message[64] = ""; // one line for the player on the top screen ("" none)
@@ -407,14 +397,6 @@ inline Action key(State& s, Key k) {
         case kSaveState:
         case kLoadState:
           return move_slot(s, d);
-        case kRender:
-          if (s.standalone) {
-            s.set.view = android_view((s.set.view + kAndroidViewsCount + d) % kAndroidViewsCount, s.dds);
-            return kSetting;
-          }
-          if (!s.sizes) return kNone;
-          s.set.render = (s.set.render + kRenders + d) % kRenders;
-          return kSetting;
         case kCounter:
           s.set.counter ^= 1;
           return kSetting;
@@ -466,7 +448,6 @@ struct View {
   char date[20] = "";            // selected slot's local time ("12-14 12:31")
   int64_t free_mib = -1;          // available on the states volume when the grid opened
   bool occupied[kSlots + 1] = {};  // all slots on the grid, only the selected one elsewhere
-  int render_now = 0;            // the kRenderList entry this run renders at; -1: none of them
   int language_now = 0;          // Settings::language as this run started with it
   int language_auto = 1;         // the language Auto gives this run (language_of the platform's)
   int fps60 = 0;                 // the guest's word on the pictures in between (boundary.h
@@ -515,8 +496,6 @@ inline int row_of(const Canvas& c) { return 14 * scale_of(c); }
 
 // The rows of the list (page 0) or the controls (page 2) on the bottom canvas: they share the
 // height above the hint's line, so that a finger finds them, each at most an eighth of the canvas.
-// The list's 11 rows are 32 pixels of 384 on the RG DS Plus (64 of the panel's 768), 20 of 240 on
-// the RG DS and 31 of 360 on the RG DDS.
 inline int rows(const State& s) { return s.page == kControlsPage ? int(kControlItems) : int(kItems); }
 inline int list_row(const State& s, const Canvas& c) {
   const int h = (c.h - row_of(c)) / rows(s);
@@ -525,7 +504,7 @@ inline int list_row(const State& s, const Canvas& c) {
 
 inline const char* label(int item) {
   static const char* const names[kItems] = {
-      "Resume", "Save state", "Load state", "Pictures a second", "Top screen size", "Frame counter",
+      "Resume", "Save state", "Load state", "Frames per Second", "Frame counter",
       "Controls", "Game language", "Screenshot", "Info", "Quit game"};
   return item >= 0 && item < kItems ? names[item] : "";
 }
@@ -539,13 +518,6 @@ inline void value(const State& s, const View& v, int item, char* out, size_t siz
       snprintf(out, size, "< %s: %s >", name, v.occupied[s.slot] ? v.date : "empty");
       break;
     }
-    case kRender:
-      if (s.standalone) {
-        const auto& view = kAndroidViews[s.set.view];
-        snprintf(out, size, "< %s >", s.dds && view.resolution == 1 ? "3x 5:3" : view.name);
-      } else if (!s.sizes) snprintf(out, size, "not available");
-      else snprintf(out, size, "< %s >", kRenderList[s.set.render].name);
-      break;
     case kCounter: snprintf(out, size, "< %s >", s.set.counter ? "on" : "off"); break;
     case kFps60:
       if (v.fps60 == 2) snprintf(out, size, "30");
@@ -605,14 +577,6 @@ inline const char* hint(const State& s, const View& v) {
   switch (s.sel) {
     case kLoadState:
     case kSaveState: return "X: all slots    L/R: +/-10    A: select";
-    case kRender:
-      if (s.standalone) return "Applies at the next start.";
-      if (!s.sizes) return "Set in this build's own settings.";
-      if (s.set.render != v.render_now)
-        return kRenderList[s.set.render].costs ? "At the next start. Can cost speed."
-                                               : "Applies at the next start.";
-      return kRenderList[s.set.render].costs ? "This size can cost speed."
-                                             : "Larger sizes can cost speed.";
     case kLanguage: {
       const int* list;
       if (s.region < 0) return "Known once the game has started.";

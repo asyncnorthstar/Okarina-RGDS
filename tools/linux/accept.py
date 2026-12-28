@@ -4,11 +4,12 @@
 Usage: python3 tools/linux/accept.py <out>     (accept.sh report calls it; <out> is PLAY_OUT)
 
 Prints "P<n> <name>: pass|fail|not measured - <numbers>" for P1 to P7, the runs' own lines
-indented before them. The criteria: docs/architecture/09-performance.md, "The ship gate on the
+indented before them. The criteria: docs/experiments/09-performance.md, "The ship gate on the
 RG DS Plus". The newest folder of each kind under <out>/accept counts, and the newest
 <out>/*-accept-played. A criterion fails as soon as one measured run fails it; it passes only when
 every run it asks for was made. Exit 0 whatever the verdicts, 2 when <out> cannot be read.
 """
+from collections import Counter
 import glob
 import importlib.util
 import os
@@ -18,9 +19,15 @@ import sys
 FLOOR_KB = 256 * 1024     # P3: MemAvailable never under this
 DROP_KB = 32 * 1024       # P3: round 2's lowest under round 1's, by at most this
 SCENES = ("kokiri", "hyrule", "boss")
+# accept.sh writes one row per replay, in this order.
+RATE = [("rate", scene, n) for scene in SCENES for n in "0123"]
+HEAT = [("heat", scene, n) for n in "12" for scene in SCENES]
+EXPECTED = {"rate": RATE, "first": [("first", "kokiri", "1")], "heat-charger": HEAT, "heat-battery": HEAT}
+# P6 asks for about 20 minutes. Allow one minute less between the first and last samples.
+MIN_PLAYED_MINUTES = 19
 BATTERY_AH = 4.247        # the Plus's charge_full_design (2026-12-15)
 STRETCH = 60              # seconds of the worst stretch printed beside a verdict
-BAD = re.compile(r"pica: STOP|Killed|MESA: error|player mode: the draw is left out")
+BAD = re.compile(r"(?:^|: )STOP\b|Killed|MESA: error|player mode: the draw is left out")
 # A memory line's names and how many values each has; play.sh's SAMPLER writes them.
 FIELDS = {"avail": 1, "free": 1, "shmem": 1, "cmafree": 1, "app-rss": 1, "guest-rss": 1, "temp": 1,
           "gpu": 2, "cpu": 2, "gputemp": 1, "cool": 2, "cpumax": 1, "gpumax": 1, "bat": 4,
@@ -98,12 +105,14 @@ class Run:
     """One replay or the played run: its verdict, memory, stability."""
 
     def __init__(self, path, kind, scene, number):
-        self.path, self.kind, self.scene, self.number = path, kind, scene, number
+        self.path, self.kind, self.scene, self.number = os.path.realpath(path), kind, scene, number
         self.name = "%s %s %s" % (kind, scene, number)
         self.mem = samples(os.path.join(path, "mem.txt"))
         text = read(os.path.join(path, "verdict.txt"))
         last = text.strip().splitlines()[-1] if text.strip() else ""
-        self.locked = {"perf: END": True, "perf: SLOW": False}.get(" ".join(last.split()[:2]))
+        # Only a verdict for this scene can score the replay.
+        self.locked = {("perf:", "END", scene): True, ("perf:", "SLOW", scene): False}.get(
+            tuple(last.split()[:3]))
         self.last = last or "no verdict"
         shares = dict(re.findall(r"^attribute: (top|bottom) on time outside transition seconds "
                                  r"([0-9.]+) %", text, re.M))
@@ -112,7 +121,8 @@ class Run:
         under = re.search(r"seconds with underruns outside transition seconds ([0-9]+)", text)
         log = os.path.join(path, "okarina.log")
         stretch = worst_stretch(log)
-        fps = re.search(r"^MEASURE interval .*? mean ([0-9.]+);", read(log), re.M)
+        log_text = read(log)
+        fps = re.search(r"^MEASURE interval .*? mean ([0-9.]+);", log_text, re.M)
         self.numbers = "top %s %%, bottom %s %% on time, %s late by 2+, silence %s %%, %s s with underruns" % (
             shares.get("top", "?"), shares.get("bottom", "?"), "+".join(map(str, late2)) or "?",
             silence.group(1) if silence else "?", under.group(1) if under else "?")
@@ -121,9 +131,13 @@ class Run:
         if fps:
             self.numbers += ", mean %s frames shown a second" % fps.group(1)
         self.faults = []
-        lines = read(log).splitlines()
-        if not any(x.startswith("END ok") for x in lines):
+        lines = log_text.splitlines()
+        ends = [x for x in lines if re.match(r"^END\b", x)]
+        self.ended = bool(ends)
+        failed = [x for x in ends if not re.match(r"^END ok(?:$|:|\s)", x)]
+        if ends and len(failed) == len(ends):
             self.faults.append("no END ok")
+        self.faults.extend(x[:100] for x in failed)
         bad = [x for x in lines if BAD.search(x)]
         if bad:
             self.faults.append("%d lines such as: %s" % (len(bad), bad[0][:100]))
@@ -145,6 +159,7 @@ class Run:
 class Report:
     def __init__(self, out):
         self.out = out
+        self.invalid = set()
 
     def folder(self, kind):
         found = sorted(glob.glob(os.path.join(self.out, "accept", "*-" + kind)))
@@ -153,7 +168,11 @@ class Report:
     def runs(self, folder):
         out = []
         for line in read(os.path.join(folder, "runs.txt")).splitlines() if folder else []:
-            kind, scene, number, name = line.split()
+            fields = line.split()
+            if len(fields) != 4 or fields[-1] in (".", "..") or os.path.basename(fields[-1]) != fields[-1]:
+                self.invalid.add(folder)
+                continue
+            kind, scene, number, name = fields
             out.append(Run(os.path.join(self.out, "replays", name), kind, scene, number))
         return out
 
@@ -201,8 +220,14 @@ def main(argv):
         sys.stderr.write("accept: no folder %s\n" % " ".join(argv))
         return 2
     rep = Report(argv[0])
-    folders = {k: rep.folder(k) for k in ("rate", "first", "heat-charger", "heat-battery")}
+    folders = {k: rep.folder(k) for k in EXPECTED}
     runs = {k: rep.runs(f) for k, f in folders.items()}
+    paths = Counter(r.path for rs in runs.values() for r in rs)
+    complete = {}
+    for k, rs in runs.items():
+        complete[k] = (folders[k] not in rep.invalid and
+                       [(r.kind, r.scene, r.number) for r in rs] == EXPECTED[k] and
+                       all(paths[r.path] == 1 and r.ended for r in rs))
     played_dir = sorted(glob.glob(os.path.join(argv[0], "*-accept-played")))
     played = Run(played_dir[-1], "played", "free", "1") if played_dir else None
     for k, f in folders.items():
@@ -222,11 +247,16 @@ def main(argv):
     # P1
     counted = [r for r in runs["rate"] if r.number != "0"]
     slow = [r for r in counted if r.locked is False]
-    judged = [r for r in counted if r.locked is not None]
+    rate_done = complete["rate"] and all(r.locked is not None for r in counted)
+    rate_faults = [r.name for r in runs["rate"] if r.faults]
     per = ", ".join("%s %d of %d" % (s, sum(r.locked is True for r in counted if r.scene == s),
                                      sum(r.scene == s for r in counted)) for s in SCENES)
-    say(1, "rate", verdict(slow, len(judged) == 9),
-        "locked: %s" % per if counted else "no run (accept.sh rate)")
+    if not rate_done:
+        per += "; incomplete or invalid replay sequence"
+    if rate_faults:
+        per += "; failed: " + ", ".join(rate_faults)
+    say(1, "rate", verdict(slow or rate_faults, rate_done),
+        "locked: %s" % per if runs["rate"] else "no run (accept.sh rate)")
 
     # P2
     bad, done, text = False, True, []
@@ -236,11 +266,14 @@ def main(argv):
         if f and os.path.exists(os.path.join(f, "power-changed")):
             rs = []
         last = [r for r in rs if r.number == "2" and r.scene in ("hyrule", "boss")]
-        if len(last) < 2 or any(r.locked is None for r in last):
+        if not rs or not complete[k] or any(r.locked is None for r in last):
             done = False
             text.append("%s: no whole chain" % what)
             continue
-        bad |= any(not r.locked for r in last)
+        faults = [r.name for r in rs if r.faults]
+        if faults:
+            text.append("%s failed: %s" % (what, ", ".join(faults)))
+        bad |= bool(faults) or any(not r.locked for r in last)
         text.append("%s: %s" % (what, ", ".join("%s 2 %s (%s)" % (
             r.scene, "locked" if r.locked else "not locked", r.numbers) for r in last)))
     say(2, "heat", verdict(bad, done), "; ".join(text))
@@ -248,9 +281,8 @@ def main(argv):
     # P3 and P4: every run
     every = [r for rs in runs.values() for r in rs] + ([played] if played else [])
     missing = [k for k in folders if not runs[k]] + ([] if played else ["played"])
-    short = [k for k, n in (("rate", 12), ("first", 1), ("heat-charger", 6), ("heat-battery", 6))
-             if runs[k] and len(runs[k]) < n]
-    rest = ("; not made: " + ", ".join(missing + [s + " (cut short)" for s in short])) if missing + short else ""
+    missing.extend(k + " (incomplete or invalid)" for k in folders if runs[k] and not complete[k])
+    rest = "; not made: " + ", ".join(missing) if missing else ""
     bad, text = [], []
     for r in every:
         if r.low is not None and r.low < FLOOR_KB:
@@ -279,9 +311,9 @@ def main(argv):
              span(app, 1024, "MB"), span(guest, 1024, "MB"),
              "; memory not read in " + ", ".join(unread) if unread else "", rest)) if every else "no run")
     bad = ["%s: %s" % (r.name, "; ".join(r.faults)) for r in every if r.faults]
-    say(4, "stability", verdict(bad, every and not rest),
-        ("%s%d of %d runs clean%s" % ("; ".join(bad) + "; " if bad else "", len(every) - len(bad),
-                                      len(every), rest)) if every else "no run")
+    clean = sum(r.ended and not r.faults for r in every)
+    say(4, "stability", verdict(bad, not rest and clean == len(every)),
+        ("%s%d of %d runs clean%s" % ("; ".join(bad) + "; " if bad else "", clean, len(every), rest)) if every else "no run")
 
     # P5
     if not runs["first"]:
@@ -292,7 +324,7 @@ def main(argv):
         wait = "%.0f s" % (float(t["frame"]) - float(t["game"])) if len(t) == 2 else "not read"
         seen = read(os.path.join(f, "text-seen.txt")).strip()
         bad = r.locked is False or r.faults or seen == "no"
-        say(5, "first start", verdict(bad, r.locked is not None and seen == "yes"),
+        say(5, "first start", verdict(bad, complete["first"] and r.locked is not None and seen == "yes"),
             "waited %s, the progress text %s, then %s (%s)%s" % (
                 wait, {"yes": "seen", "no": "NOT seen"}.get(seen, "not looked at"),
                 "locked" if r.locked else "not locked" if r.locked is False else r.last, r.numbers,
@@ -306,11 +338,14 @@ def main(argv):
         up = [s["up"][0] for s in played.mem]
         low = played.low is not None and played.low < FLOOR_KB
         bad = low or played.oom or played.faults or (said and said != "ok")
-        say(6, "played run", verdict(bad, said == "ok" and played.low is not None),
-            "%.0f minutes, lowest available %s, %s; the maintainer: %s" % (
-                (up[-1] - up[0]) / 60 if up else 0,
+        seconds = up[-1] - up[0] if up else 0
+        enough = seconds >= MIN_PLAYED_MINUTES * 60 and all(a <= b for a, b in zip(up, up[1:]))
+        say(6, "played run", verdict(bad, said == "ok" and played.low is not None and played.ended and enough),
+            "%.0f minutes, lowest available %s, %s; the maintainer: %s; minimum %d minutes" % (
+                seconds // 60,
                 "%d MB" % (played.low // 1024) if played.low is not None else "not read",
-                "; ".join(played.faults) or "END ok", said or "not asked (report --played)"))
+                "; ".join(played.faults) or ("END ok" if played.ended else "no END record"),
+                said or "not asked (report --played)", MIN_PLAYED_MINUTES))
 
     # P7
     p = power(runs["heat-battery"])

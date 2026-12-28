@@ -18,6 +18,9 @@ mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 javac --release 11 -Xlint:-options -d "$OUT" app/src/dev/okarina/app/GameStore.java tests/app/GameStoreTest.java
 java -cp "$OUT" dev.okarina.app.GameStoreTest "$OUT"
+javac --release 11 -Xlint:-options -d "$OUT" app/src/dev/okarina/app/Release.java tests/app/ReleaseTest.java
+java -cp "$OUT" dev.okarina.app.ReleaseTest
+sh tests/app/check-launcher.sh
 SDK=${ANDROID_SDK:-$HOME/Tools/android-sdk}
 BT=$SDK/build-tools/35.0.0
 if [ ! -x "$SDK/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android34-clang++" ] ||
@@ -27,6 +30,10 @@ if [ ! -x "$SDK/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarc
 fi
 fail() { echo "TEMPLATE CHECK: FAIL $*"; exit 1; }
 
+# Serialize updates to the cached template and the APK build's shaderc tree.
+mkdir -p build
+exec 9>build/.apk.lock
+flock 9
 TPL_DIR=${BUILD:-build}/app-template
 TPL=$TPL_DIR/oot3d-template.apk
 stale=0
@@ -67,6 +74,10 @@ head -n 1 "$OUT/badging.txt" | grep -q "^package: name='dev.okarina.game' versio
   fail "the template's package is not dev.okarina.game"
 if grep -q "debuggable" "$OUT/badging.txt"; then fail "the template is debuggable"; fi
 "$BT/aapt2" dump xmltree --file AndroidManifest.xml "$TPL" >"$OUT/manifest.txt"
+for value in android.permission.INTERNET android.permission.REQUEST_INSTALL_PACKAGES dev.okarina.app.UpdateProvider; do
+  grep -Fq "$value" "$OUT/launcher-manifest.txt" || fail "launcher missing $value"
+  if grep -Fq "$value" "$OUT/manifest.txt"; then fail "template contains $value"; fi
+done
 grep -q "dev.okarina.app.Main" "$OUT/manifest.txt" || fail "the template's activity is not the app's Main class"
 # The player starts the game from the launcher: the activity is MAIN/LAUNCHER, the application has
 # the icon template.json names (the builder swaps in the dump's own; docs/builder.md).

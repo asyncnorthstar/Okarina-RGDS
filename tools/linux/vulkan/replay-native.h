@@ -8,7 +8,7 @@ extern bool dual;
 const char *copy_colour(uint8_t *vram, uint32_t src, uint32_t bytes,
                         uint32_t dst, uint32_t out_bytes, bool gaps);
 void display_transfer(const pica::Transfer &t, uint32_t src,
-                      const uint8_t *dst);
+                      uint8_t *vram, uint8_t *dst);
 void draw(const pica::Gpu &gpu, const pica::Draw &d,
           const pica::Framebuffer &fb, const uint8_t *vram,
           const uint8_t *linear,

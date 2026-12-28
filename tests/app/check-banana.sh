@@ -9,7 +9,7 @@ IMP=$(cd "$(dirname "$1")" && pwd)/$(basename "$1"); T=$2
 rm -rf "$T"; mkdir -p "$T"; T=$(cd "$T" && pwd)
 # The card's folder: install.sh refuses a path with a space (the repository's has one).
 K=$(mktemp -d)
-trap 'rc=$?; rm -rf "$K"; if [ "$rc" -ne 0 ] && [ "$verdict" -eq 0 ]; then echo "FAIL: $0 stopped with exit $rc before its verdict"; fi' EXIT
+trap 'rc=$?; rm -rf "$K" "$FIX"; if [ "$rc" -ne 0 ] && [ "$verdict" -eq 0 ]; then echo "FAIL: $0 stopped with exit $rc before its verdict"; fi' EXIT
 fail=0
 ok() { echo "ok:   $1"; }
 no() { echo "FAIL: $1"; fail=1; }
@@ -67,6 +67,8 @@ repair "same-size corruption"
 sed -i '1cokarina-import 1
 /^elf /d' "$dir/rom.txt"
 repair "version 1 stamp"
+sed -i '1cokarina-import 2' "$dir/rom.txt"
+repair "version 2 stamp"
 sed -i '/^elf /s/.$//' "$dir/rom.txt"
 repair "incomplete ELF digest"
 mv "$dir/rom.txt" "$dir/rom.txt.part"
@@ -304,6 +306,64 @@ n = struct.unpack_from("<I", d, 0x120)[0] * 0x200
 e = n + struct.unpack_from("<I", d, n + 0x1A0)[0] * 0x200
 d[e + 0xB0] ^= 0x5a
 open(sys.argv[1], "wb").write(d)' "$T/exefs.cci"
+# Same build, size and mtime. Only a full check detects the damaged ExeFS.
+mkdir "$T/source-cache"
+cp -p "$ROM" "$T/source.cci"
+touch -r "$ROM" "$T/exefs.cci"
+reject_damage() {
+  "$IMP" prepare "$1" "$T/source-cache" >"$T/result" 2>"$T/log"; rc=$?
+  [ "$rc" = 1 ] && [ ! -s "$T/result" ] && grep -q 'the dump is damaged' "$T/log" &&
+    ok "$2" || no "$2: rc $rc $(cat "$T/log")"
+}
+reject_damage "$T/exefs.cci" "cold cache refuses damaged dump"
+prime_source() {
+  "$IMP" prepare "$T/source.cci" "$T/source-cache" >/dev/null 2>"$T/log" &&
+    grep -q '^import: imported' "$T/log" || no "prime source: $(cat "$T/log")"
+}
+ln "$T/source.cci" "$T/alias.cci" || no "link source"
+prime_source
+"$IMP" prepare "$T/alias.cci" "$T/source-cache" >/dev/null 2>"$T/log" &&
+  grep -q '^import: imported' "$T/log" && ok "another canonical path rechecks the same inode" ||
+  no "hard link: $(cat "$T/log")"
+prime_source
+reject_damage "$T/exefs.cci" "warm cache refuses another dump with matching size and mtime"
+prime_source
+cp -p "$T/exefs.cci" "$T/replacement.cci" && mv "$T/replacement.cci" "$T/source.cci" || no "replace dump"
+reject_damage "$T/source.cci" "warm cache refuses a replacement at the same path"
+# Simulate a card whose change time follows mtime. A restored mtime
+# then hides an in-place overwrite from every field in the stamp.
+cc -shared -fPIC -x c -o "$T/card.so" - <<'CARD' || no "build card fixture"
+#include <fcntl.h>
+#include <linux/magic.h>
+#include <sys/stat.h>
+#include <sys/vfs.h>
+int statfs(const char *path, struct statfs *fs) {
+  fs->f_type = EXFAT_SUPER_MAGIC;
+  return 0;
+}
+int stat(const char *path, struct stat *st) {
+  int rc = fstatat(AT_FDCWD, path, st, 0);
+  if (!rc) st->st_ctim = st->st_mtim;
+  return rc;
+}
+CARD
+cp -p "$ROM" "$T/source.cci"
+card_prepare() {
+  LD_PRELOAD="$T/card.so" "$IMP" prepare "$T/source.cci" "$T/source-cache"
+}
+card_prepare >"$T/card-first" 2>"$T/log" && grep -q '^import: imported' "$T/log" ||
+  no "first card import: $(cat "$T/log")"
+card_dir=$(sed -n 's/^dir=//p' "$T/card-first")
+case "$card_dir" in "$T/source-cache/"?*) ;; *) no "unexpected card directory"; exit 1 ;; esac
+ln "$card_dir/code.elf" "$T/original.elf" || no "link original ELF"
+sed -i 's/^romfs .*/romfs 0 1/' "$card_dir/rom.txt"
+card_prepare >"$T/card-next" 2>"$T/log" && cmp -s "$T/card-first" "$T/card-next" &&
+  [ "$T/original.elf" -ef "$card_dir/code.elf" ] && grep -q '^import: 100 %' "$T/log" && grep -q '^import: reused' "$T/log" &&
+  ok "weak metadata forces verification but keeps the verified ELF" || no "card reuse: $(cat "$T/log")"
+cp -p "$T/exefs.cci" "$T/source.cci"
+card_prepare >"$T/result" 2>"$T/log"; rc=$?
+[ "$rc" = 1 ] && [ ! -s "$T/result" ] && grep -q 'the dump is damaged' "$T/log" &&
+  ok "matching card metadata cannot hide damage" || no "card damage: rc $rc $(cat "$T/log")"
 cp "$T/exefs.cci" "$W/damaged.cci"
 STUB_KEY=a start "$T/host.sh"; rc=$?
 [ "$rc" = 1 ] && grep -q 'Damaged or incomplete' "$W/said" && [ ! -e "$O/VERSION" ] && [ ! -e "$W/played" ] &&

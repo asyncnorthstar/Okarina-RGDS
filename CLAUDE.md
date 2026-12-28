@@ -38,9 +38,18 @@ Talk to the maintainer in German. Code, comments, commit messages and docs are E
 | `app/linux` | `okarina-linux`: DRM/KMS, ALSA, evdev |
 | `tools/linux` | cross-build, package, and `play.sh` for BananaOS |
 | `romtool`, `builder`, `builder-apk` | ROM import, the APK builder |
-| `docs/architecture/` | how it works and how we know; read the chapter before changing its area |
+| [Porting wiki](docs/architecture/README.md) | Read the chapter for the area you plan to change. |
+| [Experiments and test results](docs/experiments/index.md) | Test procedures, measurements and device comparisons |
 
 ## Build and check
+
+Always use the `$ste-docs-en` skill when you change `README.md`.
+
+Before every merge into `main`, compare `README.md` with all changes on the branch.
+Check the downloads, supported devices, installation, controls, settings, saves and build instructions.
+If anything is missing or out of date, update the affected sections on the branch before the full preflight.
+Distinguish features in development from those in the linked release.
+In the PR or merge summary, state what changed in the README or why no update was necessary.
 
 ```bash
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo && cmake --build build

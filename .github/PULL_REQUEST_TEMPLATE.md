@@ -15,6 +15,7 @@ Perf row added to `docs/perf.md`? yes / no / n-a
 
 ## Checklist
 
+- [ ] Reviewed `README.md` against all changes in this PR. Described the updates or explained why none were necessary.
 - [ ] No game data, extracted assets, generated game code or shader dumps added
       (guard passes locally: `sh tools/guard-repo.sh`)
 - [ ] No other 3DS recompilation/decompilation project was used as a source
