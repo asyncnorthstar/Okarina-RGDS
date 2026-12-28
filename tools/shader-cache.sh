@@ -1,7 +1,6 @@
 #!/bin/sh
-# The shader cache of a game on the RG DS, for the builder's --shader-cache (docs/builder.md, "The
-# shader cache in the APK"): the first start of a build that carries it copies the programs instead
-# of building them, and has the pairs that play made there. Only reads on the device.
+# Inspect legacy RG DS GLES caches only. Vulkan does not use these programs.
+# Only reads on the device.
 #
 # Usage: sh tools/shader-cache.sh pull [--package <name>] [<dir>]
 #   <name>  the app whose cache is taken (default dev.okarina.game; dev.okarina.app is the
@@ -35,6 +34,7 @@ if [ -e "$OUT" ]; then
   [ -z "$other" ] || err "$OUT holds something else ($other): give another folder"
 fi
 
+echo "shader-cache: legacy GLES programs only. Vulkan and the APK builder ignore these files." >&2
 DIR=/data/data/$PKG/files/shader-cache
 [ "$(adb get-state 2>/dev/null || true)" = device ] || err "no device over adb"
 AS=
@@ -42,7 +42,7 @@ AS=
 stamp=$(adb shell "${AS}cat $DIR/list.stamp 2>/dev/null" | tr -d '\r' || true)
 case $stamp in
   "shader-list "*) ;;
-  *) err "$PKG has no finished shader cache: start the game once and let it build its shaders" ;;
+  *) err "$PKG has no finished shader cache for legacy GLES" ;;
 esac
 
 TMP=$OUT.part

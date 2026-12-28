@@ -56,7 +56,7 @@ static void flush_uploads(void) {
                        .commandBufferCount = 1,
                        .pCommandBuffers = &command};
   TEST(!resources.uploading);
-  CHECK(vkQueueSubmit(live->queue, 1, &info, resources.upload_fence));
+  submit_graphics(&info, resources.upload_fence);
   resources.uploading = 1;
   resources.bytes = 0;
 }
@@ -389,7 +389,7 @@ const uint32_t *read_prefix(int screen, int first) {
   VkRenderPassBeginInfo render = *live->render;
   if (screen) {
     render.framebuffer = screens.bottom_fb;
-    render.renderArea.extent.height = BottomHeight;
+    render.renderArea.extent = (VkExtent2D){PanelWidth(1), BottomHeight};
   }
   vkCmdBeginRenderPass(c, &render, VK_SUBPASS_CONTENTS_INLINE);
   draw_range(live, c, first, scene.draws, 1, 0, 0);
@@ -402,7 +402,7 @@ const uint32_t *read_prefix(int screen, int first) {
              VK_ACCESS_TRANSFER_READ_BIT);
   VkBufferImageCopy copy = {
       .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
-      .imageExtent = {Width, render.renderArea.extent.height, 1}};
+      .imageExtent = {PanelWidth(screen), PanelHeight(screen), 1}};
   vkCmdCopyImageToBuffer(c, image.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                          resources.readback, 1, &copy);
   VkMemoryBarrier host = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
@@ -413,8 +413,8 @@ const uint32_t *read_prefix(int screen, int first) {
   CHECK(vkEndCommandBuffer(c));
   VkSubmitInfo info = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
                        .commandBufferCount = 1, .pCommandBuffers = &c};
-  CHECK(vkQueueSubmit(live->queue, 1, &info, VK_NULL_HANDLE));
-  CHECK(vkQueueWaitIdle(live->queue));
+  submit_graphics(&info, VK_NULL_HANDLE);
+  wait_graphics();
   VkMappedMemoryRange range = {.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,
                                .memory = resources.cached, .size = VK_WHOLE_SIZE};
   CHECK(vkInvalidateMappedMemoryRanges(live->device, 1, &range));
@@ -426,7 +426,7 @@ const uint32_t *read_prefix(int screen, int first) {
 void play_clear_textures(void) {
   // After a STOP the first screen may have gone to the queue without
   // the final submission and its fence. A load can reuse its descriptors.
-  if (sent >= 0) CHECK(vkQueueWaitIdle(live->queue));
+  if (sent >= 0) wait_graphics();
   sent = -1;
   screens.recorded[0] = screens.recorded[1] = VK_NULL_HANDLE;
   flush_uploads();
@@ -447,7 +447,7 @@ void play_clear_textures(void) {
 
 static void end_resources(void) {
   flush_uploads();
-  CHECK(vkQueueWaitIdle(live->queue));
+  wait_graphics();
   vkDestroyFence(live->device, resources.upload_fence, NULL);
   if (resources.readback) {
     vkUnmapMemory(live->device, resources.cached);

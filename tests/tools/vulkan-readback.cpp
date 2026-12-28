@@ -1,8 +1,11 @@
+#define OKARINA_VK_DISPLAY
 #include "panel-state.h"
 #include "transfer.h"
 #include "texture.h"
 #include <cassert>
 #include <vector>
+
+PanelSizes panel_sizes = DEFAULT_PANEL_SIZES;
 
 static void panels() {
   constexpr unsigned base = pica::kVramPhysical;
@@ -55,10 +58,18 @@ static void panels() {
   reject(4, state.size() - 1);
   reject(8, 5);
   reject(16, UINT32_MAX);
-  reject(20, 0);
-  reject(20, 200);
-  reject(24, 2);
-  reject(28 + state.bytes(0), 400); // selected address missing
+  const int first = state.explicit_size() ? 40 : 20;
+  if (state.explicit_size()) {
+    std::swap(PanelWidth(0), PanelHeight(0));
+    assert(!read()); // same payload size, different orientation
+    std::swap(PanelWidth(0), PanelHeight(0));
+    reject(20, 0);
+    reject(36, 2);
+  }
+  reject(first, 0);
+  reject(first, 200);
+  reject(first + 4, boss::panel_halves(0) ? 3 : 2);
+  reject(first + 8 + state.bytes(0), 400); // selected address missing
   const auto range = 8 + state.size() - 56;
   reject(range, UINT32_MAX);
   reject(range + 4, 0);
@@ -69,6 +80,31 @@ static void panels() {
 }
 
 int main() {
+  const int dds_w[] = {1200, 960}, dds_h[] = {720, 720};
+  const int mixed_w[] = {1024, 640}, mixed_h[] = {576, 480};
+  const int empty[] = {0, 0};
+  boss::configure_panels(-1, dds_w, dds_h);
+  assert(!boss::PanelState::explicit_size() && PanelHeight(0) == 800);
+  panels();
+  boss::configure_panels(1, dds_w, dds_h);
+  assert(!boss::PanelState::explicit_size() && PanelHeight(0) == 1200);
+  panels();
+  boss::configure_panels(1, empty, empty);
+  assert(PanelWidth(0) == 384 && PanelWidth(1) == 480);
+  panels();
+  boss::configure_panels(1, mixed_w, mixed_h);
+  assert(PanelWidth(0) == 576 && PanelHeight(0) == 1024 &&
+         PanelWidth(1) == 480 && PanelHeight(1) == 640);
+  int a[4], b[4];
+  boss::panel_viewport(a, 0, 480, -3, -1, 106, 52);
+  boss::panel_viewport(b, 0, 480, 103, 51, 377, 349);
+  assert(a[0] == -4 && a[1] == -3 && a[0] + a[2] == b[0] && a[1] + a[3] == b[1]);
+  assert(b[0] + b[2] == 576 && b[1] + b[3] == 1024);
+  panels();
+  boss::configure_panels(0, empty, empty);
+  boss::panel_viewport(a, 0, 240, 0, 0, 240, 400);
+  boss::panel_viewport(b, 0, 480, 0, 0, 480, 400);
+  assert(PanelUnscaled && a[2] == 240 && b[2] == 480 && a[3] == 400 && b[3] == 400);
   panels();
   constexpr unsigned base = pica::kVramPhysical;
   std::vector<boss::Debt> owed{{{base, 240, 320, false}, base, base + 307200, 1, 0}};
@@ -81,19 +117,22 @@ int main() {
   boss::replace_range(owed, base, 307200);
   assert(owed.empty());
 
-  for (unsigned scale : {2u, 3u}) for (unsigned w : {240u, 480u}) {
-    for (unsigned h : {320u, 400u}) {
-      const unsigned stride = scale * 240;
-      std::vector<uint32_t> pixels(stride * scale * h);
+  for (unsigned w : {240u, 480u}) for (unsigned h : {320u, 400u}) {
+    struct Size { unsigned stride, rows; bool unscaled; };
+    for (Size s : {Size{480, h, true}, Size{480, h * 2, false}, Size{720, h * 3, false},
+                   Size{576, 1024, false}, Size{385, 641, false}}) {
+      const unsigned stride = s.stride;
+      std::vector<uint32_t> pixels(stride * s.rows);
       for (unsigned i = 0; i < pixels.size(); ++i)
         pixels[i] = 0x13572468u + i * 31337;
       std::vector<uint8_t> vram(w * h * 4);
-      boss::tile_colour(vram.data(), pixels.data(), w, h, scale);
+      boss::tile_colour(vram.data(), pixels.data(), w, h, stride, s.rows, s.unscaled);
       for (unsigned i = 0; i < w * h; ++i) {
         unsigned x = i / 64 % (w / 8) * 8 + (i & 1) + (i >> 1 & 2) + (i >> 2 & 4);
         unsigned y = i / (w * 8) * 8 + (i >> 1 & 1) + (i >> 2 & 2) + (i >> 3 & 4);
-        unsigned col = w == 240 ? x * scale + 1 : scale == 2 ? x : (x * 3 + 1) / 2;
-        unsigned value = pixels[((h - y - 1) * scale + 1) * stride + col];
+        unsigned col = s.unscaled ? x : unsigned((x + 0.5) * stride / w);
+        unsigned row = unsigned((h - y - 0.5) * s.rows / h);
+        unsigned value = pixels[row * stride + col];
         for (unsigned j = 0; j < 4; ++j)
           assert(vram[i * 4 + j] == uint8_t(value >> (24 - 8 * j)));
       }

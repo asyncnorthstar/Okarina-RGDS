@@ -61,7 +61,7 @@ The port has the same shape for the 3DS:
 | --- | --- |
 | The program's x86 code runs natively. | The game code runs natively in AArch32 mode of the Cortex-A55. |
 | Wine rebuilds the Windows API. | Our HLE rebuilds the 3DS kernel calls and services (`runtime/hle`). |
-| DXVK translates Direct3D to Vulkan at run time. | The renderer translates PICA200 command lists to GLES at run time (`runtime/pica`). |
+| DXVK translates Direct3D to Vulkan at run time. | The renderer translates PICA200 command lists to Vulkan at run time. |
 
 One difference is important. A Windows program calls the Windows API through library functions,
 which Wine can replace. The 3DS game code calls its kernel with the `svc` instruction, which is
@@ -75,7 +75,7 @@ runs. The next section shows how few words that is.
 | Game code (ARMv6K, VFPv2) | Native. The Cortex-A55 executes it in AArch32 mode. About 610 words are changed before the start. | guest process | [Native execution](04-native-execution.md) |
 | Memory | Native, one to one. The game image, heap, linear heap, VRAM, DSP memory and the system pages are mapped at their 3DS addresses. | guest process | [Native execution](04-native-execution.md) |
 | Kernel calls and services | Rebuilt (HLE). A C++ handler answers each kernel call and each service request. The 3DS operating system does not run. | guest process (`runtime/hle`) | [Kernel and services](05-hle-kernel-and-services.md) |
-| PICA200 GPU | Translated at run time, as an emulator does it. The renderer reads the command lists and makes GLES calls on the Mali GPU. Vertex shaders become GLSL. | app process (`runtime/pica`) | [Graphics](06-graphics.md) |
+| PICA200 GPU | The player translates command lists to Vulkan at run time. Host tests also use a GLES reference renderer. | app process | [Graphics](06-graphics.md), [Vulkan](12-vulkan.md) |
 | DSP | Split. The game's own sound library runs natively and writes to DSP memory. Our C++ code does the work of the DSP firmware once per audio frame. The firmware itself never runs. | guest process (`runtime/hle/ipc_dsp.cpp`) | [Sound](07-audio.md) |
 | Time | A virtual clock. It moves with the kernel calls of the game, not with the real time. | guest process (`runtime/hle/threads.cpp`) | [Kernel and services](05-hle-kernel-and-services.md) |
 | Buttons, touch, motion | The app process reads them from Android and writes them to the boundary. The `hid:USER` handler gives them to the game. | both | [Boundary and app](08-boundary-and-app.md) |
@@ -123,8 +123,8 @@ of the RG DS exists only as 64-bit libraries. So the port uses two processes:
   ---------------------------------                     ----------------------------------
   two panels: Presentation on display 2,                loader:  maps code.elf at 0x00100000,
     Activity on display 0                                        rewrites 612 words
-  renderer runtime/pica:                                HLE runtime/hle:
-    PICA200 command lists -> GLES 3.2                            kernel calls, services,
+  Vulkan renderer:                                      HLE runtime/hle:
+    PICA200 command lists -> Vulkan                              kernel calls, services,
   AAudio output, resampled from 32728 Hz                         threads, virtual clock,
   gamepad, touch, gyroscope, accelerometer                       DSP work
                                                         the game code, executing natively
@@ -196,7 +196,7 @@ instructions.
 | Why the RG DS can run the game code | [The RG DS](03-rg-ds.md) |
 | How the loader maps and rewrites the game code | [Native execution](04-native-execution.md) |
 | How kernel calls, threads and the clock work | [Kernel and services](05-hle-kernel-and-services.md) |
-| How PICA200 command lists become GLES | [Graphics](06-graphics.md) |
+| How the player renders PICA200 command lists | [Vulkan](12-vulkan.md) and the [GLES reference](06-graphics.md) |
 | How the DSP work is done | [Sound](07-audio.md) |
 | How the two processes talk, and how the game gets onto the device | [Boundary and app](08-boundary-and-app.md) |
 | How fast it runs, and why | [Performance](09-performance.md) |

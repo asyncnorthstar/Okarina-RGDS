@@ -1,18 +1,7 @@
-// The app's native library: one render thread that owns
-// the one EGL context, with a window surface for the 3DS top screen and one for the bottom screen,
-// on the displays Main.java chooses (topOnPresentation(); since round 079 the top screen on
-// display 2, the RG DS's upper panel, and the bottom on display 0). It creates the
-// boundary file (runtime/shared/boundary.h) in the app's private storage, starts the 32-bit
-// guest from the native-library directory (docs/spikes/S8-app-launch.md), and for each frame the
-// guest publishes: replays it through runtime/pica (replay.h, Session, in this context), frees
-// its slot, and shows the two screens turned as the library's screen_shown() turns them - the
-// same images pica-replay writes as PNGs since card 077 (400x240 top, 320x240 bottom, ledger
-// A164) - each centred at the largest size its surface holds (round 149, blit.h: on the RG DS top
-// 1.6x, bottom 2.0x), sharp (nearest, ROADMAP H10). Since round 081 the screens come
-// from GL (session_screen_texture: the texture a DisplayTransfer in GL wrote), turned by the
-// blit's shader; nothing is read back for them. The guest runs the synthetic program of
-// round 078 or, named by the intent's extras (Main.java), a program and a container from the
-// app's private files directory (round 079). Everything it reports goes to logcat, tag "OOT3D".
+// The render thread owns both displays. It starts the guest, consumes its
+// boundary records in order and selects which pictures to present. The
+// direct Vulkan player composes into scan-out images. The GLES path uses
+// one context and a window surface per display.
 //
 // Measurement (docs/perf.md): every presented frame's time (CLOCK_MONOTONIC, after both swaps)
 // is kept from warmup seconds after the first frame for measure seconds; then the frame
@@ -34,9 +23,15 @@
 // --ei audiohw sets the ring's high-water mark, 1-32 frames of 4.9 ms). An AUDIO line
 // every 10 s and the END line give the frames read, their rate (204.55 a second is real time),
 // the underruns, the stream's own xruns and the guest's audio timeouts and drops.
+#ifdef __ANDROID__
+#include "vulkan_window.h"
+#elif defined(OKARINA_VK_DISPLAY)
+#include "vulkan_kms.h"
+#else
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES3/gl32.h>
+#endif
 #include <fcntl.h>
 #include <math.h>
 #include <pthread.h>
@@ -72,14 +67,16 @@
 #include "blit.h"
 #include "input.h"
 #include "motion.h"
+#ifndef OKARINA_VK_DISPLAY
+#include "read_ahead.h"
 #include "fshader.h"
 #include "glcompat.h"
 #include "pairlink.h"
 #include "preload_keys.h"
+#endif
 #include "private_dir.h"
 #include "shared_save.h"
 #include "end_log.h"
-#include "read_ahead.h"
 #include "record.h"
 #include "counter.h"
 #include "menu.h"
@@ -165,12 +162,9 @@ Options g_opt;
 // Whether a measured run's profile has part `p` (one of core::ProfileOff).
 bool profile_has(int p) { return g_opt.profile != 0 && (g_opt.profile_off & p) == 0; }
 pthread_t g_thread;
-// Round 107: leaving the screen and coming back (Main.java: pause() when the activity is paused or
-// a surface is destroyed, resume() when it is resumed with both surfaces). The window surfaces are
-// made, used and destroyed only under g_present_mu: the render thread holds it while it presents
-// (and is current on them only then: between presents, and for the replay's own work, its context
-// is current without a surface, EGL_KHR_surfaceless_context), and pause() - on the UI thread,
-// before surfaceDestroyed returns - destroys them under it. That is the page's rule: "If you have
+// Main.java pauses when the activity leaves or either surface is destroyed.
+// Window surfaces are made, used and destroyed only under g_present_mu.
+// Android pause() retires both swapchains before returning. "If you have
 // a rendering thread that directly accesses the surface, you must ensure that thread is no longer
 // touching the Surface before returning" (`docs/reference/SurfaceHolder.Callback - Android
 // Developers.txt`). While paused the render thread waits on g_resume_cv at the top of its frame
@@ -178,9 +172,16 @@ pthread_t g_thread;
 // itself (S11's back-pressure; its audio wait too, D24), and the sink is paused.
 std::mutex g_present_mu;
 std::condition_variable g_resume_cv;  // with g_present_mu: !g_paused, or g_quit
+#ifdef __ANDROID__
+// Set only while a swapchain can touch a Surface. A pause during catalogue
+// preparation can release the Java windows immediately.
+bool g_attached = false;
+#endif
 bool g_paused = false;                // under g_present_mu
 uint32_t g_surfaces_made = 0;         // under g_present_mu: +1 each time the surfaces are made
+#ifndef OKARINA_VK_DISPLAY
 EGLConfig g_config = nullptr;         // the render thread's, before g_display is set
+#endif
 // Round 107 (review 197 N4): the run that start() made last, by its number, and what ends a run
 // that still goes on (the END line's `ended:`). Main.java passes the number back to running(),
 // pause(), resume() and stop(), so an activity that a newer one has replaced acts on nothing.
@@ -234,6 +235,9 @@ uint32_t g_note_seq = 0, g_note_shown = 0;  // g_note_shown: the UI thread's
 std::atomic<bool> g_menu_open{false}, g_menu_ready{false};
 std::mutex g_menu_mu;
 std::condition_variable g_menu_cv;
+// Wake an idle menu between clock updates so the render thread can retire
+// Vulkan images as soon as the lid closes. Protected by g_menu_mu.
+bool g_menu_wake = false;
 struct MenuInput {
   int key;   // menu::Key, or menu::Finger at (x, y) of the bottom surface, from its top left
   int x, y;
@@ -253,9 +257,13 @@ char g_toast[64] = "";
 uint64_t g_toast_until = 0;
 uint32_t g_toast_seq = 0;
 bool g_thread_live = false;  // the UI thread's: g_thread is to be joined
+#ifndef OKARINA_VK_DISPLAY
 EGLDisplay g_display = EGL_NO_DISPLAY;
 EGLContext g_context = EGL_NO_CONTEXT;
-EGLSurface g_surface[2] = {EGL_NO_SURFACE, EGL_NO_SURFACE};
+#endif
+using platform::ClockDisplay;
+using platform::ClockSurface;
+ClockSurface g_surface[2] = {};
 boundary::Map g_boundary;
 
 uint64_t now_ns() {
@@ -423,6 +431,7 @@ bool plain_name(const char* s, size_t n) {
          !(n == 2 && s[0] == '.' && s[1] == '.');
 }
 
+#ifndef OKARINA_VK_DISPLAY
 GLuint compile(GLenum kind, const char* text) {
   const GLuint s = glCreateShader(kind);
   glShaderSource(s, 1, &text, nullptr);
@@ -432,20 +441,47 @@ GLuint compile(GLenum kind, const char* text) {
   if (!ok) LOG("FAIL blit shader does not compile");
   return s;
 }
+#endif
 
 struct Screen {
-  EGLint width = 0, height = 0;
+  int width = 0, height = 0;
+#ifdef __ANDROID__
+  int64_t next_present = 0;
+  bool retry = false;
+#endif
   int x = 0, y = 0, w = 0, h = 0;  // where the image goes
   bool placed = false;
   uint32_t made = 0;  // the g_surfaces_made it was placed on (a new surface is placed again)
   uint32_t tex_w = 0, tex_h = 0;  // the image size it was placed for (another size is placed again)
 };
 
+#ifdef __ANDROID__
+// Under g_present_mu. A resize may complete both pause and resume between
+// render iterations. A stale swapchain can also retire the pair without a resize.
+bool panel_current(const Screen& s, int index) {
+  return s.placed && s.made == g_surfaces_made && !android_stale(index);
+}
+
+bool needs_redraw(const Screen* screen) {
+  return !panel_current(screen[0], 0) || !panel_current(screen[1], 1);
+}
+
+bool redraw_pending(const Screen* screen) {
+  std::lock_guard<std::mutex> l(g_present_mu);
+  return needs_redraw(screen);
+}
+#endif
+
 // Under g_present_mu: makes the window surfaces that are missing from the windows there are
 // (the render thread at its start, resume()). False, logged, when one cannot be made.
 bool make_surfaces() {
   bool ok = true;
   for (int i = 0; i < 2; ++i) {
+#ifdef __ANDROID__
+    g_surface[i] = android_clock(i);
+#elif defined(OKARINA_VK_DISPLAY)
+    g_surface[i] = vulkan_kms_clock(i);
+#else
     if (g_surface[i] != EGL_NO_SURFACE || !platform::has_window(i)) continue;
     g_surface[i] = platform::window_surface(i, g_display, g_config);
     if (g_surface[i] == EGL_NO_SURFACE) {
@@ -453,20 +489,36 @@ bool make_surfaces() {
           eglGetError());
       ok = false;
     }
+#endif
   }
   ++g_surfaces_made;
-  return ok && g_surface[0] != EGL_NO_SURFACE && g_surface[1] != EGL_NO_SURFACE;
+  return ok && g_surface[0] && g_surface[1];
 }
 
-// Under g_present_mu, on the UI thread: destroys the window surfaces (current on no thread: the
-// render thread is current on them only while it holds the lock) and releases the windows.
+// Under g_present_mu, after Vulkan has released both sets of display images.
 void drop_surfaces() {
   for (int i = 0; i < 2; ++i) {
+#ifndef OKARINA_VK_DISPLAY
     if (g_surface[i] != EGL_NO_SURFACE) eglDestroySurface(g_display, g_surface[i]);
-    g_surface[i] = EGL_NO_SURFACE;
+#endif
+    g_surface[i] = nullptr;
     platform::release_window(i);
   }
 }
+
+#ifdef OKARINA_VK_DISPLAY
+// Android detaches synchronously in pause(), including while the renderer
+// is preparing shaders or waiting for the guest. Linux parks on the render thread.
+void park_display() {
+#ifdef __ANDROID__
+  if (g_attached) boss::release_display();
+  g_attached = false;
+#else
+  boss::release_display();
+#endif
+  drop_surfaces();
+}
+#endif
 
 // Round 130 (ROADMAP item 88): when each new picture reached the display, from the display's own
 // clock instead of the render thread's. EGL_ANDROID_get_frame_timestamps gives, per swapped frame
@@ -656,6 +708,7 @@ void set_interp(bool on) {
 // (2026-12-17, docs/architecture/06-graphics.md, "Internal resolution").
 int resolve_native(int given, bool dds = false) { return given < 0 ? (dds ? 1 : 2) : given; }
 
+#ifndef OKARINA_VK_DISPLAY
 // Which of `n` EGL configs, given as their R, G, B and A sizes in eglChooseConfig's order, the
 // window surfaces use: the first with 8-bit R, G and B and no alpha, else the first with 8-bit R,
 // G, B and A; -1 when there is none (the run then ends at its start, "FAIL EGL").
@@ -675,6 +728,7 @@ int pick_window_config(const EGLint (*rgba)[4], int n) {
       if (rgba[i][0] == 8 && rgba[i][1] == 8 && rgba[i][2] == 8 && rgba[i][3] == alpha) return i;
   return -1;
 }
+#endif
 
 // ROADMAP item 109 (spike S19): why a queued picture reached the display later than its queued
 // refresh `target`, sorted into the first of these that holds, checked in this order:
@@ -861,8 +915,12 @@ struct DisplayClock {
     usable = times.frames;
     queue = usable && times.compositor && times.presentation && g_opt.interval == 1;
     LOG("present: new pictures %s",
-        !queue ? "shown as soon as they are ready (no EGL_ANDROID_presentation_time, compositor "
-                 "timing or swap interval 1)"
+        !queue ?
+#ifdef __ANDROID__
+        "presented through FIFO without a presentation timestamp"
+#else
+        "shown as soon as they are ready (no presentation timestamp)"
+#endif
         : picture_spacing(unsigned(g_opt.lever)) == 1
             ? "queued one refresh apart on the display's clock (guest lever divider 1 or interp)"
             : "queued two refreshes apart on the display's clock");
@@ -872,7 +930,7 @@ struct DisplayClock {
   }
   // Round 130: before the swap of a picture on screen i, when queueing: the refresh it goes to
   // (picture_refresh), given to the swap as its presentation time. 0 when it is not queued.
-  int64_t queue_picture(int i, EGLDisplay display, EGLSurface s) {
+  int64_t queue_picture(int i, ClockDisplay display, ClockSurface s) {
     Screen& c = screen[i];
     c.given = 0;
     if (!queue || !c.timing) return 0;
@@ -908,7 +966,7 @@ struct DisplayClock {
   // Whether the frame just replayed (`frame`, `gap`) still reaches the refresh its cadence gives it
   // on the top screen, with the pictures one refresh apart (skip_present's `in_time`). Under
   // g_present_mu, the surface there. False with the pictures two apart or not queued.
-  bool in_time(EGLDisplay display, EGLSurface s) {
+  bool in_time(ClockDisplay display, ClockSurface s) {
     const Screen& c = screen[0];
     int64_t v[3] = {};
     if (!queue || !c.timing || c.target == 0 || picture_spacing(unsigned(g_opt.lever)) != 1 ||
@@ -923,7 +981,7 @@ struct DisplayClock {
   }
   // A new window surface for screen i (under g_present_mu, the render thread): collection on, and
   // what the old surface left unresolved is lost (frame ids are the surface's).
-  void surface(int i, EGLDisplay display, EGLSurface s) {
+  void surface(int i, ClockDisplay display, ClockSurface s) {
     Screen& c = screen[i];
     c.lost += uint64_t(c.count);
     c.count = 0, c.last = 0, c.on = false;
@@ -984,7 +1042,7 @@ struct DisplayClock {
   }
   // Before the swap of a new picture on screen i: its frame id, kept until its present time is
   // known.
-  void swapping(int i, EGLDisplay display, EGLSurface s, int64_t target) {
+  void swapping(int i, ClockDisplay display, ClockSurface s, int64_t target) {
     Screen& c = screen[i];
     if (!c.on) return;
     uint64_t id = 0;
@@ -1001,7 +1059,7 @@ struct DisplayClock {
     ++c.count;
   }
   // Round 148: before every swap on screen i, the frame's id, the last two kept (backed_up).
-  void queued(int i, EGLDisplay display, EGLSurface s) {
+  void queued(int i, ClockDisplay display, ClockSurface s) {
     Screen& c = screen[i];
     uint64_t id = 0;
     if (!c.on || !platform::next_frame(display, s, &id)) return;
@@ -1019,7 +1077,7 @@ struct DisplayClock {
   // frames both still wait for the display has no free buffer, so a present into it would wait;
   // flips if a window surface on the RG DS has more than three buffers (the rule then leaves out
   // a present that would not have waited). False when the present times are not collected.
-  bool backed_up(int i, EGLDisplay display, EGLSurface s) {
+  bool backed_up(int i, ClockDisplay display, ClockSurface s) {
     const Screen& c = screen[i];
     if (!c.on || c.recents < 2) return false;
     const platform::Stamp name = kDisplayPresentTime;
@@ -1029,7 +1087,7 @@ struct DisplayClock {
   }
   // Resolves screen i's pictures whose present time is known, oldest first (under g_present_mu,
   // the surface current or not: the page calls the query thread safe).
-  void poll(int i, EGLDisplay display, EGLSurface s) {
+  void poll(int i, ClockDisplay display, ClockSurface s) {
     Screen& c = screen[i];
     while (c.on && c.count > 0) {
       const Picture& p = c.ring[c.head];
@@ -1081,7 +1139,7 @@ struct DisplayClock {
     }
   }
   // ROADMAP item 109: picture p's GPU completion, once its present time is known (poll()).
-  void done(Screen& c, EGLDisplay display, EGLSurface s, const Picture& p) {
+  void done(Screen& c, ClockDisplay display, ClockSurface s, const Picture& p) {
     if (!c.done_on) return;
     const platform::Stamp name = kRenderingComplete;
     int64_t t = 0;
@@ -1102,7 +1160,7 @@ struct DisplayClock {
   // ROADMAP item 109 (spike S19): picture p's compositor times, once its present time is known
   // (poll(); the latch and composition come before the present): GPU or display composition, and
   // a picture shown later than queued sorted by late_cause.
-  void compose(Screen& c, EGLDisplay display, EGLSurface s, const Picture& p) {
+  void compose(Screen& c, ClockDisplay display, ClockSurface s, const Picture& p) {
     if (!c.comp_on) return;
     platform::Stamp names[6];
     int at[6], n = 0;
@@ -1193,8 +1251,7 @@ struct DisplayClock {
   }
   void log() const {
     if (!usable) {
-      LOG("MEASURE pictures on the display: no present times (EGL_ANDROID_get_frame_timestamps "
-          "missing)");
+      LOG("MEASURE pictures on the display: no present times");
       return;
     }
     for (int i = 0; i < 2; ++i) {
@@ -1219,8 +1276,7 @@ struct DisplayClock {
     for (int i = 0; i < 2; ++i) {
       const Screen& c = screen[i];
       if (!c.done_on) {
-        LOG("MEASURE gpu done, %s: no completion times (EGL_RENDERING_COMPLETE_TIME_ANDROID not "
-            "supported)", i == 0 ? "top" : "bottom");
+        LOG("MEASURE gpu done, %s: no completion times", i == 0 ? "top" : "bottom");
         continue;
       }
       LOG("MEASURE gpu done, %s: %llu new pictures; ms from the swap to the GPU's completion: p50 "
@@ -1322,23 +1378,35 @@ struct DisplayClock {
 // check of the menu looks at.
 bool g_shot_due[2] = {false, false};
 bool g_shot_menu = false;
-void write_shot(int index, int width, int height) {
+void write_shot(int index, int width, int height, uint8_t* px) {
   const size_t row = size_t(width) * 4;
-  uint8_t* px = static_cast<uint8_t*>(malloc(row * size_t(height)));
-  if (px == nullptr) return;
+  if (!px) return;
+#ifndef OKARINA_VK_DISPLAY
   glPixelStorei(GL_PACK_ALIGNMENT, 1);
   glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, px);
+#endif
   char path[1200];
   snprintf(path, sizeof path, "%s/shot-%s%s.ppm", g_opt.files, g_shot_menu ? "menu-" : "",
            index == 0 ? "top" : "bottom");
   FILE* f = fopen(path, "wb");
+  bool written = false;
   if (f != nullptr) {
-    fprintf(f, "P6\n%d %d\n255\n", width, height);
-    for (int y = height - 1; y >= 0; --y)  // GL's rows count from the bottom
-      for (int x = 0; x < width; ++x) fwrite(px + size_t(y) * row + size_t(x) * 4, 1, 3, f);
-    fclose(f);
+    written = fprintf(f, "P6\n%d %d\n255\n", width, height) >= 0;
+    for (int y = height - 1; written && y >= 0; --y) {  // readback starts with the bottom row
+      // Pack RGB in place. The destination never overtakes the unread RGBA pixels.
+      uint8_t* rgb = px + size_t(y) * row;
+      const uint8_t* src = rgb;
+      uint8_t* dst = rgb;
+      for (int x = 0; x < width; ++x, src += 4, dst += 3) {
+        dst[0] = src[0];
+        dst[1] = src[1];
+        dst[2] = src[2];
+      }
+      written = fwrite(rgb, 3, size_t(width), f) == size_t(width);
+    }
+    if (fclose(f) != 0) written = false;
   }
-  LOG("shot: %s %s, %dx%d", path, f != nullptr ? "written" : "not written", width, height);
+  LOG("shot: %s %s, %dx%d", path, written ? "written" : "not written", width, height);
   free(px);
 }
 
@@ -1349,8 +1417,12 @@ void write_shot(int index, int width, int height) {
 // on the render thread; the GL objects belong to the context they were made in (a savestate's
 // load starts a run with a new one).
 struct Overlay {
+#ifdef OKARINA_VK_DISPLAY
+  uint64_t sequence[2] = {};
+#else
   EGLContext in = EGL_NO_CONTEXT;
   GLuint program = 0, tex[2] = {0, 0};
+#endif
   uint32_t* px[2] = {nullptr, nullptr};
   int w[2] = {0, 0}, h[2] = {0, 0};
   bool menu = false;        // the menu's canvases are uploaded and shown on both screens
@@ -1358,6 +1430,7 @@ struct Overlay {
   bool top_is_toast = false;
 };
 Overlay g_overlay;
+#ifndef OKARINA_VK_DISPLAY
 constexpr const char* kOverlayFragment =
     "#version 300 es\n"
     "precision mediump float;\n"
@@ -1365,6 +1438,7 @@ constexpr const char* kOverlayFragment =
     "in vec2 uv;\n"
     "out vec4 colour;\n"
     "void main() { colour = texture(image, uv); }\n";
+#endif
 
 // Screen `index`'s canvas for a surface of w x h, each canvas pixel `per` x `per` of the surface's,
 // cleared of nothing: the painter fills it.
@@ -1379,6 +1453,11 @@ menu::Canvas overlay_canvas(int index, int w, int h, int per = 2) {
   return {o.px[index], o.px[index] != nullptr ? cw : 0, o.px[index] != nullptr ? ch : 0};
 }
 
+#ifdef OKARINA_VK_DISPLAY
+void overlay_upload(int index, void*) {
+  ++g_overlay.sequence[index];
+}
+#else
 // The canvas of screen `index` into its texture, in `context` (current on this thread). The
 // replay's unpack state is put back: it uploads the game's textures with its own.
 void overlay_upload(int index, EGLContext context) {
@@ -1422,20 +1501,24 @@ void overlay_upload(int index, EGLContext context) {
   glPixelStorei(GL_UNPACK_SKIP_ROWS, skip_rows);
   glPixelStorei(GL_UNPACK_SKIP_PIXELS, skip_px);
 }
+#endif
 
-// In present(), after the screen's image: the menu's picture, or on the top screen a toast while
-// it is due. The blend function is the replay's to keep, so it is put back; blending is off at
-// every present's start (present()).
-void overlay_draw(int index, int width, int height, EGLContext context, GLuint vao) {
+// Paint a toast only when it changes. Both backends reuse the last canvas.
+bool overlay_visible(int index, int width, int height, void* context) {
   Overlay& o = g_overlay;
   bool show = o.menu;
   if (!show && index == 0 && g_toast_until != 0) {
     if (now_ns() >= g_toast_until) {
       g_toast_until = 0;
     } else {
-      if (!o.top_is_toast || o.toast_seq != g_toast_seq || o.in != context) {
+      bool repaint = !o.top_is_toast || o.toast_seq != g_toast_seq ||
+                     o.w[index] != width / 2 || o.h[index] != height / 2;
+#ifndef OKARINA_VK_DISPLAY
+      repaint |= o.in != context;
+#endif
+      if (repaint) {
         const menu::Canvas c = overlay_canvas(0, width, height);
-        if (c.w == 0) return;
+        if (c.w == 0) return false;
         menu::paint_toast(g_toast, c);
         overlay_upload(0, context);
         o.top_is_toast = true, o.toast_seq = g_toast_seq;
@@ -1443,7 +1526,14 @@ void overlay_draw(int index, int width, int height, EGLContext context, GLuint v
       show = true;
     }
   }
-  if (!show || o.in != context || o.tex[index] == 0) return;
+  return show;
+}
+
+#ifndef OKARINA_VK_DISPLAY
+void overlay_draw(int index, int width, int height, EGLContext context, GLuint vao) {
+  if (!overlay_visible(index, width, height, context)) return;
+  Overlay& o = g_overlay;
+  if (o.in != context || o.tex[index] == 0) return;
   GLint src_rgb = GL_ONE, dst_rgb = GL_ZERO, src_a = GL_ONE, dst_a = GL_ZERO;
   glGetIntegerv(GL_BLEND_SRC_RGB, &src_rgb);
   glGetIntegerv(GL_BLEND_DST_RGB, &dst_rgb);
@@ -1466,9 +1556,10 @@ void overlay_draw(int index, int width, int height, EGLContext context, GLuint v
   glBlendEquationSeparate(GLenum(eq_rgb), GLenum(eq_a));
   glBlendFuncSeparate(GLenum(src_rgb), GLenum(dst_rgb), GLenum(src_a), GLenum(dst_a));
 }
+#endif
 
 // The menu's screenshot: with g_grab[index] set, present() keeps the surface's pixels as it
-// drew them (RGBA, GL's rows: the bottom one first) before any overlay.
+// drew them (RGBA, the bottom row first) before any overlay.
 struct Grab {
   bool due = false;
   uint8_t* px = nullptr;
@@ -1481,21 +1572,53 @@ void grab_surface(int index, int width, int height) {
   free(g.px);
   g.px = static_cast<uint8_t*>(malloc(size_t(width) * size_t(height) * 4));
   g.w = width, g.h = height;
+#ifndef OKARINA_VK_DISPLAY
   if (g.px == nullptr) return;
   glPixelStorei(GL_PACK_ALIGNMENT, 1);
   glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, g.px);
+#endif
 }
 
-bool present(EGLDisplay display, EGLContext context, Screen& s, GLuint image, uint32_t width,
-             uint32_t tex_w, uint32_t tex_h, GLuint program, GLuint vao, int index,
-             uint64_t* swap_ns, DisplayClock& clock, bool picture, uint64_t* buffer_ns,
-             PresentCount::Screen* count) {
-  const EGLSurface surface = g_surface[index];
-  uint64_t b0 = now_ns();
-  const uint64_t w0 = b0, c0 = count != nullptr ? cpu_ns() : 0;
+struct Display {
+  ClockDisplay handle = nullptr;
+  void* context = nullptr;
+#ifndef OKARINA_VK_DISPLAY
+  GLuint program = 0, vao = 0;
+  struct GpuTimer* timer = nullptr;
+#endif
+};
+
+bool present(const Display& out, Screen& s, uint32_t image, uint32_t width,
+             uint32_t tex_w, uint32_t tex_h, int index, uint64_t* swap_ns,
+             DisplayClock& clock, bool picture, uint64_t* buffer_ns, PresentCount::Screen* count) {
+  const ClockDisplay display = out.handle;
+  void* const context = out.context;
+  const ClockSurface surface = g_surface[index];
+  const uint64_t w0 = now_ns(), c0 = count != nullptr ? cpu_ns() : 0;
+#ifdef OKARINA_VK_DISPLAY
+  if (!surface || !image) return false;
+  uint64_t buffer = 0;
+#ifdef __ANDROID__
+  bool changed;
+  if (s.made != g_surfaces_made) s.retry = false;
+  g_attached = true;
+  const int status = android_begin(index, &s.width, &s.height, &changed);
+  if (status < 0) return false;
+  if (!status) {
+    // SurfaceFlinger can stop dequeuing across a power-key transition.
+    // Retry an unchanged picture too, including a menu repaint.
+    s.placed = false;
+    return true;
+  }
+  if (changed) s.placed = false;
+  if (!s.placed) s.next_present = 0;
+  const uint64_t acquire = now_ns() - w0;
+#endif
+#else
   if (!eglMakeCurrent(display, surface, surface, context)) return false;
-  uint64_t buffer = now_ns() - b0;
-  const uint64_t c1 = count != nullptr ? cpu_ns() : 0;  // the make-current's CPU ends here
+  uint64_t buffer = now_ns() - w0;
+  const uint64_t c1 = count != nullptr ? cpu_ns() : 0;
+#endif
   if (s.made != g_surfaces_made) s.placed = false, s.made = g_surfaces_made;
   if (!s.placed) clock.surface(index, display, surface);  // a new surface
   clock.poll(index, display, surface);  // round 153: a LATE line is printed here (not timed)
@@ -1505,8 +1628,14 @@ bool present(EGLDisplay display, EGLContext context, Screen& s, GLuint image, ui
   // placement made for it would squeeze every later image (a device run, 800x240 at 640x192).
   if (s.placed && (s.tex_w != tex_w || s.tex_h != tex_h)) s.placed = false;
   if (!s.placed) {
+#if defined(OKARINA_VK_DISPLAY) && !defined(__ANDROID__)
+    uint32_t w, h;
+    if (!vulkan_kms_size(index, &w, &h)) return false;
+    s.width = int(w), s.height = int(h);
+#elif !defined(OKARINA_VK_DISPLAY)
     eglQuerySurface(display, surface, EGL_WIDTH, &s.width);
     eglQuerySurface(display, surface, EGL_HEIGHT, &s.height);
+#endif
     // Round 149: the largest size that fits keeping its shape, centred (blit.h, place); an image
     // at the panel's own size (--ei native 1) at scale 1 in the same place. With the guest's panel
     // lever the top fills its surface (blit.h fill).
@@ -1515,13 +1644,16 @@ bool present(EGLDisplay display, EGLContext context, Screen& s, GLuint image, ui
                               : blit::place(s.width, s.height, int(tex_h), int(tex_w));
     s.x = p.x, s.y = p.y, s.w = p.w, s.h = p.h;
     s.placed = true, s.tex_w = tex_w, s.tex_h = tex_h;
+#ifndef OKARINA_VK_DISPLAY
     eglSwapInterval(display, g_opt.interval);
+#endif
     // Surface y counts from the bottom; the log gives the top-left corner as screencap sees it.
     LOG("present %s screen on display %d surface %dx%d image %ux%u at x=%d y=%d size %dx%d",
         index == 0 ? "top" : "bottom", g_opt.display[index],
         s.width, s.height, tex_h, tex_w, s.x, s.height - s.y - s.h, s.w, s.h);
     if (index == 1) input_place(s.x, s.height - s.y - s.h, s.w, s.h, int(width));  // round 082
   }
+#ifndef OKARINA_VK_DISPLAY
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
   glDisable(GL_DEPTH_TEST);
   glDisable(GL_CULL_FACE);
@@ -1532,15 +1664,22 @@ bool present(EGLDisplay display, EGLContext context, Screen& s, GLuint image, ui
   glViewport(0, 0, s.width, s.height);
   glClearColor(0, 0, 0, 1);
   const uint64_t c2 = count != nullptr ? cpu_ns() : 0;
-  b0 = now_ns();
+  const uint64_t b0 = now_ns();
   glClear(GL_COLOR_BUFFER_BIT);
+#endif
   const uint64_t blit_w = now_ns(), blit_c = count != nullptr ? cpu_ns() : 0;
-  buffer += blit_w - b0;
-  *buffer_ns += buffer;
-  glActiveTexture(GL_TEXTURE0);
-  glBindTexture(GL_TEXTURE_2D, image);
   const int filter = blit::filter({s.x, s.y, s.w, s.h}, int(tex_h), int(tex_w), g_opt.native == 2,
                                   g_opt.smooth != 0);
+#ifdef OKARINA_VK_DISPLAY
+  if (filter && getenv("SHARP_ONLY")) {
+    LOG("pica: STOP boss panel filter %d", filter);
+    return false;
+  }
+#else
+  buffer += blit_w - b0;
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, image);
+  const GLuint program = out.program, vao = out.vao;
 #ifdef BOSS_GAME
   if ((filter == 2 && (g_opt.vulkan || getenv("DIRECT_PANEL"))) ||
       (filter != 0 && getenv("SHARP_ONLY"))) {
@@ -1585,6 +1724,8 @@ bool present(EGLDisplay display, EGLContext context, Screen& s, GLuint image, ui
   glUniform1i(glGetUniformLocation(program, "reduce"), filter);
   glBindVertexArray(vao);
   glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+#endif
+  int rects[21][4], rect_count = 0;
   // Round 150 (ROADMAP item 110): R3's counter, the top screen's new pictures in the last whole
   // second of the display's clock (counter.h), as digits in the bar above the image; nothing
   // before the first second is complete. A present time comes a few refreshes after its swap:
@@ -1592,40 +1733,125 @@ bool present(EGLDisplay display, EGLContext context, Screen& s, GLuint image, ui
   if (index == 0 && g_counter.load(std::memory_order_relaxed)) {
     clock.rate.advance(int64_t(now_ns()) - 200000000);
     if (clock.rate.last >= 0) {
-      int r[21][4];
-      const int n = counter::rects(uint32_t(clock.rate.last), 12, 11, s.height, r);
+      rect_count = counter::rects(uint32_t(clock.rate.last), 12, 11, s.height, rects);
       g_counter_drawn.store(clock.rate.last, std::memory_order_relaxed);
-      glEnable(GL_SCISSOR_TEST);
-      glClearColor(1.0f, 0.85f, 0.2f, 1.0f);
-      for (int k = 0; k < n; ++k) {
-        glScissor(r[k][0], r[k][1], r[k][2], r[k][3]);
-        glClear(GL_COLOR_BUFFER_BIT);
-      }
-      glDisable(GL_SCISSOR_TEST);
     }
   }
-  if (g_grab[index].due) grab_surface(index, s.width, s.height);
+#ifndef OKARINA_VK_DISPLAY
+  if (rect_count > 0) {
+    glEnable(GL_SCISSOR_TEST);
+    glClearColor(1.0f, 0.85f, 0.2f, 1.0f);
+    for (int k = 0; k < rect_count; ++k) {
+      glScissor(rects[k][0], rects[k][1], rects[k][2], rects[k][3]);
+      glClear(GL_COLOR_BUFFER_BIT);
+    }
+    glDisable(GL_SCISSOR_TEST);
+  }
+#endif
+  const bool grab = g_grab[index].due;
+  if (grab) grab_surface(index, s.width, s.height);
+  uint8_t* shot = nullptr;
+  if (g_shot_due[index]) {
+    g_shot_due[index] = false;
+    shot = static_cast<uint8_t*>(malloc(size_t(s.width) * s.height * 4));
+    if (!shot) LOG("FAIL shot: no memory for display %d", index);
+  }
+#ifdef OKARINA_VK_DISPLAY
+  const Overlay& o = g_overlay;
+  bool overlay = overlay_visible(index, s.width, s.height, context);
+#ifdef __ANDROID__
+  // A menu can survive a resize. Repaint on the new canvas next iteration.
+  const int scale = index ? 2 : 1;
+  if (overlay && o.menu && (o.w[index] != s.width / scale || o.h[index] != s.height / scale)) {
+    overlay = false;
+    s.placed = false;
+  }
+#endif
+  const boss::Composition composition{
+      s.x, s.y, s.w, s.h, filter, rects, rect_count,
+      overlay ? o.px[index] : nullptr, o.w[index], o.h[index], o.sequence[index],
+      grab ? g_grab[index].px : nullptr, shot, g_opt.profile == 2, &buffer, false};
+  if (!boss::compose(index, composition)) {
+    if (grab) {
+      free(g_grab[index].px);
+      g_grab[index] = {};
+    }
+    free(shot);
+    return false;
+  }
+#else
   overlay_draw(index, s.width, s.height, context, vao);
-  if (g_shot_due[index]) g_shot_due[index] = false, write_shot(index, s.width, s.height);
+#endif
+  if (shot) write_shot(index, s.width, s.height, shot);
+#ifndef OKARINA_VK_DISPLAY
   if (g_opt.profile == 2) glFinish();
+#endif
+#ifdef __ANDROID__
+  buffer += acquire;
+#endif
+  *buffer_ns += buffer;
   const uint64_t blit_end_w = now_ns(), blit_end_c = count != nullptr ? cpu_ns() : 0;
   const int64_t target = clock.queue_picture(index, display, surface);  // round 130
+#ifdef __ANDROID__
+  // FIFO regulates 60 Hz. Without presentation timestamps, also pace the
+  // upper panel at 30 Hz when the game requests two refreshes per picture.
+  // Never report these CPU deadlines as measured display timestamps.
+  if (!index && !target && g_opt.interval == 1 && !g_menu_open &&
+      picture_spacing(unsigned(g_opt.lever)) == 2) {
+    constexpr int64_t period = 2 * DisplayClock::kRefresh;
+    const int64_t now = now_ns();
+    if (s.next_present > now) {
+      timespec until = {s.next_present / 1000000000, s.next_present % 1000000000};
+      clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &until, nullptr);
+    }
+    s.next_present = (s.next_present < now - period / 2 ? now : s.next_present) + period;
+  } else s.next_present = 0;
+#endif
   if (picture) clock.swapping(index, display, surface, target);
   clock.queued(index, display, surface);  // round 148
   const uint64_t t = now_ns(), tc = count != nullptr ? cpu_ns() : 0;
   bool ok;
   {
     ledger::Scope part(&ledger::render(), ledger::kSwap);
+#ifdef OKARINA_VK_DISPLAY
+    ok = boss::flip(index);
+#ifdef __ANDROID__
+    if (android_stale(index)) {
+      if (s.retry) {
+        LOG("pica: STOP Vulkan panel %d lost again after recreation", index);
+        return false;
+      }
+      s.retry = true;
+      s.placed = false;
+    } else {
+      s.retry = false;
+      if (ok && picture && !index && !clock.screen[index].on) clock.rate.picture(now_ns());
+    }
+#endif
+#else
     ok = platform::swap(index, display, surface);  // eglSwapBuffers, and KMS's flip on Linux
+#endif
   }
   const uint64_t t1 = now_ns();
   *swap_ns += t1 - t;
   if (count != nullptr) {
     const uint64_t t1c = cpu_ns();
     ++count->presents;
-    const uint64_t w[PresentCount::kParts - 1] = {buffer, blit_end_w - blit_w, t1 - t};
-    const uint64_t c[PresentCount::kParts - 1] = {(c1 - c0) + (blit_c - c2), blit_end_c - blit_c,
-                                                  t1c - tc};
+    uint64_t blit = blit_end_w - blit_w;
+#ifdef OKARINA_VK_DISPLAY
+    // Only the wait inside compose() is included in blit. Android
+    // acquires its swapchain image before placement.
+#ifdef __ANDROID__
+    blit -= std::min(buffer - acquire, blit);
+#else
+    blit -= std::min(buffer, blit);
+#endif
+    const uint64_t buffer_cpu = 0;
+#else
+    const uint64_t buffer_cpu = (c1 - c0) + (blit_c - c2);
+#endif
+    const uint64_t w[PresentCount::kParts - 1] = {buffer, blit, t1 - t};
+    const uint64_t c[PresentCount::kParts - 1] = {buffer_cpu, blit_end_c - blit_c, t1c - tc};
     uint64_t ws = 0, cs = 0;
     for (int p = 0; p < PresentCount::kParts - 1; ++p)
       count->wall[p] += w[p], count->cpu[p] += c[p], ws += w[p], cs += c[p];
@@ -1641,6 +1867,7 @@ int compare_u64(const void* a, const void* b) {
   return x < y ? -1 : x > y;
 }
 
+#ifndef OKARINA_VK_DISPLAY
 // The GPU's time for each replayed frame (round 086): with --ei profile 1 or 2 and
 // GL_EXT_disjoint_timer_query, a TIME_ELAPSED query around session_frame() measures the GPU
 // time of the work that frame's replay queued (its draws, loads, transfers, read-backs), read a
@@ -1736,6 +1963,7 @@ struct GpuTimer {
     running = false;
   }
 };
+#endif
 
 // Round 111 (ROADMAP item 75, D26 rule 5): with --ei profile 1 or 2, where the time between two
 // frames shown in the measure window goes. Each interval (from one frame's swaps done to the
@@ -2598,6 +2826,9 @@ void wake_step(Run& r, boundary::Control& c) {
 bool park(Run& r, bool sound, const boundary::Control& c) {
   std::unique_lock<std::mutex> l(g_present_mu);
   if (!g_paused || g_quit) return false;
+#ifdef OKARINA_VK_DISPLAY
+  park_display();
+#endif
   const uint64_t t0 = now_ns();
   const uint32_t gt = boundary::load(c.guest_timeouts), at = boundary::load(c.audio_timeouts);
   LOG("PAUSE after frame %u: no frame is read or shown until the app is back; the guest waits on "
@@ -2698,7 +2929,7 @@ bool menu_screenshot(char* name, size_t name_size, const char** why) {
   for (int s = 0; s < 2; ++s) {
     const Grab& g = g_grab[s];
     const int left = (w - g.w) / 2, top = s == 0 ? 0 : a.h;
-    for (int y = 0; y < g.h; ++y) {  // GL's rows count from the bottom
+    for (int y = 0; y < g.h; ++y) {  // readback starts with the bottom row
       const uint8_t* from = g.px + size_t(g.h - 1 - y) * size_t(g.w) * 4;
       uint8_t* to = rgb + (size_t(top + y) * size_t(w) + size_t(left)) * 3;
       for (int x = 0; x < g.w; ++x) memcpy(to + x * 3, from + x * 4, 3);
@@ -2725,8 +2956,8 @@ bool menu_screenshot(char* name, size_t name_size, const char** why) {
 // full frame queue, as in a pause, and the sink is paused), the screens keep their last pictures
 // and the menu is drawn over them, again after each key and when the clock's minute changes.
 // True when it held the run. A save or load closes the menu so the guest can answer it.
-bool menu_hold(Run& r, bool sound, const boundary::Control& c, EGLDisplay display,
-               EGLContext context, Screen* screen, GLuint program, GLuint vao, DisplayClock& clock) {
+bool menu_hold(Run& r, bool sound, const boundary::Control& c, const Display& out,
+               Screen* screen, DisplayClock& clock) {
   if (!g_menu_open.load()) return false;
   {
     std::lock_guard<std::mutex> l(g_present_mu);
@@ -2738,7 +2969,7 @@ bool menu_hold(Run& r, bool sound, const boundary::Control& c, EGLDisplay displa
   s.set.counter = g_counter.load() ? 1 : 0;  // R3 may have changed it
   s.finger = false;
   s.sizes = platform::chooses_size();
-#ifdef PLUS_VULKAN
+#if defined(PLUS_VULKAN) && !defined(OKARINA_VK_DISPLAY)
   if (getenv("DUAL_SCREEN")) s.sizes = false;
 #endif
   const uint64_t t0 = now_ns();
@@ -2751,18 +2982,31 @@ bool menu_hold(Run& r, bool sound, const boundary::Control& c, EGLDisplay displa
   auto show = [&] {
     for (int i = 0; i < 2; ++i) {
       uint32_t rows = 0, tex_w = 0, tex_h = 0;
-      GLuint image = 0;
+      uint32_t image = 0;
 #ifdef BOSS_GAME
       image = boss::game_texture(i, &rows, &tex_w, &tex_h);
 #endif
+#ifndef OKARINA_VK_DISPLAY
       if (!image) image = session_screen_texture(r.session, i, &rows, &tex_w, &tex_h);
       if (image == 0) continue;
+#endif
       uint64_t swap = 0, buffer = 0;
-      if (!present(display, context, screen[i], image, rows, tex_w, tex_h, program, vao, i, &swap,
-                   clock, false, &buffer, nullptr))
+      if (!present(out, screen[i], image, rows, tex_w, tex_h, i, &swap, clock, false,
+                   &buffer, nullptr)) {
+#ifdef OKARINA_VK_DISPLAY
+        LOG("FAIL Vulkan present display %d under the menu", g_opt.display[i]);
+        g_quit_why.store("cannot present the Vulkan menu");
+        g_quit.store(true);
+        return false;
+#else
         LOG("FAIL present display %d under the menu: EGL error 0x%x", g_opt.display[i], eglGetError());
+#endif
+      }
     }
-    eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, context);
+#ifndef OKARINA_VK_DISPLAY
+    eglMakeCurrent(out.handle, EGL_NO_SURFACE, EGL_NO_SURFACE, out.context);
+#endif
+    return true;
   };
   auto reserve = [&](uint32_t kind) {
     Pending empty = Pending::Empty;
@@ -2842,14 +3086,21 @@ bool menu_hold(Run& r, bool sound, const boundary::Control& c, EGLDisplay displa
     {
       std::unique_lock<std::mutex> l(g_present_mu);
       if (g_paused) {  // the lid: the surfaces are gone; the menu is drawn again on the new ones
+#ifdef OKARINA_VK_DISPLAY
+        park_display();
+#endif
         g_resume_cv.wait(l, [] { return !g_paused || g_quit.load(); });
         dirty = true;
         continue;
       }
+#ifdef __ANDROID__
+      if (needs_redraw(screen)) dirty = true;
+#endif
       if (saving) {
         g_overlay.menu = false;
         g_grab[0].due = true;
-        show();
+        if (!show()) break;
+        if (g_grab[0].due) continue;
         Grab& g = g_grab[0];
         state_picture::make(g.px, g.w, screen[0].x, screen[0].y, screen[0].w, screen[0].h, &r.waiting.picture);
         free(g.px);
@@ -2861,12 +3112,20 @@ bool menu_hold(Run& r, bool sound, const boundary::Control& c, EGLDisplay displa
         shot = false;
         g_overlay.menu = false;
         g_grab[0].due = g_grab[1].due = true;
-        show();
+        if (!show()) break;
+        if (g_grab[0].due || g_grab[1].due) {
+          shot = true;
+          continue;
+        }
         char name[64];
         const char* why = "";
         char line[sizeof s.message];
         if (menu_screenshot(name, sizeof name, &why)) snprintf(line, sizeof line, "Saved %.48s", name);
         else snprintf(line, sizeof line, "No screenshot: %s.", why);
+        for (auto& grab : g_grab) {
+          free(grab.px);
+          grab = {};
+        }
         menu::say(s, line);
         dirty = true;
       }
@@ -2876,19 +3135,23 @@ bool menu_hold(Run& r, bool sound, const boundary::Control& c, EGLDisplay displa
         if (top.w != 0 && bottom.w != 0) {
           menu::paint_top(s, v, top);
           menu::paint_bottom(s, v, bottom);
-          overlay_upload(0, context);
-          overlay_upload(1, context);
+          overlay_upload(0, out.context);
+          overlay_upload(1, out.context);
           g_overlay.menu = true, g_overlay.top_is_toast = false;
         }
         if (g_opt.shot > 0) g_shot_menu = g_shot_due[0] = g_shot_due[1] = true;
-        show();
+        const bool shown_ok = show();
         g_shot_menu = false;
+        if (!shown_ok) break;
         snprintf(clock_shown, sizeof clock_shown, "%s", v.clock);
-        dirty = false;
+        dirty = !screen[0].placed || !screen[1].placed;
       }
     }
     std::unique_lock<std::mutex> l(g_menu_mu);
-    g_menu_cv.wait_for(l, std::chrono::milliseconds(500), [] { return g_menu_nkeys != 0 || g_quit.load(); });
+    g_menu_cv.wait_for(l, std::chrono::milliseconds(500), [] {
+      return g_menu_nkeys != 0 || g_menu_wake || g_quit.load();
+    });
+    g_menu_wake = false;
   }
   s.open = false;
   g_overlay.menu = false;
@@ -2956,6 +3219,7 @@ bool record_begin(const char* save, char* dir, size_t dir_size) {
   return true;
 }
 
+#ifndef OKARINA_VK_DISPLAY
 // ROADMAP item 141: a stage program the draw path links from source in play (its binary was not
 // in the cache: a material the list before play did not hold, or a cache the first start did not
 // fill), one line each with its keys and time (fshader.h set_link_log).
@@ -3100,6 +3364,7 @@ struct PairThread {
         n.ms_max / 1e3, n.failed, n.dropped);
   }
 };
+#endif
 
 // A window normally sees one guest frame per VBlank (60 Hz) plus the first timestamp.
 // Allow faster runs to grow up to the previous per-series limit.
@@ -3130,8 +3395,11 @@ struct FrameSamples {
   }
 };
 
-void play(Run& r, EGLDisplay display, EGLContext context, Screen* screen, GLuint program,
-          GLuint vao, GpuTimer& gpu_timer, DisplayClock& clock) {
+void play(Run& r, const Display& out, Screen* screen, DisplayClock& clock) {
+  const ClockDisplay display = out.handle;
+#ifndef OKARINA_VK_DISPLAY
+  GpuTimer& gpu_timer = *out.timer;
+#endif
   const bool measuring = g_opt.measure_s > 0;
   FrameSamples shown_times, frame_work;
   if (measuring) {
@@ -3174,6 +3442,7 @@ void play(Run& r, EGLDisplay display, EGLContext context, Screen* screen, GLuint
     }
     if (sd == PrivateDir::kRepaired) LOG("repaired %s: %s, now 700", save, why_dir);
   }
+#ifndef OKARINA_VK_DISPLAY
   // Round 123: linked GL programs are kept as binaries in the app's private storage, so a run
   // after the first loads them in ~1 ms instead of linking for seconds (fshader.h,
   // set_binary_dir). A directory that is refused leaves the cache off.
@@ -3241,6 +3510,7 @@ void play(Run& r, EGLDisplay display, EGLContext context, Screen* screen, GLuint
           fshader::hold_open(preload_list.drawn, preload_list.ndrawn));
     }
   }
+#endif
   // Item 131: the savestates live in <states>/<name>/ (docs/savestate.md, "In the app"); a
   // directory that is refused leaves every save and load refused by name, the run goes on.
   // Item 140: with the shared saves, <states> is Okarina-RGDS/states beside them.
@@ -3638,6 +3908,7 @@ void play(Run& r, EGLDisplay display, EGLContext context, Screen* screen, GLuint
           out > 0 ? 100.0 * double(a.silent - audio_at_window.silent) / out : 0.0, a.xruns, cb.p50,
           cb.p95, window.cb_max_all, cb.count);
     }
+#ifndef OKARINA_VK_DISPLAY
     if (gpu_timer.usable) {
       gpu_timer.poll(true);
       LOG("MEASURE gpu (timer queries) replay per queried frame: mean %.3f ms over %u frames, "
@@ -3645,6 +3916,7 @@ void play(Run& r, EGLDisplay display, EGLContext context, Screen* screen, GLuint
           gpu_timer.frames > 0 ? double(gpu_timer.sum_ns) / 1e6 / gpu_timer.frames : 0.0,
           gpu_timer.frames, gpu_timer.disjoint, gpu_timer.skipped);
     }
+#endif
   };
   // The render thread's CPU time, for the guest's picture in between (boundary.h app_busy_us):
   // written after each frame it took. Not wall time: a swap that waits for a buffer the display
@@ -3675,8 +3947,7 @@ void play(Run& r, EGLDisplay display, EGLContext context, Screen* screen, GLuint
     // for a frame that began before the pause starts again after it.
     // Rule 4: back from a pause the surfaces are new, so the next frame is shown whatever it holds.
     // The in-game menu holds the run the same way, on the surfaces it has (menu_hold).
-    if (park(r, sound, c) ||
-        menu_hold(r, sound, c, display, context, screen, program, vao, clock)) {
+    if (park(r, sound, c) || menu_hold(r, sound, c, out, screen, clock)) {
       waiting_since = 0, r.must_show = true;
       if (sound && !g_quit) {  // round 144: the ring is filled before the stream starts
         r.wake = kWakeFill, r.resumed_ns = now_ns(), r.wake_streak = 0;
@@ -3712,6 +3983,7 @@ void play(Run& r, EGLDisplay display, EGLContext context, Screen* screen, GLuint
       audio_read_before = a.read;
       audio_next += 10000000000ull;
     }
+#ifndef OKARINA_VK_DISPLAY
     // Nothing to replay yet: a millisecond of work ahead. The guest publishes a frame a VBlank,
     // 16.7 ms.
     // And one fragment program (fshader.h hold_step: 1.5 ms at p50). Before the first frame there
@@ -3723,6 +3995,7 @@ void play(Run& r, EGLDisplay display, EGLContext context, Screen* screen, GLuint
              now_ns() < until && boundary::load(c.frame_seq) == k && !g_quit) {
       }
     }
+#endif
     const uint8_t* record;
     uint32_t size;
     bool bad;
@@ -3836,8 +4109,10 @@ void play(Run& r, EGLDisplay display, EGLContext context, Screen* screen, GLuint
     if (!stopping && measure_from != 0 && w0 >= measure_from && !counting) {
       counting = true;  // the first measured frame: the stages count from here
       profile::reset();
+#ifndef OKARINA_VK_DISPLAY
       gpu_timer.poll(true);
       gpu_timer.reset();
+#endif
       clock.reset();
       app_wait = app_shown = app_present = app_swap = 0;
       pcount = PresentCount();
@@ -3866,7 +4141,9 @@ void play(Run& r, EGLDisplay display, EGLContext context, Screen* screen, GLuint
       sched.scan(), clock.threads = sched.n;  // round 153: threads the guest started since
     }
     if (counted) app_wait += w0 - wait0, causes.wait += w0 - wait0, window.wait += w0 - wait0;
+#ifndef OKARINA_VK_DISPLAY
     if (counted) gpu_timer.start();
+#endif
     // Round 153: this frame's publish time (boundary.h), and the replay's stages for the LATE lines.
     const uint64_t pub = boundary::published_ns(m, k);
     const bool late_on = counted && profile_has(core::kProfileOffLate);
@@ -3896,7 +4173,11 @@ void play(Run& r, EGLDisplay display, EGLContext context, Screen* screen, GLuint
       LOG("TEXFRAME %u: %s", k, burst);
     }
     ledger::render().enter(ledger::kLoop);
+#ifdef OKARINA_VK_DISPLAY
+    if (g_opt.profile == 2 && rc == 0) boss::wait_game();
+#else
     gpu_timer.stop();
+#endif
     if (late_on) {
       uint64_t d[profile::kStages];
       for (int i = 0; i < profile::kStages; ++i) d[i] = profile::ns[i] - st[i];
@@ -3941,7 +4222,12 @@ void play(Run& r, EGLDisplay display, EGLContext context, Screen* screen, GLuint
     // real time still shows every (kMaxSkipped + 1)-th frame instead of freezing the picture.
     // Round 115: which frames is the skip rule's choice (skip_present).
     const uint32_t changes = session_screen_changes(session);
+#ifdef __ANDROID__
+    const bool changed = r.must_show || changes != r.changes_shown || redraw_pending(screen);
+    bool new_picture = false;
+#else
     const bool changed = r.must_show || changes != r.changes_shown;
+#endif
     // Round 151 (ontime.h): frame k - 1 (the one just replayed) holds a new picture of the
     // game's when the screens changed in it, shown or not; its gap counts from the one before.
     // A frame shown without a change of its own (the first on new surfaces) counts from the last.
@@ -3982,6 +4268,9 @@ void play(Run& r, EGLDisplay display, EGLContext context, Screen* screen, GLuint
     // a present never waits for a display that holds its pictures back; the frame is replayed
     // and not shown, and the next one tries again. Not the first frame on new surfaces (no frame
     // of theirs is pending yet anyway).
+#ifndef __ANDROID__
+    // GOOGLE_display_timing publishes in batches. Pending results cannot
+    // distinguish a stalled display from delayed timestamp reporting.
     if (!r.wake_counted && !r.must_show) {
       bool held = false;
       {
@@ -3993,6 +4282,7 @@ void play(Run& r, EGLDisplay display, EGLContext context, Screen* screen, GLuint
         continue;
       }
     }
+#endif
     r.skipped_in_row = 0;
     const bool fresh = r.must_show;  // the first present on new surfaces
     r.changes_shown = changes, r.must_show = false;
@@ -4012,7 +4302,15 @@ void play(Run& r, EGLDisplay display, EGLContext context, Screen* screen, GLuint
       for (int i = 0; i < 2 && shown && !g_paused; ++i) {
         // The screen shows the picture its last present on this surface showed.
         const uint32_t of = session_screen_changes_of(session, i);
-        const bool same = !fresh && of == r.shown_of[i] && screen[i].made == g_surfaces_made;
+#ifdef __ANDROID__
+        const bool same = !fresh && of == r.shown_of[i] && panel_current(screen[i], i);
+        // Repainting a lost window is not a new game picture. A failed
+        // submission keeps the previous serial until the retry succeeds.
+        const bool new_panel = of != r.shown_of[i];
+#else
+        const bool same = !fresh && of == r.shown_of[i] && screen[i].placed &&
+                          screen[i].made == g_surfaces_made;
+#endif
         PresentCount::Screen* pc = late_on ? &pcount.screen[i] : nullptr;
         if (pc != nullptr && same) ++pc->same;
         // With the pictures one refresh apart (guest lever divider 1 or interp) a screen whose
@@ -4022,14 +4320,15 @@ void play(Run& r, EGLDisplay display, EGLContext context, Screen* screen, GLuint
         if (same && picture_spacing(unsigned(g_opt.lever)) == 1) continue;
         const uint64_t p0 = now_ns();
         uint32_t tex_w = 0, tex_h = 0;
-        GLuint image;
+        uint32_t image = 0;
         {
           ledger::Scope tex(&ledger::render(), ledger::kTexture);
 #ifdef BOSS_GAME
           image = boss::game_texture(i, &rows[i], &tex_w, &tex_h);
-          if (!image)
 #endif
-          image = session_screen_texture(session, i, &rows[i], &tex_w, &tex_h);
+#ifndef OKARINA_VK_DISPLAY
+          if (!image) image = session_screen_texture(session, i, &rows[i], &tex_w, &tex_h);
+#endif
         }
         const uint64_t p1 = now_ns();
         if (image == 0) {
@@ -4041,22 +4340,46 @@ void play(Run& r, EGLDisplay display, EGLContext context, Screen* screen, GLuint
           r.shot_done |= 1u << i, g_shot_due[i] = true;
         // Round 150: with R3's counter on, every new picture's present time is collected too
         // (never in a measurement run: the counter is off there).
-        if (!present(display, context, screen[i], image, rows[i], tex_w, tex_h, program, vao, i,
-                     &swap, clock, picture, &buffer, pc)) {
+#ifdef __ANDROID__
+        if (!present(out, screen[i], image, rows[i], tex_w, tex_h, i, &swap, clock, picture && new_panel,
+#else
+        if (!present(out, screen[i], image, rows[i], tex_w, tex_h, i, &swap, clock, picture,
+#endif
+                     &buffer, pc)) {
+#ifdef OKARINA_VK_DISPLAY
+          LOG("FAIL Vulkan present display %d", g_opt.display[i]);
+          shown = false;
+#else
           LOG("FAIL present display %d: EGL error 0x%x", g_opt.display[i], eglGetError());
+#endif
           ok = false;
         }
+#ifdef __ANDROID__
+        if (shown && panel_current(screen[i], i)) {
+          r.shown_of[i] = of;
+          presented = true;
+          new_picture |= new_panel;
+        }
+#else
         r.shown_of[i] = of, presented = true;
-        if (i == 1 && ok) g_menu_ready.store(true);  // both screens hold a picture
+        if (i == 1 && ok && screen[0].placed && screen[1].placed) g_menu_ready.store(true);  // both screens hold a picture
+#endif
         if (counted) app_shown += p1 - p0, app_present += now_ns() - p1;
       }
+#ifdef __ANDROID__
+      if (shown && !g_paused && !needs_redraw(screen)) g_menu_ready.store(true);
+#endif
+#ifdef OKARINA_VK_DISPLAY
+      if (late_on && presented) ++pcount.frames;
+#else
       const uint64_t rw = now_ns(), rc0 = late_on ? cpu_ns() : 0;
       {
         ledger::Scope rel(&ledger::render(), ledger::kRelease);
-        eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, context);
+        eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, out.context);
       }
       if (late_on && presented)
         ++pcount.frames, pcount.release_wall += now_ns() - rw, pcount.release_cpu += cpu_ns() - rc0;
+#endif
       if (counted) causes.present += now_ns() - p_all, window.present += now_ns() - p_all;
       if (late_on) {  // round 153: present without its swaps and buffer waits
         const uint64_t all = now_ns() - p_all;
@@ -4095,7 +4418,11 @@ void play(Run& r, EGLDisplay display, EGLContext context, Screen* screen, GLuint
     if (counted && g_opt.profile != 0) {
       causes.shown(t);
       window.shown(t);
+#ifdef __ANDROID__
+      if (new_picture) causes.picture(t);
+#else
       if (changed) causes.picture(t);
+#endif
     }
     if (!stopping && measuring && t >= measure_to) {
       report(false);
@@ -4306,6 +4633,15 @@ bool wait_for_load() {
   }
   LOG("state: the run has ended; SELECT+L3+R3 loads %s", dir);
   while (!g_quit) {
+#ifdef OKARINA_VK_DISPLAY
+    {
+      std::unique_lock lock(g_present_mu);
+      if (g_paused) {
+        park_display();
+        g_resume_cv.wait(lock, [] { return !g_paused || g_quit.load(); });
+      }
+    }
+#endif
     report_refusals();
     const Pending pending = g_pending.exchange(Pending::Empty);
     if (pending == Pending::QuickSave) note("save refused: the run has ended, no game to save");
@@ -4328,6 +4664,22 @@ bool wait_for_load() {
 }
 
 void* run(void*) {
+#ifdef OKARINA_VK_DISPLAY
+  const Display out;
+  fprintf(stderr, "SHARP_ONLY %d\n", getenv("SHARP_ONLY") != nullptr);
+  const char* egl_ext = nullptr;
+  {
+    std::lock_guard lock(g_present_mu);
+    if (!g_paused && !make_surfaces()) {
+      LOG("END FAIL: start-up: no Vulkan panel");
+      return nullptr;
+    }
+  }
+  if (g_opt.depthcheck) {
+    LOG("pica: STOP GLES depth check unavailable on Vulkan");
+    return nullptr;
+  }
+#else
   GpuTimer gpu_timer;
   // --- EGL: one context, a window surface per display --------------------------------------
   EGLDisplay display = platform::egl_display();
@@ -4399,8 +4751,9 @@ void* run(void*) {
       LOG("GPU timer: left out of this measured run (profile-off %d): no TIME_ELAPSED queries",
           g_opt.profile_off);
   }
-  profile::on = profile_has(core::kProfileOffStages);
   profile::finish = g_opt.profile == 2;
+#endif
+  profile::on = profile_has(core::kProfileOffStages);
   if (profile::on) {
     // Spike S44 (profile.h, TexMiss): a texture miss of 50 ms or more gets a TEXMISS line. The
     // memory counters are read before every miss only when a read costs under 0.05 ms here (the
@@ -4420,6 +4773,9 @@ void* run(void*) {
   // Bit 4, the top's 2D draws back to 1:1 (pipeline.h kLeverHud), only with the top on the
   // panel (bit 3): without the stretch the squash would make them too small.
   pipeline::levers = pipeline::renderer_levers(uint32_t(g_opt.lever), top_fills_panel(unsigned(g_opt.lever)));
+#ifdef OKARINA_VK_DISPLAY
+  pica::word_by_word = (pipeline::levers & pipeline::kLeverWords) != 0;
+#else
   if ((pipeline::levers & pipeline::kLeverTexRgba8) != 0) textures::storage = textures::Storage::kRgba8;
   pica::word_by_word = textures::scan_all = (pipeline::levers & pipeline::kLeverWords) != 0;
   persist::mode = (pipeline::levers & pipeline::kLeverNoRing) != 0 ? persist::Mode::kOff : persist::Mode::kAuto;
@@ -4463,6 +4819,8 @@ void* run(void*) {
   glUniform1i(glGetUniformLocation(program, "image"), 0);
   GLuint vao;
   glGenVertexArrays(1, &vao);
+  const Display out{display, context, program, vao, &gpu_timer};
+#endif
 
   // --- the boundary and the guest (play) ---------------------------------------------------
   // The names the extras give (Main.java): files of the app's private storage only. The romfs
@@ -4548,7 +4906,7 @@ void* run(void*) {
 #endif
 #endif
   for (;;) {
-    // A load keeps the EGL surfaces but starts a new guest timeline. Reusing the
+    // A load keeps the panels but starts a new guest timeline. Reusing the
     // last queued frame would turn a rewind into a huge unsigned VBlank distance.
     // Fresh placements make present() initialise both screens on the new clock.
     DisplayClock clock;
@@ -4558,9 +4916,9 @@ void* run(void*) {
     snprintf(r.from, sizeof r.from, "%s", from);
 #ifdef PLUS_VULKAN
     boss::reset_game();
-    play(r, display, context, screen, program, vao, gpu_timer, clock);
+    play(r, out, screen, clock);
 #elif defined(BOSS_GAME)
-    auto game = [&] { play(r, display, context, screen, program, vao, gpu_timer, clock); };
+    auto game = [&] { play(r, out, screen, clock); };
     boss::with_game([](void* arg) { (*static_cast<decltype(game)*>(arg))(); }, &game);
     fprintf(stderr, "KEEP_CHANGED %d\nFIXED_SPACING %d\n", clock.keep_changed, clock.fixed_spacing);
     fprintf(stderr, "RELEASE_EARLY %d\n", clock.release_early);
@@ -4577,7 +4935,7 @@ void* run(void*) {
       fprintf(stderr, "TARGET %u %d %lld\n", f.frame, f.screen, (long long)f.target);
     }
 #else
-    play(r, display, context, screen, program, vao, gpu_timer, clock);
+    play(r, out, screen, clock);
 #endif
     close_requests(&r);
     finish(r);
@@ -4606,22 +4964,23 @@ void* run(void*) {
     note("loading %s: a new guest and renderer start from it", from);
   }
 #ifdef PLUS_VULKAN
+#ifdef OKARINA_VK_DISPLAY
+    std::lock_guard lock(g_present_mu);
+    boss::release_display();
+#ifdef __ANDROID__
+    g_attached = false;
+#endif
+#endif
   };
 #ifdef __ANDROID__
-  if (!g_opt.vulkan) {
-    LOG("renderer: GLES");
-    runs();
-    return nullptr;
-  }
-  if (g_opt.native != 2 && !(g_opt.native == 1 && rg_dds(g_opt.screen_w, g_opt.screen_h))) {
-    LOG("pica: STOP Vulkan requires 2x or RG DDS 3x");
-    return nullptr;
-  }
   const bool imported = g_opt.game_romfs[0];
-  boss::android_game(g_opt.native == 1 ? 3 : 2, g_opt.files, g_opt.libs,
+  boss::android_game(g_opt.files, g_opt.libs,
                      imported ? "game/code.elf" : g_opt.image,
                      imported ? g_opt.game_romfs : g_opt.apk_romfs[0] ? g_opt.apk_romfs : g_opt.romfs,
-                     g_opt.vulkan == 1);
+                     g_opt.vulkan != 2);
+#endif
+#ifdef OKARINA_VK_DISPLAY
+  boss::configure_panels(g_opt.native, g_opt.screen_w, g_opt.screen_h);
 #endif
   boss::with_game([](void* arg) { (*static_cast<decltype(runs)*>(arg))(); }, &runs);
 #endif
@@ -4653,9 +5012,11 @@ extern "C" int play_cancelled() { return g_quit.load(); }
 void* run_thread(void*) {
   run(nullptr);
   close_requests();
+#ifndef OKARINA_VK_DISPLAY
   if (g_display != EGL_NO_DISPLAY)
     eglMakeCurrent(g_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
   eglReleaseThread();
+#endif
   if (g_end_text[0] == '\0')  // a start-up failure, which ends before finish()
     snprintf(g_end_text, sizeof g_end_text,
              "The run ended (FAIL) at its start; the log (logcat -s OOT3D) says why");
@@ -4676,6 +5037,7 @@ void release_run(const char* why) {
       g_quit.store(true);
     }
     g_resume_cv.notify_all();  // a paused run wakes and ends
+    g_menu_cv.notify_all();
     pthread_join(g_thread, nullptr);
     g_thread_live = false;
   }
@@ -4683,10 +5045,17 @@ void release_run(const char* why) {
   if (g_boundary.base != nullptr) munmap(g_boundary.base, boundary::kFileBytes);
   if (g_boundary.fd >= 0) close(g_boundary.fd);
   g_boundary = boundary::Map();
+  for (int i = 0; i < 2; ++i) {
+    free(g_grab[i].px);
+    g_grab[i] = {};
+    g_shot_due[i] = false;
+  }
   std::lock_guard<std::mutex> l(g_present_mu);
   drop_surfaces();
+#ifndef OKARINA_VK_DISPLAY
   if (g_context != EGL_NO_CONTEXT) eglDestroyContext(g_display, g_context);
   g_context = EGL_NO_CONTEXT;
+#endif
   g_paused = false;
 }
 
@@ -4700,7 +5069,7 @@ void end_older_run() {
   LOG("start: run %llu is still held by an activity that has not ended: it is ended first",
       (unsigned long long)g_run_id);
   release_run("a newer activity started a run");
-  LOG("stopped: run %llu, its guest, its sink, the boundary file, EGL and the windows are "
+  LOG("stopped: run %llu, its guest, its sink, the boundary file, and the displays are "
       "released", (unsigned long long)g_run_id);
   g_run_id = 0;
 }
@@ -4794,7 +5163,7 @@ uint64_t start(const Start& a) {
   input_triggers(g_menu.set.trigger[0], g_menu.set.trigger[1]);
   g_boots_want.store(boundary::boots_word(uint32_t(g_menu.set.boots[0]), uint32_t(g_menu.set.boots[1])));
   g_menu_language_now = g_menu.set.language;
-  g_menu_render_now = g_opt.native != 1 ? 0 : -1;
+  g_menu_render_now = g_opt.native == 2 ? 0 : -1;
   for (int i = 0; i < menu::kRenders && g_opt.native == 1; ++i) {
     const menu::Render& m = menu::kRenderList[i];
     const int w = m.render[0] != 0 ? m.render[0] : 1024, h = m.render[1] != 0 ? m.render[1] : 768;
@@ -4904,9 +5273,20 @@ void pause(uint64_t id) {
   std::lock_guard<std::mutex> l(g_present_mu);
   if (g_paused) return;
   g_paused = true;
+#ifdef OKARINA_VK_DISPLAY
+  if (g_menu_open) {
+    std::lock_guard lock(g_menu_mu);
+    g_menu_wake = true;
+    g_menu_cv.notify_all();
+  }
+#else
   drop_surfaces();
+#endif
   motion_pause();
-  LOG("pause: run %llu, the surfaces are released", (unsigned long long)g_run_id);
+#ifdef __ANDROID__
+  park_display();
+#endif
+  LOG("pause: run %llu, presentation suspended", (unsigned long long)g_run_id);
 }
 
 void resume(uint64_t id, void (*attach)(void* ctx), void* ctx) {
@@ -4915,13 +5295,22 @@ void resume(uint64_t id, void (*attach)(void* ctx), void* ctx) {
     std::lock_guard<std::mutex> l(g_present_mu);
     if (!g_paused) return;
     attach(ctx);
+#ifdef OKARINA_VK_DISPLAY
+    const bool made = make_surfaces();
+#else
     // Before the render thread has its EGL display it makes the surfaces itself (run()).
     const bool egl = g_display != EGL_NO_DISPLAY && g_context != EGL_NO_CONTEXT;
     const bool made = egl && make_surfaces();
+#endif
     g_paused = false;
     if (!g_menu_open && !g_quit) motion_resume();
+#ifdef OKARINA_VK_DISPLAY
+    LOG("resume: run %llu, Vulkan panels %s", (unsigned long long)g_run_id,
+        made ? "attached" : "FAIL not attached");
+#else
     LOG("resume: run %llu, surfaces %s", (unsigned long long)g_run_id,
         !egl ? "left to the render thread" : made ? "made" : "FAIL not made");
+#endif
   }
   g_resume_cv.notify_all();
 }
@@ -4934,7 +5323,7 @@ const char* stop(uint64_t id) {
   }
   release_run("the activity ended");
   g_run_id = 0;
-  LOG("stopped: the run, its guest, its sink, the boundary file, EGL and the windows are released");
+  LOG("stopped: the run, its guest, its sink, the boundary file, and the displays are released");
   return g_save_error;
 }
 

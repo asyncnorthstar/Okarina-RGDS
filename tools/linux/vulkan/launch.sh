@@ -20,4 +20,4 @@ if hashes=$(cd "$files" && sha256sum code.elf "$root/okarina-linux" "$root/libgu
   export VK_PLAY_KEY=${key%% *}
 fi
 exec "$root/okarina-linux" --files "$files" --libs "$root" --image code.elf \
-  --save save --native 2 --audio 1 --audio-hw 22 --audio-buffer 40 "$@"
+  --save save --audio 1 --audio-hw 22 --audio-buffer 40 "$@"

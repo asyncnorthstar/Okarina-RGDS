@@ -1,5 +1,4 @@
-"""The APK's zip: the template's entries as they are, plus the game's three assets and, when given,
-its shader pack.
+"""The APK zip contains the template entries and the three game assets.
 
 The format is PKWARE's APPNOTE (local file header 0x04034b50, central directory header 0x02014b50,
 end of central directory 0x06054b50; extra fields are {id u16, size u16, data} blocks a reader
@@ -27,7 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO, Callable
 
-# Format 3 (ROADMAP item 144 slice 5): the template may also be the release shell, the same zip
+# Format 3: the template may also be the release shell, the same zip
 # signed with the project's key (APK Signature Scheme v2, `oot3d-builder shell`). Its signing
 # block sits between the last entry and the central directory; entries are copied from their
 # local headers, so the block is never copied and the build signs with the player's key alone.
@@ -37,7 +36,6 @@ TEMPLATE_PACKAGE = "dev.okarina.game"
 SETTINGS_NAME = "assets/settings.properties"
 ELF_NAME = "assets/game/code.elf"
 ROMFS_NAME = "assets/game/romfs.bin"
-SHADERS_NAME = "assets/game/shader-cache.pack"
 RESERVED_PREFIXES = ("assets/game/", "META-INF/")
 
 LOCAL_SIG = 0x04034B50
@@ -239,12 +237,10 @@ def template_icon(template: zipfile.ZipFile) -> str:
 
 def assemble(out: BinaryIO, template: zipfile.ZipFile, template_file: BinaryIO, settings: bytes,
              elf: Path, rom: Path, romfs_offset: int, romfs_size: int,
-             icon_png: bytes | None = None, progress: Progress | None = None,
-             shaders: Path | None = None) -> None:
+             icon_png: bytes | None = None, progress: Progress | None = None) -> None:
     """The unsigned APK: the template's entries (its launcher icon replaced by icon_png when
     given, STORED like aapt2's), settings, code.elf (deflated), romfs.bin (STORED, streamed from
-    the dump's RomFS range), then the shader pack (shaderpack.py) when given, STORED: the app reads
-    both in place."""
+    the dump's RomFS range for the app to read in place)."""
     w = ZipWriter(out)
     icon = template_icon(template)
     for info in template.infolist():
@@ -258,7 +254,4 @@ def assemble(out: BinaryIO, template: zipfile.ZipFile, template_file: BinaryIO, 
     with open(rom, "rb") as f:
         f.seek(romfs_offset)
         w.add_stream(ROMFS_NAME, STORED, f, romfs_size, progress)
-    if shaders is not None:
-        with open(shaders, "rb") as f:
-            w.add_stream(SHADERS_NAME, STORED, f, shaders.stat().st_size)
     w.finish()

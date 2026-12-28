@@ -32,15 +32,15 @@ Build the arm64 image once with `sh tools/linux/build.sh --image`.
 From the repository root run
 
 ```sh
-sh tools/build-guest.sh
 sh tools/linux/package.sh
 ```
 
-This builds both players and writes one installer for RG DS and RG DS Plus,
+This builds the Vulkan player and its guest and writes one installer for RG DS and RG DS Plus,
 `build/linux-release/Okarina.sh`.
 Use `sh tools/linux/package.sh --bin build/linux-arm64` after a separate
-`sh tools/linux/build.sh`. The GLES-only option is
-`PLUS_VULKAN=0 sh tools/linux/package.sh`.
+`sh tools/linux/build.sh`. The installer draws directly through DRM.
+The player links Vulkan, DRM and ALSA. EGL, GLES and GBM remain dependencies
+of the separate fixed benchmark.
 
 For Vulkan, the NDK's host Clang targets Linux using the arm64 image's
 headers. The first build fetches pinned Debian arm64 archives under
@@ -48,9 +48,9 @@ headers. The first build fetches pinned Debian arm64 archives under
 in [arm64.sha256](../tools/linux/vulkan/arm64.sha256) there first. The
 build checks each digest before extraction. PanVK 26.1.6 and its private
 loader are scoped to the Vulkan player. The package includes the Debian
-copyright notices and the two transfer shaders. It builds without a
+copyright notices. The player embeds the composition shaders and builds without a
 ROM catalogue. The Linux player [generates its catalogue](architecture/12-vulkan.md#preparation-in-the-linux-package)
-from the imported USA game before play and learns additional variants on the device. See the
+from the imported game (USA, EUR or JPN) before play and learns additional variants on the device. See the
 [Vulkan measurements](../tools/linux/vulkan/README.md#savestates-on-the-plus-2026-12-23).
 
 ## Compiler cache
@@ -95,6 +95,7 @@ unzip commandlinetools-linux-11076708_latest.zip && mv cmdline-tools ~/Tools/and
 `armv7a-linux-androideabi26-clang -static` it aborts at start ("TLS segment is
 underaligned"); `androideabi34` works.
 
+Install `glslangValidator` on the host for the composition shaders.
 Build the app with `sh app/build.sh <out-dir>`. The script uses the NDK's
 `ndk-build` and bundled shaderc sources to build the arm64 static shader compiler
 in `build/android-shaderc/`. It then invokes Clang directly and links the app

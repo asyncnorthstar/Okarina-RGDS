@@ -1,7 +1,8 @@
 #!/bin/bash
 # The fixed benchmark by default. PLUS_VULKAN=1 builds the free play
 # renderer with glslang and SPIRV-Tools for the target. CC and CXX target
-# aarch64 Linux and provide GLES, GBM, libdrm, ALSA and Vulkan headers.
+# aarch64 Linux and provide libdrm, ALSA and Vulkan headers. The fixed
+# benchmark also uses GLES and GBM.
 set -eu
 src=tools/linux/vulkan
 out=build/vk/game
@@ -9,9 +10,6 @@ if [[ ${PLUS_VULKAN:-0} == 1 ]]; then out=build/vk/play; fi
 spv=build/vk/sequence
 if [[ -n ${LINUX_PLAYER:-} ]]; then out=$LINUX_PLAYER; spv=$out; fi
 mkdir -p "$out/obj" "$spv"
-for stage in vert frag; do
-  glslangValidator --quiet -V "$src/transfer.$stage" -o "$spv"/0.$stage.spv
-done
 # Use the developer renderer so an unsupported draw invalidates a trial.
 flags=(-DBOSS_GAME -DBOSS_REPLAY -O2 -Wall -Wextra -Werror
        -I"$src" -Iapp/jni -Iapp/linux -Iruntime/pica -Iruntime/pica/replay)
@@ -20,11 +18,17 @@ if [[ ${TUNE_PLUS:-0} == 1 ]]; then
   flags+=(-O3 -mcpu=cortex-a55 -flto=thin)
   GAME_LDFLAGS="-flto=thin ${GAME_LDFLAGS:-}"
 fi
-files=("$src/replay-native.cpp" app/jni/{app,motion_core,input_core,shader_link}.cpp
-       app/linux/{evdev,main,kms,platform_linux,log_ring,drm_ops,cli,standins,audio_alsa,alsa_ops,text,message,message_show,prelink,prelink_run}.cpp
-       runtime/pica/*.cpp runtime/pica/replay/*.cpp)
+files=("$src/replay-native.cpp" app/jni/{app,motion_core,input_core}.cpp
+       app/linux/{evdev,main,kms,platform_linux,log_ring,drm_ops,cli,motion_iio,audio_alsa,alsa_ops,text,message,message_show}.cpp
+       runtime/pica/*.cpp)
+display_libs=()
 if [[ ${PLUS_VULKAN:-0} == 1 ]]; then
-  flags+=(-DPLUS_VULKAN)
+  files+=(runtime/pica/replay/{replay,profile,pipeline,kept,hud,shaderlist}.cpp)
+  flags+=(-DPLUS_VULKAN -DOKARINA_VK_DISPLAY -ffunction-sections -fdata-sections)
+  GAME_LDFLAGS="-Wl,--gc-sections ${GAME_LDFLAGS:-}"
+  for stage in vert frag; do
+    glslangValidator --quiet -V "$src/compose.$stage" --vn "compose_$stage" -o "$out/compose.$stage.inc"
+  done
   if [[ -n ${LINUX_PLAYER:-} ]]; then
     flags+=(-DLIVE_CATALOG)
     files+=("$src/live-catalog.cpp")
@@ -48,6 +52,12 @@ if [[ ${PLUS_VULKAN:-0} == 1 ]]; then
   flags+=(-DPLAY_PREPARE -I"$out")
   files+=("$src/play-shader.cpp")
   GAME_LDFLAGS="${GAME_LDFLAGS:-} -lglslang -lglslang-default-resource-limits -lSPIRV -lSPIRV-Tools-opt -lSPIRV-Tools"
+else
+  files+=(app/jni/shader_link.cpp app/linux/{prelink,prelink_run}.cpp runtime/pica/replay/*.cpp)
+  display_libs=(-lEGL -lGLESv2 -lgbm)
+  for stage in vert frag; do
+    glslangValidator --quiet -V "$src/transfer.$stage" -o "$spv"/0.$stage.spv
+  done
 fi
 objects=()
 pids=()
@@ -68,4 +78,4 @@ done
 join_batch
 ${CC:-gcc} "${flags[@]}" -Wno-unused-function -c "$src/boss-vk.c" -o "$out/native.o"
 ${CXX:-g++} -o "$out/okarina-linux" "$out/native.o" "${objects[@]}" ${GAME_LDFLAGS:-} \
-  -static-libstdc++ -static-libgcc -Wl,--no-undefined -lEGL -lGLESv2 -lgbm -ldrm -lasound -lpthread -lm -l:libvulkan.so.1
+  -static-libstdc++ -static-libgcc -Wl,--no-undefined "${display_libs[@]}" -ldrm -lasound -lpthread -lm -l:libvulkan.so.1

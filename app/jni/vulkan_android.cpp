@@ -8,7 +8,6 @@
 #include <atomic>
 #include <string>
 
-int PanelScale = 2;
 namespace {
 std::string cache, game, code;
 char key[65];
@@ -16,15 +15,16 @@ bool prepare;
 std::atomic<jlong> progress{-1};
 }
 
-void boss::android_game(int scale, const char *files, const char *libs, const char *elf,
+void boss::android_game(const char *files, const char *libs, const char *elf,
                         const char *romfs, bool warm) {
-  PanelScale = scale;
   cache = files;
   code = cache + "/" + elf;
   game = *romfs == '/' ? romfs : cache + "/" + romfs;
-  prepare = warm;
-  progress.store(warm ? 0 : -1);
+  prepare = warm && *elf && *romfs;
+  progress.store(prepare ? 0 : -1);
   // A snapshot stores portable SPIR-V, never the driver's pipeline binaries.
+  key[0] = 0;
+  if (!*elf) return;  // Synthetic guest, no game catalogue.
   auto build = shader_prep::build_id((std::string(libs) + "/liboot3d.so").c_str());
   auto image = shader_prep::build_id(code.c_str());
   snprintf(key, sizeof key, "%032llx%032llx", (unsigned long long)build, (unsigned long long)image);

@@ -1,9 +1,9 @@
 #!/bin/sh
-# One measured run of okarina-linux on the RG DS under BananaOS, over SSH (ROADMAP item 147, D63; the
+# One measured run of okarina-linux on the RG DS under BananaOS, over SSH (the
 # Linux counterpart of tools/device-measure.sh, kept small: no thermal wait, no retry).
 #
 # Usage: sh tools/linux-measure.sh <profile> [options]
-#   <profile>     p5-scene1, p5-scene2 or p5-scene3 (docs/perf.md "Profiles": the owner's recorded plays)
+#   <profile>     p5-scene1, p5-scene2 or p5-scene3 (the owner's recorded plays)
 #   --host H      the device (LM_HOST); required
 #   --user U      the SSH user (LM_USER, default: root)
 #   --key K       the SSH key file (LM_KEY; default: ssh's own)
@@ -21,24 +21,16 @@
 #                 letters, digits and - _ : . only), e.g. an A/B lever "--audio-hw 24"
 #   --mesa-cache C  the Mesa shader cache all runs share on the device (LM_MESA_CACHE, default
 #                 /data/okarina/mesa-cache, outside every run dir; created, never emptied here)
-#   --cold-mesa   this run gets an empty Mesa cache of its own, D/cache-cold-<stamp> (the first play's
-#                 case: spike S44, Panfrost compiles its AFBC blit in a texture upload, 3-5 s, once
-#                 per cache); the shared cache is left alone
-#   --app-cache C  the app's own shader cache (okarina-linux's <files>/shader-cache with its
-#                 preload.keys) all runs share on the device (LM_APP_CACHE, default
-#                 /data/okarina/app-shader-cache; created, never emptied here). The app refuses a
-#                 symlink there (private_dir.h), so a run copies it into D/files/shader-cache before
-#                 the run and back after it: runs on one device are serial, as the owner's play is
-#   --cold-shaders  this run starts with an empty app shader cache and does not copy it back; the
-#                 shared one is left alone (what a first play in a new files dir meets)
+#   --cold-mesa   use a new Mesa directory D/cache-cold-<stamp>, retained for inspection.
+#                 This controls Mesa only. Vulkan application cache state is unknown.
 #   --dry-run     print the steps (PLAN: lines) and exit 0; nothing is copied or started
 #
 # Each scene is its recorded input from the boot and the save as it was (<scenes>/<profile>/play.input
 # and save/, never in git; <scenes> is DM_SCENES, else build/scenes of this checkout, else of the main
 # checkout). The save goes to D/files/<fresh name>/, the input to D/files/<profile>.input; the run is
-# okarina-linux with the profile's --frames, --warmup and --measure and --profile 1 (docs/perf.md, the
+# okarina-linux with the profile's --frames, --warmup and --measure and --profile 1 (the
 # app's extras of the same names) and --profile-off 1: the GPU timer queries left out, which on Panfrost
-# halved p5-scene2's rate (round 298; the on-time, WINDOW, LEDGER and MEASURE lines stay), its stderr the
+# halved p5-scene2's rate (the on-time, WINDOW, LEDGER and MEASURE lines stay), its stderr the
 # log. After it: D's log and files/guest.log are copied
 # to <out>/<profile>-1.log and .guest.log, and tools/perf-attribute.py reads them. What could differ
 # between sessions (spike S39) is read on the device just before the run (after the governor is
@@ -51,15 +43,12 @@
 # /root cannot be created there), so a new run dir is not cold, or D/cache-cold-<stamp> with --cold-mesa.
 # The cache state goes to a "linux-measure: mesa cache: ..." line and <out>/<profile>-1.mesa-cache
 # ("shared <path>" or "cold <path>"): a perf row states it ("shared" is warm only after an earlier run
-# on the same device compiled what the scene needs). The app's shader cache is shared the same way (--app-cache): D/files/shader-cache is
-# the shared one's copy before the run and is removed after it, after the run's new files were copied
-# back; --cold-shaders leaves it empty and copies nothing back. Its state goes to a "linux-measure: app
-# shader cache: ..." line and <out>/<profile>-1.app-cache ("shared <path>" or "cold"). The run's
-# D/cache-cold-<stamp> of --cold-mesa is removed after the run too. A rm names only those two dirs. Nothing under /root, /run/banana or dropbear is touched. Exit 2: an argument or a scene file missing.
+# on the same device compiled what the scene needs).
+# Exit 2: an argument or a scene file missing.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 PROFILE=${1:-}
-[ -n "$PROFILE" ] && shift || { sed -n '4,33p' "$0" >&2; exit 2; }
+[ -n "$PROFILE" ] && shift || { sed -n '4,/^#   --dry-run/p' "$0" >&2; exit 2; }
 case "$PROFILE" in
   p5-scene1) FRAMES=3100; WARMUP=13; MEASURE=38; LEN=120 ;;
   p5-scene2) FRAMES=6731; WARMUP=11; MEASURE=101; LEN=200 ;;
@@ -68,19 +57,24 @@ case "$PROFILE" in
 esac
 HOST=${LM_HOST:-}; USER_=${LM_USER:-root}; KEY=${LM_KEY:-}; PORT=${LM_PORT:-22}
 DIR=${LM_DIR:-/data/okarina/run}; GOV=${LM_GPU_GOVERNOR:-performance}; KIT=${LM_KIT:-$here/../build/linux-kit}; ROMFS=${LM_ROMFS:-}
-OUT=; DRY=0; COLD=0; COLDS=0; APPC=${LM_APP_CACHE:-/data/okarina/app-shader-cache}; MESA=${LM_MESA_CACHE:-/data/okarina/mesa-cache}; APPARGS=${LM_APP_ARGS:-}
+OUT=; DRY=0; COLD=0; MESA=${LM_MESA_CACHE:-/data/okarina/mesa-cache}; APPARGS=${LM_APP_ARGS:-}
+legacy_cache() {
+  echo "linux-measure: $1 controls the old GLES cache and cannot isolate Vulkan caches" >&2
+  exit 2
+}
+[ -z "${LM_APP_CACHE:-}" ] || legacy_cache LM_APP_CACHE
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1; shift; continue ;;
     --cold-mesa) COLD=1; shift; continue ;;
-    --cold-shaders) COLDS=1; shift; continue ;;
-    --host|--user|--key|--port|--dir|--kit|--romfs|--out|--gpu-governor|--app-args|--mesa-cache|--app-cache)
+    --cold-shaders|--app-cache) legacy_cache "$1" ;;
+    --host|--user|--key|--port|--dir|--kit|--romfs|--out|--gpu-governor|--app-args|--mesa-cache)
       [ $# -ge 2 ] || { echo "linux-measure: $1 needs a value" >&2; exit 2; } ;;
     *) echo "linux-measure: unknown option $1" >&2; exit 2 ;;
   esac
   case "$1" in
     --host) HOST=$2 ;; --user) USER_=$2 ;; --key) KEY=$2 ;; --port) PORT=$2 ;;
-    --dir) DIR=$2 ;; --kit) KIT=$2 ;; --romfs) ROMFS=$2 ;; --out) OUT=$2 ;; --gpu-governor) GOV=$2 ;; --app-args) APPARGS=$2 ;; --mesa-cache) MESA=$2 ;; --app-cache) APPC=$2 ;;
+    --dir) DIR=$2 ;; --kit) KIT=$2 ;; --romfs) ROMFS=$2 ;; --out) OUT=$2 ;; --gpu-governor) GOV=$2 ;; --app-args) APPARGS=$2 ;; --mesa-cache) MESA=$2 ;;
   esac
   shift 2
 done
@@ -97,11 +91,7 @@ case "$MESA" in
   /*) ;;
   *) echo "linux-measure: --mesa-cache must be an absolute path, got '$MESA'" >&2; exit 2 ;;
 esac
-case "$APPC" in
-  /*) ;;
-  *) echo "linux-measure: --app-cache must be an absolute path, got '$APPC'" >&2; exit 2 ;;
-esac
-case "$MESA$DIR$APPC" in *[!a-zA-Z0-9._/-]*) echo "linux-measure: --mesa-cache, --app-cache and --dir take only letters, digits and . _ / -" >&2; exit 2 ;; esac
+case "$MESA$DIR" in *[!a-zA-Z0-9._/-]*) echo "linux-measure: --mesa-cache and --dir take only letters, digits and . _ / -" >&2; exit 2 ;; esac
 case "$GOV" in ''|*[!a-z_0-9]*) echo "linux-measure: --gpu-governor $GOV is not a governor name (lower case letters, digits, _)" >&2; exit 2 ;; esac
 case "$APPARGS" in *[!a-zA-Z0-9\ ._:-]*) echo "linux-measure: --app-args '$APPARGS' has a character other than letters, digits, space and - _ : ." >&2; exit 2 ;; esac
 case "$PORT" in ''|*[!0-9]*) echo "linux-measure: --port $PORT is not a number" >&2; exit 2 ;; esac
@@ -121,7 +111,7 @@ OUT=${OUT:-$here/../build/measure/linux-$PROFILE-$STAMP}
 SAVE=lm-$STAMP
 if [ "$COLD" -eq 1 ]; then MESADIR=$DIR/cache-cold-$STAMP; MESASTATE="cold $MESADIR"
 else MESADIR=$MESA; MESASTATE="shared $MESADIR"; fi
-if [ "$COLDS" -eq 1 ]; then APPSTATE="cold (empty D/files/shader-cache, shared $APPC left alone)"; else APPSTATE="shared $APPC"; fi
+APPSTATE="Vulkan cache state unknown"
 TAG=$PROFILE-1
 
 SSH_OPTS="-o BatchMode=yes -p $PORT"; SCP_OPTS="-o BatchMode=yes -P $PORT"
@@ -145,30 +135,22 @@ RUN="cd $DIR && MESA_SHADER_CACHE_DIR=$MESADIR timeout $((LEN + 120)) ./okarina-
 [ "$DRY" -eq 1 ] || { mkdir -p "$OUT"; echo "$MESASTATE" >"$OUT/$TAG.mesa-cache"; echo "$APPSTATE" >"$OUT/$TAG.app-cache"; }
 echo "linux-measure: mesa cache: $MESASTATE"
 echo "linux-measure: app shader cache: $APPSTATE"
-APPD=$DIR/files/shader-cache
-# Before the run: no copy of an earlier run is left in D, the shared cache is copied in (warm) or not (cold).
-APP_SET="mkdir -p $APPC; [ ! -d $APPD ] || rm -r $APPD"
-[ "$COLDS" -eq 1 ] || APP_SET="$APP_SET; mkdir $APPD && cp -R $APPC/. $APPD/"
-# After the run, also a failed one: the new files go back to the shared cache (warm only), then D's copy
-# and the run's own cold Mesa cache are removed.
-APP_BACK="[ ! -d $APPD ] || { "
-[ "$COLDS" -eq 1 ] || APP_BACK="$APP_BACK cp -R $APPD/. $APPC/ || echo 'linux-measure: the shader cache was not copied back' >&2;"
-APP_BACK="$APP_BACK rm -r $APPD; }"
-[ "$COLD" -eq 1 ] && APP_BACK="$APP_BACK; [ ! -d $MESADIR ] || rm -r $MESADIR"
-APP_BACK="$APP_BACK; true"
-step ssh $SSH_OPTS "$AT" "mkdir -p $DIR/files $DIR/libs $MESADIR"
+# Exclusive creation prevents a timestamp collision from reusing a previous run's cache.
+if [ "$COLD" -eq 1 ]; then
+  step ssh $SSH_OPTS "$AT" "mkdir -p $DIR/files $DIR/libs && mkdir $MESADIR"
+else
+  step ssh $SSH_OPTS "$AT" "mkdir -p $DIR/files $DIR/libs $MESADIR"
+fi
 step scp $SCP_OPTS "$KIT/okarina-linux" "$AT:$DIR/okarina-linux"
 step scp $SCP_OPTS "$KIT/libguest.so" "$AT:$DIR/libs/libguest.so"
 step scp $SCP_OPTS "$KIT/code.elf" "$AT:$DIR/files/code.elf"
 step scp $SCP_OPTS "$SCENE/play.input" "$AT:$DIR/files/$PROFILE.input"
 step scp $SCP_OPTS -r "$SCENE/save" "$AT:$DIR/files/$SAVE"
-step ssh $SSH_OPTS "$AT" "$APP_SET"
 step ssh $SSH_OPTS "$AT" "$GOV_SET"
 state_at start
 rc=0
 step ssh $SSH_OPTS "$AT" "$RUN" || rc=$?
 state_at end
-step ssh $SSH_OPTS "$AT" "$APP_BACK" || echo "linux-measure: the caches' copy-back step failed" >&2
 step ssh $SSH_OPTS "$AT" "$GOV_BACK"
 [ "$rc" -eq 0 ] || { echo "linux-measure: the run's ssh failed (exit $rc); the governor is put back" >&2; exit "$rc"; }
 step scp $SCP_OPTS "$AT:$DIR/$TAG.log" "$OUT/$TAG.log"

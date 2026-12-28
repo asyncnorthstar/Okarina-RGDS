@@ -6,6 +6,8 @@
 // that one, the events read by the thread.
 // Usage: t_linux_kms; prints "PASS linux_kms" last.
 #include <errno.h>
+#include <fcntl.h>
+#include <sys/eventfd.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -129,6 +131,7 @@ void test_choose() {
 // --- the presents -----------------------------------------------------------------------------
 struct Fake {
   int surfaces = 0, live_surfaces = 0;
+  std::vector<uint32_t> imports, removed, shown, submitted;
   int next_bo = 1;
   std::vector<int> locked;  // the buffers handed out and not given back
   int set_crtc_calls = 0, flips = 0;
@@ -189,19 +192,36 @@ int f_framebuffer(void*, void* bo, uint32_t* fb) {
   *fb = 1000 + uint32_t(reinterpret_cast<intptr_t>(bo));
   return g.fb_result;
 }
-int f_set_crtc(void*, const kms::Panel&, uint32_t) {
+int f_import(void*, const kms::Panel& p, int fd, uint32_t pitch, uint32_t offset,
+             bool bgra, uint32_t* fb) {
   Guard lock(g_mu);
+  if (p.width != 640 || p.height != 480 || pitch != 2624 || offset != 64 ||
+      bgra != (p.crtc_id == 51)) return -EINVAL;
+  if (g.fb_result) return g.fb_result;
+  *fb = uint32_t(fd + 100);
+  g.imports.push_back(*fb);
+  return 0;
+}
+int f_remove(void*, uint32_t fb) {
+  Guard lock(g_mu);
+  g.removed.push_back(fb);
+  return 0;
+}
+int f_set_crtc(void*, const kms::Panel&, uint32_t fb) {
+  Guard lock(g_mu);
+  g.shown.push_back(fb);
   ++g.set_crtc_calls;
   g.order += "S";
   return g.set_crtc_result;
 }
-int f_page_flip(void*, uint32_t crtc, uint32_t, void* data) {
+int f_page_flip(void*, uint32_t crtc, uint32_t fb, void* data) {
   Guard lock(g_mu);
   if (g.flip_result != 0 && (g.fail_crtc == 0 || g.fail_crtc == crtc) && g.fail_times != 0) {
     if (g.fail_times > 0) --g.fail_times;
     ++g.refusals;
     return g.flip_result;
   }
+  g.submitted.push_back(fb);
   g.crtcs.push_back(crtc);
   g.refusals_at.push_back(g.refusals);
   ++g.flips;
@@ -968,7 +988,111 @@ void test_thread() {
   }
 }
 
+void test_vulkan() {
+  kms::Panel p[2];
+  panels(p);
+  p[0].frame_ns = p[1].frame_ns = 16666667;
+  kms::Ops ops = kOps;
+  ops.import_fb = f_import;
+  ops.remove_fb = f_remove;
+  auto add = [](kms::Screens& s, int panel, int k) {
+    return s.register_image(panel, k, 10 * panel + k, 2624, 64, panel == 0);
+  };
+  auto ring = [&](kms::Screens& s, int panel) {
+    for (int k = 0; k < 4; ++k) check(add(s, panel, k), "Vulkan: register each slot");
+  };
+  {
+    g = Fake();
+    g_log.clear();
+    kms::Screens s;
+    kms::Ops failed = ops;
+    failed.sync_status = [](int) { return -EIO; };
+    s.open(failed, p);
+    ring(s, 0);
+    check(s.acquire(0) == 0 && !s.present_image(0, 0, eventfd(1, EFD_CLOEXEC)) &&
+              g.shown.empty() && logged("FAIL kms: Vulkan release fence"),
+          "Vulkan: a readable sync file carrying a GPU error never reaches scan-out");
+    s.release(0);
+  }
+  {
+    g = Fake();
+    g_log.clear();
+    kms::Screens s;
+    s.open(ops, p);
+    check(add(s, 0, 0) && !add(s, 0, 0) && !add(s, 0, 4) && !s.surface(0, 1),
+          "Vulkan: reject duplicate, invalid slot and mixing GBM with imported images");
+    g.fb_result = -EINVAL;
+    check(!add(s, 0, 1) && logged("FAIL kms: PRIME framebuffer") && s.acquire(0) == -1,
+          "Vulkan: reject incomplete ring after import failure");
+    s.release(0);
+    s.release(0);
+    check(g.imports == g.removed, "Vulkan: release partial registration exactly once");
+    g.fb_result = 0;
+    ring(s, 0);
+    const int fd = eventfd(1, EFD_CLOEXEC);
+    check(s.acquire(0) == 0 && s.acquire(0) < 0 && !s.present_image(0, 1, fd) &&
+              fcntl(fd, F_GETFD) < 0 && errno == EBADF,
+          "Vulkan: reject wrong slot and consume its fence");
+    check(s.present_image(0, 0, eventfd(1, EFD_CLOEXEC)) && s.acquire(0) == 1 &&
+              s.present_image(0, 1, -1) && s.acquire(0) == 2 && s.present_image(0, 2, -1) &&
+              s.acquire(0) == 0, "Vulkan: reuse follows replacement event");
+    int64_t t = 0, v[3] = {};
+    check(s.shown_time(0, 2, &t) && t > 0 && s.timing(0, v) && v[0] == t + p[0].frame_ns &&
+              s.present_at(0, 100), "Vulkan: same event clock and scheduled presentation");
+    s.release(0);
+    ring(s, 0);
+    check(s.next_frame(0) == 1 && s.timing(0, v) && v[0] == 0 && s.acquire(0) == 0,
+          "Vulkan: resume starts a new clock after an abandoned acquisition");
+    g.set_crtc_result = -EACCES;
+    check(!s.present_image(0, 0, -1), "Vulkan: mode set refusal propagated");
+    s.release(0);
+    check(g.removed == g.imports && !g.surfaces && g.locked.empty(),
+          "Vulkan: releases every framebuffer without GBM");
+  }
+  {
+    g = Fake();
+    g_log.clear();
+    kms::Screens s;
+    s.open(ops, p, kms::Screens::kFlipThread);
+    for (int i = 0; i < 2; ++i) {
+      ring(s, i);
+      check(s.acquire(i) == 0 && s.present_image(i, 0, -1), "Vulkan: mode set on each panel");
+    }
+    const int gate = eventfd(0, EFD_CLOEXEC);
+    const int fence = dup(gate);
+    check(s.acquire(0) == 1 && s.present_image(0, 1, fence) && s.acquire(1) == 1 &&
+              s.present_image(1, 1, -1) && s.drained(1),
+          "Vulkan: lower panel progresses while upper GPU work is pending");
+    {
+      Guard lock(g_mu);
+      check(g.shown == std::vector<uint32_t>{100, 110} &&
+                g.submitted == std::vector<uint32_t>{111}, "Vulkan: exact panel framebuffers");
+      g.stall = true;
+    }
+    check(eventfd_write(gate, 1) == 0 && s.drained(0) && fcntl(fence, F_GETFD) < 0,
+          "Vulkan: signalled release fence consumed");
+    close(gate);
+    check(s.acquire(0) == 2 && s.present_image(0, 2, -1) && s.acquire(0) == 3 &&
+              s.held(0) == 3, "Vulkan: scanned, queued and held images never reacquired");
+    {
+      Guard lock(g_mu);
+      g.stall = false;
+    }
+    check(s.drained(0) && s.present_image(0, 3, -1) && s.drained(0),
+          "Vulkan: completion lets every queued image progress");
+    const int pending = eventfd(0, EFD_CLOEXEC);
+    check(s.present_image(0, s.acquire(0), pending), "Vulkan: hold unready image");
+    s.release(0);
+    s.release(1);
+    check(fcntl(pending, F_GETFD) < 0 && g.imports == g.removed &&
+              g.submitted == std::vector<uint32_t>{111, 101, 102, 103} &&
+              !g.surfaces && g.order.find('?') == std::string::npos,
+          "Vulkan: teardown closes held fence, drains in-flight flips and frees both rings");
+  }
+}
+
 int main() {
+  test_vulkan();
   test_choose();
   test_present();
   test_falsify();

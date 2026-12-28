@@ -16,14 +16,18 @@
 #endif
 #include <sched.h>
 #endif
+#ifndef OKARINA_VK_DISPLAY
 #include "egl.h"
+#endif
 #include "gpu-profile.h"
 #include "replay.h"
 #include "texture.h"
+#ifndef OKARINA_VK_DISPLAY
 #include <GLES3/gl32.h>
 #include <GLES2/gl2ext.h>
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
+#endif
 #include <unistd.h>
 #include <algorithm>
 #include <bitset>
@@ -44,7 +48,7 @@ static void drain_game();
 static int submitted;
 static const uint8_t *output[2][ScreenSlots];
 static int destination[2], shown[2];
-static bool cropped[2][ScreenSlots];
+static uint8_t cropped[2][ScreenSlots];
 
 static int screen_slot(int screen, const uint8_t *address,
                        const uint8_t **initial) {
@@ -314,9 +318,9 @@ void written(uint32_t addr, uint32_t size) {
 static int wrap(int w) {
   TEST(w == pica::kWrapRepeat || w == pica::kWrapMirror ||
        w == pica::kWrapEdge);
-  return w == pica::kWrapRepeat   ? GL_REPEAT
-         : w == pica::kWrapMirror ? GL_MIRRORED_REPEAT
-                                  : GL_CLAMP_TO_EDGE;
+  return w == pica::kWrapRepeat   ? scene_format::kRepeat
+         : w == pica::kWrapMirror ? scene_format::kMirror
+                                  : scene_format::kClamp;
 }
 
 // Reuse a texture only if its sampling state and every decoded mip match.
@@ -343,10 +347,10 @@ static int texture(const pica::TexUnit &t, const uint8_t *src,
     *hint = found - sources.begin();
   if (found != sources.end() && found->id >= 0)
     return found->id;
-  int min = t.min_linear ? (t.mip_linear ? GL_LINEAR_MIPMAP_LINEAR
-                                         : GL_LINEAR_MIPMAP_NEAREST)
-                         : (t.mip_linear ? GL_NEAREST_MIPMAP_LINEAR
-                                         : GL_NEAREST_MIPMAP_NEAREST);
+  const int min = t.min_linear ? (t.mip_linear ? scene_format::kLinearMipLinear
+                                               : scene_format::kLinearMipNearest)
+                               : (t.mip_linear ? scene_format::kNearestMipLinear
+                                               : scene_format::kNearestMipNearest);
   int texel = 4;
 #ifdef PLUS_VULKAN
   if (play_alpha && (t.format == pica::kTexA4 || t.format == pica::kTexA8)) texel = 1;
@@ -355,7 +359,7 @@ static int texture(const pica::TexUnit &t, const uint8_t *src,
   Texture key = {int(t.width),
                  int(t.height),
                  min,
-                 t.mag_linear ? GL_LINEAR : GL_NEAREST,
+                 t.mag_linear ? scene_format::kLinear : scene_format::kNearest,
                  wrap(t.wrap_s),
                  wrap(t.wrap_t),
                  int(t.min_level),
@@ -505,6 +509,7 @@ static int match_sources(const char *vert, const char *frag) {
 // The live non-instanced vertex shader already owns the exact translation.
 // A different fragment stage does not require translating it a second time.
 static bool reuse_vertex;
+#ifndef OKARINA_VK_DISPLAY
 static int shader(uint32_t pipeline, uint32_t vsid, const pica::Gpu &gpu,
                   const pica::VshConfig &v, const pica::Combiner &c,
                   const char *text, uint8_t alpha) {
@@ -536,6 +541,7 @@ static int shader(uint32_t pipeline, uint32_t vsid, const pica::Gpu &gpu,
   return id;
 }
 
+#endif
 // The native path has no GLES pipeline ID. The unlit draw checks below
 // fix the lighting and counting modes. Cache the remaining inputs to
 // vsh_glsl, texunit_glsl and combiner_glsl, excluding uniform values.
@@ -812,8 +818,11 @@ static unsigned state_hits, state_total;
 
 void draw(const pica::Gpu &gpu, const pica::Draw &d,
           const pica::Framebuffer &fb, const uint8_t *vram,
-          const uint8_t *linear, targets::Targets &targets, vshader::Cache &vs,
-          fshader::Cache &fs, hud::Classifier &hud, const uint32_t *depth,
+          const uint8_t *linear,
+#ifndef OKARINA_VK_DISPLAY
+          targets::Targets &targets, vshader::Cache &vs, fshader::Cache &fs,
+#endif
+          hud::Classifier &hud, const uint32_t *depth,
           const uint32_t *factors, const uint32_t *eq) {
   auto &frame = *buffers->frame;
   auto drawTime = stamp();
@@ -839,11 +848,8 @@ void draw(const pica::Gpu &gpu, const pica::Draw &d,
   const int cull = d.cull == 1 ? 2 : int(bool(d.cull));
 #ifdef PLUS_VULKAN
   auto &vp = frame.viewport[frame.draws];
-  const int divisor = fb.width == 240 ? 1 : 2;
-  vp[0] = d.viewport_x * PanelScale / divisor;
-  vp[1] = d.viewport_y * PanelScale;
-  vp[2] = int(d.viewport_w) * PanelScale / divisor;
-  vp[3] = int(d.viewport_h) * PanelScale;
+  panel_viewport(vp, bottom, fb.width, d.viewport_x, d.viewport_y,
+                 d.viewport_w, d.viewport_h);
   TEST(vp[2] > 0 && vp[3] > 0);
 #else
   TEST(!d.viewport_x && !d.viewport_y && d.viewport_w == fb.width &&
@@ -860,17 +866,24 @@ void draw(const pica::Gpu &gpu, const pica::Draw &d,
       (other ? lower : times).render += now() - begin;
       submitted = other;
     }
+#ifndef OKARINA_VK_DISPLAY
     TEST(dual || targets.bind(gpu) == pica::kNumRegs);
+#endif
     pending = fb.colour_addr;
 #ifdef PLUS_VULKAN
     active = {pending, fb.width, fb.height, false};
     copied_draws = -1;
     replace_range(debts, pending, active.end() - pending);
 #endif
-  } else
+  }
+#ifndef OKARINA_VK_DISPLAY
+  else
     TEST(dual || targets.redraw(gpu));
+#endif
   auto at = [&](uint32_t addr, uint32_t bytes) {
+#ifndef OKARINA_VK_DISPLAY
     TEST(!targets.owes(addr, bytes));
+#endif
     if (addr >= pica::kVramPhysical &&
         uint64_t(addr - pica::kVramPhysical) + bytes <= pica::kVramBytes)
       return vram + (addr - pica::kVramPhysical);
@@ -945,7 +958,10 @@ void draw(const pica::Gpu &gpu, const pica::Draw &d,
     material_hint = &state.material;
   }
 #endif
-  uint32_t vsid = 0, fed = 0, vertex = 0;
+#ifndef OKARINA_VK_DISPLAY
+  uint32_t vsid = 0;
+#endif
+  uint32_t fed = 0, vertex = 0;
   if (repeat) {
     memcpy(v.c, gpu.vsh_floats(), sizeof v.c);
   } else {
@@ -972,12 +988,14 @@ void draw(const pica::Gpu &gpu, const pica::Draw &d,
          pica::lighting_off_shown(c, f) == pica::kNumRegs);
     if (native_keys)
       vertex = vertex_key(gpu, v, &inputs);
+#ifndef OKARINA_VK_DISPLAY
     if (!native_keys || compare_keys) {
       uint32_t gl_inputs;
       TEST(vs.get(gpu, v, &vsid, &gl_inputs) == pica::kNumRegs);
       TEST(!native_keys || gl_inputs == inputs);
       inputs = gl_inputs;
     }
+#endif
   }
   for (uint32_t k = 0; k < d.attributes; k++)
     fed |= 1u << d.attr[k].reg;
@@ -993,8 +1011,10 @@ void draw(const pica::Gpu &gpu, const pica::Draw &d,
       if (!repeat)
         TEST(pica::texunit_config(gpu, j, &t) == pica::kNumRegs &&
              pica::texunit_coords(v, j, uv));
+#ifndef OKARINA_VK_DISPLAY
       targets::Patch patch;
       TEST(targets.sync_texture(t, &patch) && !patch.fbo);
+#endif
       tex[j] = texture(t, at(t.addr, t.bytes),
                        source_hint ? source_hint + j : nullptr);
       bias[j] = t.bias;
@@ -1004,6 +1024,7 @@ void draw(const pica::Gpu &gpu, const pica::Draw &d,
     id = 0;
     if (native_keys)
       id = native_pair(vertex, v, c, units, f.alpha_func);
+#ifndef OKARINA_VK_DISPLAY
     if (!native_keys || compare_keys) {
       char text[4096];
       if (units)
@@ -1018,6 +1039,7 @@ void draw(const pica::Gpu &gpu, const pica::Draw &d,
       TEST(!native_keys || id == gl_id);
       id = gl_id;
     }
+#endif
 #if defined(BOSS_GAME) || defined(BOSS_CATALOGUE)
     state.id = id;
     if (reuse_state)
@@ -1053,9 +1075,9 @@ void draw(const pica::Gpu &gpu, const pica::Draw &d,
         (play_sampler_bias && memcmp(mat.sampler_bias, bias, sizeof bias)) ||
 #endif
         s.mode != (d.primitive == pica::Primitive::kTriangles
-                       ? GL_TRIANGLES
-                       : GL_TRIANGLE_STRIP) ||
-        s.depth != int(d.depth_test ? depth[d.depth_func] : GL_ALWAYS) ||
+                       ? scene_format::kTriangles
+                       : scene_format::kTriangleStrip) ||
+        s.depth != int(d.depth_test ? depth[d.depth_func] : scene_format::kAlways) ||
         s.cull != cull || s.write != d.depth_write ||
         s.blend != f.blend)
       return false;
@@ -1074,10 +1096,10 @@ void draw(const pica::Gpu &gpu, const pica::Draw &d,
   }
 #if defined(BOSS_CATALOGUE) || defined(PLUS_VULKAN)
   if (slot == buffers->states) {
-    State s = {id, d.primitive == pica::Primitive::kTriangles ? GL_TRIANGLES : GL_TRIANGLE_STRIP,
-               cull, int(d.depth_test ? depth[d.depth_func] : GL_ALWAYS),
-               int(d.depth_write), int(f.blend), GL_ONE, GL_ZERO, GL_ONE, GL_ZERO,
-               GL_FUNC_ADD, GL_FUNC_ADD, mask};
+    State s = {id, d.primitive == pica::Primitive::kTriangles ? scene_format::kTriangles : scene_format::kTriangleStrip,
+               cull, int(d.depth_test ? depth[d.depth_func] : scene_format::kAlways),
+               int(d.depth_write), int(f.blend), scene_format::kOne, scene_format::kZero, scene_format::kOne, scene_format::kZero,
+               scene_format::kAdd, scene_format::kAdd, mask};
     if (f.blend) {
       s.sr = factors[f.src[0]];
       s.dr = factors[f.dst[0]];
@@ -1176,18 +1198,13 @@ void draw(const pica::Gpu &gpu, const pica::Draw &d,
   drawTime.split(Pack);
 }
 
+#ifndef OKARINA_VK_DISPLAY
 static GLuint shared_texture;
 
 static GLuint import_color(ReplayBuffers &b, int height = Height) {
   EGLDisplay display = eglGetCurrentDisplay();
   const char *extensions = eglQueryString(display, EGL_EXTENSIONS);
-#ifdef __ANDROID__
-  (void)height;
-  TEST(extensions && strstr(extensions, "EGL_ANDROID_image_native_buffer") &&
-       strstr(extensions, "EGL_ANDROID_get_native_client_buffer"));
-#else
   TEST(extensions && strstr(extensions, "EGL_EXT_image_dma_buf_import_modifiers"));
-#endif
   auto create = reinterpret_cast<PFNEGLCREATEIMAGEKHRPROC>(
       eglGetProcAddress("eglCreateImageKHR"));
   auto destroy = reinterpret_cast<PFNEGLDESTROYIMAGEKHRPROC>(
@@ -1195,15 +1212,6 @@ static GLuint import_color(ReplayBuffers &b, int height = Height) {
   auto bind = reinterpret_cast<PFNGLEGLIMAGETARGETTEXTURE2DOESPROC>(
       eglGetProcAddress("glEGLImageTargetTexture2DOES"));
   TEST(create && destroy && bind);
-#ifdef __ANDROID__
-  auto client = reinterpret_cast<PFNEGLGETNATIVECLIENTBUFFERANDROIDPROC>(
-      eglGetProcAddress("eglGetNativeClientBufferANDROID"));
-  TEST(client && b.panel);
-  EGLClientBuffer buffer = client(b.panel);
-  TEST(buffer);
-  EGLImageKHR image = create(display, EGL_NO_CONTEXT, EGL_NATIVE_BUFFER_ANDROID, buffer, nullptr);
-  b.panel = nullptr;
-#else
   // R8G8B8A8 in memory is DRM_FORMAT_ABGR8888 on the little-endian Plus.
   constexpr EGLint abgr = 'A' | 'B' << 8 | '2' << 16 | '4' << 24;
   const EGLint attr[] = {EGL_WIDTH,
@@ -1227,7 +1235,6 @@ static GLuint import_color(ReplayBuffers &b, int height = Height) {
       create(display, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, nullptr, attr);
   TEST(close(b.fd) == 0);
   b.fd = -1;
-#endif
   if (image == EGL_NO_IMAGE_KHR) {
     VK_LOG("pica: STOP EGL panel import 0x%x\n", eglGetError());
     exit(1);
@@ -1340,6 +1347,13 @@ uint32_t transfer(uint32_t address, uint32_t texture, uint32_t w, uint32_t h) {
   return texture;
 }
 
+#else
+uint32_t transfer(uint32_t, uint32_t, uint32_t, uint32_t) {
+  VK_LOG("pica: STOP Vulkan single-screen transfer\n");
+  exit(1);
+}
+#endif
+
 #ifdef BOSS_GAME
 // The lower panel has two guest addresses. Keep their saved BGR uploads
 // in slots 0 and 1. The others hold completed, fully cleared draw passes.
@@ -1415,15 +1429,18 @@ void display_transfer(const pica::Transfer &t, uint32_t src,
     exit(1);
   }
   destination[bottom] = screen_slot(bottom, dst, nullptr);
-  cropped[bottom][destination[bottom]] = crop;
+  cropped[bottom][destination[bottom]] =
+      crop ? 1 : t.in_w == 480 && panel_halves(bottom) ? 2 : 0;
 #ifdef BOSS_GAME
   // With two recordings a miss always resets the one not submitted
   // last. A hit only selects a buffer. Delay the wait until both the
   // CPU and the GPU have finished, before any new submission.
   auto wait_previous = [] {
     drain_game();
+#ifndef OKARINA_VK_DISPLAY
     Measure measure(WaitGL);
     glFinish();
+#endif
   };
   if (overlap && !record_ahead && !first_draw)
     wait_previous();
@@ -1458,6 +1475,7 @@ void display_transfer(const pica::Transfer &t, uint32_t src,
   drawing = -1;
 }
 
+#ifndef OKARINA_VK_DISPLAY
 [[maybe_unused]] static void verify(uint32_t k, int screen, GLuint texture,
                                     uint32_t w, uint32_t h) {
   std::vector<uint8_t> rgb(w * h * 4);
@@ -1514,6 +1532,8 @@ void display_transfer(const pica::Transfer &t, uint32_t src,
   TEST(!fclose(f));
 }
 
+#endif
+
 static void configure(ReplayBuffers *b) {
   buffers = b;
   profile = getenv("PROFILE_DRAWS") != nullptr;
@@ -1546,6 +1566,7 @@ static void configure(ReplayBuffers *b) {
   staged = b && getenv("STAGE_RGBA");
   bool cached = b && getenv("CACHED_RGBA");
   TEST(!cached || !staged);
+#ifndef OKARINA_VK_DISPLAY
   if (b && b->fd >= 0)
     shared_texture = import_color(*b);
   bool sync = shared_texture && getenv("DMA_SYNC");
@@ -1554,6 +1575,7 @@ static void configure(ReplayBuffers *b) {
     TEST(ext && strstr(ext, "EGL_ANDROID_native_fence_sync") &&
          strstr(ext, "EGL_KHR_wait_sync"));
   }
+#endif
   TEST(!variant || (packing && b->packed_stride == PackedStride));
   early = play_option("SUBMIT_FIRST") != nullptr;
   TEST(!early || dual);

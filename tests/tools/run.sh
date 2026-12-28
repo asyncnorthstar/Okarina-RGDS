@@ -1016,4 +1016,9 @@ else
   fail=1
 fi
 
+if ! sh tests/tools/vulkan-display.sh "$FIX/vulkan-display"; then
+  echo "FAIL: Vulkan display composition"
+  fail=1
+fi
+
 area_done tools

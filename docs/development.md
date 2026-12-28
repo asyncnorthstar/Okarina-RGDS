@@ -1,7 +1,7 @@
 # Okarina RGDS
 
 Clean-room native port of **The Legend of Zelda: Ocarina of Time 3D**
-(Nintendo 3DS, `CTR-P-AQEE` Rev 1) for **Android** and **Linux (BananaOS)**.
+(Nintendo 3DS, USA Rev 1, EUR or JPN) for **Android** and **Linux (BananaOS)**.
 Android uses `Okarina.apk` on RG DS and RG DDS. Linux uses `Okarina.sh` on RG DS
 and RG DS Plus. The CPU of the RG DS and the RG DS Plus executes the game's own 32-bit ARM
 code directly. The RG DDS's CPU cannot, so our own translator turns that code into 64-bit ARM code
@@ -9,7 +9,9 @@ there.
 
 Our own stack: a loader that maps the game's program where the 3DS maps it, a
 hand-written HLE layer for the 3DS kernel and services, and a PICA200 command-stream
-translator targeting GLES 3.1. It is written from hardware documentation and from
+translator. Both players use [Vulkan](architecture/12-vulkan.md) for rendering and
+presentation. Host tests retain the GLES reference renderer.
+The port is written from hardware documentation and from
 behaviour notes. No 3DS recompilation or decompilation project is used, and nobody who
 writes the port's code reads emulator source: a separate oracle agent may read Azahar's
 and hands on only notes in its own words (`docs/architecture/10-method.md`).
@@ -23,8 +25,9 @@ and hands on only notes in its own words (`docs/architecture/10-method.md`).
   kernel calls and services carries it, and the app draws both screens through our PICA200
   translation (`runtime/pica`), with buttons, touch, circle pad, motion, sound, saves and
   savestates (`docs/savestate.md`).
-- **30 fps** in three measured scenes on the RG DS, accepted on the device on 2026-12-02. The
-  default is 2x internal resolution with the top screen on its whole panel.
+- **30 fps** in three measured scenes on the RG DS, accepted on the device on 2026-12-02.
+- **Vulkan** supports 30 FPS and interpolated 60 FPS on Linux and Android.
+  Players can change the frame rate and screen size in the menu.
 - **Two ways to install on Android** (`docs/builder.md`): a builder on the player's computer packages
   their own dump into an APK (command line only for now), or the shell APK imports the dump on
   the device.
@@ -33,17 +36,16 @@ and hands on only notes in its own words (`docs/architecture/10-method.md`).
   picks the 64-bit guest there (`docs/architecture/04-native-execution.md`).
 - **Linux on RG DS Plus.** One file, `Okarina.sh`, installs
   it from BananaOS's menu. Until 2026-12-13 the app ran out of memory within minutes in heavy
-  scenes; separable shader programs fixed that (`docs/architecture/06-graphics.md`). Still open:
-  the picture rate is 26 to 28 a second in a boss fight and on Hyrule Field where it should be
-  30, and a first start with empty shader caches has not been measured.
+  scenes; separable shader programs fixed that (`docs/architecture/06-graphics.md`). In those GLES tests,
+  the picture rate was 26 to 28 a second in a boss fight and on Hyrule Field where it should be
+  30, and a first start with empty shader caches had not been measured.
 - **Not finished:** places and events no run has reached yet, fragment lighting beyond its first
-  slices, and other regions and file kinds (only `CTR-P-AQEE` Rev 1 as `.cci` is accepted
-  today).
+  slices.
 
 ## Try it
 
 Requires `cmake`, `ninja`, a C++20 compiler, and your own legally obtained
-decrypted dump (`.cci`). The guest and the app also need the Android NDK and SDK
+decrypted dump (`.cci` or `.3ds`, USA Rev 1, EUR or JPN). The guest and the app also need the Android NDK and SDK
 (`docs/toolchain.md`); without them the gate names those parts as skipped. The Linux build
 for BananaOS needs `podman`.
 

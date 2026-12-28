@@ -2,7 +2,9 @@
 // GL context.
 #include "profile.h"
 
+#ifndef OKARINA_VK_DISPLAY
 #include <GLES3/gl32.h>
+#endif
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,7 +18,10 @@ int g_current = -1;   // the stage whose time runs now, -1 none
 uint64_t g_since = 0;  // when it last started running
 }  // namespace
 
-bool on = false, finish = false;
+bool on = false;
+#ifndef OKARINA_VK_DISPLAY
+bool finish = false;
+#endif
 uint64_t ns[kStages];
 uint64_t count[kStages];
 uint64_t query_ns = 0, query_count = 0;
@@ -195,6 +200,7 @@ void format_changes(char* buf, unsigned long size) {
              (unsigned long long)c.kept);
 }
 
+#ifndef OKARINA_VK_DISPLAY
 void gpu_wait() {
   if (!on || !finish) return;
   Scope s(kGpuWait);
@@ -204,6 +210,7 @@ void gpu_wait() {
 void gpu_done() {
   if (on && finish) glFinish();
 }
+#endif
 
 Scope::Scope(Stage s) {
   if (!on) return;

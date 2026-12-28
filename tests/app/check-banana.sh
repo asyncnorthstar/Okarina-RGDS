@@ -23,6 +23,8 @@ def put(name, product):
     e[ncch + 0x150:ncch + 0x160] = product.ljust(0x10, b'\0')
     open(sys.argv[2] + '/' + name, 'wb').write(e)
 put("Zelda (USA) (En,Fr) O'k.cci", b'CTR-P-AQEE')
+put('Europe.3ds', b'CTR-P-AQEP')
+put('Japan.3ds', b'CTR-P-AQEJ')
 put('other.3ds', b'CTR-P-XXXE')
 PYEOF
 fixture_builds "$T/Zelda (USA) (En,Fr) O'k.cci"
@@ -166,7 +168,7 @@ sh "$B/install.sh" "$U/systems.conf" >/dev/null && sh "$B/install.sh" --uninstal
 cmp -s "$U/systems.conf" "$T/u7b" && ok "uninstall gives back a pick with backslashes as it was" || no "uninstall backslash pick: $(cat "$U/systems.conf")"
 sh "$B/install.sh" --uninstall "$K/none/systems.conf" >/dev/null 2>&1; rc=$?
 [ "$rc" = 0 ] && [ ! -e "$K/none" ] && ok "uninstall with no systems.conf changes nothing" || no "uninstall without a file: rc $rc"
-# package.sh: Okarina.sh and README.txt only; the payload exactly the nine files and VERSION,
+# package.sh: Okarina.sh and README.txt only; the payload exactly the named files,
 # whatever else lies beside the programs; the same files give the same Okarina.sh.
 # Keep this synthetic packaging check runnable on hosts without the NDK.
 sdk=${ANDROID_SDK:-$HOME/Tools/android-sdk}
@@ -181,16 +183,40 @@ P="$T/bin"; mkdir -p "$P"
 python3 -c '
 import sys
 def elf(path, cls, mach): open(path, "wb").write(b"\x7fELF" + bytes([cls]) + bytes(13) + mach.to_bytes(2, "little") + bytes(44))
-elf(sys.argv[1] + "/okarina-ui", 2, 183); elf(sys.argv[1] + "/okarina-linux", 2, 183); elf(sys.argv[1] + "/okarina-import", 2, 183); elf(sys.argv[1] + "/guest", 1, 40); open(sys.argv[1] + "/guest", "ab").write(b"Android")' "$P"
+elf(sys.argv[1] + "/okarina-ui", 2, 183); elf(sys.argv[1] + "/okarina-import", 2, 183); elf(sys.argv[1] + "/guest", 1, 40); open(sys.argv[1] + "/guest", "ab").write(b"Android")' "$P"
+# Give the fixture a real NEEDED entry without a target SDK or host Vulkan.
+player() {
+  printf 'int stub;\n' | cc -shared -nostdlib -Wl,-soname,"$1" -x c - -o "$P/driver.so" &&
+    cc -shared -nostdlib -Wl,--no-as-needed "$P/driver.so" -o "$P/okarina-linux" &&
+    printf '\267\000' | dd of="$P/okarina-linux" bs=1 seek=18 conv=notrunc status=none
+}
+. tools/linux/vulkan/libraries.sh
+mkdir "$P/vulkan"
+cp "$P/guest" "$P/libguest.so"
+for f in $vulkan_libs; do cp "$P/okarina-ui" "$P/vulkan/$f"; done
+for f in pan.json NOTICES.txt game.cci recipes.inc okarina-linux libguest.so 0.vert.spv 0.frag.spv; do
+  echo fixture >"$P/vulkan/$f"
+done
+player libGLESv2.so.2 && ! sh tools/linux/package.sh --bin "$P" "$T/pkg2" 2>"$T/rejected" &&
+  grep -q 'Vulkan-only' "$T/rejected" && ok "reject a stale GLES build" || no "stale player"
+player libvulkan.so.1 || exit 1
+mv "$P/vulkan/libvulkan.so.1" "$P/loader"
+if sh tools/linux/package.sh --bin "$P" "$T/pkg2" >/dev/null 2>&1; then
+  no "package without a Vulkan loader"
+else
+  ok "a missing private loader blocks packaging"
+fi
+mv "$P/loader" "$P/vulkan/libvulkan.so.1"
 cp "$ROM" "$P/game.cci"; cp "$dir/code.elf" "$P/code.elf"; : >"$P/romfs.bin"
-sh tools/linux/package.sh --bin "$P" --guest "$P/guest" "$T/pkg" >/dev/null 2>"$T/pe"
+sh tools/linux/package.sh --bin "$P" "$T/pkg" >/dev/null 2>"$T/pe"
 names=$(cd "$T/pkg" 2>/dev/null && LC_ALL=C ls -A | tr '\n' '|')
 skip() { sed -n 's/^SKIP=\([0-9]*\) *$/\1/p' "$1" | head -n 1; }
 vers() { sed -n "s/^VERSION='\\(.*\\)'\$/\\1/p" "$1" | head -n 1; }
 list=$(tail -c +$(($(skip "$T/pkg/Okarina.sh") + 1)) "$T/pkg/Okarina.sh" | tar -tzf - | tr '\n' '|')
-[ "$names" = "Okarina.sh|README.txt|" ] && [ "$list" = "okarina-linux|okarina-import|libguest.so|run.sh|pick.sh|install.sh|README.txt|LICENSE|THIRD-PARTY.txt|VERSION|" ] &&
+libs=$(printf 'vulkan/%s|' $vulkan_libs)
+[ "$names" = "Okarina.sh|README.txt|" ] && [ "$list" = "okarina-linux|okarina-import|libguest.so|run.sh|pick.sh|install.sh|README.txt|LICENSE|THIRD-PARTY.txt|vulkan/pan.json|vulkan/NOTICES.txt|${libs}vulkan/launch.sh|VERSION|" ] &&
   cmp -s "$T/pkg/README.txt" tools/linux/banana/README.txt \
-  && ok "package makes Okarina.sh and README.txt; the payload is the two programs, the guest, three scripts, README.txt, licenses and VERSION (no .cci, code.elf or RomFS)" || no "package: '$names' '$list' $(cat "$T/pe")"
+  && ok "package makes Okarina.sh and README.txt; exactly one player and guest with private Vulkan libraries, no game files or external shaders" || no "package: '$names' '$list' $(cat "$T/pe")"
 cp "$T/pkg/Okarina.sh" "$T/A.sh"; mkdir -p "$T/relA"; cp "$P/okarina-linux" "$P/okarina-import" "$T/relA/"; cp "$P/guest" "$T/relA/libguest.so"
 sh tools/linux/package.sh --bin "$P" --guest "$P/guest" "$T/pkg" >/dev/null 2>&1
 cmp -s "$T/A.sh" "$T/pkg/Okarina.sh" && ok "the same files packed twice give the same Okarina.sh" || no "package is not repeatable"
@@ -373,14 +399,19 @@ cmp -s "$C/f.conf" "$T/fwant" && ok "install leaves pick and ext of [gba] and [3
 # the build's folder reach it intact, its exit code is run.sh's, and a refused dump starts nothing.
 cat >"$B/okarina-linux" <<'EOF'
 #!/bin/sh
+[ "$LD_LIBRARY_PATH" = "$(dirname "$0")/vulkan" ] || exit 8
 printf '%s\n' "$@" >"$(dirname "$0")/args"
 exit 7
 EOF
 chmod +x "$B/okarina-linux"
+mkdir "$B/vulkan"
+cp tools/linux/vulkan/launch.sh "$B/vulkan/"
+cp "$P/libguest.so" "$B/"
+cp "$P/vulkan/libvulkan_panfrost.so" "$B/vulkan/"
 mkdir -p "$T/ro ms"; cp "$ROM" "$T/ro ms/-a \$b O'k.cci"
 eval "$(sh "$B/pick.sh" "$T/ro ms/-a \$b O'k.cci")"; rc=$?
 "$IMP" prepare "$T/ro ms/-a \$b O'k.cci" "$B" >"$T/fr" 2>/dev/null
-printf -- '--files\n%s\n--libs\n%s\n--image\ncode.elf\n--romfs\n%s\n--save\nsave\n' "$(sed -n 's/^dir=//p' "$T/fr")" "$B" "$(sed -n 's/^romfs=//p' "$T/fr")" >"$T/fargs"
+printf -- '--files\n%s\n--libs\n%s\n--image\ncode.elf\n--save\nsave\n--audio\n1\n--audio-hw\n22\n--audio-buffer\n40\n--romfs\n%s\n' "$(sed -n 's/^dir=//p' "$T/fr")" "$B" "$(sed -n 's/^romfs=//p' "$T/fr")" >"$T/fargs"
 [ "$rc" = 7 ] && cmp -s "$B/args" "$T/fargs" && [ -f "$(sed -n 's/^dir=//p' "$T/fr")/code.elf" ] && ls "$B"/logs/okarina-*.log >/dev/null 2>&1 \
   && ok "run.sh starts okarina-linux on the dump's import (a path with a space, \$, ' and a leading -) and returns its exit" || no "run.sh: rc $rc $(diff "$T/fargs" "$B/args" | head -4)"
 rm -f "$B/args"
@@ -456,29 +487,44 @@ zcard; printf '[3ds]\npick = %s/pick.sh %%ROM%%\next = sh cci 3ds\n' "$B" >"$Z/s
 sh "$B/install.sh" "$Z/systems.conf" >"$T/zo" && cp "$Z/systems.conf" "$T/zi" && sh "$B/install.sh" --uninstall "$Z/systems.conf" >/dev/null
 printf '[3ds]\npick = %s/pick.sh %%ROM%%\next = sh cci 3ds cia cxi\n' "$B" | cmp -s - "$T/zi" && printf '[3ds]\n' | cmp -s - "$Z/systems.conf" \
   && ok "a card installed before the state file (Okarina's pick, sh cci 3ds, no state): install adds cia cxi and records them, uninstall then takes all of Okarina's out" || no "pre-state card: $(tr '\n' '|' <"$Z/systems.conf") $(cat "$T/zo")"
-# The Linux payload includes only the named libraries, launcher, shaders
-# and binaries. Run it with a synthetic import and shell player stand-ins.
-. tools/linux/vulkan/libraries.sh
-mkdir "$P/vulkan"
-touch "$P/vulkan.enabled"
-cp "$P/guest" "$P/vulkan/libguest.so"
-for f in okarina-linux $vulkan_libs; do cp "$P/okarina-linux" "$P/vulkan/$f"; done
-for f in 0.vert.spv 0.frag.spv; do printf '\003\002\043\007' >"$P/vulkan/$f"; done
-for f in pan.json NOTICES.txt game.cci recipes.inc; do echo fixture >"$P/vulkan/$f"; done
+# Simulate an update from a package with a second player.
+for f in okarina-linux libguest.so 0.vert.spv 0.frag.spv; do cp "$P/vulkan/$f" "$O/vulkan/"; done
+rm -f "$O/VERSION"
 sh tools/linux/package.sh --bin "$P" --guest "$P/guest" "$T/linux" >/dev/null &&
   start "$T/linux/Okarina.sh" --install-only && [ -f "$O/vulkan/libvulkan_panfrost.so" ] &&
   python3 -I tests/app/check-licenses.py "$O" && cmp -s "$P/vulkan/NOTICES.txt" "$O/vulkan/NOTICES.txt" &&
   [ ! -e "$O/vulkan/game.cci" ] && [ ! -e "$O/vulkan/recipes.inc" ] &&
   keep | cmp -s - "$T/keep0" && ok "Linux update adds the private driver and excludes game files" || no "Linux install"
 cp "$IMP" "$O/okarina-import"
-printf '#!/bin/sh\necho gles\n' >"$O/okarina-linux"
-printf '#!/bin/sh\necho "$VK_DRIVER_FILES $XDG_CACHE_HOME $DUAL_SCREEN"\n' >"$O/vulkan/okarina-linux"
-chmod +x "$O/okarina-linux" "$O/vulkan/okarina-linux"
-echo "--files $dir --input play.input" >"$O/next-run.txt"
-[ "$(sh "$O/run.sh" "$ROM")" = "$O/vulkan/pan.json $dir 1" ] &&
-  ok "USA replay uses Vulkan with a private driver and the replay cache" || no "Linux launch"
+for f in okarina-linux libguest.so 0.vert.spv 0.frag.spv; do
+  [ ! -e "$O/vulkan/$f" ] || no "obsolete $f left after update"
+done
+cat >"$O/okarina-linux" <<'STUB'
+#!/bin/sh
+[ "$LD_LIBRARY_PATH" = "$(dirname "$0")/vulkan" ] || exit 8
+if [ "$1" = --message ]; then echo "$2"; exit 0; fi
+[ "${#VK_PLAY_KEY}" = 64 ] || exit 9
+printf '%s\n' "$@" >"$(dirname "$0")/args"
+echo "$VK_DRIVER_FILES $XDG_CACHE_HOME $DUAL_SCREEN"
+STUB
+chmod +x "$O/okarina-linux"
+sed 's/^.* | base64 -d | gzip -dc /printf bad /' "$T/linux/Okarina.sh" >"$T/bad-display.sh"
+start "$T/bad-display.sh"; rc=$?
+[ "$rc" = 1 ] && grep -q 'Copy Okarina.sh' "$W/out" &&
+  ok "damaged display uses installed player with private loader" || no "damaged display"
 echo gles >"$O/renderer.txt"
-[ "$(sh "$O/run.sh" "$ROM")" = gles ] && ok "GLES override" || no "GLES override"
+echo "--files $dir --input play.input --native 1 --render 640x384:640x480" >"$O/next-run.txt"
+[ "$(sh "$O/run.sh" "$ROM")" = "$O/vulkan/pan.json $dir 1" ] &&
+  [ "$(tail -n 6 "$O/args" | paste -sd ' ' -)" = "--input play.input --native 1 --render 640x384:640x480" ] &&
+  ok "Vulkan replay uses the replay cache and forwards display choices" || no "Linux replay"
+for game in "$ROM" "$T/Europe.3ds" "$T/Japan.3ds"; do
+  files=$("$IMP" prepare "$game" "$O" 2>/dev/null | sed -n 's/^dir=//p')
+  [ -n "$files" ] || { no "fixture import $game"; continue; }
+  echo render=1 >"$files/settings.txt"
+  [ "$(sh "$O/run.sh" "$game")" = "$O/vulkan/pan.json $files 1" ] &&
+    ! grep -Eq '^--(native|render)$' "$O/args" &&
+    ok "Vulkan respects saved size and ignores renderer.txt for $(basename "$game")" || no "launch $game"
+done
 # Starts in different seconds rotate out the original log. Check that the
 # uninstall preserves the saves, caches and logs present after both launches.
 keep >"$T/before-linux-uninstall"

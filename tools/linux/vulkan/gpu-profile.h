@@ -1,14 +1,14 @@
-// Panfrost engine counters for this process only. The GLES context exists
-// before Vulkan opens its own DRM client. Each client may have duplicate fds.
+// Panfrost engine counters for this process only. Each client may have duplicate fds.
 #pragma once
 #include "native.h"
+#ifndef OKARINA_VK_DISPLAY
 #include <GLES3/gl32.h>
+#endif
 #include <dirent.h>
 #include <vector>
-
 namespace boss {
 bool split_gpu;
-static bool count_gpu;
+[[maybe_unused]] static bool count_gpu;
 static uint32_t gpu_frame, draw_mask;
 
 struct Engine {
@@ -93,7 +93,11 @@ void gpu_boundary(unsigned height, bool after_copy) {
   // have no extra waits and establish the cost of splitting the passes.
   if (!after_copy && height == 400 && clients.size() == 2)
     wait_top();
+#ifdef OKARINA_VK_DISPLAY
+  wait_display();
+#else
   glFinish();
+#endif
   sample_gpu(after_copy ? "copy" : "draw", height);
   draw_mask = 0;
 }

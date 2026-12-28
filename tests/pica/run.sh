@@ -57,6 +57,20 @@ for src in tests/pica/g_*.cpp; do
   fi
 done
 
+# Link the player's replay path without EGL or GLES, including the fast command decoder.
+if c++ -std=c++20 -Wall -Wextra -Werror -fno-exceptions -fno-rtti \
+    -DBOSS_GAME -DBOSS_REPLAY -DPLUS_VULKAN -DLIVE_CATALOG -DOKARINA_VK_DISPLAY \
+    -Itools/linux/vulkan -Iruntime/pica -Iruntime/pica/replay tests/pica/vulkan-session.cpp \
+    runtime/pica/replay/pipeline.cpp runtime/pica/replay/replay.cpp \
+    runtime/pica/replay/profile.cpp runtime/pica/replay/hud.cpp \
+    runtime/pica/pica.cpp "$BUILD/libpica.a" -o "$FIX/vulkan-session" &&
+    "$FIX/vulkan-session" "$FIX/vulkan-session.bin"; then
+  echo "ok:   Vulkan session, TextureCopy and panel restore without GLES"
+else
+  echo "FAIL: Vulkan session"
+  fail=1
+fi
+
 # pica-replay's image path (card 060-a): the headless GLES context clears a 4x4
 # image, its top row in a second colour, on Mesa's software renderer llvmpipe, and the PNG equals
 # the committed synthetic golden at tolerance 0 (an exact 8-bit clear colour reads back exactly,

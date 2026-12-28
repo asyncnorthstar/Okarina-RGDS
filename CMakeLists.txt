@@ -264,16 +264,26 @@ target_link_libraries(app_t_guest_file PRIVATE pthread)
 set_target_properties(app_t_guest_file PROPERTIES OUTPUT_NAME t_guest_file
                       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/app")
 # The core on okarina-linux's platform over a fake DRM device (tests/app/t_linux_core.cpp): app.cpp
-# with platform_linux.cpp, kms.cpp and the Linux stand-ins, EGL and the replay the fakes' as t_app's.
+# with platform_linux.cpp, kms.cpp and the Linux sensor thread, EGL and the replay the fakes' as t_app's.
 add_executable(app_t_linux_core tests/app/t_linux_core.cpp tests/app/fake_platform.cpp
                tests/app/fake_audio.cpp app/jni/app.cpp app/jni/motion_core.cpp
-               app/linux/platform_linux.cpp app/linux/kms.cpp app/linux/standins.cpp
+               app/linux/platform_linux.cpp app/linux/kms.cpp app/linux/motion_iio.cpp
                app/linux/audio_alsa.cpp app/jni/input_core.cpp app/linux/text.cpp)
 target_include_directories(app_t_linux_core PRIVATE tests/app/fake tests/app app/jni app/linux
                            runtime/pica runtime/pica/replay)
 target_compile_options(app_t_linux_core PRIVATE -Wall -Wextra -Werror -fno-exceptions -fno-rtti)
 target_link_libraries(app_t_linux_core PRIVATE pthread)
 set_target_properties(app_t_linux_core PROPERTIES OUTPUT_NAME t_linux_core
+                      RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/app")
+# Use the same guest and KMS clock with a stand-in for Vulkan composition.
+get_target_property(linux_core_sources app_t_linux_core SOURCES)
+add_executable(app_t_vulkan_display ${linux_core_sources})
+target_include_directories(app_t_vulkan_display PRIVATE tests/app/fake tests/app app/jni app/linux
+                           runtime/pica runtime/pica/replay tools/linux/vulkan)
+target_compile_definitions(app_t_vulkan_display PRIVATE BOSS_GAME BOSS_REPLAY PLUS_VULKAN OKARINA_VK_DISPLAY)
+target_compile_options(app_t_vulkan_display PRIVATE -Wall -Wextra -Werror -fno-exceptions -fno-rtti)
+target_link_libraries(app_t_vulkan_display PRIVATE pthread)
+set_target_properties(app_t_vulkan_display PROPERTIES OUTPUT_NAME t_vulkan_display
                       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/app")
 # okarina-linux's audio sink over a fake ALSA PCM (tests/app/t_linux_audio.cpp, item 147 slice 4).
 add_executable(app_t_linux_audio tests/app/t_linux_audio.cpp app/linux/audio_alsa.cpp)
@@ -346,7 +356,7 @@ add_executable(app_fake_guest tests/app/fake_guest.cpp)
 target_compile_options(app_fake_guest PRIVATE -Wall -Wextra -Werror -fno-exceptions -fno-rtti)
 set_target_properties(app_fake_guest PROPERTIES OUTPUT_NAME fake_guest
                       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/app")
-add_executable(app_t_app tests/app/t_app.cpp tests/app/fake_audio.cpp tests/app/fake_platform.cpp
+add_executable(app_t_app tests/app/t_app.cpp tests/app/fake_android_clock.cpp tests/app/fake_audio.cpp tests/app/fake_platform.cpp
                tests/app/fake_sensor.cpp app/jni/app.cpp app/jni/app_android.cpp app/jni/audio.cpp
                app/jni/input.cpp app/jni/input_core.cpp
                app/jni/motion.cpp app/jni/motion_core.cpp app/jni/import.cpp
@@ -361,7 +371,7 @@ set_target_properties(app_t_app PROPERTIES OUTPUT_NAME t_app
                       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/app")
 # The same, built as the release build is (app/build.sh --template sets
 # OOT3D_PLAYER_MODE): the player's mode, as build/app/t_app_player.
-add_executable(app_t_app_player tests/app/t_app.cpp tests/app/fake_audio.cpp
+add_executable(app_t_app_player tests/app/t_app.cpp tests/app/fake_android_clock.cpp tests/app/fake_audio.cpp
                tests/app/fake_platform.cpp tests/app/fake_sensor.cpp app/jni/app.cpp
                app/jni/app_android.cpp
                app/jni/audio.cpp app/jni/input.cpp app/jni/input_core.cpp app/jni/motion.cpp app/jni/motion_core.cpp

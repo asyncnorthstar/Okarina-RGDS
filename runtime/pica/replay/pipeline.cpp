@@ -3,8 +3,10 @@
 
 #include "cache_storage.h"
 
+#ifndef OKARINA_VK_DISPLAY
 #include <GLES3/gl32.h>
 #include "glcompat.h"
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,6 +22,18 @@ namespace pipeline {
 
 uint32_t levers = 0;
 
+#ifdef OKARINA_VK_DISPLAY
+
+bool Pipeline::draw(const pica::Gpu& gpu, const pica::Draw& d, uint32_t* stop) {
+  profile::Scope scope(profile::kDraw);
+  pica::Framebuffer fb;
+  *stop = pica::framebuffer(gpu, &fb);
+  if (*stop != pica::kNumRegs) return false;
+  boss::draw(gpu, d, fb, vram_, linear_, hud_, scene_format::kDepthFuncs,
+             scene_format::kBlendFactors, scene_format::kBlendEquations);
+  return true;
+}
+#else
 namespace {
 
 // The vertex attribute types ("0 = Byte, 1 = Unsigned byte, 2 = Short, 3 = Float", 3dbrew
@@ -44,6 +58,7 @@ constexpr GLenum kBlendFactors[14] = {
 // names; pica::fragment_config() stops at 5-7, and at 3 and 4 unless the factors are One, One.
 constexpr GLenum kBlendEquations[5] = {GL_FUNC_ADD, GL_FUNC_SUBTRACT, GL_FUNC_REVERSE_SUBTRACT,
                                        GL_MIN, GL_MAX};
+
 constexpr char kReads[] = "reads a colour buffer's alpha left unknown by lighting off";
 
 // Pipeline::Sent: each uniform a draw sets, in Pipeline::Uniform's order - its name in
@@ -1516,5 +1531,7 @@ void Pipeline::draw_hole(uint32_t id) {
     if (h.n > 1) ++profile::changes.instanced;
   }
 }
+
+#endif  // OKARINA_VK_DISPLAY
 
 }  // namespace pipeline

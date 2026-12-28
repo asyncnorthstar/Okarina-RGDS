@@ -1,5 +1,5 @@
 #!/bin/sh
-# Round 163: --ab and --plan (case 15). Round 152 (ROADMAP item 112): tools/device-measure.sh against a fake adb. Round 153: --commit
+# --ab and --plan (case 15). tools/device-measure.sh against a fake adb. --commit
 # (the APK's commit in .meta, else unknown) and a copy of the script in a path with a space, its
 # two default verdict tools stubbed beside it (case 12).
 # Usage: sh tests/tools/device-measure-check.sh <scratch dir>   (last line: DEVICE MEASURE CHECK: PASS <n> cases)
@@ -8,8 +8,8 @@
 #   logcat.txt   what `logcat -d -s OOT3D` shows   guest.txt    files/guest.log
 #   fail-start   present: the first `am start` exits 1 (consumed)
 #   stay.txt     the "previous" stay_on_while_plugged_in
-#   uid.txt      what `id -u` prints (round 155, --trace; absent: 0)
-#   stage/       round 156: `push <src> <dest>` keeps the md5 of src under stage/<dest's name>; a run-as
+#   uid.txt      what `id -u` prints (--trace; absent: 0)
+#   stage/       `push <src> <dest>` keeps the md5 of src under stage/<dest's name>; a run-as
 #                `cp <stage file> <app file>` moves it to apps/<app file>; `run-as md5sum <app file>` reads it
 #   hang-restore present: `settings put` hangs (adb gone at the restore)
 #   no-cp        present: the run-as copy does nothing (the md5 check must then fail)
@@ -176,18 +176,19 @@ setup "$ONE" 40000
 run "$W/o13" sword-route-audio 1 --out "$W/out13"; rc=$?
 ck "empty guest.log: failed: not the game" $([ $rc -eq 1 ]; echo $?)
 
-# 10. village: measure 265, interval 1, warm by default (printed), --cold empties the cache first.
+# 10. village: measure 265, interval 1, leave caches alone and reject --cold before any device access.
 setup "$ONE" 40000
 run "$W/o14" village-cold-shaders 1 --out "$W/out14"
-ck "village warm: extras, WARM printed, no mv" $(grep -q -- '--ei interval 1 --ei profile 1 --ei warmup 0 --ei measure 265' $C && has "$W/o14" 'WARM' && ! grep -q 'shader-cache' $C; echo $?)
+ck "village: extras, no cache temperature assumed" $(grep -q -- '--ei interval 1 --ei profile 1 --ei warmup 0 --ei measure 265' $C && has "$W/o14" 'Vulkan cache state unknown' && ! grep -q 'shader-cache' $C; echo $?)
 setup "$ONE" 40000
 run "$W/o15" village-cold-shaders 1 --cold --out "$W/out15"
-ck "village --cold: COLD printed, cache moved aside and a 700 directory made" $(has "$W/o15" 'COLD' && grep -q 'shader-cache' $C && grep -q 'chmod 700' $C; echo $?)
+rc=$?
+ck "village --cold: refused before adb" $([ "$rc" -eq 2 ] && has "$W/o15" '--cold cannot isolate Vulkan caches' && [ ! -s "$C" ]; echo $?)
 
 # 11. usage
 sh "$SCRIPT" nonsense 1 >"$W/o11" 2>&1; ck "unknown profile: exit 2" $([ $? -eq 2 ]; echo $?)
 
-# 12. round 153: the commit is the APK's (--commit), never the checkout's; and a checkout whose path
+# 12. the commit is the APK's (--commit), never the checkout's; and a checkout whose path
 # holds a space: the script's own default verdict tools (stubs beside its copy) run, quoted.
 setup "$ONE" 40000
 DM_ADB="$W/adb" DM_POLL=0 DM_TIMEOUT=3 DM_ATTR='echo perf: END stub' DM_CHECK='echo perf: CHECK stub same' \
@@ -211,7 +212,7 @@ DM_ADB="$W/adb" DM_POLL=0 DM_TIMEOUT=3 sh "$SP/device-measure.sh" sword-route-au
   --out "$W/out space" >"$W/o19" 2>&1; rc=$?
 ck "a path with a space: both default tools ran with their 3 and 2 arguments" $([ $rc -eq 0 ] && has "$W/o19" 'perf: END space-stub sword-route-audio 3' && has "$W/o19" 'perf: CHECK space-stub sword-route-audio 2' && [ -s "$W/out space/sword-route-audio-1.log" ]; echo $?)
 
-# 13. round 155: --trace <s>. Our own ftrace instance on the mono clock, its ring in RAM, is started
+# 13. --trace <s>. Our own ftrace instance on the mono clock, its ring in RAM, is started
 # before am start with a timer that stops it <s> s later; after the run's end (before the logs) the
 # ring is copied out, pulled beside the log and deleted on the device; without a root shell the
 # option is refused before anything runs; an interrupted run still removes the instance.
@@ -240,7 +241,7 @@ t=0; while [ $t -lt 50 ] && ! grep -q 'am start' $C 2>/dev/null; do sleep 0.2; t
 kill -TERM $pid; wait $pid; rc=$?
 ck "--trace, TERM during the run: exit 130, the instance removed" $([ $rc -eq 130 ] && grep -q 'rmdir /sys/kernel/tracing/instances/oot3d-measure' $C; echo $?)
 
-# 14. round 156: p5-scene1..3. The owner's material (here: synthetic files) comes from DM_SCENES; a
+# 14. p5-scene1..3. The owner's material (here: synthetic files) comes from DM_SCENES; a
 # missing directory is exit 2 with one line; before each run the scene's play.input and a fresh copy
 # of its save/ are put into the app's files (md5 compared); the extras carry the scene's input, end
 # frame and window; the save name differs per run; nothing is removed on the device but staged files.
@@ -283,7 +284,7 @@ ck "a copy that did not arrive (md5 differs): the run is retried, then failed, n
 setup "$ONE" 40000
 run "$W/o36" sword-route-audio 1 --out "$W/out36"
 ck "other profiles push nothing" $(! grep -q '^push ' $C && ! grep -q scene-stage $C; echo $?)
-# 14b. round 236 (ROADMAP item 151): ganon-fight-replay is such a scene, its input put into the app as
+# 14b. ganon-fight-replay is such a scene, its input put into the app as
 # ganon-play.input (the name the profile's extras read), a fresh save directory per run.
 mkdir -p "$SC/ganon-fight-replay/save/savedata"
 printf '# synthetic\n1 none\n# end at frame 147057\n' >"$SC/ganon-fight-replay/play.input"
@@ -293,7 +294,7 @@ DM_SCENES="$SC" run "$W/o37" ganon-fight-replay 2 --out "$W/out37"; rc=$?
 ck "ganon-fight-replay: 2 of 2 ok, extras of the profile" $([ $rc -eq 0 ] && grep -q -- 'am start .*--es input ganon-play.input --ei frames 40000 --ei profile 1 --ei warmup 0 --ei measure 680 --es save m' $C; echo $?)
 ck "ganon-fight-replay: input copied as files/ganon-play.input, two save names, one save file each" $(grep -q 'chmod 600 files/ganon-play.input' $C && [ "$(grep -o 'es save m[0-9]*' $C | sort -u | wc -l)" -eq 2 ] && [ "$(grep -o 'files/m[0-9]*/savedata/save00.bin' $C | sort -u | wc -l)" -eq 2 ]; echo $?)
 
-# 15. round 163 (ROADMAP item 118): --ab. The plan (--plan, no device touched) is the order of the calls:
+# 15. --ab. The plan (--plan, no device touched) is the order of the calls:
 # install, one discarded run, then A B B A (2 runs a side), A B B A A B B A with --runs 4; the extras
 # of a side are appended after the profile's and --extra's. A run then prints the side-by-side table.
 setup "$ONE" 40000
@@ -329,7 +330,7 @@ ck "--ab run: one install, before the first am start" $([ "$(grep -c '^install' 
 ck "--ab run: the summary is at most 10 lines, before the MEASURE-RUN line, both sides side by side" $([ "$(sed -n '/^AB /,/^MEASURE-RUN/p' "$W/o45" | grep -vc '^MEASURE-RUN')" -le 10 ] && grep -q '^on time % top  *| 98.40 98.40  *| 98.80 98.80$' "$W/o45" && grep -q '^LOAD guest ms  *| 9.5 9.5  *| 9.1 9.1$' "$W/o45" && grep -q '^late 2+ top/bottom  *| 3/3 3/3  *| 0/0 0/0$' "$W/o45" && grep -q '^silence % (counted)  *| 0.012 0.012  *| 0.012 0.012$' "$W/o45" && grep -q '^runs ok  *| 2 of 2  *| 2 of 2$' "$W/o45"; echo $?)
 ck "--ab run: per-run logs under the side's tag" $([ -e "$W/out45/sword-route-audio-A-2.attr" ] && [ -e "$W/out45/sword-route-audio-B-1.log" ] && [ -e "$W/out45/sword-route-audio-discard.log" ]; echo $?)
 
-# 16. round 268 (ROADMAP item 157): the benign `FAILED in` line of the shader pair is not a failed run; a
+# 16. the benign `FAILED in` line of the shader pair is not a failed run; a
 # real `FAIL ...` line still is; DM_ATTR / DM_CHECK naming an executable whose path has a space run.
 setup "$ONE" 40000
 printf 'shader pair linked off the render thread: file 0123abcd.bin FAILED in 3.2 ms\nEND ok\n' >"$FAKE/logcat.txt"

@@ -37,7 +37,7 @@ All three regions support interpolation. Choose **Pictures a second** in the in-
 
 - Both screens. The bottom screen is a touch screen.
 - The top screen uses the full panel. On the RG DS and the RG DS Plus the view is widened to 4:3; the RG DDS's top panel has the 3DS screen's own shape.
-- Motion aiming works on Android. The Linux player has no gyro input, even on the RG DS.
+- Motion aiming works on Android. On Linux the RG DS uses its IIO sensors. The RG DS Plus has no gyro.
 - Item slots I and II on L2 and R2, and the Iron and Hover Boots on the D-pad. You can change these buttons in the in-game menu.
 - Save states. A state loads only on the kind of device that saved it: the RG DS and the RG DDS cannot load each other's.
 - On Android, saves and save states are in the `Okarina-RGDS` folder. They stay when you remove the game. On Linux, saves are in `/data/okarina`.
@@ -45,7 +45,7 @@ All three regions support interpolation. Choose **Pictures a second** in the in-
 ## What you need
 
 - A [supported handheld and operating system](#choose-your-download).
-- Your own copy of the game, decrypted, as a `.cci` or `.3ds` file (USA / EUR / JPN). Make this file from your own game card with your own 3DS.
+- Your own copy of the game, decrypted, as a `.cci` or `.3ds` file (USA Rev 1, EUR or JPN). Make this file from your own game card with your own 3DS.
 - On Android, allow 1.5 GB for the import. On Linux, leave 256 MiB free after copying both files for setup and initial caches.
 
 `.cia` and `.cxi` files are not accepted. On Android, the game uses the language of your device if your version has it: English, French or Spanish in the US version; English, French, German, Italian or Spanish in the European version. If your version does not have it, the game is in English. The Japanese version is always in Japanese. Choose **Game language** in the in-game menu and restart to apply a change. On Linux, the game defaults to English for US and European copies.
@@ -104,7 +104,7 @@ With SD storage, the large game files go into the app folder on the card. The ex
 
 </details>
 
-The US version uses Vulkan at 2× and at 3× on RG DDS. Other regions use GLES. To load a Vulkan save state, use Vulkan at the same resolution again.
+Android uses Vulkan at every resolution for all three regions. To load a Vulkan save state, choose the resolution you used when saving.
 
 ### Linux (BananaOS)
 
@@ -144,7 +144,7 @@ To update, replace `Okarina.sh`, open **Okarina**, check the version change and 
 
 </details>
 
-At the default resolution the US version uses Vulkan. Other regions and custom resolutions use GLES. Vulkan can load older GLES save states. To load a state saved with Vulkan, use the default resolution and Vulkan again. Later starts reuse the shader cache. An effect outside the prepared set can still pause the game briefly.
+Linux uses Vulkan at every resolution for all three regions. You can load older GLES save states. For Vulkan states, choose the resolution you used when saving. Later starts reuse the shader cache. An effect outside the prepared set can still pause the game briefly.
 
 ## Controls
 
@@ -196,7 +196,7 @@ For Android, you can build the game APK on a Linux computer. Then you install it
 
 ### What you need
 
-- `cmake`, `ninja` and a C++20 compiler.
+- `cmake`, `ninja`, `glslangValidator` and a C++20 compiler.
 - Python 3.11 or newer, with the package `cryptography`.
 - The Android SDK and NDK. See [docs/toolchain.md](docs/toolchain.md).
 - `adb`, and USB debugging on the RG DS or RG DDS.
@@ -235,10 +235,7 @@ For Android, you can build the game APK on a Linux computer. Then you install it
    adb install -r okarina.apk
    ```
 
-Vulkan builds its own caches on the device. For GLES, shader preparation on the RG DS
-takes about 20 seconds. The game builds the rest while you play and keeps it for
-later starts. You can take the GLES cache to a later installation
-on an RG DS with the same graphics driver. Get it from the device with `sh tools/shader-cache.sh pull`. Then build the APK with `--shader-cache build/shader-cache`.
+Vulkan builds its caches on the device. Remove `--shader-cache` from older build commands. The builder no longer accepts GLES program caches.
 
 The options of the `build` command and the signing key: [docs/development.md](docs/development.md#build-the-game-apk-with-the-cli).
 
@@ -252,8 +249,8 @@ sh tools/preflight.sh
 
 More information: [docs/development.md](docs/development.md). How the port works, from the 3DS hardware to the renderer: [docs/architecture/](docs/architecture/README.md).
 
-For developers porting a renderer to another device, [Vulkan on a small Linux handheld](docs/architecture/12-vulkan.md)
-explains how the Linux backend shares images, prepares pipelines and measures frame pacing and audio.
+For developers porting a renderer to another device, [Vulkan on Linux and Android](docs/architecture/12-vulkan.md)
+explains how the player presents both screens, prepares pipelines and measures frame pacing and audio.
 
 ## License
 
@@ -270,7 +267,8 @@ are in `/data/okarina/` after installation.
   when packaging prebuilt programs with `tools/linux/package.sh --bin`.
 - The Linux package also includes [GCC runtime notices](licenses/Linux.txt) and the
   [runtime library exception](licenses/GCC-exception.txt). BananaOS provides
-  glibc, EGL, GLES, GBM, DRM and ALSA dynamically. Android provides its
+  glibc, DRM and ALSA dynamically. The package includes a private Vulkan loader,
+  PanVK and their notices in `vulkan/NOTICES.txt`. Android provides its
   platform APIs. Neither package ships these system libraries.
 
 For the matching build scripts and sources, follow the source link next

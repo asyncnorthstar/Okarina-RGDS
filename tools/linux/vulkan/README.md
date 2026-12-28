@@ -1,7 +1,7 @@
 # RG DS Plus Vulkan experiment
 
 For the design and a reproducible testing sequence, start with
-[Vulkan on a small Linux handheld](../../../docs/architecture/12-vulkan.md).
+[Vulkan on Linux and Android](../../../docs/architecture/12-vulkan.md).
 This file is the experiment log. Earlier trials use different worker counts,
 shader specializations and recording-specific resource lists.
 
@@ -18,15 +18,50 @@ The current performance target is 98–99% of 60 FPS on average
 The two list trials in [the full comparison](#full-encounter-with-the-same-build)
 delivered 59.89 and 59.88 FPS with no logged audio loss. This meets
 the target for this recording. The worst seconds had 54 and 52 new
-pictures. Both screens use Vulkan for rendering and transfers, with
+pictures. That fixed benchmark uses Vulkan for rendering and transfers, with
 GLES for the final scale and blit. The fixed benchmark's catalogue only covers the
 recording. The separate free play build below starts with empty
 resource tables and has its own performance characteristics.
 
+## Vulkan-only presentation on the Plus
+
+On 2026-12-28 (host date), the RG DS Plus replayed the first 6,000 frames
+of `20261213-165552-kokiri` with USA Rev 1, 2×, adaptive 60 FPS and warm
+caches. Both builds rendered the game with Vulkan. The control used GLES
+for presentation. The Vulkan-only player ran from an isolated BananaOS
+installation of the final local `Okarina.sh`. The identifiers below are
+SHA-256 prefixes of the player binaries. The installer prefix was
+`f9998fd77040`. Neither timed run captured screenshots.
+
+| Final pass | Player | Preparation | Upper FPS | Lower FPS | Longest upper gap | Longest lower gap |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| GLES | `83eb2376058d` | 2163.27 ms | 59.047 | 29.829 | 116.673 ms | 100.012 ms |
+| Vulkan | `72ba3a89911f` | 2509.32 ms | 59.047 | 29.829 | 133.345 ms | 133.332 ms |
+
+Mean rates matched. The longest gaps between KMS flips started within
+the first 0.1 s. Each panel had 10 gaps over 50.5 ms on the control and
+11 on the package. Both runs consumed all 20,451 audio blocks with no
+logged drops, underruns, xruns, inserted silence or timeouts. These
+measurements cover only this opening. Android hardware remains untested
+with the new presentation path.
+
+Separate captures of file selection at frame 500 matched the control on
+both panels (zero differing pixels out of 786,432 per panel). The earlier
+Vulkan-only build with a 133.325 ms maximum upper gap had matched the
+control at frame 1,200.
+
+The packaged player loaded a [diagnostic state](../../../docs/savestate.md#replaying-recorded-input-from-a-savestate-on-the-plus)
+from frame 3,250 and reached 3,700 with all 1,531 audio blocks consumed
+and no underruns or timeouts. At 3,600 both panels matched the control and the
+run that continued after the save byte for byte. The lower panel
+was black. The synchronous CLI save exceeded the normal 5 s timeout.
+A diagnostic build with a 30 s timeout saved successfully with 6.47 s
+of inserted silence. This did not test asynchronous saves during play.
+
 ## Free play on the Plus
 
 The [regular Linux build](../../../docs/toolchain.md#linux-bananaos)
-now ships Vulkan for the USA build. It [prepares the material catalogue](#release-preparation-on-the-plus)
+uses Vulkan for USA, EUR and JPN at all supported resolutions. It [prepares the material catalogue](#release-preparation-on-the-plus)
 on the handheld. Use the usual CCI entry. The separate
 `Okarina-Vulkan` launcher below keeps its own save directory and
 starts from boot with live controls, both panels at 2x, the normal
@@ -67,7 +102,8 @@ renderer drains outstanding work before recycling the storage and any
 recorded bindings. The title uses multiple transfers per record,
 cropped outputs, smaller viewports and constant blend factors. Each
 display address retains its own crop until the next transfer to it.
-The final rotation, scale and overlays use GLES. PanVK warns that
+Vulkan handles rotation, scaling and overlays. Only the final panel images
+are exported to KMS via DMA-BUF. PanVK warns that
 this driver is non-conformant. New shader combinations can stall the
 first visit and cause audible gaps. [GX TextureCopy](#gx-4-colour-readback-on-the-plus)
 resolves pending and retained colour bytes on demand. The final
@@ -2135,7 +2171,7 @@ limitations. This path supports the observed transfer sizes, buffer
 history and texture set. It has no general VRAM write-back or panel
 presentation. Input file reads, initial pipeline and texture setup,
 verification, guest execution, audio, KMS and refresh pacing are excluded.
-The installed game still uses GLES.
+At the time of this experiment the installed game still used GLES.
 
 ### Reproduce the two-screen trials
 

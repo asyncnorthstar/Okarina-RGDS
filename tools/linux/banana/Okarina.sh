@@ -25,7 +25,7 @@ printf %s '@DISPLAY@' | base64 -d | gzip -dc >"$ui"
 if [[ $(sha256sum "$ui" | cut -d ' ' -f 1) != @DISPLAY_SUM@ ]] || ! chmod 700 "$ui"; then
   log "damaged display, copy Okarina.sh again"
   if [[ -x $O/okarina-linux ]]; then
-    "$O/okarina-linux" --message "Copy Okarina.sh to roms/3ds again."
+    LD_LIBRARY_PATH="$O/vulkan" "$O/okarina-linux" --message "Copy Okarina.sh to roms/3ds again."
   fi
   exit 1
 fi
@@ -75,7 +75,9 @@ publish() {
   # VERSION last. An interrupted update must never launch a mixed set.
   sync
   rm -f "$O/VERSION" "$O/pick.sh" && sync || return 1
-  if [[ -d $part/vulkan ]]; then mkdir -p "$O/vulkan" || return 1; fi
+  mkdir -p "$O/vulkan" || return 1
+  # Retire only the redundant files shipped by dual-player releases.
+  rm -f "$O/vulkan/"{okarina-linux,libguest.so,0.vert.spv,0.frag.spv} || return 1
   for f in $FILES; do
     [[ $f == pick.sh ]] && continue
     mv -f "$part/$f" "$O/$f" || return 1

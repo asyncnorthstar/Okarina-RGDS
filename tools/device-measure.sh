@@ -1,17 +1,16 @@
 #!/bin/sh
-# Round 152 (ROADMAP item 112): one measured device run, done the same way every time.
+# one measured device run, done the same way every time.
 #
-# Usage: sh tools/device-measure.sh <profile> <n> [--apk <apk>] [--commit <hash>] [--out <dir>] [--cold] [--extra '<am extras>'] [--trace <s>]
-#   <profile>  one of the docs/perf.md "Profiles" (p5-scene1..3: the owner's scenes, round 156 below; the mapping to the app's extras is PROFILE_EXTRAS below)
+# Usage: sh tools/device-measure.sh <profile> <n> [--apk <apk>] [--commit <hash>] [--out <dir>] [--extra '<am extras>'] [--trace <s>]
+#   <profile>  one of the profiles (p5-scene1..3: the owner's scenes; the mapping to the app's extras is PROFILE_EXTRAS below)
 #   <n>        the number of measured runs
 #   --apk      adb install -r it first, then one discarded run of the profile (logged as discarded)
-#   --commit   the commit the installed APK was built from, written into each run's .meta (round 153:
+#   --commit   the commit the installed APK was built from, written into each run's .meta (
 #              the checkout's HEAD named the wrong build when the APK came from another commit);
 #              without it .meta says commit=unknown
 #   --out      where the logs go (default build/measure/<profile>-<date>)
-#   --cold     village-cold-shaders only: empty files/shader-cache first (default: warm, printed)
 #   --extra    more `am start` extras, appended after the profile's (the last one of a name wins)
-#   --ab '<extras A>' '<extras B>'   round 163 (ROADMAP item 118, D39): a screening of two settings of one APK in one
+#   --ab '<extras A>' '<extras B>'   a screening of two settings of one APK in one
 #              call. With --apk: one install, one discarded run (with A's extras). Then the runs of both
 #              sides interleaved A,B,B,A,A,B,B,A,... (pair 1 is A B, pair 2 is B A, ...), <n> runs per
 #              side (<n> is the positional one; --runs <k> overrides it; D39 says 2), one scene, tags
@@ -22,7 +21,7 @@
 #              per run as <out>/<tag>.attr; then the MEASURE-RUN line, whose <n> counts both sides.
 #   --plan     print the order of the calls (PLAN: lines) and exit 0 before the device is touched
 #              (the tests' own: the interleave and the discarded run are checked from it).
-#   --trace <s>  round 155: also record the scheduler system-wide (needs a root adb shell, as the
+#   --trace <s>  also record the scheduler system-wide (needs a root adb shell, as the
 #              RG DS's userdebug build gives): an ftrace instance `oot3d-measure` of its own (the
 #              global trace, which Android's tracing uses, is not touched) with the events
 #              sched_switch and sched_wakeup on trace_clock "mono" (CLOCK_MONOTONIC, the clock of the
@@ -34,7 +33,7 @@
 #              pulled to <out>/<tag>.trace and deleted on the device; `ps -A -T` 60 s into the run
 #              goes to <out>/<tag>.ps (thread names, nice, core).
 #
-# Round 156 (ROADMAP items 107/108, D31 part 3): p5-scene1, p5-scene2, p5-scene3 are the owner's three
+# p5-scene1, p5-scene2, p5-scene3 are the owner's three
 # recorded plays of 2026-12-01 (build/scenes/README.md). Each is measured from the moment the player
 # has control after the save loaded to the recording's end frame. Their material is the owner's and
 # stays out of git: <scenes>/<profile>/play.input (starts at boot: title, file select, load) and
@@ -64,7 +63,7 @@
 # Environment (the tests' own, defaults for the device): DM_ADB (adb), DM_POLL (poll seconds, 10),
 # DM_SCENES (the scenes' directory, see above), DM_THERMAL_GIVEUP (seconds, 900), DM_THERMAL_MAX (50.0), DM_TIMEOUT (a run's wait in seconds,
 # else the profile's length + 120), DM_ATTR / DM_CHECK (the two verdict commands: an executable file, also with spaces in its path, else split into words:
-# the tests' stubs; by default the two tools beside this script, their paths quoted - round 153: a
+# the tests' stubs; by default the two tools beside this script, their paths quoted - a
 # checkout path with a space broke the unquoted defaults).
 # ASSUMPTION: the app logs `END ok` or `FAIL ...` under the tag OOT3D when a run ends (app Main.java);
 # flips if a run hangs to this script's timeout with a finished app.
@@ -79,16 +78,16 @@ here=$(cd "$(dirname "$0")" && pwd)
 attr() { if [ -n "${DM_ATTR:-}" ]; then if [ -x "$DM_ATTR" ] && [ -f "$DM_ATTR" ]; then "$DM_ATTR" "$@"; else $DM_ATTR "$@"; fi; else python3 "$here/perf-attribute.py" "$@"; fi; }
 check() { if [ -n "${DM_CHECK:-}" ]; then if [ -x "$DM_CHECK" ] && [ -f "$DM_CHECK" ]; then "$DM_CHECK" "$@"; else $DM_CHECK "$@"; fi; elif [ -f "$here/perf-check.sh" ]; then sh "$here/perf-check.sh" "$@"; fi; }  # no row comparison unless DM_CHECK names one (perf-check.sh was removed 2026-12-13)
 
-usage() { echo "usage: sh tools/device-measure.sh <profile> <n> [--apk <apk>] [--commit <hash>] [--out <dir>] [--cold] [--extra '<am extras>'] [--trace <s>] [--ab '<extras A>' '<extras B>'] [--runs <k>] [--plan]" >&2; exit 2; }
+usage() { echo "usage: sh tools/device-measure.sh <profile> <n> [--apk <apk>] [--commit <hash>] [--out <dir>] [--extra '<am extras>'] [--trace <s>] [--ab '<extras A>' '<extras B>'] [--runs <k>] [--plan]" >&2; exit 2; }
 [ $# -ge 2 ] || usage
 PROFILE=$1; N=$2; shift 2
-APK=; OUT=; EXTRA=; AB=0; EXA=; EXB=; RUNS=; PLAN=0; COLD=0; COMMIT=unknown; TRACE=0; TRACE_S=0
+APK=; OUT=; EXTRA=; AB=0; EXA=; EXB=; RUNS=; PLAN=0; COMMIT=unknown; TRACE=0; TRACE_S=0
 while [ $# -gt 0 ]; do
   case $1 in
     --apk) [ $# -ge 2 ] || usage; APK=$2; shift 2 ;;
     --commit) [ $# -ge 2 ] || usage; COMMIT=$2; shift 2 ;;
     --out) [ $# -ge 2 ] || usage; OUT=$2; shift 2 ;;
-    --cold) COLD=1; shift ;;
+    --cold) echo "device-measure: --cold cannot isolate Vulkan caches. No device changes made." >&2; exit 2 ;;
     --trace) [ $# -ge 2 ] || usage; TRACE=1; TRACE_S=$2; shift 2 ;;
     --extra) [ $# -ge 2 ] || usage; EXTRA=$2; shift 2 ;;
     --ab) [ $# -ge 3 ] || usage; AB=1; EXA=$2; EXB=$3; shift 3 ;;
@@ -128,8 +127,8 @@ fi
 # ROMFS_RANGE=<offset>:<size> names the range of another region's oot3d.cci on the device (item 145;
 # `sh tools/rom-range.sh <rom>` prints it after the file name); the default is the USA dump's.
 GAME="--es image code.elf --es romfs oot3d.cci:${ROMFS_RANGE:-0x2fd800:0x1c00c3f0}"
-# The profiles' extras (docs/perf.md "Profiles") and the run's length in seconds. The app's default is
-# 2x with the top on the whole panel (ROADMAP D46); the profiles whose rows in docs/perf.md are 1x
+# The profiles' extras and the run's length in seconds. The app's default is
+# 2x with the top on the whole panel; the profiles measured at 1x
 # name that picture, so a new row stays comparable. The p5 scenes follow the app's default.
 PICTURE_1X="--ei native 0 --ei lever 0"
 case $PROFILE in
@@ -151,10 +150,10 @@ case $PROFILE in
   p5-scene1) SCENE_END=3100; PROFILE_EXTRAS="--es input p5-scene1.input --ei frames 3100 --ei interval 1 --ei profile 1 --ei warmup 13 --ei measure 38"; LEN=82 ;;
   p5-scene2) SCENE_END=6731; PROFILE_EXTRAS="--es input p5-scene2.input --ei frames 6731 --ei interval 1 --ei profile 1 --ei warmup 11 --ei measure 101"; LEN=143 ;;
   p5-scene3) SCENE_END=6298; PROFILE_EXTRAS="--es input p5-scene3.input --ei frames 6298 --ei interval 1 --ei profile 1 --ei warmup 25 --ei measure 79"; LEN=135 ;;
-  # Round 236 (ROADMAP item 151): the owner's play of 2026-12-06 through the Ganondorf fight, a scene
+  # the owner's play of 2026-12-06 through the Ganondorf fight, a scene
   # like the p5 ones (the same fresh copy of its save per run), whose material is the recording's
   # directory build/owner-run-ganon/rec/ (play.input, save/; DM_SCENES/ganon-fight-replay when set) and
-  # whose input the app reads as ganon-play.input (docs/perf.md "Profiles"). The window is the whole
+  # whose input the app reads as ganon-play.input. The window is the whole
   # run from the first frame shown; LEN = 680 s + 30 s of boot margin.
   ganon-fight-replay) SCENE_END=147057; SCENE_REL=owner-run-ganon/rec; SCENE_INPUT=ganon-play.input; PROFILE_EXTRAS="--es input ganon-play.input --ei frames 40000 --ei profile 1 --ei warmup 0 --ei measure 680"; LEN=710 ;;
   *) echo "device-measure: unknown profile '$PROFILE' (title-10min-audio, sword-route-audio, village-cold-shaders, title-power-wake, p5-scene1, p5-scene2, p5-scene3, ganon-fight-replay)" >&2; exit 2 ;;
@@ -195,9 +194,7 @@ if [ -n "${SCENE_END:-}" ]; then
   [ -z "$odd" ] || { echo "device-measure: $SCENE_DIR/save holds something that is no file or directory: refused" >&2; exit 2; }
 fi
 if [ "$PROFILE" = village-cold-shaders ]; then
-  [ "$COLD" -eq 1 ] && echo "device-measure: village-cold-shaders: COLD (files/shader-cache emptied before each run)" || echo "device-measure: village-cold-shaders: WARM (shader cache kept; --cold empties it)"
-elif [ "$COLD" -eq 1 ]; then
-  echo "device-measure: --cold only applies to village-cold-shaders" >&2; exit 2
+  echo "device-measure: village-cold-shaders: Vulkan cache state unknown (left unchanged)"
 fi
 WAIT=${DM_TIMEOUT:-$((LEN + 120))}
 [ -n "$OUT" ] || OUT=build/measure/$PROFILE-$(date +%Y%m%d-%H%M%S)
@@ -222,7 +219,7 @@ if [ "$TRACE" -eq 1 ]; then
   [ "$u" = 0 ] || { echo "device-measure: --trace needs a root adb shell (id -u gave '$u')" >&2; exit 2; }
 fi
 
-# --- round 155: the scheduler trace of --trace (an ftrace instance of our own) -----------------------
+# --- the scheduler trace of --trace (an ftrace instance of our own) -----------------------
 TI=/sys/kernel/tracing/instances/oot3d-measure
 TD=/data/local/tmp/oot3ds/measure-trace
 trace_start() { # trace_start <tag>: the ring on, and off again TRACE_S seconds later (on the device)
@@ -262,7 +259,7 @@ gpu_temp() { # prints degrees C, fails when unreadable
 thermal_status() { A shell dumpsys thermalservice 2>/dev/null | tr -d '\r' | grep -m1 'Thermal Status' | sed 's/^ *//'; }
 
 # scene_push <save name>: the scene's play.input as files/<SCENE_INPUT> (<profile>.input; ganon-play.input) and a fresh copy of its save/
-# as files/<save name>/ in the app's private storage (round 156). Nothing existing is removed: the
+# as files/<save name>/ in the app's private storage. Nothing existing is removed: the
 # save name is new, the input is replaced by mv. 0 ok, 2 adb failure or md5 mismatch.
 SS=/data/local/tmp/oot3ds/scene-stage
 scene_push() {
@@ -317,9 +314,6 @@ one_run() {
   done
   g=$(A shell 'ps -A | grep -c libguest' 2>/dev/null | tr -d '\r' | head -n 1) || return 2
   [ "${g:-x}" = 0 ] || { echo "device-measure: a libguest.so still runs (count '$g')" >&2; return 2; }
-  if [ "$PROFILE" = village-cold-shaders ] && [ "$COLD" -eq 1 ]; then
-    A shell run-as $APP sh -c 'mv files/shader-cache files/shader-cache.old.$$ 2>/dev/null; mkdir files/shader-cache && chmod 700 files/shader-cache' >/dev/null 2>&1 || return 2
-  fi
   A logcat -c >/dev/null 2>&1 || return 2
   save=m$(date +%s)$i
   if [ -n "$SCENE_DIR" ]; then scene_push "$save" || { echo "device-measure: the scene's input and save could not be put into the app" >&2; return 2; }; fi

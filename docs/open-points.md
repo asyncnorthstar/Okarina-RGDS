@@ -1,15 +1,30 @@
 # Open points
 
-As of 2026-12-24 on `main` (`2965b44`). Earlier point numbers in code and docs
+Earlier point numbers in code and docs
 refer to the [measurement history](open-points-history.md).
 
 ## Linux (BananaOS)
 
 Unless stated otherwise, measurements in this section are from RG DS Plus.
 
+- **Check other resolutions and longer routes on the Plus.** On 2026-12-28 the
+  [warm Kokiri comparison](../tools/linux/vulkan/README.md#vulkan-only-presentation-on-the-plus)
+  covered the first 6,000 frames at 2×. The Vulkan-only `Okarina.sh` matched
+  the control at 59.047 upper and 29.829 lower FPS without logged audio loss
+  or timeouts. The longest upper gap grew from 116.673 to 133.345 ms at startup.
+  The package also loaded a diagnostic state at frame 3,250 and reached 3,700.
+- **Reproduce the file selection stalls on the Plus.** In a separate 700-frame
+  run with `--shot 500` after the save and restore tests, long waits occurred
+  before and after capture. The log showed 4.33 s of inserted silence and
+  13 pipeline calls. The longest GPU fence wait was 131 ms. A repeat with
+  the same options produced identical images, no pipeline calls and all
+  2,383 audio blocks without underruns, inserted silence or timeouts.
+  Compare runs with and without capture after the same sequence of starts.
+
 - **Check the release on RG DS.** Install the same `Okarina.sh` used on RG DS Plus.
   Verify both 640×480 panels, touch, buttons, sound and save loading.
-  The Linux player currently has no gyro input, even on the RG DS.
+  The maintainer confirmed bow aiming on the RG DS with BananaOS on 2026-12-28
+  after applying the [same rotation to both sensors](architecture/08-boundary-and-app.md#aiming-by-motion).
 - **Check the remaining launcher controls.** The maintainer tested the
   clean Install & Play flow on the Plus on 2026-12-25. On 2026-12-27 an
   isolated US installation on the Plus reached the first frame both after
@@ -72,6 +87,11 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
 
 ## Android
 
+- **Check both Vulkan swapchains on hardware.** The new presentation path has
+  build and host simulation coverage only. On RG DS and RG DDS check orientation,
+  menu overlays, pause and resume, and frame pacing on both displays. Record
+  whether the counter uses display timing or counts submissions.
+
 - **Test the standalone Okarina.apk on both handhelds.** On 2026-12-26
   a clean RG DDS install with a card opened the picker. L/R switched
   between 510 MB internal and 500 MB on SD plus 10 MB internal. Both
@@ -103,7 +123,7 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   Compare the free space shown before and after a ROM transfer against
   each volume. Check the warning and import refusal with either volume
   low on space, then launch an existing game.
-  Repeat the SD test with GLES and verify internal free space.
+  Verify internal free space after Vulkan preparation on SD.
   Interrupt a replacement and recheck the previous game on both volumes.
   With a spare ROM copy, verify keep, cancel and confirmed removal on both
   volumes, including a double tap and a file replaced during confirmation.
@@ -115,7 +135,7 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
 
 - **RG DS Vulkan at 2×.** Extend the [78-second sword test](open-points-history.md#26-android-vulkan)
   to longer gameplay. Investigate the audio underrun, compare upper-screen
-  differences with GLES and test Vulkan savestates.
+  differences with the earlier GLES captures and test Vulkan savestates.
 - **RG DS Vulkan at 60 FPS.** The maintainer confirmed the [lightning audio fix](architecture/07-audio.md#lightning-on-the-rg-ds).
   Check sound timing against button presses and switching back to 30 FPS
   in the menu on the handheld.
@@ -129,15 +149,15 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   block either device under storage load.
 - **RG DS player APK.** Check [interrupted menu touches](open-points-history.md#7-menu-and-touch)
   and saving to shared storage on the device. Verify [language selection](open-points-history.md#8-language-selection)
-  through the device language, builder and in-game menu. On GLES, check a
-  [cold start and shader cache replacement](open-points-history.md#10-gles-program-cache)
-  after an update.
+  through the device language, builder and in-game menu. Check a cold start
+  and Vulkan cache replacement after an update.
 
 ## European and Japanese versions
 
-Both versions currently use [GLES](../README.md#install). Interpolation is
-available on `main` for these versions starting with `2965b44`, after v0.0.3.
+The supported EUR and JPN builds produce the same Vulkan pipeline catalogue
+as USA Rev 1. Only USA has been checked on the Plus with Vulkan-only presentation.
 
+- Verify preparation, first play and warm restart for both regions.
 - Test interpolation during gameplay on both Linux and both Android configurations.
   The [Plus measurements](open-points-history.md#19-interpolation-and-vulkan)
   used GLES without input. Investigate why the Japanese version skipped so many

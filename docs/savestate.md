@@ -235,7 +235,7 @@ a recording, `--load <file>` replays a recording made after a load from it.
 
 ### Vulkan panels on Linux
 
-The Linux Vulkan player reads version 1 and writes renderer version 2. The
+The Linux and Android Vulkan players read version 1 and write renderer version 2. The
 guest format is unchanged. GLES refuses version 2 at the version check.
 The current Vulkan passes clear depth on entry. Only the direct colour
 attachments persist between records. Changing the load operations or
@@ -243,16 +243,25 @@ allowing a depth read across records would require another format review.
 
 Version 2 adds one record of type 5 after SCREENS and before END. All
 metadata fields are little-endian u32. The three counts give upper slots,
-lower slots and outstanding VRAM ranges. Slots follow in allocation order,
-upper first. Each holds a guest framebuffer address, a crop flag and the
-full RGBA8 image in attachment order (480×800 upper, 480×640 lower).
+lower slots and outstanding VRAM ranges. At 2× and 3× the payload size
+identifies the resolution, as in earlier files. Other layouts set bit 31
+of the range count and insert five words after the counts. They give the
+upper width and height, lower width and height in attachment order, then
+the 1× flag. A load requires the same layout, even for equal pixel counts.
+
+Slots follow in allocation order, upper first. Each holds a guest
+framebuffer address, a transfer mode and the full RGBA8 image in
+attachment order (at 2×, 480×800 upper and 480×640 lower). Mode 0 shows
+the full image, mode 1 crops to the first half and mode 2 averages
+adjacent columns for the guest's 2×1 downscale. At 1× the attachment
+has 480 columns and a narrow framebuffer uses only the first 240.
 This includes buffers FBINFO can select later. Each range holds a colour
 base, width, unknown-alpha flag, first byte, exclusive end, screen and
 slot plus one. Zero in the last field preserves the recycled-image STOP.
 Ranges are sorted and disjoint. The selected addresses must exist.
 
-Saving waits for the last submission, then reads each image through its
-GLES import. A live load request reads the entire file without submitting
+Saving waits for the last submission, then copies each image to a host
+buffer through Vulkan. A live load request reads the entire file without submitting
 GPU work. After acceptance the player keeps the Vulkan device and compiled
 pipelines, clears the previous guest's resource bindings and uploads the
 images one at a time through the initial-screen staging buffer. It binds

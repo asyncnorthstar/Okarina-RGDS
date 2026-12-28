@@ -5,11 +5,14 @@ when somebody starts a new game. We saw both on the same Mali-G52. The replay
 already had every pipeline it needed. The player had to discover them while the
 guest and audio device were running.
 
-This chapter describes the experimental RG DS Plus renderer at `9d26d56`.
-It covers the measurements of 2026-12-21 and 2026-12-22. The regular Linux package
-added the Vulkan player for the USA build on 2026-12-23. See
-[preparation on Linux](#preparation-in-the-linux-package) for the release path.
-The [Android player](#preparation-on-android) shares the command renderer and catalogue.
+Linux and Android use Vulkan for both rendering and presentation at every
+supported resolution. The [Linux player](#preparation-in-the-linux-package)
+and [Android player](#preparation-on-android) share the command renderer and
+catalogue. GLES remains a reference for host tests and earlier experiments.
+
+The first RG DS Plus trials below used the prototype at `9d26d56` on
+2026-12-21 and 2026-12-22. The regular Linux package added Vulkan for
+USA on 2026-12-23. Those trials predate Vulkan-only presentation.
 The [experiment log][log] has the individual controls, build
 options and raw counts. The design below separates lessons another port can
 test from choices specific to this game, GPU and driver.
@@ -76,8 +79,8 @@ build/vk/panel-vk
 | --- | --- |
 | Attachment formats | RGBA8 and D24S8. In the [three-frame control][draw], changing to D16 changed all three outputs. Establish a matching reference before timing. |
 | Vertex and uniform inputs | Check every packed format for vertex-buffer support. The player requires dynamic uniform offset alignment of at most 256 bytes. Recompute the stride if your device needs more. |
-| External images | [dmabuf.h][external] lists the explicitly enabled dependencies for this Vulkan 1.0 driver. Check exportability for the actual image usage and modifier, then test EGL import and sampling. |
-| Synchronization | Probe the Vulkan fence path first. Test semaphore FD export, EGL native fence import and queued waits separately if moving the wait off the CPU. |
+| External images | [dmabuf.h][external] lists the explicitly enabled dependencies for this Vulkan 1.0 driver. Check exportability for the actual image usage and modifier, then test DRM PRIME import for KMS. The early hybrid trials tested EGL sampling. |
+| Synchronization | Probe the Vulkan fence path first. Test semaphore FD export and the Linux flip thread’s wait separately. |
 
 Fail a capability check with the missing feature's name or select a
 separately verified backend. Forcing a version string did not establish
@@ -99,15 +102,15 @@ guest command lists and changed bytes
                                       |
                      Vulkan graphics queue, both screens
                                       |
-                        shared images indexed by address
+                        panel images indexed by address
                                       |
-                       GLES rotation, scale and overlays
-                                      |
-                        GBM / KMS flips on each panel
+                    Vulkan rotation, scale and overlays
+                              /                \
+                     Linux DRM/KMS        Android WSI
 ```
 
 1. **Resolve the destination.** In this game's validated 2× transfers, the
-   destination address selects a shared colour image. Draw directly into it
+   destination address selects a Vulkan colour image. Draw directly into it
    where a later blit can apply the row reversal and opaque alpha. Preserve
    depth per screen and crop per address. The title screen can show half a
    wide attachment. The last image written and the image selected by the
@@ -120,20 +123,26 @@ guest command lists and changed bytes
    the second. Give each disjoint input ranges. The final submission on the
    same queue carries the fence covering both. The player checks pending
    writes against both displayed addresses even on an idle record.
-4. **Transfer ownership and wait.** The Vulkan side releases the colour
-   attachment to the foreign queue family in GENERAL layout and acquires it
-   back before rendering again. The live path checks Vulkan completion before
-   showing pending writes and waits for prior GL use with `glFinish` before
-   resubmission. A layout transition alone cannot tell the CPU when it may
-   overwrite mapped inputs.
-5. **Present and measure.** GLES samples the imported images, applies the
-   final transform and overlays, and hands the result to the Linux display
-   path. Count the KMS page flips. Direct rendering here still includes that
-   last GLES pass.
+4. **Compose each panel.** [Vulkan composition](../../tools/linux/vulkan/compose.inc)
+   samples the selected image, applies the crop, rotation and scale, and draws
+   overlays. Game images stay on the Vulkan device.
+5. **Present and measure.** Each platform tracks the two displays independently.
+
+[Linux](../../tools/linux/vulkan/scanout-linux.inc) exports only the final
+linear images, four per panel, as DMA-BUFs. DRM PRIME imports each for KMS
+with its actual pitch and offset. The display code waits for the Vulkan
+release sync FD before flipping. A slot becomes reusable after the replacement
+flip event. Count these events for displayed FPS.
+
+[Android](../../tools/linux/vulkan/scanout-android.inc) uses one FIFO swapchain
+per `ANativeWindow`. The app serializes acquisition, presentation and teardown
+on pause with the present lock. With `VK_GOOGLE_display_timing`, presentation
+IDs link frames to display timestamps. Without it the counter reports
+submissions. The new Android path awaits hardware validation.
 
 ### Share the allocation and define both directions of ownership
 
-In the [DMA-BUF trials][dma] the exportable RGBA8 image used the linear
+In the earlier hybrid [DMA-BUF trials][dma] the exportable RGBA8 image used the linear
 modifier, plane offset 0 and row pitch 1920 bytes for width 480. EGL imported
 it as DRM ABGR8888. Query the actual format, modifier, plane layout and
 support on both sides. Test with an asymmetric image with distinct red, blue,
@@ -143,7 +152,7 @@ In a hybrid replay, replacing CPU readback with shared memory reduced
 31.087 to 29.134 ms. In a separate pair, exporting a Vulkan binary semaphore
 as a sync file and queuing an EGL wait reduced 29.327 to 28.227 ms. The
 paired GLES control still won at 26.200 ms. The queued wait belonged to that
-experiment. The live player uses the fence path above. Time the entire chain
+experiment. The prototype waited on a Vulkan fence and used `glFinish` before reuse. Time the entire chain
 because a wait can move between APIs. Verify **after** the consumer runs.
 A readback before sampling can accidentally synchronize a broken handoff.
 
@@ -171,7 +180,7 @@ entire list again so later draws have the original colour and depth.
 
 After DisplayTransfer, the direct output retains the original RGBA bytes.
 Finish recorded work, including any early submission, before reading its
-released GLES import. Keep disjoint ranges of outstanding VRAM writes.
+colour image. Keep disjoint ranges of outstanding VRAM writes.
 A CPU overwrite retires just its interval. A new draw pass replaces its
 own range. A recycled output with surviving bytes stops on a later GX
 read. Unknown alpha and copies into a pending target also stop.
@@ -907,7 +916,9 @@ reference scenes separate from generation.
 
 ### Preparation in the Linux package
 
-The release builds without a game image. On the Plus the USA launcher
+The release builds without a game image. The supported USA, EUR and JPN
+builds yield the same ordered pipeline catalogue. Only USA Rev 1 has been
+checked on the Plus with Vulkan-only presentation. The launcher
 passes the imported RomFS range and uses the selected files directory
 for both code.elf and the caches. Before starting the guest, the player
 shows progress while it reads the materials, compiles shader stages and
@@ -991,13 +1002,13 @@ cannot guarantee that every supported draw has been predicted.
 ### Preparation on Android
 
 The arm64 app consumes the same boundary records from the RG DS guest and the
-RG DDS translator. Packaged and imported USA Rev 1 games select Vulkan at
-2× on the RG DS and 3× on the RG DDS by default. Among the accepted images,
-the USA RomFS has a unique byte length. Other regions, 1× and the RG DS
-panel-size option keep GLES. Developer launches with separate image and RomFS
-files default to GLES. Use `--ei vulkan 1` for preparation, `--ei vulkan 2` for
-live compilation only or `--ei vulkan 0` for a GLES comparison. Live compilation
-can still reuse a compatible driver cache.
+RG DDS translator. All three regions use Vulkan at every resolution.
+The standalone launcher supports 1×, 2× and panel size (3× on RG DDS).
+With the executable and RomFS available, the app prepares pipelines
+before play, including for developer launches with separate files.
+`--ei vulkan 1` requests preparation, `--ei vulkan 2` selects live compilation
+and the legacy value 0 follows the default. Without game files the app
+uses live compilation. It can still reuse a compatible driver cache.
 
 The [Android adapter](../../app/jni/vulkan_android.cpp) supplies the game paths
 and renderer options for one run. The app builds the catalogue directly from
@@ -1008,10 +1019,8 @@ The separate `vulkan-driver.bin` contains a CRC and up to 64 MiB from
 `VkPipelineCache`. Its version, GPU vendor, device and pipeline cache UUID
 must match before import. Each file is replaced atomically.
 
-Both screens use RGBA8 [AHardwareBuffer attachments](../../tools/linux/vulkan/android-buffer.h).
-Vulkan imports each as dedicated memory. EGL imports the same allocation for
-the final rotated blit after ownership transfer and completion. Display needs
-no CPU pixel copy. The RG DS reduces the 800×480 upper image with the player's
+The [two swapchains](#follow-one-submission) receive the composed images
+directly. The RG DS reduces the 800×480 upper image with the player's
 box filter. At 3× the RG DDS images are 1200×720 and 960×720. Colour readback,
 viewport scaling and the v2 panel record all use the selected scale. The
 Vulkan reader accepts v1 GLES states. A v2 state requires Vulkan with matching
@@ -1035,7 +1044,7 @@ input through guest frame 1500, the app counted 1,220 audio underruns with
 live compilation, four after cold preparation and one on the warm run.
 Against GLES at frame 1500, 113 of 307,200 upper pixels differed by more
 than two channel levels. The largest lower difference was one level.
-These measurements cover the title on the RG DS only.
+These measurements cover the title on the RG DS with the earlier EGL blit.
 
 ### What the catalogue predicted
 
