@@ -2205,9 +2205,9 @@ void state_step(Run& r, boundary::Control& c, bool resumed) {
                 boundary::kStatePathBytes - 1);
   r.picture = std::move(request.picture);
   r.state_req = __atomic_load_n(&c.app_state, __ATOMIC_RELAXED);  // the app's own word
-  // Only a menu save sent on this resume can hold the paused sink. A request
-  // queued behind another writer must not keep the menu silent until disk sync.
-  if (resumed && r.wake == kWakeFill && slot != 0 && save_open(r) && r.part_fd >= 0)
+  // Quick and numbered saves both pause for a picture. Only a save sent
+  // on this resume can hold audio. Never wait for a background disk write.
+  if (resumed && r.wake == kWakeFill && save_open(r) && r.part_fd >= 0)
     r.save_hold = Run::SaveHold::Renderer;
   LOG("state: %s of %s asked after frame %u", what, r.state_dir, r.k);
 }

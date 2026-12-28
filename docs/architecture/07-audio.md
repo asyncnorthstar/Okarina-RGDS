@@ -607,9 +607,10 @@ The guest can still copy after writing the last free block. Only a
 further write would block it before the next frame. On a full ring the
 app checks whether a futex wake on the audio signal woke a writer.
 It checks once per DSP block while waiting on the frame queue.
-The checks share the normal queue timeout. A quick
-save, a load, a second request waiting behind a writer and a save
-without shared memory do not arm the hold.
+The checks share the normal queue timeout. Quick save also pauses
+to take a picture, so it uses the same hold as a numbered save.
+Loads, requests waiting behind a writer and saves without shared
+memory do not arm the hold.
 
 In the host test `menu-save-audio-guest` the guest waits another 180 ms
 after a successful renderer copy. Starting on the renderer answer

@@ -4627,7 +4627,8 @@ int main(int argc, char** argv) {
     // refill test. Leave the guest asleep on the mark until the menu closes.
     const bool full = strcmp(g_case, "menu-save-audio-full") == 0;
     const bool packed = strcmp(g_case, "menu-save-audio-packed") == 0;
-    const bool guest_copy = packed || strcmp(g_case, "menu-save-audio-guest") == 0;
+    const bool quick = strcmp(g_case, "menu-save-audio-quick") == 0;
+    const bool guest_copy = quick || packed || strcmp(g_case, "menu-save-audio-guest") == 0;
     const bool refuse = strcmp(g_case, "menu-save-audio-refuse") == 0;
     const bool failed = strcmp(g_case, "menu-save-audio-fail") == 0;
     const bool timeout = strcmp(g_case, "menu-save-audio-timeout") == 0;
@@ -4654,10 +4655,9 @@ int main(int argc, char** argv) {
     g_playing = true;
     pthread_t t;
     pthread_create(&t, nullptr, player, nullptr);
-    pad(0x80);
-    pad(0);
-    pad(1);
-    pad(0);
+    tap_pad(0x80);
+    if (quick) tap_pad(0x20);  // Quick also pauses the game to capture a picture.
+    tap_pad(1);
     check(fake::log_wait("state: save of ", 2000), "no menu save request");
     if (!quit) {
       int resumed = 0, answered = 0;
