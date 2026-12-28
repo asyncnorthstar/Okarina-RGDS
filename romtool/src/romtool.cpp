@@ -1012,15 +1012,16 @@ void verify_loaded(std::FILE* f, const Loaded& l, Report& r, Progress* progress,
     bool sane = true;
     for (const auto& e : l.exefs) {
       total += e.size;
-      if (e.offset + e.size > uint64_t(l.ncch.exefs_size) * kMediaUnit + 0x200)
+      // Entry offsets start after the header, but the section size includes it.
+      if (0x200ULL + e.offset + e.size > uint64_t(l.ncch.exefs_size) * kMediaUnit) {
+        r.bad("ExeFS entries", e.name + " outside ExeFS region");
         sane = false;
+      }
     }
     if (sane)
       r.ok("ExeFS entries",
            std::to_string(l.exefs.size()) + " files, " +
                std::to_string(total / 1024) + " KiB");
-    else
-      r.bad("ExeFS entries", "entry outside ExeFS region");
 
     // The header's own per-file hashes: these say the bytes we read are the
     // bytes Nintendo shipped, so a surprising payload cannot be blamed on our

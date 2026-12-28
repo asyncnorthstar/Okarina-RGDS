@@ -55,6 +55,41 @@ expect 1 "verif rejects an exefs outside range"  "$ROMTOOL" verif "$FIX/bad-exef
 expect 1 "verif rejects a bad superblock hash"   "$ROMTOOL" verif "$FIX/bad-superblock.cci"
 expect 1 "verif rejects a per-file hash mismatch" "$ROMTOOL" verif "$FIX/bad-codehash.cci"
 
+# Keep the image and all hashes valid. Extend the last entry through the
+# padding, then one byte into RomFS. Separately shorten only the declared ExeFS.
+python3 - "$FIX" <<'PY'
+import hashlib, struct, sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+base = (root / "good.cci").read_bytes()
+ncch = struct.unpack_from("<I", base, 0x120)[0] * 0x200
+offset, units = struct.unpack_from("<II", base, ncch + 0x1A0)
+header = ncch + offset * 0x200
+logo = header + 2 * 16
+assert base[logo:logo + 4] == b"logo"
+start = header + 0x200 + struct.unpack_from("<I", base, logo + 8)[0]
+for extra in (0, 1):
+    image = bytearray(base)
+    end = header + units * 0x200 + extra
+    struct.pack_into("<I", image, logo + 12, end - start)
+    image[header + 0x1A0:header + 0x1C0] = hashlib.sha256(image[start:end]).digest()
+    image[ncch + 0x1C0:ncch + 0x1E0] = hashlib.sha256(image[header:header + 0x200]).digest()
+    (root / f"exefs-end-{extra}.cci").write_bytes(image)
+image = bytearray(base)
+struct.pack_into("<I", image, ncch + 0x1A4, units - 1)
+(root / "exefs-short.cci").write_bytes(image)
+PY
+expect 0 "verif accepts logo ending exactly at the ExeFS boundary" "$ROMTOOL" verif "$FIX/exefs-end-0.cci"
+for variant in end-1 short; do
+  case $variant in end-1) entry=logo ;; short) entry=banner ;; esac
+  expect 1 "verif rejects $entry beyond ExeFS ($variant)" "$ROMTOOL" verif "$FIX/exefs-$variant.cci"
+  case "$LAST_OUT" in
+    *"FAIL  ExeFS entries"*"$entry outside ExeFS region"*) ;;
+    *) echo "FAIL: verif did not name $entry outside ExeFS ($variant)"; fail=1 ;;
+  esac
+done
+
 # Unused ExeFS hash slots hold arbitrary bytes in shipped containers: the owner's
 # .3ds and .cia of the same build differ only there and both verify (A27). A tool
 # that hashed the whole ExeFS region would call that corruption.
