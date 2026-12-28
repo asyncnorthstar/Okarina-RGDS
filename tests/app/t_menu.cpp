@@ -1,8 +1,11 @@
 // The in-game menu without the run (app/jni/menu.h), key by key, its settings file, its picture,
 // and the screenshot's PNG (app/jni/png_store.h) read back. Prints "PASS menu" or each failure.
 // Usage: t_menu <scratch dir>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <utility>
@@ -11,6 +14,19 @@
 #include "menu.h"
 #include "png_store.h"
 #include "title.h"
+
+// Count direct requests from the encoder, excluding stdio's internal allocations.
+static size_t allocated;
+extern "C" void* __real_malloc(size_t);
+extern "C" void* __real_calloc(size_t, size_t);
+extern "C" void* __wrap_malloc(size_t n) {
+  allocated += n;
+  return __real_malloc(n);
+}
+extern "C" void* __wrap_calloc(size_t n, size_t size) {
+  allocated += n * size;
+  return __real_calloc(n, size);
+}
 
 namespace {
 int failures = 0;
@@ -35,6 +51,83 @@ menu::Action press(menu::State& s, menu::Key k, int n = 1) {
 uint32_t be32(const uint8_t* p) {
   return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
 }
+
+std::vector<uint8_t> read_file(const char* path) {
+  std::vector<uint8_t> bytes;
+  if (FILE* f = fopen(path, "rb")) {
+    uint8_t buf[4096];
+    for (size_t n; (n = fread(buf, 1, sizeof buf, f)) > 0;) bytes.insert(bytes.end(), buf, buf + n);
+    fclose(f);
+  }
+  return bytes;
+}
+
+void check_png(const char* path, int tw, int th, int bw, int bh) {
+  const uint32_t w = tw > bw ? tw : bw, h = th + bh;
+  std::vector<uint8_t> expected(size_t(h) * (1 + w * 3), 0);
+  // Paint in display coordinates. The two readbacks start at the bottom of each panel.
+  auto panel = [&](int width, int height, int first) {
+    std::vector<uint8_t> rgba(size_t(width) * height * 4);
+    for (int y = 0; y < height; ++y) {
+      for (int x = 0; x < width; ++x) {
+        const size_t at = (size_t(height - y - 1) * width + x) * 4;
+        rgba[at] = uint8_t(1 + x * 7);
+        rgba[at + 1] = uint8_t(2 + y * 11);
+        rgba[at + 2] = uint8_t((first ? 173 : 3) + x / 7 + y / 11);
+        rgba[at + 3] = uint8_t(x - y);
+        const size_t to = size_t(first + y) * (1 + w * 3) + 1 + ((w - width) / 2 + x) * 3;
+        memcpy(expected.data() + to, rgba.data() + at, 3);
+      }
+    }
+    return rgba;
+  };
+  auto top = panel(tw, th, 0), bottom = panel(bw, bh, th);
+  allocated = 0;
+  EXPECT(png_store::write(path, {top.data(), tw, th}, {bottom.data(), bw, bh}));
+  EXPECT(allocated == 1 + w * 3);
+  const auto f = read_file(path);
+  static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+  EXPECT(f.size() > 8 + 25 + 12 + 12 && memcmp(f.data(), sig, 8) == 0);
+  std::vector<uint8_t> idat;
+  int chunks = 0;
+  bool crc_ok = true, end = false;
+  const char* const types[] = {"IHDR", "IDAT", "IEND"};
+  for (size_t at = 8; at + 12 <= f.size() && !end;) {
+    const uint32_t n = be32(&f[at]);
+    if (at + 12 + n > f.size()) break;
+    crc_ok = crc_ok && png_store::crc32(0, &f[at + 4], 4 + n) == be32(&f[at + 8 + n]);
+    if (chunks >= 3 || memcmp(&f[at + 4], types[chunks], 4) != 0) break;
+    if (chunks == 0) {
+      EXPECT(n == 13 && be32(&f[at + 8]) == w && be32(&f[at + 12]) == h &&
+             f[at + 16] == 8 && f[at + 17] == 2 && !f[at + 18] && !f[at + 19] && !f[at + 20]);
+    } else if (chunks == 1) {
+      idat.assign(&f[at + 8], &f[at + 8] + n);
+    } else {
+      end = n == 0 && at + 12 == f.size();
+    }
+    ++chunks, at += 12 + n;
+  }
+  EXPECT(chunks == 3 && crc_ok && end);
+  EXPECT(idat.size() > 6 && idat[0] == 0x78 && idat[1] == 0x01);
+  std::vector<uint8_t> raw;
+  size_t at = 2;
+  bool last = false;
+  while (!last && at + 5 <= idat.size()) {
+    last = (idat[at] & 1) != 0;
+    EXPECT((idat[at] >> 1) == 0);  // stored
+    const uint32_t n = idat[at + 1] | uint32_t(idat[at + 2]) << 8;
+    EXPECT((n ^ (idat[at + 3] | uint32_t(idat[at + 4]) << 8)) == 0xFFFF);
+    EXPECT(n > 0 && (last || n == 65535));
+    if (at + 5 + n > idat.size()) break;
+    raw.insert(raw.end(), &idat[at + 5], &idat[at + 5] + n);
+    at += 5 + n;
+  }
+  EXPECT(last && at + 4 == idat.size());
+  if (last && at + 4 == idat.size())
+    EXPECT(be32(&idat[at]) == png_store::adler32(1, raw.data(), raw.size()));
+  EXPECT(raw == expected);
+}
+
 int count(const menu::Canvas& c, uint32_t colour) {
   int n = 0;
   for (int i = 0; i < c.w * c.h; ++i) n += c.px[i] == colour ? 1 : 0;
@@ -513,59 +606,56 @@ int main(int argc, char** argv) {
       EXPECT(png_store::crc32(first, digits + split, 9 - split) == 0xCBF43926u);
     }
     EXPECT(png_store::adler32(1, reinterpret_cast<const uint8_t*>("Wikipedia"), 9) == 0x11E60398u);
-    const uint32_t w = 300, h = 100;  // 90100 bytes of scanlines: two stored blocks
-    std::vector<uint8_t> rgb(w * h * 3);
-    for (size_t i = 0; i < rgb.size(); ++i) rgb[i] = uint8_t(i * 7 + i / 251);
-    char path[600];
-    snprintf(path, sizeof path, "%s/shot.png", argv[1]);
-    EXPECT(png_store::write(path, rgb.data(), w, h));
-    std::vector<uint8_t> f;
-    if (FILE* in = fopen(path, "rb")) {
-      uint8_t buf[4096];
-      for (size_t n; (n = fread(buf, 1, sizeof buf, in)) > 0;) f.insert(f.end(), buf, buf + n);
-      fclose(in);
-    }
-    static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
-    EXPECT(f.size() > 8 + 25 + 12 + 12 && memcmp(f.data(), sig, 8) == 0);
-    std::vector<uint8_t> idat;
-    int chunks = 0;
-    bool crc_ok = true, end = false;
-    for (size_t at = 8; at + 12 <= f.size() && !end;) {
-      const uint32_t n = be32(&f[at]);
-      if (at + 12 + n > f.size()) break;
-      crc_ok = crc_ok && png_store::crc32(0, &f[at + 4], 4 + n) == be32(&f[at + 8 + n]);
-      if (memcmp(&f[at + 4], "IHDR", 4) == 0) {
-        EXPECT(n == 13 && be32(&f[at + 8]) == w && be32(&f[at + 12]) == h && f[at + 16] == 8 &&
-               f[at + 17] == 2);
-      } else if (memcmp(&f[at + 4], "IDAT", 4) == 0) {
-        idat.assign(&f[at + 8], &f[at + 8] + n);
-      } else if (memcmp(&f[at + 4], "IEND", 4) == 0) {
-        end = n == 0 && at + 12 == f.size();
-      }
-      ++chunks, at += 12 + n;
-    }
-    EXPECT(chunks == 3 && crc_ok && end);
-    EXPECT(idat.size() > 6 && (idat[0] * 256 + idat[1]) % 31 == 0 && (idat[0] & 15) == 8);
-    std::vector<uint8_t> raw;
-    size_t at = 2;
-    bool last = false;
-    while (!last && at + 5 <= idat.size()) {
-      last = (idat[at] & 1) != 0;
-      EXPECT((idat[at] >> 1) == 0);  // stored
-      const uint32_t n = idat[at + 1] | uint32_t(idat[at + 2]) << 8;
-      EXPECT((n ^ (idat[at + 3] | uint32_t(idat[at + 4]) << 8)) == 0xFFFF);
-      if (at + 5 + n > idat.size()) break;
-      raw.insert(raw.end(), &idat[at + 5], &idat[at + 5] + n);
-      at += 5 + n;
-    }
-    EXPECT(last && raw.size() == size_t(h) * (1 + w * 3) && at + 4 == idat.size());
-    if (last && at + 4 == idat.size())
-      EXPECT(be32(&idat[at]) == png_store::adler32(1, raw.data(), raw.size()));
-    bool same = raw.size() == size_t(h) * (1 + w * 3);
-    for (uint32_t y = 0; same && y < h; ++y)
-      same = raw[y * (1 + w * 3)] == 0 &&
-             memcmp(&raw[y * (1 + w * 3) + 1], &rgb[y * w * 3], w * 3) == 0;
-    EXPECT(same);
+    char dir[600], path[620];
+    snprintf(dir, sizeof dir, "%s/png-XXXXXX", argv[1]);
+    if (!mkdtemp(dir)) return 1;
+    snprintf(path, sizeof path, "%s/shot.png", dir);
+    const auto mask = umask(0027);
+    check_png(path, 300, 41, 300, 59);
+    struct stat st;
+    EXPECT(stat(path, &st) == 0 && (st.st_mode & 0777) == 0640);
+    EXPECT(chmod(path, 0600) == 0);
+    check_png(path, 9, 3, 6, 5);        // odd gap, extra black column on the right
+    EXPECT(stat(path, &st) == 0 && (st.st_mode & 0777) == 0600);
+    umask(mask);
+    check_png(path, 3, 7, 11, 2);       // narrower top
+    check_png(path, 10922, 1, 1, 1);    // 65534 filtered bytes
+    check_png(path, 28, 380, 17, 391);  // 85 * 771 = 65535 filtered bytes
+    check_png(path, 28, 771, 28, 771);  // exactly two blocks, split between panels
+    check_png(path, 21, 512, 21, 512);  // 65536 bytes, final block of one byte
+    check_png(path, 21847, 1, 1, 1);    // a scanline longer than a block
+    check_png(path, 1024, 1, 1024, 1);
+    check_png(path, 1024, 768, 1024, 768);
+
+    const uint8_t px[4] = {};
+    const png_store::Panel one{px, 1, 1};
+    EXPECT(!png_store::write(path, {nullptr, 1, 1}, one));
+    EXPECT(!png_store::write(path, one, {px, 0, 1}));
+    EXPECT(!png_store::write(path, {px, 1, -1}, one));
+    EXPECT(!png_store::write(path, {px, INT_MAX, INT_MAX}, {px, 1, INT_MAX}));
+    EXPECT(!png_store::write(path, {px, 1, 536870909}, one));  // fits without the block headers
+    EXPECT(unlink(path) == 0 && mkdir(path, 0700) == 0);
+    EXPECT(!png_store::write(path, one, one) && rmdir(path) == 0);  // directory instead of file
+
+    // A buffered error at close keeps the old file. A short write leaves no new file.
+    check_png(path, 1, 1, 1, 1);
+    const auto saved = read_file(path);
+    std::vector<uint8_t> pixels(256 * 128 * 4);
+    const png_store::Panel large{pixels.data(), 256, 128};
+    struct rlimit before = {};
+    EXPECT(getrlimit(RLIMIT_FSIZE, &before) == 0);
+    auto small = before;
+    small.rlim_cur = 32;
+    const auto handler = signal(SIGXFSZ, SIG_IGN);
+    EXPECT(setrlimit(RLIMIT_FSIZE, &small) == 0);
+    const bool closed = png_store::write(path, one, one);
+    const bool intact = read_file(path) == saved;
+    const bool removed = unlink(path) == 0;
+    const bool written = png_store::write(path, large, large);
+    EXPECT(setrlimit(RLIMIT_FSIZE, &before) == 0);
+    signal(SIGXFSZ, handler);
+    EXPECT(!closed && intact && removed && !written);
+    EXPECT(rmdir(dir) == 0);  // no partial screenshot or leftover temporary files
   }
   if (failures != 0) return 1;
   printf("PASS menu\n");

@@ -191,6 +191,7 @@ set_target_properties(app_t_chord PROPERTIES OUTPUT_NAME t_chord
 add_executable(app_t_menu tests/app/t_menu.cpp app/linux/text.cpp runtime/guest/title.cpp)
 target_include_directories(app_t_menu PRIVATE app/jni runtime/guest)
 target_compile_options(app_t_menu PRIVATE -Wall -Wextra -Werror -fno-exceptions -fno-rtti)
+target_link_options(app_t_menu PRIVATE -Wl,--wrap=malloc,--wrap=calloc)
 set_target_properties(app_t_menu PROPERTIES OUTPUT_NAME t_menu
                       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/app")
 

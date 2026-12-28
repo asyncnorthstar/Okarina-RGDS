@@ -1570,6 +1570,8 @@ void grab_surface(int index, int width, int height) {
   Grab& g = g_grab[index];
   g.due = false;
   free(g.px);
+  g.px = nullptr;
+  if (width <= 0 || height <= 0 || uint64_t(width) * height > SIZE_MAX / 4) return;
   g.px = static_cast<uint8_t*>(malloc(size_t(width) * size_t(height) * 4));
   g.w = width, g.h = height;
 #ifndef OKARINA_VK_DISPLAY
@@ -2922,19 +2924,6 @@ bool menu_screenshot(char* name, size_t name_size, const char** why) {
   const Grab& b = g_grab[1];
   *why = "no picture";
   if (a.px == nullptr || b.px == nullptr) return false;
-  const int w = a.w > b.w ? a.w : b.w, h = a.h + b.h;
-  uint8_t* rgb = static_cast<uint8_t*>(calloc(size_t(w) * size_t(h), 3));
-  *why = "no memory";
-  if (rgb == nullptr) return false;
-  for (int s = 0; s < 2; ++s) {
-    const Grab& g = g_grab[s];
-    const int left = (w - g.w) / 2, top = s == 0 ? 0 : a.h;
-    for (int y = 0; y < g.h; ++y) {  // readback starts with the bottom row
-      const uint8_t* from = g.px + size_t(g.h - 1 - y) * size_t(g.w) * 4;
-      uint8_t* to = rgb + (size_t(top + y) * size_t(w) + size_t(left)) * 3;
-      for (int x = 0; x < g.w; ++x) memcpy(to + x * 3, from + x * 4, 3);
-    }
-  }
   char dir[1200], path[1300];
   snprintf(dir, sizeof dir, "%s/screenshots", g_opt.files);
   mkdir(dir, 0755);
@@ -2945,10 +2934,10 @@ bool menu_screenshot(char* name, size_t name_size, const char** why) {
   strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", &tm);
   snprintf(name, name_size, "okarina-%s.png", stamp);
   snprintf(path, sizeof path, "%s/%s", dir, name);
-  const bool ok = png_store::write(path, rgb, uint32_t(w), uint32_t(h));
-  free(rgb);
+  const bool ok = png_store::write(path, {a.px, a.w, a.h}, {b.px, b.w, b.h});
   *why = "the file cannot be written";
-  LOG("MENU screenshot %s: %s, %dx%d", path, ok ? "written" : "FAIL not written", w, h);
+  LOG("MENU screenshot %s: %s, %dx%u", path, ok ? "written" : "FAIL not written",
+      std::max(a.w, b.w), unsigned(a.h) + unsigned(b.h));
   return ok;
 }
 
