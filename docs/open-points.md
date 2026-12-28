@@ -179,7 +179,9 @@ as USA Rev 1. Only USA has been checked on the Plus with Vulkan-only presentatio
   reached 58.80 twice and 59.17 through 13762 with the faster
   [audio mixer](architecture/09-performance.md#cpu-time-in-the-audio-mixer).
   Requiring two ready steps before the dip gave 59.04 / 58.08 FPS
-  at 13251–13504. Check reserve and panel gaps over full routes.
+  at 13251–13504. [Holding an unchanged lower picture](architecture/12-vulkan.md#lower-screen-composition-after-a-framebuffer-switch)
+  saved render CPU time in the short smoke replay and cost a little in
+  Hyrule Field. Check reserve and panel gaps over full routes.
   Kokiri draws at 50, 968 and 2948 got faster but the opening still
   averaged 57.46 FPS. [Narrower DMA permission changes](architecture/09-performance.md#dma-during-the-kokiri-transition)
   cut a guest pause in the fade near 2930 to 25 ms. [Repeated-write tracking](architecture/09-performance.md#repeated-writes-during-dma)

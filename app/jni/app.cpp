@@ -1360,6 +1360,17 @@ struct DisplayClock {
   }
 };
 
+#if defined(OKARINA_VK_DISPLAY) && !defined(__ANDROID__)
+// A successful queue operation can still be waiting for its KMS event.
+bool last_flip_shown(ClockDisplay display, ClockSurface surface) {
+  uint64_t next;
+  int64_t stamp;
+  const auto name = platform::kDisplayPresentTime;
+  return platform::next_frame(display, surface, &next) && next > 1 &&
+         platform::frame_times(display, surface, next - 1, 1, &name, &stamp) && stamp > 0;
+}
+#endif
+
 // Shows screen i (its framebuffer's `width` rows as the GL texture `image`, tex_w x tex_h texels:
 // 240 x width at 1x, the panel's size with --ei native 1) turned as an image of tex_h x tex_w
 // pixels on its surface, and swaps. Under g_present_mu. Round 130:
@@ -2244,8 +2255,13 @@ struct Run {
   // pause with new surfaces).
   uint32_t unchanged = 0, changes_shown = 0;
   bool must_show = true;
-  // Each screen's own count of changes (session_screen_changes_of) at its last present.
+  // Each screen's count of changes covered by the picture on this surface.
   uint32_t shown_of[2] = {0, 0};
+#if defined(OKARINA_VK_DISPLAY) && !defined(__ANDROID__)
+  // The last successful lower submission. Wait for its flip before reusing it.
+  uint64_t lower_content = 0;
+  uint32_t lower_holds = 0;
+#endif
   // Round 151 (ontime.h): the game's own new pictures - the replay's count of screen changes at
   // the last frame that changed them, and that frame.
   uint32_t changes_seen = 0, game_frame = 0;
@@ -3911,6 +3927,10 @@ void play(Run& r, const Display& out, Screen* screen, DisplayClock& clock) {
   // written after each frame it took. Not wall time: a swap that waits for a buffer the display
   // still holds is the display's pace, not work.
   bool busy_due = false;
+#if defined(OKARINA_VK_DISPLAY) && !defined(__ANDROID__)
+  // With paired flips the lower present can also submit a waiting upper flip.
+  const bool reuse_lower = vulkan_kms_threaded() && !getenv("VK_ALWAYS_COMPOSE_LOWER");
+#endif
   uint32_t interp_stored = boundary::load(c.app_interp), boots_stored = boundary::load(c.app_boots);
   while (!g_quit) {
     // The pictures in between: the menu's switch to the guest, the guest's word to the menu.
@@ -4150,6 +4170,9 @@ void play(Run& r, const Display& out, Screen* screen, DisplayClock& clock) {
       record = copy;
       boundary::done(m, k);
     }
+#if defined(OKARINA_VK_DISPLAY) && !defined(__ANDROID__)
+    boss::compare_lower(reuse_lower && picture_spacing(unsigned(g_opt.lever)) == 1);
+#endif
     const int rc = boss::game_frame(session, record, size, k);
 #else
     const int rc = session_frame(session, record, size, k, nullptr);
@@ -4202,19 +4225,18 @@ void play(Run& r, const Display& out, Screen* screen, DisplayClock& clock) {
     // Until a DisplayTransfer has loaded both screens nothing is shown (the game's first frames).
     uint32_t rows[2];
     if (!session_screen_loaded(session, 0) || !session_screen_loaded(session, 1)) continue;
-    // Round 111 (D24 amended, ROADMAP item 75): the frame queue blocks the guest, because frame
-    // records are deltas and every one must be replayed; so when the app falls behind real time
-    // it catches up by not presenting a frame whose successor is already published - the newest
-    // ready frame is the one shown. A present (two swaps, each waiting for a buffer of its
-    // display) costs about as much as a replay, so a frame not shown is about half a frame's work
-    // saved. At most kMaxSkipped frames in a row go unshown, so a replay that stays slower than
-    // real time still shows every (kMaxSkipped + 1)-th frame instead of freezing the picture.
-    // Round 115: which frames is the skip rule's choice (skip_present).
+    // Every record is a delta. Replay all of them and let skip_present catch up
+    // with an already published successor. Bound the skips so a slow replay
+    // keeps showing new pictures.
     const uint32_t changes = session_screen_changes(session);
 #ifdef __ANDROID__
     const bool changed = r.must_show || changes != r.changes_shown || redraw_pending(screen);
     bool new_picture = false;
 #else
+#ifdef OKARINA_VK_DISPLAY
+    // A capture can be due on a record without a new picture on either panel.
+    if (g_opt.shot > 0 && k >= uint32_t(g_opt.shot) && r.shot_done != 3) r.must_show = true;
+#endif
     const bool changed = r.must_show || changes != r.changes_shown;
 #endif
     // Round 151 (ontime.h): frame k - 1 (the one just replayed) holds a new picture of the
@@ -4247,7 +4269,11 @@ void play(Run& r, const Display& out, Screen* screen, DisplayClock& clock) {
     // Test retaining each change even when two records are queued.
     if (clock.keep_changed && picture_spacing(unsigned(g_opt.lever)) == 2) in_time = true;
 #endif
+#if defined(OKARINA_VK_DISPLAY) && !defined(__ANDROID__)
+    if (!r.must_show && skip_present(g_opt.skip, newer, r.skipped_in_row, changed, in_time)) {
+#else
     if (skip_present(g_opt.skip, newer, r.skipped_in_row, changed, in_time)) {
+#endif
       if (g_opt.skip == kSkipChanged && !changed) ++r.unchanged;  // its picture is shown already
       else ++r.skipped, ++r.skipped_in_row;
       continue;
@@ -4297,8 +4323,8 @@ void play(Run& r, const Display& out, Screen* screen, DisplayClock& clock) {
         // submission keeps the previous serial until the retry succeeds.
         const bool new_panel = of != r.shown_of[i];
 #else
-        const bool same = !fresh && of == r.shown_of[i] && screen[i].placed &&
-                          screen[i].made == g_surfaces_made;
+        const bool current = !fresh && screen[i].placed && screen[i].made == g_surfaces_made;
+        const bool same = current && of == r.shown_of[i];
 #endif
         PresentCount::Screen* pc = late_on ? &pcount.screen[i] : nullptr;
         if (pc != nullptr && same) ++pc->same;
@@ -4306,7 +4332,21 @@ void play(Run& r, const Display& out, Screen* screen, DisplayClock& clock) {
         // picture is the one it shows already is not presented again: the display keeps it. In
         // the boss replay with --lever 1080 on the RG DS Plus (2026-12-17) that was the bottom
         // screen in 3181 of 7588 frames, about 0.65 ms each (dequeue, blit, swap).
+#if defined(OKARINA_VK_DISPLAY) && !defined(__ANDROID__)
+        // A requested --shot already forced a fresh picture on both panels.
+        if (current && !g_grab[i].due && !g_shot_due[i] &&
+            picture_spacing(unsigned(g_opt.lever)) == 1) {
+          if (same) continue;
+          if (i == 1 && r.lower_content && r.lower_content == boss::lower_content() &&
+              last_flip_shown(display, g_surface[i])) {
+            ++r.lower_holds;
+            r.shown_of[i] = of;
+            continue;
+          }
+        }
+#else
         if (same && picture_spacing(unsigned(g_opt.lever)) == 1) continue;
+#endif
         const uint64_t p0 = now_ns();
         uint32_t tex_w = 0, tex_h = 0;
         uint32_t image = 0;
@@ -4350,6 +4390,9 @@ void play(Run& r, const Display& out, Screen* screen, DisplayClock& clock) {
           new_picture |= new_panel;
         }
 #else
+#ifdef OKARINA_VK_DISPLAY
+        if (shown && i == 1) r.lower_content = boss::lower_content();
+#endif
         r.shown_of[i] = of, presented = true;
         if (i == 1 && ok && screen[0].placed && screen[1].placed) g_menu_ready.store(true);  // both screens hold a picture
 #endif
@@ -4597,6 +4640,9 @@ void finish(Run& r) {
       (unsigned long long)(r.longest_wait_ns / 1000000ull), r.pauses,
       (unsigned long long)(r.paused_ns / 1000000ull), r.pause_guest_timeouts,
       r.pause_audio_timeouts, r.skipped, r.unchanged, r.ended[0] ? r.ended : "?");
+#if defined(OKARINA_VK_DISPLAY) && !defined(__ANDROID__)
+  if (g_opt.profile) LOG("Vulkan: lower compositions held %u", r.lower_holds);
+#endif
   LOG("%s", end_line);
   if (!g_save_error && r.stop[0] == '\0' && !guest_stopped)  // the checks above may have failed the run
     snprintf(g_end_text, sizeof g_end_text, "The run ended%s: %s", ok ? "" : " (FAIL)",

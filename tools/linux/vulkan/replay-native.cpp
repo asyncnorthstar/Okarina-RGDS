@@ -11,6 +11,9 @@
 #ifdef PLUS_VULKAN
 #include "panel-state.h"
 #include "play-groups.h"
+#if defined(OKARINA_VK_DISPLAY) && !defined(__ANDROID__)
+#include "lower-picture.h"
+#endif
 #include <memory>
 #include <span>
 #endif
@@ -49,6 +52,10 @@ static int submitted;
 static const uint8_t *output[2][ScreenSlots];
 static int destination[2], shown[2];
 static uint8_t cropped[2][ScreenSlots];
+#if defined(OKARINA_VK_DISPLAY) && !defined(__ANDROID__)
+static LowerPicture lower_picture;
+static bool track_lower;
+#endif
 
 static int screen_slot(int screen, const uint8_t *address,
                        const uint8_t **initial) {
@@ -1203,6 +1210,35 @@ void draw(const pica::Gpu &gpu, const pica::Draw &d,
     memcpy(u + 208 * 16, c.lit_lut, sizeof c.lit_lut);
   }
 #endif
+#if defined(OKARINA_VK_DISPLAY) && !defined(__ANDROID__)
+  if (bottom && track_lower) {
+    // Read the inputs to expansion from ordinary RAM. A recycled mesh can
+    // have the same offset and different bytes, or vice versa.
+    auto &key = lower_picture;
+    if (c.lit || fog.on || frame.d[i].index || instance_material(buffers->materials[slot].state))
+      key.reject();
+    // Material slots, including the sampled mip chains, stay immutable
+    // until play_clear_textures. Include all live unlit uniforms.
+    key.add(slot);
+    key.add(frame.viewport[i]);
+    key.add(frame.blend[i]);
+    key.add(buffers->packed[i]);
+    static_assert(sizeof v.c == pica::kFloatUniforms * sizeof *gpu.vsh_floats());
+    key.append(gpu.vsh_floats(), sizeof v.c);
+#ifdef LIVE_CATALOG
+    // Shader deduplication can share a slot with an unmodified constant.
+    key.add(white);
+#endif
+    key.add(c.constant);
+    key.add(c.buffer_colour);
+    key.add(bias);
+    key.add(z);
+    key.add(squash);
+    key.add(v.bools);
+    key.add(ref);
+    key.geometry(d, m);
+  }
+#endif
   drawTime.split(Pack);
 }
 
@@ -1452,6 +1488,10 @@ void display_transfer(const pica::Transfer &t, uint32_t src,
   };
   if (overlap && !record_ahead && !first_draw)
     wait_previous();
+#if defined(OKARINA_VK_DISPLAY) && !defined(__ANDROID__)
+  if (bottom && track_lower)
+    lower_picture.transfer(destination[1], cropped[1][destination[1]]);
+#endif
   if (bottom && lower_cache.enabled) {
     // The upper submit already drained all older work. Its fence is
     // still signalled by submit_screens when the lower pass is reused.

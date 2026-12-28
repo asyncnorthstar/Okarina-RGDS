@@ -185,6 +185,72 @@ The touches at y=63/64 and 127/128 hit the expected rows. The
 [host check](../../tests/tools/vulkan-display.c) also exercises 640×480,
 resize with queued readers and resume.
 
+### Lower screen composition after a framebuffer switch
+
+A [screen serial](../../runtime/pica/replay/replay.cpp) counts writes and
+changes of the displayed address. At 60 FPS the app already skips a
+panel with an unchanged serial. A new serial can still show the same
+picture. Follow the slot selected by FBINFO, even on an idle record.
+
+On Linux with threaded flips, compare consecutive fully cleared lower
+passes in [ordinary CPU memory](../../tools/linux/vulkan/lower-picture.h).
+Keep at most 64 KiB of ordered inputs. Compare immutable material and
+texture bindings, viewport, blend, vertex layout, indices, source bytes,
+packing, live uniforms including the white-texture adjustment, and crop.
+Tag the destination slot with the preceding ID only on exact equality.
+Treat initial uploads and overflow as unknown. Reject lit, fogged,
+indexed or instanced draws. Clear slot IDs on restore and material
+eviction.
+
+Keep all draws, guest transfers, readbacks and state writes. Only omit
+lower composition and flip if the selected ID matches the last successful
+submission and its KMS event has arrived. A paired lower present can
+also submit a waiting upper flip, so exclude that mode. Redraw on a new
+surface, after restore or menu exit, and for captures. The profile line
+`Vulkan: lower compositions held` counts only the extra holds.
+
+On the Plus on 2026-12-28 we tested this change on top of `ecd3258`.
+In separate checks we composed and flipped every candidate and compared
+all 1024×768 RGBA pixels with the preceding composed panel. All 161
+smoke and 46 menu holds matched. In Hyrule all 159 transitions differed.
+The first image after each restore reached the panel. A separate
+`--shot 57610` run captured both panels during the still stretch.
+
+Restore the same state and input at 2×, lever 1080, profile 1,
+profile-off 5 and `VK_PLAY_TRACE=1`. For timing, use one executable,
+warm Mesa and the same Vulkan snapshot. Turn off all image diagnostics.
+A sets `VK_ALWAYS_COMPOSE_LOWER=1` to disable the comparison. B leaves
+it enabled. Run A1 B2 B3 A4, then B5. Local logs are under
+`build/plus-runs/i22/logs/` and `build/plus-runs/i22-confirm/logs/`
+for the repeated smoke block. Count all upper KMS intervals and sum
+the render thread's LEDGER CPU times including the final partial window.
+
+| Scene and inclusive records | Lower submissions A → B | Render CPU ms A → B | Upper FPS A → B | Upper gaps >25 ms A → B | App RSS KiB A → B |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Boss Rush smoke S 57592–57916 | 163 → 2 | 1625.6–1626.3 → 1492.5–1496.6 | 58.88–59.06 → 59.06 | 5–6 → 5 | 71664–71708 → 71692–71724 |
+| Hyrule Field H 7651–7970 | 160 → 160 | 1810.7–1817.5 → 1825.6–1832.7 | 59.24–59.43 → 59.24–59.62 | 3–4 → 2–4 | 75320–75324 → 75312–75420 |
+| Menu M 20471–20649 | 90 → 44–49 | 1369.4–1391.4 → 1338.8–1361.8 | 58.97–59.31 → 59.31–59.65 | 2–3 → 1–2 | 74008–74084 → 73824–74116 |
+
+The first smoke A1 had a guest queue timeout, 82 underruns and 38,273
+silent audio frames. It submitted 162 lower pictures and held none.
+We repeated the whole smoke block with the same warm snapshot. The
+table uses that repeat. In the original B2, B3 and B5, all three submitted
+two lower pictures and held 161 each. Their render CPU time was
+1477.4–1487.7 ms against 1625.9 ms in the original A4.
+
+All 15 timed runs in the table finished with no audio loss, queue
+timeouts or cooling events. No upper gap exceeded 33.43 ms. After
+the initial mode set, every lower submission had a KMS event, with
+consecutive flip IDs. In MB2 five earlier flips were still pending
+when checked. The app redrew all five, leaving 41 intentional holds.
+The other two menu runs held 46 each. Available memory stayed at or
+above 470236 KiB in the one-second samples.
+
+Keep the comparison. The mean render CPU saving over 325 smoke records
+was 130.9 ms (8.0%). It saved 29.3 ms over 179 menu records and cost
+14.3 ms over 320 moving Hyrule records. These measurements count
+submissions and CPU time. They do not measure GPU duration.
+
 ### Share the allocation and define both directions of ownership
 
 In the earlier hybrid [DMA-BUF trials][dma] the exportable RGBA8 image used the linear

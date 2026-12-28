@@ -93,6 +93,9 @@ void reset_game() {
   if (frames || buffers->frame->textures) play_clear_textures();
   debts.clear();
   shown[0] = shown[1] = -1;
+#if defined(OKARINA_VK_DISPLAY) && !defined(__ANDROID__)
+  lower_picture.reset();
+#endif
   prefix_reads = panel_reads = 0;
   sources.clear();
   texture_pages.reset();
@@ -264,6 +267,9 @@ int game_frame(Session *s, const uint8_t *record, uint32_t size, uint32_t k) {
       sources.size() > 2048 || pixel_bytes > (32u << 20)) {
     drain_game();
     play_clear_textures();
+#if defined(OKARINA_VK_DISPLAY) && !defined(__ANDROID__)
+    lower_picture.reset();
+#endif
     pixel_bytes = 0;
     sources.clear();
     texture_pages.reset();
@@ -402,6 +408,16 @@ uint32_t game_texture(int i, uint32_t *rows, uint32_t *width,
 }
 
 #ifdef OKARINA_VK_DISPLAY
+#ifndef __ANDROID__
+void compare_lower(bool enable) {
+  enable = enable && !lower_cache.enabled;
+  if (enable != track_lower) lower_picture.reset();
+  track_lower = enable;
+}
+
+uint64_t lower_content() { return lower_picture.picture(shown[1]); }
+#endif
+
 bool compose(int index, const Composition &picture) {
   uint32_t rows, width, height;
   if (!game_texture(index, &rows, &width, &height)) return false;
