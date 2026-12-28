@@ -41,6 +41,11 @@ def date_text(iso):
     return f"{d.day} {d.strftime('%B')} {d.year}"
 
 
+def note_text(note):
+    # Use the same region names in older release notes as on the rest of the page.
+    return re.sub(r"\bUSA? Rev 1\b", lambda m: "The US version" if m.start() == 0 else "the US version", note)
+
+
 def render(page, rel):
     repo = rel.get("repo", "")
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
@@ -85,6 +90,7 @@ def render(page, rel):
         "linuxdownload": f"{gh}/releases/download/{latest['tag']}/{linux['file']}",
         "notes": f"{gh}/releases/tag/{latest['tag']}",
         "all": f"{gh}/releases",
+        "issues": f"{gh}/issues",
         "source": f"{gh}/tree/{latest['tag']}",
         "license": f"{gh}/blob/{latest['tag']}/LICENSE",
     }
@@ -107,7 +113,7 @@ def render(page, rel):
 
     items = []
     for r in releases:
-        notes = "".join(f"<li>{html.escape(n)}</li>" for n in r.get("notes", []) if n.strip())
+        notes = "".join(f"<li>{html.escape(note_text(n))}</li>" for n in r.get("notes", []) if n.strip())
         items.append(
             f'<li class="release"><h3><span>{html.escape(r["tag"])}</span> '
             f'<time datetime="{r["date"]}">{date_text(r["date"])}</time></h3>'

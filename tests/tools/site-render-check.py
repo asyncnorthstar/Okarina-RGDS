@@ -15,7 +15,8 @@ GOOD = {"repo": "someone/okarina-rgds", "file": "Okarina.apk", "size": 11534336,
         "sha256": "ab" * 32,
         "linux": {"file": "Okarina.sh", "size": 9437184, "sha256": "cd" * 32},
         "releases": [{"tag": "v0.2.0", "date": "2026-12-20", "prerelease": True, "notes": ["Second <one>."]},
-                     {"tag": "v0.1.0", "date": "2026-12-10", "prerelease": True, "notes": ["First."]}]}
+                     {"tag": "v0.1.0", "date": "2026-12-10", "prerelease": True,
+                      "notes": ["US Rev 1 adds a mode.", "First launch of US Rev 1."]}]}
 
 
 def run(rel, out):
@@ -43,9 +44,11 @@ check('data-release="version">v0.2.0<' in page and 'data-release="size">11 MB<' 
 check('href="https://github.com/someone/okarina-rgds/releases/download/v0.2.0/Okarina.sh"' in page
       and 'data-release="linuxsize">9.0 MB<' in page and f'data-release="linuxsha256">{"cd" * 32}<' in page,
       "site-render: the Linux download, size and hash come from the release")
-downloads = re.findall(r'<a class="download" [^>]*href="[^"]*/([^"/]+)">.*?class="download-title">([^<]+)', page, re.S)
-check(downloads == [("Okarina.apk", "Android"), ("Okarina.sh", "Linux (BananaOS)")],
-      "site-render: downloads match the operating system")
+downloads = re.findall(r'<a class="download" [^>]*href="[^"]*/([^"/]+)"[^>]*>.*?class="download-title">([^<]+)'
+                       r'.*?class="models"[^>]*>([^<]+)</span>\s*<a class="guide-link" href="#install-([a-z]+)"', page, re.S)
+check(downloads == [("Okarina.apk", "Android", "RG DS and RG DDS", "android"),
+                    ("Okarina.sh", "Linux (BananaOS)", "RG DS and RG DS Plus", "linux")],
+      "site-render: each download lists the right handhelds and links to its install guide")
 check('id="install-android"' in page and 'id="install-linux"' in page
       and "on RG DS and RG DDS" in page and "on RG DS and RG DS Plus" in page,
       "site-render: RG DS owners can follow either installation path")
@@ -68,14 +71,20 @@ check(all(word in page for word in ("Choose where to keep your game", "Search ag
 check(page.count('class="release"') == 2 and "Second &lt;one&gt;." in page and "20 December 2026" in page,
       "site-render: the changelog lists both releases, newest first, notes escaped")
 check((out / "style.css").exists() and (out / "fonts").is_dir(), "site-render: the stylesheet and fonts are copied")
-check(all((out / "images" / f"forest-{n}.webp").exists() for n in ("back", "mid", "near")),
-      "site-render: the three forest layers are copied")
-css = (ROOT / "site/style.css").read_text()
-check(all(f'url("images/forest-{n}.webp")' in css for n in ("back", "mid", "near")),
-      "site: the stylesheet names each forest layer by the path it is copied to")
+check((out / "site.js").is_file() and 'src="site.js"' in page and '<dialog class="lightbox"' in page
+      and 'method="dialog"' in page, "site-render: the screenshot viewer has a script and a native close action")
+css = (out / "style.css").read_text() if (out / "style.css").exists() else ""
+check("gradient(" in css and "images/" not in css and not list((out / "images").glob("forest-*.webp")),
+      "site-render: the gradient needs no background images")
+check('href="https://github.com/someone/okarina-rgds/releases/tag/v0.2.0"' in page
+      and 'href="https://github.com/someone/okarina-rgds/issues"' in page,
+      "site-render: release notes and issue links use the release repository")
 
-check("USA / EUR / JPN" in page and "Interpolation works in all three regions." in page
-      and "All three handhelds start at twice" in page,
+check(page.count("USA, EUR or JPN") == 2 and "Rev 1" not in page
+      and "The US version adds a mode." in page and "First launch of the US version." in page,
+      "site-render: requirements, FAQ and older release notes omit the cartridge revision")
+check("Interpolation works in all three regions." in page
+      and "2× the 3DS resolution" in page and "up to 3× on RG&nbsp;DDS" in page,
       "site-render: launcher graphics options")
 check("Install Okarina.apk" in page and "All files access" in page and "Install &amp; Play" in page
       and "builder" not in page.lower() and "#upgrade" not in page,
