@@ -12,6 +12,12 @@ CASES = [
     ("FPSCR vectors", [0xE3A00801, 0xEEE10A10], "FPSCR with vectors or traps"),  # mov r0, #0x10000; vmsr
     ("FPSCR traps", [0xE3A00C01, 0xEEE10A10], "FPSCR with vectors or traps"),    # mov r0, #0x100; vmsr
     ("swp", [0xE1010092], "SWP"),
+    # cmp r0, r0 sets Z. Enter SWPEQ by a block split or a direct branch to the next word.
+    ("swpeq after a split", [0xE1500000, 0x01010092], "SWP at 0x00100004 word 0x01010092"),
+    ("swpeq at block entry", [0xE1500000, 0xEAFFFFFF, 0x01010092], "SWP at 0x00100008 word 0x01010092"),
+    # Skip SWPNE once, clear Z and branch back to the same translation. SVCNE catches a second skip.
+    ("swpne revisited", [0xE1500000, 0x11010092, 0x1F000003, 0xE3A00001, 0xE3500000, 0xEAFFFFFA],
+     "SWP at 0x00100004 word 0x11010092"),
     ("msr cpsr_f, #imm", [0xE328F20F], "MSR immediate"),
     ("qadd", [0xE1010052], "misc"),
     ("bx to Thumb", [0xE3A00001, 0xE12FFF10], "Thumb code"),
@@ -28,6 +34,9 @@ CASES = [
     ("an unknown word after known ones", [0xE3A00000, 0xE1A00000, 0xE1010092], "SWP"),
 ]
 GOES_ON = [
+    # SWPNE must leave Z set for SVCEQ. An unconditional SWP catches a lost flag.
+    ("swpne after a split", [0xE1500000, 0x11010092, 0x0F000003, 0xE1010092]),
+    ("swpne at block entry", [0xE1500000, 0xEAFFFFFF, 0x11010092, 0x0F000003, 0xE1010092]),
     ("the game's FPSCR", [0xE3A00403, 0xEEE10A10, 0xEF000003]),
     ("data after two exits with opposite conditions",  # cmp r0, r0; beq +2; bne +1; data; svc 3
      [0xE1500000, 0x0A000001, 0x1A000000, 0x3C751AA5, 0xEF000003]),
