@@ -27,3 +27,24 @@ fi
   -I"$src" -I"$out" -Itests/tools -ffunction-sections -fdata-sections -Wl,--gc-sections \
   tests/tools/vulkan-display.c -l:libvulkan.so.1 -lm -o "$out/check"
 "$out/check"
+
+# The player needs a single graphics device. Keep this test off hardware.
+for driver in "/usr/share/vulkan/icd.d/lvp_icd.$(uname -m).json" /usr/share/vulkan/icd.d/lvp_icd.json; do
+  if [ -f "$driver" ]; then
+    set -- "$@" -DBOSS_GAME -DBOSS_REPLAY -DPLUS_VULKAN -DLIVE_CATALOG \
+      -I"$src" -I"$out" -Itests/tools -Itests/pica -Iruntime/pica -Iruntime/pica/replay \
+      -ffunction-sections -fdata-sections
+    "$cc" "$@" -std=gnu11 -DOKARINA_DISPLAY_BACKEND='"vulkan-offscreen.h"' \
+      -c "$src/boss-vk.c" -o "$out/boss.o"
+    "${CXX:-c++}" "$@" -std=c++20 -Wall -Wextra -Werror -fno-exceptions -fno-rtti \
+      tests/tools/vulkan-empty.cpp "$src/replay-native.cpp" runtime/pica/replay/pipeline.cpp \
+      runtime/pica/replay/replay.cpp runtime/pica/pica.cpp "$out/boss.o" \
+      "${BUILD:-build}/libpica_vk.a" "${BUILD:-build}/libpica.a" \
+      -Wl,--gc-sections -l:libvulkan.so.1 -o "$out/empty"
+    (cd "$out" && VK_DRIVER_FILES="$driver" VK_ICD_FILENAMES="$driver" KEEP_COMMANDS=1 \
+      SECOND_COMMAND=1 SUBMIT_FIRST=1 OVERLAP=1 DEFER_IDLE=1 ./empty >empty.log)
+    grep -Fx "ok:   Vulkan empty passes and the next draw" "$out/empty.log"
+    exit 0
+  fi
+done
+echo 'skip: Vulkan empty pass test needs Lavapipe'

@@ -20,7 +20,7 @@ void draw(const pica::Gpu&, const pica::Draw&, const pica::Framebuffer& fb,
 }
 
 void written(uint32_t, uint32_t) { ++writes; }
-void display_transfer(const pica::Transfer& t, uint32_t, const uint8_t* dst) {
+void display_transfer(const pica::Transfer& t, uint32_t, uint8_t*, uint8_t* dst) {
   panel[t.in_h == 320] = dst;
 }
 
