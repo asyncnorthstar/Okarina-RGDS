@@ -55,6 +55,15 @@ void app_log(const char* fmt, ...) {
   __android_log_print(ANDROID_LOG_INFO, "OOT3D", "%s", line);
 }
 
+#ifdef OKARINA_VK_DISPLAY
+#include <atomic>
+#include <thread>
+
+#include "game.h"
+#include "menu.h"
+#include "vulkan_kms.h"
+PanelSizes panel_sizes{};
+#else
 // EGL_PLATFORM_GBM_KHR's window surface on the fake: the "GBM surface" is a fake native window.
 EGLSurface eglCreatePlatformWindowSurface(EGLDisplay d, EGLConfig c, void* native, const EGLAttrib*) {
   return eglCreateWindowSurface(d, c, static_cast<ANativeWindow*>(native), nullptr);
@@ -63,6 +72,7 @@ EGLSurface eglCreatePlatformWindowSurface(EGLDisplay d, EGLConfig c, void* nativ
 namespace platform {
 EGLDisplay egl_display() { return eglGetDisplay(EGL_DEFAULT_DISPLAY); }
 }  // namespace platform
+#endif
 
 namespace {
 int g_fail = 0;
@@ -84,6 +94,10 @@ struct Flip {
 };
 std::vector<Flip> g_pending;  // the render thread's alone (the core's present lock)
 int g_bo = 1;
+#ifdef OKARINA_VK_DISPLAY
+std::atomic<int> releases{0}, menus{0};
+int removed = 0, grabs = 0, counters = 0;
+#endif
 
 int64_t mono() {
   timespec t = {};
@@ -101,6 +115,16 @@ int64_t vblank_after(int64_t t) {
   if (g_base + (k - 1) * P - VB > t) --k;
   return g_base + k * P;
 }
+#ifdef OKARINA_VK_DISPLAY
+int import(void*, const kms::Panel&, int, uint32_t, uint32_t, bool, uint32_t* fb) {
+  *fb = g_bo++;
+  return 0;
+}
+int remove_fb(void*, uint32_t) {
+  ++removed;
+  return 0;
+}
+#else
 void* f_surface_create(void*, uint32_t, uint32_t, uint32_t) {
   return ANativeWindow_fromSurface(nullptr, nullptr);
 }
@@ -111,6 +135,7 @@ int f_framebuffer(void*, void* bo, uint32_t* fb) {
   *fb = uint32_t(reinterpret_cast<intptr_t>(bo));
   return 0;
 }
+#endif
 int f_set_crtc(void*, const kms::Panel&, uint32_t) { return 0; }
 int f_page_flip(void*, uint32_t crtc, uint32_t, void* data) {
   const int64_t ph = crtc == kBottomCrtc ? g_phase : 0;
@@ -128,9 +153,15 @@ int f_wait_event(void*, int) {
 int f_monotonic(void*) { return 1; }
 int64_t f_now(void*) { return mono(); }
 void f_sleep_until(void*, int64_t t) { sleep_to(t); }
+#ifdef OKARINA_VK_DISPLAY
+const kms::Ops kOps = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                       f_set_crtc, f_page_flip, f_wait_event, f_monotonic,
+                       f_now, f_sleep_until, import, remove_fb};
+#else
 const kms::Ops kOps = {nullptr,       f_surface_create, f_surface_destroy, f_lock_front, f_release,
                        f_framebuffer, f_set_crtc,       f_page_flip,       f_wait_event, f_monotonic,
                        f_now,         f_sleep_until};
+#endif
 
 void panels(kms::Panel p[2]) {
   kms::Connector c[2] = {};
@@ -149,6 +180,73 @@ void panels(kms::Panel p[2]) {
   check(kms::choose(c, 2, crtcs, 2, names, p, err, sizeof err), "the panels chosen");
 }
 }  // namespace
+
+#ifdef OKARINA_VK_DISPLAY
+namespace boss {
+static bool registered[2];
+static int acquired[2];
+static uint64_t sequence[2];
+static std::thread::id owner;
+void with_game(void (*run)(void*), void* arg) {
+  owner = std::this_thread::get_id();
+  run(arg);
+}
+bool live_lists() { return false; }  // The fake guest takes --boundary.
+void reset_game() {}
+void wait_game() {}
+int game_frame(Session* session, const uint8_t* record, uint32_t size, uint32_t k) {
+  return session_frame(session, record, size, k, nullptr);
+}
+uint32_t game_texture(int i, uint32_t* rows, uint32_t* w, uint32_t* h) {
+  *rows = i ? 320 : 400;
+  *w = PanelWidth(i);
+  *h = PanelHeight(i);
+  check(*w == 480 && *h == *rows * 2, "default render sizes");
+  return 1;
+}
+bool compose(int i, const Composition& c) {
+  check(c.w == 640 && c.h == (i ? 480 : 384) && c.x == 0 && c.y == (i ? 0 : 48),
+        "2x screen placed on the panel");
+  check(c.filter == (i ? 0 : 1), "only the upper screen is reduced");
+  if (c.overlay) {
+    check(c.overlay_sequence > sequence[i], "repainted overlay has a new sequence");
+    sequence[i] = c.overlay_sequence;
+    check(c.overlay_w == (i ? 320 : 640) && c.overlay_h == (i ? 240 : 480), "canvas size");
+    if (i) ++menus;
+  }
+  if (c.grab) {
+    check(!c.overlay, "menu screenshot excludes the menu");
+    memset(c.grab, 42, 640 * 480 * 4);
+    ++grabs;
+  }
+  if (c.shot) {
+    memset(c.shot, 13, 640 * 480 * 4);
+    c.shot[479 * 640 * 4] = c.overlay ? 73 : 91;
+  }
+  if (c.rect_count) {
+    check(!i && c.rects && c.rect_count <= 21, "upper panel counter");
+    ++counters;
+  }
+  if (!registered[i]) {
+    for (int j = 0; j < 4; ++j)
+      if (!vulkan_kms_register(i, j, j, 640 * 4, 0, true)) return false;
+    registered[i] = true;
+  }
+  acquired[i] = vulkan_kms_acquire(i);
+  return acquired[i] >= 0;
+}
+bool flip(int i) { return vulkan_kms_present(i, acquired[i], -1); }
+void release_display() {
+  check(owner == std::this_thread::get_id(), "display released on the render thread");
+  for (int i = 0; i < 2; ++i) {
+    check(vulkan_kms_clock(i) != nullptr, "release before detach");
+    vulkan_kms_release(i);
+    registered[i] = false;
+  }
+  ++releases;
+}
+}  // namespace boss
+#endif
 
 int main(int argc, char** argv) {
   // Falsify round 318: "unbounded" is the base run with core::Start::preload_reserve_mb 0.
@@ -204,6 +302,10 @@ int main(int argc, char** argv) {
   char old_boundary[1300];
   snprintf(old_boundary, sizeof old_boundary, "%s/boundary.bin", files);
   if (FILE* f = fopen(old_boundary, "w")) fclose(f);  // an earlier build's
+#ifdef OKARINA_VK_DISPLAY
+  a.native_res = 2;
+  a.shot = a.counter_on = a.vulkan = 1;
+#else
   // Item 147 slice 7 (the base run): the preload with a list of three keys (one given twice and a
   // broken line after them, which ends the list); the run's draws take the second key preloaded
   // and load a fourth: the list after the run is the fourth, the second, then the first and third.
@@ -239,6 +341,7 @@ int main(int argc, char** argv) {
     if (!bounded_out) fake::preload_draws(kStages, kDrawn, 2);
   }
   fake::timer(1);
+#endif
   const uint64_t id = core::start(a);
   check(id != 0, "the run started");
   const char* end = fake::log_wait("END ", 20000);
@@ -342,6 +445,50 @@ int main(int argc, char** argv) {
         "a LEDGER line: every part named, the wall parts sum to the second's wall time");
   check(led != nullptr && strstr(led, "; replay stages ") != nullptr,
         "the LEDGER line gives the replay's stages beside the replay part");
+#ifdef OKARINA_VK_DISPLAY
+  check(releases == 1 && removed == 8 && g_pending.empty(), "measured scan-out rings retired");
+
+  // The paced guest keeps absolute deadlines while the menu stalls its queue. Exercise the
+  // lid and menu separately so the cadence test starts without a backlog of overdue frames.
+  linux_platform::attach(nullptr);
+  a.frames = 45;
+  a.warmup_s = a.measure_s = 0;
+  const int from = fake::log_count();
+  const uint64_t menu_id = core::start(a);
+  check(menu_id != 0, "the menu run started");
+  auto wait = [](const std::atomic<int>& count, int n) {
+    for (int j = 0; j < 300 && count < n; ++j) usleep(10000);
+    return count >= n;
+  };
+  check(fake::log_wait("first frame shown", 3000, from) && core::menu_toggle(), "open menu");
+  check(wait(menus, 1), "paint menu");
+  core::pause(menu_id);
+  check(wait(releases, 2), "lid releases Vulkan images");
+  core::resume(menu_id, linux_platform::attach, nullptr);
+  check(wait(menus, 2), "repaint menu on resume");
+  for (int i = 0; i < menu::kScreenshot; ++i) core::menu_key(menu::kKeyDown);
+  core::menu_key(menu::kKeyAccept);
+  check(fake::log_wait("MENU screenshot ", 3000, from), "capture both panels");
+  core::menu_key(menu::kKeyBack);
+  const char* menu_end = fake::log_wait("END ", 5000, from);
+  check(menu_end && strncmp(menu_end, "END ok", 6) == 0, "the menu run ended ok");
+  core::stop(menu_id);
+  check(releases == 3 && removed == 24 && g_pending.empty(), "both menu scan-out rings retired twice");
+  check(counters > 0 && grabs == 2, "counter and both screenshot buffers");
+  check(fake::log_lines("GL_RENDERER") == 0 && fake::swaps() == 0 &&
+        fake::log_lines("shader cache:") == 0, "no GLES setup, cache or swaps");
+  for (const char* screen : kScreens) {
+    for (bool menu : {false, true}) {
+      std::string path = std::string(files) + (menu ? "/shot-menu-" : "/shot-") + screen + ".ppm";
+      FILE* f = fopen(path.c_str(), "rb");
+      constexpr char header[] = "P6\n640 480\n255\n";
+      char buf[sizeof header - 1];
+      check(f && fread(buf, 1, sizeof buf, f) == sizeof buf && !memcmp(buf, header, sizeof buf) &&
+            getc(f) == (menu ? 73 : 91), "shot starts with the upper left pixel");
+      if (f) fclose(f);
+    }
+  }
+#else
   check(fake::log_lines("GL_EXT_disjoint_timer_query yes") == 1 &&
             fake::log_lines("GPU timer: left out of this measured run (profile-off 1)") == 1 &&
             fake::log_lines("GPU timer: TIME_ELAPSED queries") == 0 &&
@@ -430,6 +577,7 @@ int main(int argc, char** argv) {
     check(fake::preloaded(got, 8) == 0xFFFFFFFFu && fake::log_lines("shader preload: off (") == 1,
           "preload 0: no pair preloaded, the switch's off line logged");
   }
+#endif
   if (g_fail != 0) {
     printf("FAIL linux_core: %d checks\n", g_fail);
     return 1;

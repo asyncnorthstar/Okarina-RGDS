@@ -1,12 +1,7 @@
-// The app's Android glue (ROADMAP item 147, D63): what ties the portable core (app.cpp,
-// app_core.h) to Android - Main.java's and Input.java's native methods (JNI), the native windows
-// of Main.java's surfaces and the EGL window surfaces on them, the display's clock by
-// EGL_ANDROID_get_frame_timestamps and EGL_ANDROID_presentation_time, and the log by liblog
-// (app_log.h). The audio sink (audio.cpp), input (input.cpp) and the gyroscope (motion.cpp) are
-// Android's behind their own headers.
+// Android entry points, window ownership, display timing and logging.
 #include <android/log.h>
 #include <android/native_window_jni.h>
-#include <EGL/egl.h>
+#include "vulkan_window.h"
 #include <jni.h>
 #include <stdarg.h>
 #include <atomic>
@@ -38,15 +33,9 @@ ANativeWindow* g_window[2];
 std::atomic<int> g_battery{-1};
 }  // namespace
 
-// app_core.h's windows: the native windows and EGL window surfaces on them.
+extern "C" ANativeWindow* android_window(int i) { return g_window[i]; }
+
 namespace platform {
-EGLDisplay egl_display() { return eglGetDisplay(EGL_DEFAULT_DISPLAY); }
-// SurfaceFlinger takes the swapped buffer itself: nothing after eglSwapBuffers.
-bool swap(int, EGLDisplay display, EGLSurface s) { return eglSwapBuffers(display, s) == EGL_TRUE; }
-bool has_window(int i) { return g_window[i] != nullptr; }
-EGLSurface window_surface(int i, EGLDisplay display, EGLConfig config) {
-  return eglCreateWindowSurface(display, config, g_window[i], nullptr);
-}
 void release_window(int i) {
   if (g_window[i] != nullptr) ANativeWindow_release(g_window[i]);
   g_window[i] = nullptr;
@@ -67,75 +56,34 @@ extern "C" JNIEXPORT void JNICALL Java_dev_okarina_app_Main_motionRotation(JNIEn
   motion_rotation(int(rotation));
 }
 
-// app_core.h's display clock on Android: EGL_ANDROID_get_frame_timestamps and
-// EGL_ANDROID_presentation_time (`docs/reference/EGL_ANDROID_get_frame_timestamps - Khronos.txt`;
-// the tokens are the page's New Tokens), their entry points from eglGetProcAddress. Each call
-// returns true where the extension's returns EGL_TRUE.
-namespace {
-using NextId = EGLBoolean (*)(EGLDisplay, EGLSurface, uint64_t*);
-using FrameTimes = EGLBoolean (*)(EGLDisplay, EGLSurface, uint64_t, EGLint, const EGLint*,
-                                  int64_t*);
-using Supported = EGLBoolean (*)(EGLDisplay, EGLSurface, EGLint);
-using Compositor = EGLBoolean (*)(EGLDisplay, EGLSurface, EGLint, const EGLint*, int64_t*);
-using PresentationTime = EGLBoolean (*)(EGLDisplay, EGLSurface, int64_t);
-// The render thread's, set by display_times() at each run's start.
-NextId g_next_id = nullptr;
-FrameTimes g_frame_times = nullptr;
-Supported g_supported = nullptr;
-Compositor g_compositor = nullptr;
-PresentationTime g_presentation_time = nullptr;
-constexpr EGLint kTimestamps = 0x3430, kCompositeDeadline = 0x3431, kCompositeInterval = 0x3432,
-                 kCompositeToPresent = 0x3433;
-// platform::Stamp's tokens, in its order.
-constexpr EGLint kStampToken[platform::kStamps] = {0x3435, 0x3436, 0x3437, 0x3439, 0x343A, 0x3438};
-}  // namespace
-
+#ifdef OKARINA_VK_DISPLAY
+// VK_GOOGLE_display_timing gives presentation times only. The other
+// compositor and GPU timestamps remain unsupported.
 namespace platform {
-DisplayTimes display_times(const char* egl_ext) {
-  g_next_id = nullptr, g_frame_times = nullptr, g_supported = nullptr;
-  g_compositor = nullptr, g_presentation_time = nullptr;
-  bool usable =
-      egl_ext != nullptr && strstr(egl_ext, "EGL_ANDROID_get_frame_timestamps") != nullptr;
-  if (usable) {
-    g_next_id = reinterpret_cast<NextId>(eglGetProcAddress("eglGetNextFrameIdANDROID"));
-    g_frame_times = reinterpret_cast<FrameTimes>(eglGetProcAddress("eglGetFrameTimestampsANDROID"));
-    g_supported = reinterpret_cast<Supported>(
-        eglGetProcAddress("eglGetFrameTimestampSupportedANDROID"));
-    g_compositor = reinterpret_cast<Compositor>(eglGetProcAddress("eglGetCompositorTimingANDROID"));
-    usable = g_next_id != nullptr && g_frame_times != nullptr && g_supported != nullptr;
-  }
-  LOG("display clock: EGL_ANDROID_get_frame_timestamps %s", usable ? "yes" : "no");
-  const bool pt = egl_ext != nullptr && strstr(egl_ext, "EGL_ANDROID_presentation_time") != nullptr;
-  if (pt)
-    g_presentation_time =
-        reinterpret_cast<PresentationTime>(eglGetProcAddress("eglPresentationTimeANDROID"));
-  return DisplayTimes{usable, g_compositor != nullptr, g_presentation_time != nullptr};
+DisplayTimes display_times(const char*) {
+  const bool enabled = android_timing();
+  LOG("display clock: VK_GOOGLE_display_timing %s", enabled ? "yes" : "no, FPS counts submissions");
+  return {enabled, enabled, enabled};
 }
-bool frame_times_on(EGLDisplay display, EGLSurface s) {
-  return eglSurfaceAttrib(display, s, kTimestamps, EGL_TRUE) == EGL_TRUE;
+bool frame_times_on(ClockDisplay, ClockSurface s) {
+  int64_t times[3];
+  return android_period(s, times);
 }
-bool frame_time_supported(EGLDisplay display, EGLSurface s, Stamp name) {
-  return g_supported(display, s, kStampToken[name]) == EGL_TRUE;
+bool frame_time_supported(ClockDisplay, ClockSurface, Stamp name) {
+  return name == kDisplayPresentTime;
 }
-bool next_frame(EGLDisplay display, EGLSurface s, uint64_t* id) {
-  return g_next_id(display, s, id) == EGL_TRUE;
+bool next_frame(ClockDisplay, ClockSurface s, uint64_t* id) {
+  return android_next_frame(s, id);
 }
-bool frame_times(EGLDisplay display, EGLSurface s, uint64_t id, int n, const Stamp* names,
-                 int64_t* times) {
-  EGLint tokens[kStamps];
-  for (int k = 0; k < n; ++k) tokens[k] = kStampToken[names[k]];
-  return g_frame_times(display, s, id, n, tokens, times) == EGL_TRUE;
+bool frame_times(ClockDisplay, ClockSurface s, uint64_t id, int n, const Stamp* names, int64_t* times) {
+  return n == 1 && names[0] == kDisplayPresentTime && android_frame_time(s, id, times);
 }
-// eglGetCompositorTimingSupportedANDROID is not asked; a name the surface does not support makes
-// the query fail ("If any error is generated the function will return EGL_FALSE").
-bool compositor_timing(EGLDisplay display, EGLSurface s, int64_t v[3]) {
-  const EGLint names[3] = {kCompositeDeadline, kCompositeInterval, kCompositeToPresent};
-  return g_compositor(display, s, 3, names, v) == EGL_TRUE;
+bool compositor_timing(ClockDisplay, ClockSurface s, int64_t times[3]) {
+  return android_period(s, times);
 }
-bool present_at(EGLDisplay display, EGLSurface s, int64_t t) {
-  return g_presentation_time(display, s, t) == EGL_TRUE;
-}
+bool present_at(ClockDisplay, ClockSurface s, int64_t t) { return android_present_at(s, t); }
 }  // namespace platform
+#endif
 
 // Starts a run on the two surfaces and returns its number (0: none started). Round 107 (review
 // 197 N4): a new activity can be made before the last one's onDestroy (BACK during a run and an
@@ -192,7 +140,7 @@ extern "C" JNIEXPORT jlong JNICALL Java_dev_okarina_app_Main_start(
   return jlong(id);
 }
 
-// Round 150 (ROADMAP item 110): Input.java's R3, on the UI thread: shows or hides the counter of
+// Input.java's R3, on the UI thread: shows or hides the counter of
 // new pictures a second; in a measurement run it stays hidden.
 extern "C" JNIEXPORT void JNICALL Java_dev_okarina_app_Input_counter(JNIEnv*, jclass) {
   core::counter();
@@ -226,11 +174,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_okarina_app_Main_playerQuit(JNIEn
   return core::player_quit(uint64_t(id)) ? 1 : 0;
 }
 
-// Round 107: the activity has left the screen (paused, or a surface destroyed: Main.java, on the
-// UI thread, before surfaceDestroyed returns). The window surfaces are destroyed and the windows
-// released under g_present_mu - the render thread presents only while it holds it, and is current
-// on them only then - and the run pauses at the top of its frame loop (park()). Returns once no
-// thread touches either surface: at most the length of one present (two swaps).
+// Retire both swapchains before returning to surfaceDestroyed.
 extern "C" JNIEXPORT void JNICALL Java_dev_okarina_app_Main_pause(JNIEnv*, jclass, jlong id) {
   core::pause(uint64_t(id));
 }

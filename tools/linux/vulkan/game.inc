@@ -3,9 +3,11 @@
 // to swap, scales to the panels and measures the KMS page flips.
 static void (*play_callback)(void *);
 static void *play_data;
+#ifndef OKARINA_VK_DISPLAY
 static GLuint panel[2][MaxPanelImages];
-static bool in_flight, defer_idle, check_images, direct;
 static int writing[2];
+#endif
+static bool in_flight, defer_idle, check_images, direct;
 static uint32_t idle_records;
 static unsigned upper_hits;
 #ifndef PLUS_VULKAN
@@ -22,11 +24,13 @@ static uint32_t last_record;
 static unsigned frames, top_frames, bottom_frames, calls[2];
 
 void with_game(void (*play)(void *), void *arg) {
+#ifndef OKARINA_VK_DISPLAY
   if (!play_option("DUAL_SCREEN")) {
     fprintf(stderr, "renderer: GLES\n");
     play(arg);
     return;
   }
+#endif
   TEST(!play_callback);
   play_callback = play;
   play_data = arg;
@@ -65,13 +69,26 @@ static void drain_game() {
   }
 }
 
+static bool panel_pixels(int screen, int slot, std::vector<uint8_t> &pixels) {
+#ifdef OKARINA_VK_DISPLAY
+  memcpy(pixels.data(), read_screen(screen, slot), pixels.size());
+  return true;
+#else
+  return try_read_pixels(panel[screen][slot], Width, pixels.size() / (Width * 4), pixels);
+#endif
+}
+
 #ifdef PLUS_VULKAN
 bool live_lists() { return dual; }
 
 void reset_game() {
   if (!dual) return;
   drain_game();
+#ifdef OKARINA_VK_DISPLAY
+  wait_display();
+#else
   glFinish();
+#endif
   // A failed first record can leave uploads and a partial screen pass.
   if (frames || buffers->frame->textures) play_clear_textures();
   debts.clear();
@@ -90,10 +107,7 @@ void reset_game() {
   drawing = -1;
 }
 
-#ifndef __ANDROID__
-static_assert(ScreenSlots == PanelState::slots && Width * Height * 4 == PanelState::bytes(0) &&
-              Width * int(BottomHeight) * 4 == PanelState::bytes(1));
-#endif
+static_assert(ScreenSlots == PanelState::slots);
 
 void upload_panel(int screen, int slot, const uint8_t *rgba) {
   restore_panel(screen, slot, rgba);
@@ -119,7 +133,7 @@ bool write_panels(FILE *f, const PanelState &state) {
   std::vector<uint8_t> pixels;
   return state.write(f, [&](int i, int j, uint32_t n) {
     pixels.resize(n);
-    return try_read_pixels(panel[i][j], Width, n / (Width * 4), pixels) &&
+    return panel_pixels(i, j, pixels) &&
            fwrite(pixels.data(), 1, n, f) == n;
   });
 }
@@ -154,7 +168,10 @@ static void play_game(ReplayBuffers *b) {
   fprintf(stderr, "QUICK_STORE %d\n", pica::quick_store);
   stable = getenv("STABLE_MESH") != nullptr;
   section_times = getenv("PASS_TIMES") != nullptr;
-  TEST(dual && early && !shared_texture && !refit);
+  TEST(dual && early && !refit);
+#ifndef OKARINA_VK_DISPLAY
+  TEST(!shared_texture);
+#endif
   overlap = play_option("OVERLAP") != nullptr;
   record_ahead = play_option("RECORD_AHEAD") != nullptr;
   TEST(!record_ahead || (overlap && keep_commands && play_option("SECOND_COMMAND")));
@@ -162,30 +179,40 @@ static void play_game(ReplayBuffers *b) {
   defer_idle = play_option("DEFER_IDLE") != nullptr;
   TEST(!defer_idle || overlap);
   check_images = getenv("BOSS_PATTERN") || getenv("VK_CHECK_IMAGES");
+#ifdef OKARINA_VK_DISPLAY
+  direct = true;
+#else
   direct = play_option("DIRECT_PANEL") != nullptr;
+#endif
   lower_cache.enabled = getenv("LOWER_CACHE") != nullptr;
   TEST(!lower_cache.enabled || (overlap && direct && !mixed));
   fprintf(stderr, "DEFER_IDLE %d\n", defer_idle);
+#ifdef OKARINA_VK_DISPLAY
+  VK_LOG("renderer: Vulkan dual display, overlap %d\n", overlap);
+#else
   for (int i = 0; i < 2; ++i)
     for (int j = 0; j < panel_images(i); ++j) {
       export_screen(i, j, b);
       panel[i][j] = import_color(*b, i ? int(BottomHeight) : int(Height));
       TEST(panel[i][j]);
     }
-#ifdef __ANDROID__
-  VK_LOG("renderer: Vulkan dual AHardwareBuffer, player blit, overlap %d\n", overlap);
-#else
   fprintf(stderr, "renderer: Vulkan dual DMA-BUF, player blit, overlap %d\n", overlap);
 #endif
   play_callback(play_data);
   drain_game();
+#ifdef OKARINA_VK_DISPLAY
+  close_display();
+#else
   glFinish();
+#endif
   fprintf(stderr, "TEXTURE_PAGES %d skipped %u of %u\n", page_filter,
           skipped_scans, writes);
   fprintf(stderr, "REUSE_STATE %d hits %u of %u\n", reuse_state, state_hits,
           state_total);
+#ifndef OKARINA_VK_DISPLAY
   for (int i = 0; i < 2; ++i)
     glDeleteTextures(panel_images(i), panel[i]);
+#endif
   fprintf(stderr, "LOWER_CACHE %d hits %u of %u\n", lower_cache.enabled,
           lower_cache.hits, lower_cache.lookups);
   fprintf(stderr, "renderer: frames %u transfers %u %u calls %u %u\n", frames,
@@ -245,8 +272,8 @@ int game_frame(Session *s, const uint8_t *record, uint32_t size, uint32_t k) {
     // All four layout bindings must be valid even for an untextured draw.
     // The shader only declares and reads the actual PICA sampler units.
     static constexpr uint8_t black[4] = {};
-    add_image({1, 1, GL_NEAREST_MIPMAP_NEAREST, GL_NEAREST, GL_REPEAT,
-               GL_REPEAT, 0, 0, 0, 4}, black);
+    add_image({1, 1, scene_format::kNearestMipNearest, scene_format::kNearest, scene_format::kRepeat,
+               scene_format::kRepeat, 0, 0, 0, 4}, black);
   }
   if (used > 1400 || end > buffers->capacity / 2u) {
     drain_game();
@@ -267,7 +294,9 @@ int game_frame(Session *s, const uint8_t *record, uint32_t size, uint32_t k) {
   // display_transfer waits before reusing commands or output images.
   if (!overlap) {
     drain_game();
+#ifndef OKARINA_VK_DISPLAY
     glFinish();
+#endif
   }
   begin_frame(buffers, k);
   // Geometry lifetimes and alternating uniforms use the submission
@@ -304,27 +333,32 @@ int game_frame(Session *s, const uint8_t *record, uint32_t size, uint32_t k) {
     TEST(!in_flight);
     Measure measure(Queue);
     submit_screens(destination, shown, initial);
+#ifndef OKARINA_VK_DISPLAY
     writing[0] = destination[0];
     writing[1] = destination[1];
+#endif
     in_flight = true;
   }
+#ifndef OKARINA_VK_DISPLAY
   // An idle record can still change FBINFO. Check both panels against
   // the last pending writes, even when this record submitted nothing.
   if (in_flight && (initial[0] || initial[1] || shown[0] == writing[0] ||
                     shown[1] == writing[1]))
     drain_game();
+#endif
   if (check_images) {
-    // Read the two selected EGL textures before the player's final blit.
+    drain_game();
+    // Read the two selected attachments before the final blit.
     // These runs provide no performance or audio measurements.
     for (int i = 0; i < 2; ++i) {
       if (shown[i] < 0) continue;
-      const auto h = i ? uint32_t(BottomHeight) : uint32_t(Height);
-      std::vector<uint8_t> pixels(Width * h * 4);
-      read_pixels(panel[i][shown[i]], Width, h, pixels);
+      const auto h = uint32_t(PanelHeight(i));
+      std::vector<uint8_t> pixels(PanelWidth(i) * h * 4);
+      TEST(panel_pixels(i, shown[i], pixels));
       if (direct) {
         // Match the transfer reference in display order. Both blit
         // paths replace the attachment alpha with one.
-        const size_t stride = Width * 4;
+        const size_t stride = PanelWidth(i) * 4;
         for (unsigned y = 0; y < h / 2; ++y)
           std::swap_ranges(pixels.begin() + y * stride,
                            pixels.begin() + (y + 1) * stride,
@@ -356,11 +390,33 @@ uint32_t game_texture(int i, uint32_t *rows, uint32_t *width,
   if (!dual || !frames || shown[i] < 0)
     return 0;
   *rows = i ? 320 : 400;
-  *width = shown[i] < ScreenSlots && cropped[i][shown[i]] ? Width / 2 : Width;
-  *height = i ? int(BottomHeight) : int(Height);
+  const bool half = PanelUnscaled || (shown[i] < ScreenSlots && cropped[i][shown[i]]);
+  *width = half ? (PanelWidth(i) + 1) / 2 : PanelWidth(i);
+  *height = PanelHeight(i);
+#ifdef OKARINA_VK_DISPLAY
+  return shown[i] + 1; // Zero means no picture. The slot stays with the renderer.
+#else
   TEST(panel[i][shown[i]]);
   return panel[i][shown[i]];
+#endif
 }
+
+#ifdef OKARINA_VK_DISPLAY
+bool compose(int index, const Composition &picture) {
+  uint32_t rows, width, height;
+  if (!game_texture(index, &rows, &width, &height)) return false;
+  auto transfer = picture;
+  transfer.average = shown[index] < ScreenSlots && cropped[index][shown[index]] == 2;
+  return compose_screen(index, shown[index], width, &transfer);
+}
+bool flip(int index) { return flip_screen(index); }
+void release_display() { if (dual) close_display(); }
+void wait_game() {
+  if (!dual) return;
+  drain_game();
+  wait_display();
+}
+#endif
 
 #ifdef PLUS_VULKAN
 const char *copy_colour(uint8_t *vram, uint32_t src, uint32_t bytes,
@@ -376,7 +432,8 @@ const char *copy_colour(uint8_t *vram, uint32_t src, uint32_t bytes,
       return "reading unknown Vulkan colour alpha";
     drain_game();
     auto *pixels = read_prefix(drawing, first_draw);
-    tile_colour(vram + (pending - pica::kVramPhysical), pixels, active.width, active.height, PanelScale);
+    tile_colour(vram + (pending - pica::kVramPhysical), pixels, active.width, active.height,
+                PanelWidth(drawing), PanelHeight(drawing), PanelUnscaled);
     invalidate(pending, active.end() - pending);
     copied_draws = buffers->frame->draws;
     ++prefix_reads;
@@ -392,8 +449,7 @@ const char *copy_colour(uint8_t *vram, uint32_t src, uint32_t bytes,
       return "reading a recycled Vulkan colour attachment";
     if (d.image.unknown)
       return "reading unknown Vulkan colour alpha";
-    // The panel is external after the normal release. Complete even
-    // an early submission before reading through its GLES import.
+    // Complete even an early submission before copying the panel.
     drain_game();
     if (destination[d.screen] == d.slot) {
       const uint8_t *initial[2] = {};
@@ -401,11 +457,11 @@ const char *copy_colour(uint8_t *vram, uint32_t src, uint32_t bytes,
       finish_top();
       destination[0] = destination[1] = submitted = -1;
     }
-    std::vector<uint8_t> pixels(Width * d.image.height * PanelScale * 4);
-    read_pixels(panel[d.screen][d.slot], Width, d.image.height * PanelScale, pixels);
+    std::vector<uint8_t> pixels(PanelState::bytes(d.screen));
+    TEST(panel_pixels(d.screen, d.slot, pixels));
     std::vector<uint8_t> tiled(d.image.end() - d.image.base);
     tile_colour(tiled.data(), reinterpret_cast<const uint32_t *>(pixels.data()),
-                d.image.width, d.image.height, PanelScale);
+                d.image.width, d.image.height, PanelWidth(d.screen), PanelHeight(d.screen), PanelUnscaled);
     memcpy(vram + (d.begin - pica::kVramPhysical),
            tiled.data() + (d.begin - d.image.base), d.end - d.begin);
     debts[i] = debts.back();

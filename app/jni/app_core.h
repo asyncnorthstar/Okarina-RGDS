@@ -9,13 +9,16 @@
 #ifndef APP_JNI_APP_CORE_H
 #define APP_JNI_APP_CORE_H
 
+#ifndef OKARINA_VK_DISPLAY
 #include <EGL/egl.h>
+#endif
 #include <stdint.h>
 
 namespace menu { enum Finger : int; }
 
 namespace platform {
 
+#ifndef OKARINA_VK_DISPLAY
 // --- The EGL display and the presents ------------------------------------------------------
 // The EGL display the run's context and surfaces are made on (once per run, on the render
 // thread): Android's default display; on Linux the display of the GBM device the panels' surfaces
@@ -36,14 +39,20 @@ bool has_window(int i);
 // A window surface on window i (which is there) for `config`; EGL_NO_SURFACE when none can be
 // made (the core logs eglGetError()).
 EGLSurface window_surface(int i, EGLDisplay display, EGLConfig config);
+#endif
 // Window i is released (nothing when it is not there); its surface was destroyed before.
 void release_window(int i);
 
 // --- The display's clock: when the presented pictures reach the display --------------------
-// All on the render thread; times are CLOCK_MONOTONIC nanoseconds. A surface is one the core
-// made with window_surface. The core paces and measures its presents on these (DisplayClock in
+// All on the render thread. Times are CLOCK_MONOTONIC nanoseconds. Vulkan uses
+// a null display and an opaque panel identity. The reference renderer uses
+// its native display and window surface handles.
+// The core paces and measures its presents on these (DisplayClock in
 // app.cpp: the queue to a refresh, the MEASURE and LATE lines); a platform without them returns
 // frames false and the presents are shown as soon as they are ready, uncounted.
+
+using ClockDisplay = void*;
+using ClockSurface = void*;
 
 // A picture's times, in the order the core reads them (late_cause, app.cpp).
 enum Stamp : int {
@@ -63,23 +72,23 @@ struct DisplayTimes {
   bool compositor;    // compositor_timing
   bool presentation;  // present_at
 };
-// Once per run, before the first surface is used, with the EGL display's extension string. May log.
+// Once per run, before the first surface is used, with the display extensions or null for Vulkan.
 DisplayTimes display_times(const char* egl_ext);
 // Collection of the times on for surface s (a new surface: each once, before its first frame).
-bool frame_times_on(EGLDisplay display, EGLSurface s);
+bool frame_times_on(ClockDisplay display, ClockSurface s);
 // Whether surface s reports `name` (a time not supported is never asked for).
-bool frame_time_supported(EGLDisplay display, EGLSurface s, Stamp name);
+bool frame_time_supported(ClockDisplay display, ClockSurface s, Stamp name);
 // The id of the next frame swapped on s.
-bool next_frame(EGLDisplay display, EGLSurface s, uint64_t* id);
+bool next_frame(ClockDisplay display, ClockSurface s, uint64_t* id);
 // n times of frame `id` of s into times[] (each a time, kStampInvalid or kStampPending); false
 // when they cannot be read (the frame is past the platform's history).
-bool frame_times(EGLDisplay display, EGLSurface s, uint64_t id, int n, const Stamp* names,
+bool frame_times(ClockDisplay display, ClockSurface s, uint64_t id, int n, const Stamp* names,
                  int64_t* times);
 // The compositor's next deadline for a new picture, its interval (the refresh period) and its
 // latency from composition to the display: v[0], v[1], v[2].
-bool compositor_timing(EGLDisplay display, EGLSurface s, int64_t v[3]);
+bool compositor_timing(ClockDisplay display, ClockSurface s, int64_t v[3]);
 // The next swap on s is shown no earlier than `t`.
-bool present_at(EGLDisplay display, EGLSurface s, int64_t t);
+bool present_at(ClockDisplay display, ClockSurface s, int64_t t);
 
 // --- What the in-game menu shows and sets (menu.h) -----------------------------------------
 // All on the render thread. A platform that has none of it returns -1 and does nothing.
@@ -104,7 +113,7 @@ struct Start {
   int frames, interval, warmup_s, measure_s, wait_ms, depthcheck, profile, audio, audio_hw;
   const char *image, *romfs, *save, *input, *fault;
   int quiet_ms, skip, counter_on, place, lever, native_res;
-  int vulkan;  // Android: 0 GLES, 1 Vulkan with preparation, 2 live compilation only
+  int vulkan;  // Android: 1 prepares a catalogue, 2 compiles during play
   // With native_res 1: the size each screen (0 top, 1 bottom) is rendered at, as it stands on its
   // panel, width x height (targets.h screen_size). 0: the RG DS's 640x384 and 640x480. Android
   // gives the place each screen has on its window (app_android.cpp), okarina-linux the one on its
@@ -185,7 +194,7 @@ const char* ended(uint64_t id);
 // Whether run `id` has ended because the player chose "Quit game" in the menu: the platform then
 // closes the game instead of showing how the run ended.
 bool player_quit(uint64_t id);
-// The screens left: the surfaces are destroyed and the windows released; the run waits.
+// Android waits for both window surfaces to retire. Linux detaches when parked.
 void pause(uint64_t id);
 // The screens are back: on the present lock, once the run is found paused, attach(ctx) gives
 // the platform's new windows; the surfaces are made on them and the run goes on.

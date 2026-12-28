@@ -1,4 +1,7 @@
 #pragma once
+#ifdef OKARINA_VK_DISPLAY
+#include "composition.h"
+#endif
 #include "replay.h"
 
 #include "fight.h"
@@ -7,10 +10,12 @@
 namespace boss {
 #ifdef __ANDROID__
 void android_ready();
-void android_game(int scale, const char *files, const char *libs, const char *elf,
+void android_game(const char *files, const char *libs, const char *elf,
                   const char *romfs, bool warm);
 #endif
-inline int panel_width() { return 240 * PanelScale; }
+#ifndef OKARINA_VK_DISPLAY
+inline int panel_width() { return PanelWidth(0); }
+#endif
 // The direct attachments keep Vulkan row order. Fold the vertical
 // reversal of the DisplayTransfer into the sharp panel blit.
 constexpr const char *kDirectVertex = R"(#version 300 es

@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from . import apk, icon, keys, rom, shaderpack, sign
+from . import apk, icon, keys, rom, sign
 from .settings import Settings
 
 
@@ -40,8 +40,7 @@ class Result:
 
 def build(rom_path: Path, out: Path, template: Path, romtool: Path, settings: Settings,
           key_dir: Path | None = None, log: Callable[[str], None] = print,
-          progress: Callable[[float], None] | None = None,
-          shader_cache: Path | None = None) -> Result:
+          progress: Callable[[float], None] | None = None) -> Result:
     step = progress or (lambda _: None)
     props = settings.properties()  # refuses bad settings before any work
     rom_path, out = Path(rom_path), Path(out)
@@ -78,11 +77,6 @@ def build(rom_path: Path, out: Path, template: Path, romtool: Path, settings: Se
     try:
         with tempfile.TemporaryDirectory(prefix="oot3d-builder-") as work:
             elf = rom.extract_elf(rom_path, romtool, Path(work))
-            pack = None
-            if shader_cache is not None:
-                pack = Path(work) / "shader-cache.pack"
-                with open(pack, "wb") as pf:
-                    shaderpack.write(shader_cache, pf, log)
             step(P_EXTRACTED)
             copied = 0
 
@@ -95,7 +89,7 @@ def build(rom_path: Path, out: Path, template: Path, romtool: Path, settings: Se
             fd = -1  # f owns the descriptor now and closes it
             with f, apk.check_template(template) as template_zip, open(template, "rb") as tf:
                 apk.assemble(f, template_zip, tf, props, elf, rom_path, info.romfs_offset,
-                             info.romfs_size, icon_png, on_copy, pack)
+                             info.romfs_size, icon_png, on_copy)
                 log("signing (APK Signature Scheme v2)")
                 total = max(1, f.seek(0, os.SEEK_END))
                 signed = 0
@@ -120,7 +114,7 @@ def build(rom_path: Path, out: Path, template: Path, romtool: Path, settings: Se
 
 def shell(template: Path, out: Path, key_dir: Path | None = None,
           log: Callable[[str], None] = print) -> Result:
-    """The release shell (ROADMAP item 144 slice 5, D51): the template as it is, signed with the
+    """The release shell: the template as it is, signed with the
     key in key_dir, so it installs and imports the player's ROM on the device. Nothing is added:
     the shell carries no game data and no settings (the device's settings screen writes them).
 

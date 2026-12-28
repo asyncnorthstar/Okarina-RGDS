@@ -1,6 +1,6 @@
 #!/bin/sh
 # Build the app's APK without Gradle, as spikes S8, S11 and S13 did (aapt2 -> javac -> d8 -> zip
-# -> zipalign -> apksigner), plus the native library (NDK aarch64, runtime/pica and its GL half)
+# -> zipalign -> apksigner), plus the native library (NDK aarch64, runtime/pica and Vulkan)
 # and, in the arm64 library directory the installer extracts (S8), both guests and the
 # synthetic program it runs (tests/guest/f_boundary_draw.c; no game data).
 # Usage: sh app/build.sh <out-dir>     (ANDROID_SDK may override the SDK)
@@ -65,11 +65,11 @@ if [ "$TEMPLATE" -eq 0 ]; then
   cp "$OUT/guest/f_boundary_draw.elf" "$LIB/libf_boundary_draw.so"
 fi
 
-# The native library: every runtime/pica source, the replay's GL half without its two programs
-# (headless egl.cpp only links), the app, and romtool's core for the import
-# (romtool.cpp without its main, romcore.h). --no-undefined: a missing source fails the build,
-# not the library's load on the device.
-PICA=$(ls runtime/pica/*.cpp runtime/pica/replay/*.cpp | grep -v -e '/replay/main.cpp$' -e '/replay/live.cpp$')
+# Only the decoder, session and pipeline code are shared with the host replay.
+PICA="runtime/pica/*.cpp"
+for unit in replay profile pipeline kept hud shaderlist; do
+  PICA="$PICA runtime/pica/replay/$unit.cpp"
+done
 # The mode follows the build, nothing else. Every
 # release build (the template, so every app the builder makes from it) is the player's mode - a
 # renderer's draw STOP is left out and the game plays on (app/jni/app.cpp) - with no switch to
@@ -79,7 +79,10 @@ MODE=
 [ "$LAUNCHER" = 1 ] && MODE="$MODE -DOKARINA_LAUNCHER"
 # Both guests publish the same draw stream. Only the arm64 app needs Vulkan.
 VK=tools/linux/vulkan
-VKFLAGS="-DBOSS_GAME -DBOSS_REPLAY -DPLUS_VULKAN -DVK_USE_PLATFORM_ANDROID_KHR
+for stage in vert frag; do
+  glslangValidator --quiet -V "$VK/compose.$stage" --vn "compose_$stage" -o "$OUT/compose.$stage.inc"
+done
+VKFLAGS="-DOKARINA_VK_DISPLAY -DBOSS_GAME -DBOSS_REPLAY -DPLUS_VULKAN -DVK_USE_PLATFORM_ANDROID_KHR
          -DPLAY_PREPARE -DLIVE_CATALOG -I$VK -Iapp/jni -Ibuild/android-shaderc/include"
 NDK=$SDK/ndk/27.2.12479018
 SHADERC=$PWD/build/android-shaderc
@@ -89,15 +92,15 @@ mkdir -p "$SHADERC"
   APP_ABI=arm64-v8a APP_PLATFORM=android-26 APP_STL=c++_static -j"$(sh tools/jobs.sh)" \
   libshaderc_combined
 sh tools/compile.sh "$BIN/clang" --target=aarch64-linux-android34 -O2 -g1 -fPIC \
-  -Wall -Wextra -Werror -Wno-unused-function $VKFLAGS -c "$VK/boss-vk.c" -o "$OUT/vulkan.o"
+  -Wall -Wextra -Werror -Wno-unused-function -I"$OUT" $VKFLAGS -c "$VK/boss-vk.c" -o "$OUT/vulkan.o"
 . tools/ndk-link.sh
 ndk_link "$BIN/aarch64-linux-android34-clang++" "$OUT/liboot3d.unstripped.so" \
   "-std=c++20 -O2 -fPIC -Wall -Wextra -Werror -g1 -fno-exceptions -fno-rtti
    -I runtime/pica -I runtime/pica/replay -I romtool/src -DROMTOOL_NO_MAIN $MODE $VKFLAGS" \
-  "-shared -Wl,--no-undefined -landroid -ljnigraphics -llog -lEGL -lGLESv3 -laaudio -lvulkan -static-libstdc++" \
+  "-shared -Wl,--no-undefined -landroid -ljnigraphics -llog -laaudio -lvulkan -static-libstdc++" \
   app/jni/launcher.cpp app/jni/vulkan_android.cpp "$VK/replay-native.cpp" "$VK/play-shader.cpp" "$VK/live-catalog.cpp" \
   app/jni/app.cpp app/jni/app_android.cpp app/jni/audio.cpp app/jni/input.cpp app/jni/input_core.cpp \
-  app/jni/motion.cpp app/jni/motion_core.cpp app/jni/import.cpp app/jni/shaders.cpp app/jni/shader_link.cpp romtool/src/romtool.cpp app/linux/text.cpp $PICA \
+  app/jni/motion.cpp app/jni/motion_core.cpp app/jni/import.cpp romtool/src/romtool.cpp app/linux/text.cpp $PICA \
   "$OUT/vulkan.o" "$SHADERC/lib/c++_static/arm64-v8a/libshaderc.a"
 # The APK carries the library without its line tables; the one with them (-g1: function names and
 # source lines, no change to the code) stays beside it for tools/device-profile.sh --target app.

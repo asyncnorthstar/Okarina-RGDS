@@ -1,7 +1,5 @@
 #pragma once
-#ifdef __ANDROID__
-#include "android-buffer.h"
-#else
+#ifndef __ANDROID__
 // PanVK on the Plus reports Vulkan 1.0. Enable the dependencies explicitly.
 static const char *dma_instance_extensions[] = {
     "VK_KHR_get_physical_device_properties2",
@@ -28,8 +26,8 @@ static const char *dma_device_extensions[] = {
 // DRM_FORMAT_MOD_LINEAR is the common modifier for this format on the Plus.
 static const uint64_t linear_modifier = 0;
 
-static void check_export(VkInstance instance, VkPhysicalDevice gpu,
-                         VkImageUsageFlags usage) {
+static int can_export(VkInstance instance, VkPhysicalDevice gpu, VkImageUsageFlags usage,
+                      VkFormat format, VkExtent2D extent) {
   VkPhysicalDeviceImageDrmFormatModifierInfoEXT modifier = {
       .sType =
           VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_DRM_FORMAT_MODIFIER_INFO_EXT,
@@ -42,7 +40,7 @@ static void check_export(VkInstance instance, VkPhysicalDevice gpu,
   VkPhysicalDeviceImageFormatInfo2 info = {
       .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2,
       .pNext = &external,
-      .format = VK_FORMAT_R8G8B8A8_UNORM,
+      .format = format,
       .type = VK_IMAGE_TYPE_2D,
       .tiling = VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT,
       .usage = usage};
@@ -54,18 +52,24 @@ static void check_export(VkInstance instance, VkPhysicalDevice gpu,
       (PFN_vkGetPhysicalDeviceImageFormatProperties2KHR)vkGetInstanceProcAddr(
           instance, "vkGetPhysicalDeviceImageFormatProperties2KHR");
   TEST(query);
-  CHECK(query(gpu, &info, &result_props));
-  TEST(props.externalMemoryProperties.externalMemoryFeatures &
-       VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT);
-  TEST(result_props.imageFormatProperties.maxExtent.width >= Width &&
-       result_props.imageFormatProperties.maxExtent.height >= Height);
+  return query(gpu, &info, &result_props) == VK_SUCCESS &&
+         (props.externalMemoryProperties.externalMemoryFeatures &
+          VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT) &&
+         result_props.imageFormatProperties.maxExtent.width >= extent.width &&
+         result_props.imageFormatProperties.maxExtent.height >= extent.height;
 }
 
-static void export_color(VkDevice device, Image color, ReplayBuffers *out) {
+static void check_export(VkInstance instance, VkPhysicalDevice gpu,
+                         VkImageUsageFlags usage) {
+  TEST(can_export(instance, gpu, usage, VK_FORMAT_R8G8B8A8_UNORM, ((VkExtent2D){Width, Height})));
+}
+
+static void export_linear(VkDevice device, Image color, ReplayBuffers *out,
+                          uint32_t width, VkFormat format) {
   VkImageSubresource plane = {VK_IMAGE_ASPECT_MEMORY_PLANE_0_BIT_EXT, 0, 0};
   VkSubresourceLayout layout;
   vkGetImageSubresourceLayout(device, color.image, &plane, &layout);
-  TEST(layout.rowPitch >= Width * 4 && layout.rowPitch <= INT32_MAX &&
+  TEST(layout.rowPitch >= width * 4 && layout.rowPitch <= INT32_MAX &&
        layout.offset <= INT32_MAX);
   VkMemoryGetFdInfoKHR info = {.sType =
                                    VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR,
@@ -78,13 +82,18 @@ static void export_color(VkDevice device, Image color, ReplayBuffers *out) {
   TEST(out->fd >= 0);
   out->pitch = layout.rowPitch;
   out->offset = layout.offset;
-  printf("DMA-BUF linear RGBA8 pitch %d offset %d\n", out->pitch, out->offset);
+  printf("DMA-BUF linear %s pitch %d offset %d\n",
+         format == VK_FORMAT_B8G8R8A8_UNORM ? "BGRA8" : "RGBA8", out->pitch, out->offset);
+}
+
+static void export_color(VkDevice device, Image color, ReplayBuffers *out) {
+  export_linear(device, color, out, Width, VK_FORMAT_R8G8B8A8_UNORM);
 }
 
 #endif
 
-// GLES uses a different driver. The Vulkan fence and the previous frame's
-// glFinish order the two APIs. The release makes the attachment writes visible.
+// The foreign consumer reads the image in GENERAL layout. A release
+// makes colour writes visible before signalling its completion fence.
 static void ownership(VkCommandBuffer cmd, VkImage image, uint32_t family,
                       int acquire) {
   VkImageMemoryBarrier barrier = {

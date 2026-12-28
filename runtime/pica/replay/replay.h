@@ -13,6 +13,7 @@ struct Shot {
   const char* path[2];
 };
 
+#ifndef OKARINA_VK_DISPLAY
 // Replays the recording in directory `dir`, frame by frame, and prints its result:
 //   "pica-replay: memory VRAM crc32 <8 hex> linear heap crc32 <8 hex>", the image of VRAM and the
 //   linear heap rebuilt from the MEMORY records at the end of the replay, then the last line:
@@ -23,10 +24,11 @@ struct Shot {
 // so does a `shot` (or nullptr) for a frame the recording does not have or that has no screen
 // loaded yet.
 int replay(const char* dir, const Shot* shot);
+#endif
 
 // The same replay fed one frame record at a time by the boundary's reader on the
 // host (pica-live) and the app on the device, each frame as it arrives in a slot of the frame
-// queue (runtime/shared/boundary.h). The GLES 3.2 context is the caller's, current on the
+// queue (runtime/shared/boundary.h). In GLES builds the context is the caller's, current on the
 // calling thread for every call here (on the host headless::open, on the device the app's window
 // context); the session creates no context of its own.
 struct Session;
@@ -37,19 +39,24 @@ Session* session_open();
 // screens are written as replay() writes them. Returns 0, or 3 for a STOP and 2 for a FAIL, whose
 // line session_line() returns ("pica: STOP ..." as replay() prints it, or the FAIL's text); after
 // either, every later call returns 2.
+// Vulkan callers pass nullptr for shot and capture the composed panel separately.
 // Only a reader paired with --boundary-refs may accept a live list reference.
 int session_frame(Session* session, const uint8_t* frame, uint32_t size, uint32_t k,
                   const Shot* shot, bool live_lists = false);
+#ifndef OKARINA_VK_DISPLAY
 // Writes the two screens at the end of frame shot->frame, the frame session_frame() replayed
 // last, as replay() writes them; false (the reason in session_line()) when it is not that frame
 // or a screen is not loaded.
 bool session_shot(Session* session, const Shot* shot);
+#endif
 const char* session_line(const Session* session);
+// Vulkan uses this address to select the panel image. The pixels remain on the GPU.
 // Screen 0 (top) or 1 (bottom) as GSP last loaded it: *rows rows (400, 320) of 240 pixels of the
 // bytes B, G, R (the framebuffer info's RGB8, stride 0x2D0, ledger A125), or nullptr while no
 // DisplayTransfer has loaded it (or when GL fails writing it to memory, the reason in
 // session_line()). Valid until the next session_frame().
 const uint8_t* session_screen(Session* session, int screen, uint32_t* rows);
+#ifndef OKARINA_VK_DISPLAY
 // The same screen as a GL texture of the session's context (Targets::screen_texture):
 // 240 x *rows texels, texel (p, r) pixel p of row r, its R, G, B in r, g, b; the texture a
 // DisplayTransfer in GL wrote, so that it is presented without a read-back, else one loaded from
@@ -58,9 +65,10 @@ const uint8_t* session_screen(Session* session, int screen, uint32_t* rows);
 // 240 x *rows at 1x, the panel's scale with targets::native_screens on (Targets::screen_texture).
 uint32_t session_screen_texture(Session* session, int screen, uint32_t* rows,
                                 uint32_t* gl_w = nullptr, uint32_t* gl_h = nullptr);
+#endif
 // Whether a DisplayTransfer has loaded screen 0 or 1 (nothing is synced or read).
 bool session_screen_loaded(const Session* session, int screen);
-// Round 115: how many times, since the session opened, what the screens show may have changed:
+// How many times, since the session opened, what the screens show may have changed:
 // a DisplayTransfer's framebuffer info loaded the screens, or a MEMORY record wrote into a
 // loaded screen's framebuffer. Equal before and after a frame: its screens are the ones before
 // it. A draw into a screen's framebuffer does not count (ledger A359: the game does not draw
@@ -112,9 +120,11 @@ bool session_save(Session* session, FILE* f);
 Session* session_open_state(const char* path, uint32_t* frame);
 // Read and check the whole file against the guest frame without opening a session.
 bool session_check_state(const char* path, uint32_t expected);
+#ifndef OKARINA_VK_DISPLAY
 // Between two frames, with none waiting: work ahead for later frames, about `budget_ns` of it
 // (textures.h, Cache::idle). Needs the session's GLES context current.
 void session_idle(Session* session, uint64_t budget_ns);
+#endif
 // The frame record session_frame() takes next.
 uint32_t session_next(const Session* session);
 

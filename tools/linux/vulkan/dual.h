@@ -43,13 +43,14 @@ static void create_screens(DrawContext *ctx,
 #ifdef PLUS_VULKAN
   usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 #endif
-  screens.colour[1] = make_image(device, mem, Width, BottomHeight, usage, 1,
+  screens.colour[1] = make_image(device, mem, PanelWidth(1), BottomHeight, usage, 1,
                                  VK_FORMAT_R8G8B8A8_UNORM, 0);
-  screens.bottom_depth = make_image(device, mem, Width, BottomHeight,
+  screens.bottom_depth = make_image(device, mem, PanelWidth(1), BottomHeight,
                                     VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
                                     1, VK_FORMAT_D24_UNORM_S8_UINT, 0);
   VkImageView upper_depth = fc.pAttachments[1];
   VkImageView views[] = {screens.colour[1].view, screens.bottom_depth.view};
+  fc.width = PanelWidth(1);
   fc.height = BottomHeight;
   fc.pAttachments = views;
   CHECK(vkCreateFramebuffer(device, &fc, NULL, &screens.bottom_fb));
@@ -86,10 +87,11 @@ static void create_screens(DrawContext *ctx,
     fc.attachmentCount = 1;
   }
   for (int i = 0; i < 2; ++i) {
-    fc.height = i ? BottomHeight : Height;
+    fc.width = PanelWidth(i);
+    fc.height = PanelHeight(i);
     for (int j = 0; j < panel_images(i); ++j) {
       screens.output[i][j] =
-          make_image(device, mem, Width, fc.height,
+          make_image(device, mem, fc.width, fc.height,
                      usage | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
                          VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                      1, colour.format, panel_export);
@@ -178,7 +180,7 @@ static void record_transfer(DrawContext *ctx, int i, int slot) {
   VkCommandBufferBeginInfo begin = {
       .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
   CHECK(vkBeginCommandBuffer(c, &begin));
-  VkViewport vp = {0, 0, Width, i ? BottomHeight : Height, 0, 1};
+  VkViewport vp = {0, 0, PanelWidth(i), PanelHeight(i), 0, 1};
   vkCmdSetViewport(c, 0, 1, &vp);
   transition(c, screens.colour[i], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
              VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
@@ -188,7 +190,7 @@ static void record_transfer(DrawContext *ctx, int i, int slot) {
   if (panel_export)
     ownership(c, screens.output[i][slot].image, ctx->family, 1);
   VkRenderPassBeginInfo transfer = *ctx->render;
-  transfer.renderArea.extent.height = i ? BottomHeight : Height;
+  transfer.renderArea.extent = (VkExtent2D){PanelWidth(i), PanelHeight(i)};
   transfer.renderPass = screens.pass;
   transfer.framebuffer = screens.fb[i][slot];
   transfer.clearValueCount = 0;
@@ -217,17 +219,19 @@ static void initial_screen(DrawContext *ctx, int slot[2],
     if (!initial[i])
       continue;
     const uint8_t *bgr = initial[i];
-    int h = i ? BottomHeight : Height;
+    int w = PanelWidth(i), h = PanelHeight(i);
     unsigned offset = i * Width * Height * 4;
     uint8_t *out = (uint8_t *)ctx->pixels + offset;
     if (rgba) {
       // A Vulkan savestate already holds every sample in attachment order.
-      memcpy(out, initial[i], Width * h * 4);
+      memcpy(out, initial[i], w * h * 4);
     } else {
       for (int y = 0; y < h; ++y)
-        for (int x = 0; x < Width; ++x) {
+        for (int x = 0; x < w; ++x) {
           const int row = direct_panel ? h - 1 - y : y;
-          const uint8_t *p = bgr + 3 * ((row / PanelScale) * 240 + x / PanelScale);
+          const int sy = (2 * row + 1) * (i ? 320 : 400) / (2 * h);
+          const int sx = PanelUnscaled ? x % 240 : (2 * x + 1) * 240 / (2 * w);
+          const uint8_t *p = bgr + 3 * (sy * 240 + sx);
           *out++ = p[2];
           *out++ = p[1];
           *out++ = p[0];
@@ -247,7 +251,7 @@ static void initial_screen(DrawContext *ctx, int slot[2],
     VkBufferImageCopy copy = {
         .bufferOffset = screens.scratch + offset,
         .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
-        .imageExtent = {Width, h, 1}};
+        .imageExtent = {w, h, 1}};
     vkCmdCopyBufferToImage(c, ctx->buffer, im.image,
                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
     if (panel_export) {

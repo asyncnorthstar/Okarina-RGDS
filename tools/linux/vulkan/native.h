@@ -25,9 +25,6 @@ typedef struct {
 #ifdef BOSS_GAME
   uint8_t *shadow;
 #endif
-#ifdef __ANDROID__
-  struct AHardwareBuffer *panel;
-#endif
 } ReplayBuffers;
 typedef struct {
   double render, copy;

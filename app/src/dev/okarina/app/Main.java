@@ -15,38 +15,33 @@
 // stamp GameImport.stampFor), which the import screen on the lower panel makes from the player's
 // ROM in Okarina-RGDS/ (app/jni/import.cpp). The order: extras (image, romfs) > assets/game/ >
 // files/game/ > the import screen. The developer build dev.okarina.app never imports.
-// The shaders (item 141 slice 2): before the first run of a packaged or imported game in
-// an activity, the program list made from its RomFS is linked into files/shader-cache on four
-// threads behind a screen in the import's look (app/jni/shaders.cpp; Shaders.java); a stamp there
-// (the build, GL_RENDERER, GL_VERSION) makes later starts skip it without a screen.
+// Vulkan prepares the game's graphics on the render thread before guest startup.
+// Both launcher and import screen read the same progress counters.
 // The shell's settings (item 144 slice 4): without assets/settings.properties the defaults come
 // from files/settings.properties, which SettingsScreen.java writes. With it, the screen writes the
 // player's changes to files/settings-override.properties, over the builder's values (item 155).
 // Intent extras (am start ... --ei <name> <value>):
 //   frames   the guest's --frames (default 600; 0 or less: no limit, the default of a packaged game)
-//   interval the EGL swap interval, 1 vsync, 0 uncapped (default 1)
+//   interval presentation interval (default 1)
 //   warmup   seconds before the measurement starts (default 0)
 //   measure  seconds measured, then the guest is asked to stop; 0 measures nothing (default 0)
-//   wait     the boundary's wait timeout in ms (default 1000 since round 107, WAIT_MS; S11's 100)
+//   wait     the boundary's wait timeout in ms (default 1000, WAIT_MS; S11's 100)
 //   depthcheck 1: before the guest starts, check the renderer's depth/stencil read-back on all
-//            2^24 depths on this GPU and log the result (round 079, ledger A167; default 0)
-//   profile  1: log the measured frames' time per stage (round 081, app/jni/app.cpp), and since
-//            round 111 the intervals over one refresh by cause and the sound over the window;
-//            2: the same with glFinish before each read-back and before the swaps (default 0)
+//            2^24 depths on this GPU and log the result (ledger A167; default 0)
+//   profile  log measured frame times by stage, slow intervals and audio (default 0)
 //   audio    1: play the guest's audio through an AAudio stream, which then paces the guest
-//            (round 104, app/jni/audio.cpp); 0: no sound, the guest unpaced as before (default 1)
+//            (app/jni/audio.cpp); 0: no sound, the guest unpaced as before (default 1)
 //   audiohw  audio ring target in 4.9 ms blocks, 1-32 (RG DS Vulkan at 60 FPS: 16, otherwise 8)
 //   quiet    ms the app waits for the guest's next frame before it ends the run and the guest
-//            (round 105; 0 never; default 5000)
-//   counter  1: R3's counter of new pictures a second (round 150, app/jni/counter.h) is shown from
+//            (0 never; default 5000)
+//   counter  1: R3's counter of new pictures a second (app/jni/counter.h) is shown from
 //            the start, also in a measured run (--ei measure, --ei profile, --es input), where R3
 //            otherwise cannot show it - for the counter's own cost row in docs/architecture/09-performance.md; any other
 //            value: hidden at the start, as always (the owner's H12; default 0)
-//   skip     which replayed frames are not presented (round 115, app/jni/app.cpp skip_present):
-//            0 newest (round 111: not while a newer one is ready), 4 only a frame whose screens
-//            changed since the last present (and not while two newer ones are ready); round 130
-//            removed rules 1-3 (default SKIP)
-//   place    round 155: where the render thread and the guest run for the whole run (app.cpp
+//   skip     which replayed frames are not presented (app/jni/app.cpp skip_present):
+//            0 newest (not while a newer one is ready), 4 only a frame whose screens
+//            changed since the last present (and not while two newer ones are ready) (default SKIP)
+//   place    where the render thread and the guest run for the whole run (app.cpp
 //            run_nice, run_cores), bits: 0 the nice value they inherit (-10; a wake raises it
 //            for 3 s) and any core; 1 nice -16, the sink's AudioTrack thread's value; 2 the render
 //            thread alone on core 3, the guest on cores 0-2; 3 both (default PLACE)
@@ -56,14 +51,9 @@
 //            (the top on the whole panel, item 111 (b)) + 16 (bit 4, the renderer's: the top's 2D
 //            draws back to 1:1, only with bit 8); --ei lever 8 is the stretched HUD, --ei lever 0
 //            the letterboxed top (default 24)
-//   vulkan   0 GLES, 1 Vulkan with preparation, 2 Vulkan without preparation.
-//            Packaged and imported USA Rev 1 games use Vulkan at 2x and DDS 3x.
-//   native   1: the screens rendered at the panels' own size, 640x384 and 640x480, and presented
-//            1:1 (item 109, runtime/pica/replay/targets.h); 2: each at twice its 3DS size,
-//            800x480 and 640x480, the top box-filtered to its 640x384 place (item 111, D45,
-//            app/jni/blit.h); any other value, 0 included: 1x (default 2, D46: 2x with the
-//            top on the whole panel; on the RG DDS 1 with lever 0, exactly 3x; --ei native 0
-//            --ei lever 0 is the picture before it)
+//   vulkan   1 prepares pipelines before play (default), 2 compiles during play.
+//            Synthetic runs have no catalogue and always use 2.
+//   native   0 for 1x, 1 for panel size, 2 for 2x. Panel size is 3x on RG DDS.
 //   gyro     item 128: 1 aims by motion, the gyroscope's turn given to the game
 //            (app/jni/motion.cpp); 0 off, the angles stay 0 (default 1)
 //   gyrosens the turn given per turn of the device in percent, 1-1000; out of range: off for the
@@ -77,19 +67,19 @@
 //            frame stops as one the renderer cannot draw - in a release build (the player's mode)
 //            it is left out, told once and the game plays on; in the developer build the run ends
 //            with "pica: STOP DRAWELEMENTS (0x22F) forced by the test hook ..."; 0 or less: none
-// and (am start ... --es <name> <value>; round 079), each a plain file or directory name in the
+// and (am start ... --es <name> <value>), each a plain file or directory name in the
 // app's private files directory, never a path (AGENTS.md section 1, Device; app/push-game.sh puts
 // the files there):
 //   image    the program the guest runs, e.g. code.elf (default: the synthetic program
-//            f_boundary_draw from the native-library directory, round 078's run)
+//            f_boundary_draw from the native-library directory)
 //   romfs    the guest's --romfs, <name>:<offset>:<size>, e.g. oot3d.cci:0x2fd800:0x1c00c3f0
 //            (default: none)
 //   save     the guest's --save-dir (default save); a new name gives a run without save files.
 //            A packaged game without this extra keeps its saves in shared storage instead,
 //            Okarina-RGDS/saves (item 140; sharedSaves() below)
-//   input    the guest's --input-script, e.g. walk.input (round 094; default: none, the buttons
+//   input    the guest's --input-script, e.g. walk.input (default: none, the buttons
 //            are the player's). With a script the guest takes no input from the app.
-//   fault    a start-up failure to force on the device (round 105): session (no replay
+//   fault    a start-up failure to force on the device: session (no replay
 //            session) or spawn (posix_spawn fails); the run ends by name (default: none)
 //   language item 145: the guest's --language, the language the game is asked for when
 //            it has it (runtime/guest/title.h), e.g. de (default: settings' lang, 1-5 one
@@ -167,11 +157,8 @@ import java.util.zip.CRC32;
 public final class Main extends Activity {
     private static final String TAG = "OOT3D";
 
-    // Which display shows which 3DS screen, the one place it is decided (round 079). On the RG DS
-    // display 0 is the LOWER panel and display 2 the UPPER one: the owner saw round 079's app (top
-    // screen on display 0) show the 3DS top screen on the lower panel (2026-11-26, ledger A168,
-    // A103 invalidated). So the 3DS top screen goes to the presentation display (2) and the bottom
-    // screen, the one with touch on a 3DS, to the activity's display (0).
+    // On the RG DS, display 0 has the lower touch panel and the presentation
+    // display has the top panel (observed on the device on 2026-11-26).
     // The RG DDS has it the other way round, and its panels tell: display 0 is 1200x720 (5:3, three
     // times the 3DS top screen), display 2 is 960x720 (4:3, three times the bottom one), read with
     // dumpsys display on 2026-12-16. So the top screen goes to the activity's display when that one
@@ -186,7 +173,7 @@ public final class Main extends Activity {
         return al * ps <= pl * as;
     }
 
-    // Round 107: the boundary's wait timeout by default, ms (the "wait" extra). S11's 100 ms is
+    // The boundary's wait timeout by default, ms (the "wait" extra). S11's 100 ms is
     // shorter than waits that are no stall: on the RG DS the first frame's wait (the guest's
     // start, 200-262 ms) and the app's slowest title frames (a shader compile: frame work up to
     // 142 ms, while the guest waits on the full frame queue) timed out in every title run
@@ -196,22 +183,22 @@ public final class Main extends Activity {
     // a quiet guest is still ended by its own limit (quiet), checked once per timeout.
     private static final int WAIT_MS = 1000;
 
-    // Round 115: the skip rule by default (the "skip" extra; app/jni/app.cpp skip_present): 4,
+    // The skip rule by default (the "skip" extra; app/jni/app.cpp skip_present): 4,
     // only a frame whose screens changed is presented. Measured on the RG DS title
     // (docs/architecture/07-audio.md): it keeps the sound in real time (204.43 audio frames/s, 0.06 %
     // silence) and shows 89 % of the new pictures exactly two refreshes after the one before,
-    // against 83 % (rule 1) and 67 % (rule 0, round 111's).
+    // against 83 % (rule 1) and 67 % (rule 0).
     private static final int SKIP = 4;
-    // Round 155: the threads' placement unless --ei place says otherwise (app.cpp Place): both
-    // levers. Measured on the RG DS (docs/architecture/09-performance.md round 155): late pictures -48 % over the sword
-    // route and the village walk; either lever alone did not meet the round's keep rule.
+    // The threads' placement unless --ei place says otherwise (app.cpp Place): both
+    // levers. Measured on the RG DS (docs/architecture/09-performance.md): late pictures -48 % over the sword
+    // route and the village walk; either lever alone did not meet the threshold.
     private static final int PLACE = 3;
 
     static {
         System.loadLibrary("oot3d");
     }
 
-    // Round 107: start() returns the run's number (0: none), and the calls below take it, so an
+    // Start() returns the run's number (0: none), and the calls below take it, so an
     // activity that a newer one has replaced acts on nothing (app/jni/app.cpp).
     private static native long start(Surface top, Surface bottom, int topDisplay,
                                      int bottomDisplay, String files, String libs,
@@ -232,28 +219,16 @@ public final class Main extends Activity {
     private static native long importTotal();
     private static native void importStop(long id);
     private static final AtomicLong IMPORT_IDS = new AtomicLong();
-    // item 141 slice 2 (app/jni/shaders.cpp, shader_prep.h): the program list linked into
-    // the shader cache before the run of a packaged or imported game, blocking (run on a thread
-    // of its own); "<result>\n<why>" (Shaders.parse). The progress is the running prepare's phase
-    // (Shaders.IDLE..DONE) and its programs done of all; shaderStop(id) stops prepare `id` and
-    // any earlier one before its next link.
-    private static native String shaderPrepare(String files, String romfs, String code,
-                                               String pack, long id);
     private static native long vulkanProgress();
-    private static native int shaderPhase();
-    private static native int shaderDone();
-    private static native int shaderTotal();
-    private static native void shaderStop(long id);
-    private static final AtomicLong SHADER_IDS = new AtomicLong();
-    // Round 105: whether the run is still going on; and the activity's end, which ends a run
-    // that still goes on and releases what the run left (app/jni/app.cpp). Round 107: pause()
+    // Whether the run is still going on; and the activity's end, which ends a run
+    // that still goes on and releases what the run left (app/jni/app.cpp). pause()
     // when the activity leaves the screen (it returns once the render thread no longer touches
     // either surface), resume() when it is back with both.
     private static native boolean running(long run);
     private static native void pause(long run);
     private static native void resume(long run, Surface top, Surface bottom);
     private static native String stop(long run);
-    // Round 118: how the run ended, a line for the player; null while it goes on.
+    // How the run ended, a line for the player; null while it goes on.
     private static native String ended(long run);
     // Whether it ended by the in-game menu's "Quit game": the app closes then.
     private static native boolean playerQuit(long run);
@@ -266,7 +241,7 @@ public final class Main extends Activity {
     // the sensors' axes do not turn with the picture.
     private static native void motionRotation(int rotation);
     private static final int NOTE_MS = 3000;
-    // Round 138 (item 74): a system event for the game, written into the boundary's
+    // Item 74: a system event for the game, written into the boundary's
     // app_event word (runtime/shared/boundary.h, "System events"; app/jni/input.cpp): HOME (1) or
     // SLEEP (2), boundary::kEventHome and kEventSleep.
     private static native void system(int event);
@@ -576,23 +551,6 @@ public final class Main extends Activity {
         }
     }
 
-    // "<sourceDir>:<offset>:<size>" for the shader pack the builder may have put into the APK
-    // (docs/builder.md, "The shader cache in the APK"), or "": without one the first start links
-    // every program. A pack that cannot be read in place never stops the start.
-    private String packedShaders() {
-        try {
-            if (!hasAsset("game", SHADER_PACK)) return "";
-            try (AssetFileDescriptor fd = getAssets().openFd("game/" + SHADER_PACK)) {
-                return getApplicationInfo().sourceDir + ":" + fd.getStartOffset() + ":"
-                       + fd.getDeclaredLength();
-            }
-        } catch (IOException x) {
-            Log.e(TAG, "shaders: " + SHADER_PACK + " is NOT used: " + x.getMessage());
-            return "";
-        }
-    }
-    private static final String SHADER_PACK = "shader-cache.pack";
-
     // The standalone launcher and the game template import files. The developer build uses extras.
     private Launcher launcher;
     private GameStore store;
@@ -666,7 +624,7 @@ public final class Main extends Activity {
     private long run;          // the native run this activity started (0: none)
     private boolean resumed;   // between onResume and onPause
     private boolean shown;     // the run has the two surfaces (not paused)
-    // Round 118: the owner took a renderer's stop, whose screens stay frozen, for a hang. Once a
+    // The owner took a renderer's stop, whose screens stay frozen, for a hang. Once a
     // second the activity asks whether the run has ended; when it has, the line ended() gives is
     // shown over the lower panel (and logged), and the screens keep their last frame below it.
     private TextView endText;
@@ -685,7 +643,7 @@ public final class Main extends Activity {
         @Override public void run() {
             if (!started) return;
             final String why = running(run) ? null : ended(run);
-            if (vulkan == 1) showVulkanProgress(why == null ? vulkanProgress() : -1);
+            if (vulkan == Shaders.PREPARE) showVulkanProgress(why == null);
             // The player's own end needs no line: the activity finishes (onDestroy: stop()) and its
             // task goes from the recents list, so Android shows its launcher again.
             if (why != null && playerQuit(run)) {
@@ -722,16 +680,28 @@ public final class Main extends Activity {
 
     private final class Holder implements SurfaceHolder.Callback {
         private final int screen;
+        private int pixelFormat;
+        private boolean created;
 
         Holder(int screen) {
             this.screen = screen;
         }
 
-        @Override public void surfaceCreated(SurfaceHolder h) { }
+        @Override public void surfaceCreated(SurfaceHolder h) { created = true; }
 
         @Override public void surfaceChanged(SurfaceHolder h, int format, int w, int hh) {
             Log.i(TAG, "surface " + screen + " " + w + "x" + hh);
-            surface[screen] = h.getSurface();
+            // Android can reuse the Java Surface for a new native window. Detach
+            // both swapchains before handing the updated pair back to the renderer.
+            final Surface next = h.getSurface();
+            if (shown && (created || next != surface[screen] || pixelFormat != format
+                    || panelSize[screen][0] != w || panelSize[screen][1] != hh)) {
+                pause(run);
+                shown = false;
+            }
+            created = false;
+            pixelFormat = format;
+            surface[screen] = next;
             panelSize[screen][0] = w;
             panelSize[screen][1] = hh;
             // The game draws 30 pictures a second. Android 16 on the RG DDS takes that for a reason
@@ -757,23 +727,12 @@ public final class Main extends Activity {
         }
     }
 
-    // Round 107: the run is shown while the activity is resumed and both surfaces exist; the
-    // first time that holds it starts, after that it is paused and resumed (app/jni/app.cpp).
-    // Leaving the app pauses the game rather than ending it (the integrator's decision for
-    // round 107): HOME or the screen going off pauses it, coming back resumes it. On the RG DS
-    // HOME destroys only the activity's surface (display 0); the presentation's stays.
+    // HOME on the RG DS destroys only the activity surface. Resume once
+    // both screens are ready, including after a resize in the foreground.
     private void update() {
         final boolean want = resumed && surface[0] != null && surface[1] != null;
         if (!started) {
-            if (!want || refused || importing || shaderId != 0) return;
-            // Item 141: the run the links before play held back starts with what startRun had.
-            if (pendingLaunch != null) {
-                final Runnable r = pendingLaunch;
-                pendingLaunch = null;
-                r.run();
-            } else {
-                startRun();
-            }
+            if (want && !refused && !importing) startRun();
             return;
         }
         if (want == shown) return;
@@ -795,7 +754,7 @@ public final class Main extends Activity {
         update();
     }
 
-    // Round 138 (item 74): leaving the app is also told to the game, as the 3DS tells an
+    // Item 74: leaving the app is also told to the game, as the 3DS tells an
     // application: the screen going off (the power key, the shell closed) as SLEEP, everything
     // else (HOME, the recents list, another app on top) as HOME; the guest queues it with APT at
     // its next frame (runtime/hle/ipc_hid.cpp) and the game pauses and resumes itself as it does
@@ -807,7 +766,7 @@ public final class Main extends Activity {
     // isInteractive() is already false in onPause; flips if the RG DS logs "event HOME" for a
     // screen-off (the log line below names which was sent). An activity that is finishing (BACK)
     // ends the run instead, and sends nothing; so does recreate() or a configuration change
-    // (round 141, item 99): isChangingConfigurations() is true for an activity being torn down to
+    // (item 99): isChangingConfigurations() is true for an activity being torn down to
     // be recreated (docs/reference/Activity.isChangingConfigurations - Android Developers.txt),
     // and the run ends with it. ASSUMPTION: it is already true in onPause of a recreate() on the
     // RG DS; flips if logcat shows "pause: event HOME" at a recreate.
@@ -1232,28 +1191,23 @@ public final class Main extends Activity {
     private int vulkan;
     private boolean preparingVulkan;
 
-    private void showVulkanProgress(long progress) {
-        int count = (int) (progress >>> 32);
-        int current = (int) (progress & 0x7fffffffL);
-        boolean pipelines = (progress & 0x80000000L) != 0;
-        if (launcher != null) {
-            if (progress >= 0) {
-                preparingVulkan = importing = true;
-                launcher.graphics(Settings.rgDds(panelSize), count == 0 ? 0 : pipelines ? 2 : 1,
-                                  current, count);
-            } else if (preparingVulkan) {
-                preparingVulkan = false;
-                launcher.finishGraphics(() -> importing = false);
+    private void showVulkanProgress(boolean active) {
+        long progress = active ? vulkanProgress() : -1;
+        if (progress < 0) {
+            if (!preparingVulkan) return;
+            preparingVulkan = false;
+            if (active && launcher != null) launcher.finishGraphics(() -> importing = false);
+            else {
+                importing = false;
+                if (launcher != null) launcher.hide();
+                else importView.setVisibility(View.GONE);
             }
             return;
         }
-        int step = progress < 0 ? -1 : count == 0 ? 0
-                : (pipelines ? 1000 : 0) + (int)(1000L * current / count);
-        if (step < 0) {
-            if (preparingVulkan) {
-                importing = preparingVulkan = false;
-                importView.setVisibility(View.GONE);
-            }
+        Shaders.Progress current = new Shaders.Progress(progress);
+        if (launcher != null) {
+            preparingVulkan = importing = true;
+            launcher.graphics(Settings.rgDds(panelSize), current.phase, current.done, current.total);
             return;
         }
         if (!preparingVulkan) {
@@ -1262,81 +1216,10 @@ public final class Main extends Activity {
             progressBox.setVisibility(View.VISIBLE);
             importBar.setMax(2000);
         }
+        int step = current.step();
         importBar.setProgress(step);
         importPercent.setText(step / 20 + " %");
-        importCount.setText(Shaders.text(step == 0 ? "list" :
-                step < 1000 ? "stages" : "pipelines", de));
-    }
-
-    // GLES links its program list before the first run. A matching stamp
-    // skips the progress screen. Leaving the Activity stops a pending link.
-    private boolean shadersChecked;   // this activity has prepared (whatever the result)
-    private long shaderId;            // the running prepare's id (0: none)
-    private String shaderPack = "";   // the running prepare's pack (packedShaders)
-    private Runnable pendingLaunch;   // the run to start once the surfaces are there
-    private final Runnable shaderPoll = new Runnable() {
-        @Override public void run() {
-            if (shaderId == 0) return;
-            final int phase = shaderPhase();
-            if (launcher != null && Shaders.screen(phase)) {
-                importing = true;
-                launcher.graphics(Settings.rgDds(panelSize), phase == Shaders.LINK ? 3 : 0,
-                        shaderDone(), shaderTotal());
-            } else if (Shaders.screen(phase)) {
-                if (!importing) {
-                    importScreen(Shaders.text("title", de), Shaders.text(
-                            shaderPack.isEmpty() ? "body" : "packed", de));
-                    progressBox.setVisibility(View.VISIBLE);
-                    importBar.setMax(1000);
-                }
-                final int done = shaderDone(), total = shaderTotal();
-                final int permille = phase == Shaders.LINK ? Shaders.permille(done, total) : 0;
-                importBar.setProgress(permille);
-                importPercent.setText(permille / 10 + " %");
-                importCount.setText(phase == Shaders.LINK && total > 0
-                        ? Shaders.progress(done, total, de) : Shaders.text("list", de));
-            }
-            poll.postDelayed(this, 200);
-        }
-    };
-
-    private void prepareShaders(String spec, String elf, Runnable then) {
-        final long id = SHADER_IDS.incrementAndGet();
-        shaderId = id;
-        shaderPack = packedShaders();
-        final String files = runtimeFiles().getPath(), pack = shaderPack;
-        final long t0 = android.os.SystemClock.elapsedRealtime();
-        Log.i(TAG, "shaders: prepare " + id);
-        poll.postDelayed(shaderPoll, 100);
-        new Thread(() -> {
-            final String result = shaderPrepare(files, spec, elf, pack, id);
-            runOnUiThread(() -> {
-                if (isDestroyed() || shaderId != id) return;
-                shaderId = 0;
-                shadersChecked = true;
-                poll.removeCallbacks(shaderPoll);
-                final String[] r = Shaders.parse(result);
-                final boolean shown = importing;
-                Log.i(TAG, "shaders: " + r[0] + (r[1].isEmpty() ? "" : " (" + r[1] + ")")
-                           + (shown ? ", the screen was shown" : ", no screen") + "; "
-                           + (android.os.SystemClock.elapsedRealtime() - t0)
-                           + " ms to the run's start");
-                if (shown && launcher != null) {
-                    launcher.finishGraphics(() -> {
-                        importing = false;
-                        pendingLaunch = then;
-                        update();
-                    });
-                    return;
-                }
-                if (shown) {
-                    importing = false;
-                    importView.setVisibility(View.GONE);
-                }
-                pendingLaunch = then;
-                update();
-            });
-        }, "shaders").start();
+        importCount.setText(Shaders.text(current.label(), de));
     }
 
     private void startRun() {
@@ -1416,44 +1299,16 @@ public final class Main extends Activity {
             return;
         }
         answeredStorage();
-        // The live material catalogue describes USA Rev 1. Keep the existing
-        // GLES preparation for other regions, 1x and the DS panel-size mode.
-        String spec = !apkRomfs.isEmpty() ? apkRomfs : !gameRomfs.isEmpty() ? gameRomfs : romfs;
-        int choice = i.getIntExtra("vulkan", packaged ? -1 : 0);
-        boolean supported = Shaders.supportsVulkan(spec, cfg.forStart("native"),
-                                                    Settings.rgDds(panelSize));
-        if (choice < -1 || choice > 2 || (choice > 0 && !supported)) {
-            refuse("Vulkan requires the US version and 2x or RG DDS 3x resolution");
+        int choice = i.getIntExtra("vulkan", -1);
+        boolean hasGame = !gameRomfs.isEmpty() || (!image.isEmpty()
+                && (!apkRomfs.isEmpty() || !romfs.isEmpty()));
+        try {
+            vulkan = Shaders.mode(choice, hasGame);
+        } catch (IllegalArgumentException x) {
+            refuse(x.getMessage());
             return;
         }
-        vulkan = choice == -1 ? (supported ? 1 : 0) : choice;
-        // Item 141: a packaged or imported game links its program list before its first run in
-        // this activity (shaders.cpp: nothing when the stamp matches); the run starts after.
-        // A developer's run of an image and a RomFS in files/ (extras image and romfs) links the
-        // list too when asked with --ei shaders 1: the first start, measured without a package.
-        final boolean devList = i.getIntExtra("shaders", 0) == 1 && !image.isEmpty()
-                && !romfs.isEmpty() && apkRomfs.isEmpty() && gameRomfs.isEmpty();
-        final String gameSpec = !apkRomfs.isEmpty() ? apkRomfs
-                : devList ? new File(getFilesDir(), romfs).getPath() : gameRomfs;
-        if (vulkan == 0 && !shadersChecked && !gameSpec.isEmpty()) {
-            final String fImage = image, fRomfs = romfs, fApk = apkRomfs, fShared = sharedSave;
-            final String fGame = gameRomfs;
-            final boolean fPackaged = packaged;
-            // Item 141 slice 3: the code's materials from the code.elf the run will take (the
-            // packaged one unpacked into files/, or the imported one).
-            final String elf = !apkRomfs.isEmpty()
-                    ? new File(getFilesDir(), PACKED_IMAGE).getPath()
-                    : devList ? new File(getFilesDir(), image).getPath()
-                    : new File(gameDir(), "code.elf").getPath();
-            prepareShaders(gameSpec, elf,
-                           () -> launch(i, cfg, fImage, fRomfs, fApk, fShared, fGame, fPackaged));
-            return;
-        }
-        launch(i, cfg, image, romfs, apkRomfs, sharedSave, gameRomfs, packaged);
-    }
-
-    private void launch(Intent i, Settings cfg, String image, String romfs, String apkRomfs,
-                        String sharedSave, String gameRomfs, boolean packaged) {
+        if (choice == 0) Log.i(TAG, "legacy vulkan=0, using Vulkan mode " + vulkan);
         // A player's run has no frame limit (frames 0, app.cpp play()); an extra still gives one.
         final int frames = i.hasExtra("frames") ? i.getIntExtra("frames", 600)
                                                 : (packaged ? 0 : 600);
@@ -1481,7 +1336,7 @@ public final class Main extends Activity {
               text(i, "language", Settings.languageCode(cfg.get("lang"),
                                                         Locale.getDefault().getLanguage())),
               vulkan, i.getIntExtra("stop_frame", 0), i.getIntExtra("pica_stop_frame", 0));
-        poll.postDelayed(check, launcher != null && vulkan == 1 ? 100 : 1000);
+        poll.postDelayed(check, launcher != null && vulkan == Shaders.PREPARE ? 100 : 1000);
     }
 
     @SuppressWarnings("deprecation")
@@ -1506,7 +1361,7 @@ public final class Main extends Activity {
         final int onActivity = topOnPresentation ? 1 : 0, onPresentation = 1 - onActivity;
         SurfaceView own = new SurfaceView(this);
         own.getHolder().addCallback(new Holder(onActivity));
-        // Round 118: the line of how the run ended, over the picture, hidden until then.
+        // The line of how the run ended, over the picture, hidden until then.
         endText = new TextView(this);
         endText.setTextColor(Color.WHITE);
         endText.setBackgroundColor(0xC0000000);
@@ -1533,7 +1388,7 @@ public final class Main extends Activity {
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         }
         setContentView(layout);
-        if (onActivity == 1) own.setOnTouchListener(Input.TOUCH);  // round 082: the bottom screen's touches
+        if (onActivity == 1) own.setOnTouchListener(Input.TOUCH);  // the bottom screen's touches
         if (Build.VERSION.SDK_INT >= 33) {
             final OnBackInvokedCallback cb = this::back;
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
@@ -1577,7 +1432,7 @@ public final class Main extends Activity {
                    + displayId[0] + ", bottom screen on display " + displayId[1]);
     }
 
-    // Round 143 (owner, 2026-11-29): the RG DS's one Back/Home key ended the run (Android took it
+    // On 2026-11-29, the RG DS's one Back/Home key ended the run (Android took it
     // as BACK and finished the activity, so the game could not be resumed). Decision: BACK during
     // a run is HOME - the task moves to the back (moveTaskToBack), onPause sends HOME to the game
     // as for any other leaving, and the app comes back through the recents list or am start into
@@ -1603,8 +1458,8 @@ public final class Main extends Activity {
         back();
     }
 
-    // Round 082: the RG DS's buttons and d-pad go to the guest (Input.java); others to Android.
-    // Round 143: every other key is logged once (which code does the RG DS's Back/Home key send?).
+    // The RG DS's buttons and d-pad go to the guest (Input.java); others to Android.
+    // Every other key is logged once (which code does the RG DS's Back/Home key send?).
     // The volume keys are the app's: STREAM_MUSIC is stepped with flags 0 (no FLAG_SHOW_UI), so
     // SystemUI's panel does not draw over the game (Volume.java has the measurement). Their press
     // and release are both consumed, so the pair stays together; key chords with them
@@ -1698,14 +1553,8 @@ public final class Main extends Activity {
         if (!has) Input.focusLost();
     }
 
-    // Round 105 (owner, 2026-11-27: am start while the activity outlived its guest started no
-    // new guest). The activity is singleTop (AndroidManifest.xml), so an am start of it while it
-    // is on top arrives here - also while it is in the background, before onResume. After the run
-    // has ended, the activity starts again with the new intent: recreate() ends this instance
-    // (onDestroy: stop()) and makes a new one, which takes getIntent() - the new one. Round 107,
-    // decided: while a run goes on the intent is ignored, its extras too, and the log says so:
-    // bringing the app back (am start, the recents list) resumes the paused game rather than
-    // ending it; a fresh run with other extras is BACK (which ends the run) and then am start.
+    // singleTop can deliver the new intent before onResume. Keep an active run
+    // and its options. Once the guest has ended, recreate with the new options.
     @Override
     protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
@@ -1723,9 +1572,7 @@ public final class Main extends Activity {
         poll.removeCallbacks(check);
         poll.removeCallbacks(hideNote);
         poll.removeCallbacks(importPoll);
-        poll.removeCallbacks(shaderPoll);
         if (importId != 0) importStop(importId);  // the import leaves nothing (import_romfs)
-        if (shaderId != 0) shaderStop(shaderId);  // item 141: no stamp, the next start goes on
         if (started) {
             String warning = stop(run);
             if (warning != null)

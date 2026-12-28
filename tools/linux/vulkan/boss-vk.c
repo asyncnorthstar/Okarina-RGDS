@@ -1,5 +1,8 @@
 #include "geometry.h"
 #include "native.h"
+#ifdef OKARINA_VK_DISPLAY
+PanelSizes panel_sizes = DEFAULT_PANEL_SIZES;
+#endif
 #include <vulkan/vulkan.h>
 #define REQUIRE TEST
 #define CHECK(call)                                                            \
@@ -14,9 +17,6 @@ typedef struct {
   VkImage image;
   VkImageView view;
   VkDeviceMemory memory;
-#ifdef __ANDROID__
-  struct AHardwareBuffer *panel;
-#endif
 } Image;
 
 #include "dmabuf.h"
@@ -55,10 +55,7 @@ static Image make_image(VkDevice device,
                           .samples = VK_SAMPLE_COUNT_1_BIT,
                           .usage = usage};
 #ifdef __ANDROID__
-  VkExternalMemoryImageCreateInfo external = {
-      .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,
-      .handleTypes = DMA_HANDLE};
-  if (shared) ci.pNext = &external;
+  TEST(!shared);
 #else
   VkImageDrmFormatModifierListCreateInfoEXT modifiers = {
       .sType = VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_LIST_CREATE_INFO_EXT,
@@ -74,12 +71,6 @@ static Image make_image(VkDevice device,
   }
 #endif
   CHECK(vkCreateImage(device, &ci, NULL, &im.image));
-#ifdef __ANDROID__
-  if (shared) {
-    // AHardwareBuffer images have no memory requirements query before binding.
-    import_panel(device, &im, w, h);
-  } else
-#endif
   {
     VkMemoryRequirements req;
     vkGetImageMemoryRequirements(device, im.image, &req);
@@ -130,9 +121,6 @@ static void release_image(VkDevice device, Image im) {
   vkDestroyImage(device, im.image, NULL);
   // Suballocated textures have no allocation of their own.
   if (im.memory) vkFreeMemory(device, im.memory, NULL);
-#ifdef __ANDROID__
-  if (im.panel) AHardwareBuffer_release(im.panel);
-#endif
 }
 
 static VkBlendFactor factor(int x) {
@@ -274,10 +262,15 @@ static int dual;
 #ifdef BOSS_REPLAY
 static int direct_panel, panel_slot[2];
 #endif
-#ifdef BOSS_GAME
+#if defined(BOSS_GAME) && !defined(OKARINA_VK_DISPLAY)
 enum { panel_export = 1 };
 #else
 enum { panel_export = 0 };
+#endif
+#if defined(OKARINA_VK_DISPLAY) && !defined(__ANDROID__)
+enum { scanout_export = 1 };
+#else
+enum { scanout_export = 0 };
 #endif
 static VkShaderModule make_module(VkDevice device, const void *code, size_t length) {
   VkShaderModule shader_handle;
@@ -346,7 +339,9 @@ static VkPipeline make_pipeline(VkDevice device,
       .topology = s.mode == 4 ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
                               : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP};
   VkViewport viewport = {0, 0, Width, Height, 0, 1};
-  VkRect2D rect = {{0, 0}, {Width, Height}};
+  // The same pipelines render both panels. The render area clips the smaller one.
+  VkRect2D rect = {{0, 0}, {Width > PanelWidth(1) ? Width : PanelWidth(1),
+                           Height > BottomHeight ? Height : BottomHeight}};
   VkPipelineViewportStateCreateInfo vs = {
       .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
       .viewportCount = 1,
@@ -525,12 +520,13 @@ static int record(DrawContext *ctx, int sequence, int instanced, int indexed,
   if (dual) {
     if (direct_panel) {
       int dst = panel_slot[screen];
-      ownership(c, screens.output[screen][dst].image, ctx->family, 1);
+      if (panel_export)
+        ownership(c, screens.output[screen][dst].image, ctx->family, 1);
       render.framebuffer = screens.fb[screen][dst];
     } else if (screen)
       render.framebuffer = screens.bottom_fb;
-    render.renderArea.extent.height = screen ? BottomHeight : Height;
-    VkViewport vp = {0, 0, Width, render.renderArea.extent.height, 0, 1};
+    render.renderArea.extent = (VkExtent2D){PanelWidth(screen), PanelHeight(screen)};
+    VkViewport vp = {0, 0, PanelWidth(screen), render.renderArea.extent.height, 0, 1};
     vkCmdSetViewport(c, 0, 1, &vp);
   }
 #else
@@ -551,9 +547,18 @@ static int record(DrawContext *ctx, int sequence, int instanced, int indexed,
   }
   vkCmdEndRenderPass(c);
 #ifdef BOSS_REPLAY
-  if (direct_panel)
-    ownership(c, screens.output[screen][panel_slot[screen]].image, ctx->family,
-              0);
+  if (direct_panel) {
+    Image image = screens.output[screen][panel_slot[screen]];
+    if (panel_export)
+      ownership(c, image.image, ctx->family, 0);
+    else
+      transition(c, image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                 VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                 VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                 VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                 VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT);
+  }
 #endif
   if (ctx->shared) {
     ownership(c, ctx->shared, ctx->family, 0);
@@ -571,7 +576,8 @@ static VkBuffer cached_buffer(VkDevice device, const VkPhysicalDeviceMemoryPrope
                               VkDeviceMemory *memory, void **pixels) {
   VkBuffer buffer;
   VkBufferCreateInfo bc = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-                           .size = Width * Height * 4,
+                           .size = 4 * (Width * Height > PanelWidth(1) * BottomHeight
+                                            ? Width * Height : PanelWidth(1) * BottomHeight),
                            .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT};
   CHECK(vkCreateBuffer(device, &bc, NULL, &buffer));
   VkMemoryRequirements req;
@@ -597,6 +603,34 @@ static VkBuffer cached_buffer(VkDevice device, const VkPhysicalDeviceMemoryPrope
 }
 
 static DrawContext *live;
+#ifdef __ANDROID__
+#include <pthread.h>
+// Android must detach on the UI thread before surfaceDestroyed returns.
+// Only queue calls need external synchronisation with that wait. WSI,
+// presentation and its command pool already share the app's present lock.
+static pthread_mutex_t graphics_lock = PTHREAD_MUTEX_INITIALIZER;
+#endif
+
+static void submit_graphics(const VkSubmitInfo *info, VkFence fence) {
+#ifdef __ANDROID__
+  pthread_mutex_lock(&graphics_lock);
+#endif
+  CHECK(vkQueueSubmit(live->queue, 1, info, fence));
+#ifdef __ANDROID__
+  pthread_mutex_unlock(&graphics_lock);
+#endif
+}
+
+static void wait_graphics(void) {
+#ifdef __ANDROID__
+  pthread_mutex_lock(&graphics_lock);
+#endif
+  CHECK(vkQueueWaitIdle(live->queue));
+#ifdef __ANDROID__
+  pthread_mutex_unlock(&graphics_lock);
+#endif
+}
+
 static VkSemaphore signal_top;
 void wait_top(void) {
   PLAY_START(tFenceWait);
@@ -608,24 +642,10 @@ void finish_top(void) {
   wait_top();
   CHECK(vkResetFences(live->device, 1, &live->fence));
 }
-static int submit(int i) {
-  VkSubmitInfo info = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
-                       .commandBufferCount = 1,
-                       .pCommandBuffers = &live->cmd[i]};
-  if (i == 1 && signal_top) {
-    info.signalSemaphoreCount = 1;
-    info.pSignalSemaphores = &signal_top;
-  }
-  CHECK(vkQueueSubmit(live->queue, 1, &info, live->fence));
-  if (!info.signalSemaphoreCount) {
-    finish_top();
-    return -1;
-  }
-  // Export consumes the binary semaphore payload. The Vulkan fence is
-  // waited at frame end before the command buffer and mapped inputs are reused.
+static int signal_fd(VkSemaphore signal) {
   VkSemaphoreGetFdInfoKHR get = {
       .sType = VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR,
-      .semaphore = signal_top,
+      .semaphore = signal,
       .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT};
   PFN_vkGetSemaphoreFdKHR export_fd =
       (PFN_vkGetSemaphoreFdKHR)vkGetDeviceProcAddr(live->device,
@@ -636,6 +656,24 @@ static int submit(int i) {
   // A sync_file value of -1 already represents a completed signal.
   TEST(fd >= -1);
   return fd;
+}
+
+static int submit(int i) {
+  VkSubmitInfo info = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+                       .commandBufferCount = 1,
+                       .pCommandBuffers = &live->cmd[i]};
+  if (i == 1 && signal_top) {
+    info.signalSemaphoreCount = 1;
+    info.pSignalSemaphores = &signal_top;
+  }
+  submit_graphics(&info, live->fence);
+  if (!info.signalSemaphoreCount) {
+    finish_top();
+    return -1;
+  }
+  // Export consumes the binary semaphore payload. The Vulkan fence is
+  // waited at frame end before the command buffer and mapped inputs are reused.
+  return signal_fd(signal_top);
 }
 
 // Match all varying inputs to record(), including the ownership acquire.
@@ -658,6 +696,9 @@ static int keep_commands, recent[2];
 static int sent = -1;
 #ifdef PLUS_VULKAN
 #include "play-resources.h"
+#ifdef OKARINA_VK_DISPLAY
+#include "compose.inc"
+#endif
 #endif
 
 static uint32_t command_layout(const ReplayBuffers *out, int i) {
@@ -824,7 +865,7 @@ static int replay_commands(ReplayTimes *times, int first, int screen) {
   return r->calls;
 }
 
-#ifdef BOSS_GAME
+#if defined(BOSS_GAME) && !defined(OKARINA_VK_DISPLAY)
 void export_screen(int i, int slot, ReplayBuffers *out) {
   export_color(live->device, screens.output[i][slot], out);
 }
@@ -855,7 +896,7 @@ void submit_first(int screen, int slot) {
   VkSubmitInfo info = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
                        .commandBufferCount = direct_panel ? 1u : 2u,
                        .pCommandBuffers = list};
-  CHECK(vkQueueSubmit(live->queue, 1, &info, VK_NULL_HANDLE));
+  submit_graphics(&info, VK_NULL_HANDLE);
   sent = screen;
 }
 
@@ -878,7 +919,7 @@ void submit_screens(int dst[2], int shown[2], const uint8_t *initial[2]) {
   VkSubmitInfo info = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
                        .commandBufferCount = n,
                        .pCommandBuffers = list};
-  CHECK(vkQueueSubmit(live->queue, 1, &info, live->fence));
+  submit_graphics(&info, live->fence);
   screens.recorded[0] = screens.recorded[1] = VK_NULL_HANDLE;
   sent = -1;
 }
@@ -893,8 +934,8 @@ void restore_panel(int screen, int slot, const uint8_t *rgba) {
 }
 #endif
 
-// Only verification reads the two completed Vulkan output images. Return
-// each to its sampling layout so a held screen can be inspected again.
+// GX copies, state saves and verification read the private attachments.
+// Restore the sampling layout for a held picture.
 const uint8_t *read_screen(int i, int slot) {
 #ifdef PLUS_VULKAN
   flush_uploads();
@@ -913,7 +954,7 @@ const uint8_t *read_screen(int i, int slot) {
   VkBufferImageCopy copy = {
       .bufferOffset = screens.scratch,
       .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
-      .imageExtent = {Width, i ? BottomHeight : Height, 1}};
+      .imageExtent = {PanelWidth(i), PanelHeight(i), 1}};
   vkCmdCopyImageToBuffer(c, im.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                          live->buffer, 1, &copy);
   transition(c, im, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
@@ -956,12 +997,17 @@ const void *render_top(ReplayTimes *times) {
 
 int run_native(void) {
   int sequence = 1, stream = 0, indexed = 0, linear = 0, instanced = 1;
+#ifdef OKARINA_VK_DISPLAY
+  dual = direct_panel = 1;
+  fprintf(stderr, "DIRECT_PANEL 1\n");
+#else
   dual = play_option("DUAL_SCREEN") != NULL;
 #ifdef BOSS_GAME
   direct_panel = play_option("DIRECT_PANEL") != NULL;
   TEST(!direct_panel || dual);
   TEST(!getenv("LOWER_CACHE") || direct_panel);
   fprintf(stderr, "DIRECT_PANEL %d\n", direct_panel);
+#endif
 #endif
 #ifdef PLUS_VULKAN
   TEST(dual && direct_panel && !getenv("LOWER_CACHE") && !getenv("PARTS"));
@@ -1017,23 +1063,30 @@ int main(int argc, char **argv) {
         TEST(output_offset <= 64 * 1024 * 1024);
       }
     }
-  uint32_t bytes = output_offset + Width * Height * 4 * (dual ? 2 : 1);
+  uint32_t bytes = output_offset + 4 * (Width * Height + (dual ? PanelWidth(1) * BottomHeight : 0));
 #ifdef PLUS_VULKAN
-  bytes += UploadBytes;
+  bytes = ((bytes + 255u) & ~255u) + UploadBytes;
 #endif
   int shared = 0;
-#ifdef BOSS_REPLAY
+#if defined(BOSS_REPLAY) && !defined(OKARINA_VK_DISPLAY)
   shared = getenv("DMA_RGBA") != NULL;
   TEST(!dual || (!shared && !getenv("CACHED_RGBA") && !getenv("STAGE_RGBA")));
   TEST(!shared || (!getenv("CACHED_RGBA") && !getenv("STAGE_RGBA")));
 #endif
   VkInstance instance;
   VkInstanceCreateInfo ic = {.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
-  if (shared || panel_export) {
+#ifdef __ANDROID__
+  const char *instance_extensions[] = {VK_KHR_SURFACE_EXTENSION_NAME,
+                                       VK_KHR_ANDROID_SURFACE_EXTENSION_NAME};
+  ic.enabledExtensionCount = 2;
+  ic.ppEnabledExtensionNames = instance_extensions;
+#else
+  if (shared || panel_export || scanout_export) {
     ic.enabledExtensionCount =
         sizeof dma_instance_extensions / sizeof *dma_instance_extensions;
     ic.ppEnabledExtensionNames = dma_instance_extensions;
   }
+#endif
   CHECK(vkCreateInstance(&ic, NULL, &instance));
   uint32_t n = 0;
   CHECK(vkEnumeratePhysicalDevices(instance, &n, NULL));
@@ -1063,7 +1116,8 @@ int main(int argc, char **argv) {
   play_rgba4 = (rgba4.optimalTilingFeatures & needed) == needed;
 #endif
 #ifdef __ANDROID__
-  VK_LOG("Vulkan: %s, %dx\n", props.deviceName, PanelScale);
+  VK_LOG("Vulkan: %s, attachments %dx%d and %dx%d\n", props.deviceName,
+         PanelWidth(0), PanelHeight(0), PanelWidth(1), PanelHeight(1));
 #else
   printf("boss: %s\n", props.deviceName);
 #endif
@@ -1090,18 +1144,30 @@ int main(int argc, char **argv) {
       VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
   if (dual)
     color_usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
-  if (shared || panel_export) {
+#ifdef __ANDROID__
+  android_device_extensions(gpu, &dc);
+#else
+  if (shared || panel_export || scanout_export) {
     dc.enabledExtensionCount =
         sizeof dma_device_extensions / sizeof *dma_device_extensions;
     dc.ppEnabledExtensionNames = dma_device_extensions;
-    check_export(instance, gpu,
+    if (!scanout_export) check_export(instance, gpu,
                  panel_export ? (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
                                  VK_IMAGE_USAGE_SAMPLED_BIT |
                                  VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
                                  VK_IMAGE_USAGE_TRANSFER_DST_BIT)
                               : color_usage);
   }
+#endif
   CHECK(vkCreateDevice(gpu, &dc, NULL, &device));
+#ifdef __ANDROID__
+  if (dc.enabledExtensionCount == 2) {
+    refresh_cycle = (PFN_vkGetRefreshCycleDurationGOOGLE)
+        vkGetDeviceProcAddr(device, "vkGetRefreshCycleDurationGOOGLE");
+    past_timing = (PFN_vkGetPastPresentationTimingGOOGLE)
+        vkGetDeviceProcAddr(device, "vkGetPastPresentationTimingGOOGLE");
+  }
+#endif
   VkQueue queue;
   vkGetDeviceQueue(device, family, 0, &queue);
   VkBuffer buf;
@@ -1208,6 +1274,18 @@ int main(int argc, char **argv) {
                                .pAttachments = attachments,
                                .subpassCount = 1,
                                .pSubpasses = &sub};
+#ifdef OKARINA_VK_DISPLAY
+  // The slot can still be sampled by an earlier composition on this
+  // queue. Order even the implicit layout transition before the clear.
+  VkSubpassDependency reuse = {
+      .srcSubpass = VK_SUBPASS_EXTERNAL, .dstSubpass = 0,
+      .srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+      .dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+      .srcAccessMask = VK_ACCESS_SHADER_READ_BIT,
+      .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT};
+  rc.dependencyCount = 1;
+  rc.pDependencies = &reuse;
+#endif
   VkRenderPass pass;
   CHECK(vkCreateRenderPass(device, &rc, NULL, &pass));
   VkDescriptorSetLayoutBinding bindings[4];
@@ -1382,9 +1460,6 @@ int main(int argc, char **argv) {
 #ifdef BOSS_GAME
                            NULL,
 #endif
-#ifdef __ANDROID__
-                           NULL,
-#endif
                        },
                        device,
                        queue,
@@ -1401,8 +1476,10 @@ int main(int argc, char **argv) {
                        shared ? color.image : VK_NULL_HANDLE,
                        family,
                        0};
+#ifndef __ANDROID__
   if (shared)
     export_color(device, color, &draws.out);
+#endif
 #ifdef BOSS_REPLAY
 #ifndef __ANDROID__
   if (getenv("DMA_SYNC")) {
@@ -1448,6 +1525,10 @@ int main(int argc, char **argv) {
 #endif
 #ifdef __ANDROID__
   if (!play_cancelled()) android_cache_save(device, play_cache);
+#endif
+#ifdef OKARINA_VK_DISPLAY
+  display.instance = instance;
+  display.gpu = gpu;
 #endif
   if (!play_cancelled()) replay_boss(&draws.out);
 #ifdef PLUS_VULKAN

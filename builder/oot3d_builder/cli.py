@@ -1,5 +1,5 @@
 """oot3d-builder build --rom <rom.cci> --out <game.apk> [settings]: the command line.
-oot3d-builder shell --out <shell.apk>: the release shell, the template signed (ROADMAP item 144).
+oot3d-builder shell --out <shell.apk>: the release shell, the template signed.
 The window (gui.py) is frozen (owner 2026-12-05): the command line is the only way offered on the
 PC, so no command opens it; gui.py stays in the tree, tested by tests/builder/gui_check.py."""
 from __future__ import annotations
@@ -9,7 +9,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from . import apk, build, keys, rom, shaderpack, sign
+from . import apk, build, keys, rom, sign
 from .settings import GYRO_INVERT, LANGUAGES, RESOLUTIONS, Settings, SettingsError
 
 # In a checkout the template and romtool are where app/build.sh --template and the CMake build
@@ -55,10 +55,7 @@ def _parser() -> argparse.ArgumentParser:
     b.add_argument("--language", choices=list(LANGUAGES), default=d.language,
                    help="the game's language if the version has it, else English (default: the "
                         "device's; the in-game menu can change it)")
-    b.add_argument("--shader-cache", type=Path, default=None, metavar="DIR",
-                   help="a shader cache pulled from an RG DS (tools/shader-cache.sh pull): the "
-                        "first start copies it instead of building the shaders, as long as "
-                        "the device has the same graphics driver")
+    b.add_argument("--shader-cache", help=argparse.SUPPRESS)
     sh = sub.add_parser("shell", help="sign the template as the release shell, which imports "
                                       "the ROM on the device (no game data)")
     sh.add_argument("--out", required=True, type=Path, help="the shell APK to write")
@@ -105,6 +102,9 @@ def main(argv: list[str] | None = None) -> int:
     if a.command == "shell":
         return _shell(a)
     try:
+        if a.shader_cache is not None:
+            raise apk.ApkError("remove --shader-cache: Vulkan builds its own cache on the device "
+                               "and cannot use GLES programs")
         s = Settings(resolution=a.resolution, aspect_4_3=a.aspect_4_3, gyro=a.gyro,
                      gyro_sens=a.gyro_sens, gyro_invert=a.gyro_invert, counter=a.counter,
                      language=a.language)
@@ -114,10 +114,8 @@ def main(argv: list[str] | None = None) -> int:
             raise apk.ApkError(f"no template APK at {template}: give --template "
                                "(sh app/build.sh --template <dir> makes one)")
         print(OWN_USE)
-        r = build.build(a.rom, a.out, template, _romtool(a.romtool), s, a.key_dir,
-                        shader_cache=a.shader_cache)
-    except (SettingsError, rom.RomError, apk.ApkError, sign.SignError, keys.KeyFileError,
-            shaderpack.PackError, OSError) as e:
+        r = build.build(a.rom, a.out, template, _romtool(a.romtool), s, a.key_dir)
+    except (SettingsError, rom.RomError, apk.ApkError, sign.SignError, keys.KeyFileError, OSError) as e:
         print(f"oot3d-builder: {e}", file=sys.stderr)
         print("BUILD: FAIL", file=sys.stderr)
         return 1

@@ -276,7 +276,6 @@ Android) keeps the run's threads away from that:
 | the app's own log | a ring in memory and a thread (`app/linux/log_ring.h`) |
 | the save | the guest's helper thread, on both devices (`runtime/hle/ipc_fs.cpp`) |
 | a savestate | copied into memory at the frame boundary; a thread of the guest writes it, on every device (`runtime/hle/state.cpp`) |
-| the shader cache | read ahead by an idle thread while the game runs (`app/jni/read_ahead.h`), so a draw finds its program in memory |
 
 The guest warms the file cache for the [actor archive used in Kokiri](09-performance.md#kokiri-reads-between-audio-writes)
 and [another in the boss recording](09-performance.md#the-second-actor-archive).
@@ -317,9 +316,11 @@ worked. A future firmware with another policy or an app seccomp filter is a risk
 
 ## The two panels
 
-On Android the app can also present [Vulkan panels](12-vulkan.md#preparation-on-android).
-The guest boundary and display scheduling stay the same. EGL samples the
-shared hardware buffers in the final blit.
+Vulkan draws the game and composites both panels on Linux and Android.
+Linux counts KMS page flips. Android uses presentation timestamps from
+`VK_GOOGLE_display_timing` when available. Otherwise the frame counter
+reports submissions, which can differ from displayed pictures.
+See [Vulkan presentation](12-vulkan.md#follow-one-submission).
 
 The RG DS has two displays, each 640×480 at 60 Hz. Android shows them as two independent
 displays:
@@ -329,7 +330,7 @@ displays:
 | 0 | "Built-in Screen", INTERNAL | lower panel | bottom screen | the `Activity` |
 | 2 | "HDMI Screen", EXTERNAL, `FLAG_PRESENTATION` | upper panel | top screen | a `Presentation` |
 
-Each window holds a `SurfaceView` with its own EGL surface. The panel order was first read from
+Each `SurfaceView` supplies an `ANativeWindow` for its own Vulkan swapchain. The panel order was first read from
 `dumpsys` and was wrong. A look at the device settled it.
 
 The default picture:
@@ -540,9 +541,8 @@ keep their own state, `states/quick`.
 
 The menu's picture is drawn on the CPU with the port's own 5x7 font into a canvas of half the
 panel's size (the top's has the whole panel's, for the slot's picture), uploaded as a texture and
-blended over the screen. We did not render text with
-GL draws per glyph: the menu changes only at a key press, so one upload per change is cheaper
-and the same code paints the picture in the host test. The screenshot's PNG stores its pixels
+blended over the screen by Vulkan. The app uploads a new menu texture when the menu
+changes. The host test uses the same CPU drawing code. The screenshot's PNG stores its pixels
 uncompressed (4.7 MB for both panels), because the port has no compressor and a stored PNG
 opens in any viewer.
 
@@ -801,8 +801,8 @@ one reinstall.
 ### Settings
 
 The standalone Okarina.apk offers storage selection and launcher language before play. Its manifest omits
-SettingsScreen. Motion aiming stays on at 100% without inversion. Before choosing Vulkan or
-GLES, Launcher.displaySettings reads the menu's view and counter from files/settings.txt.
+SettingsScreen. Motion aiming stays on at 100% without inversion. Before Vulkan setup,
+Launcher.displaySettings reads the menu's view and counter from files/settings.txt.
 The first view is 2x full panel (4:3 on RG DS). The RG DS offers 2x, Panel and 1x for both
 4:3 and 5:3. The RG DDS offers those resolutions at 5:3 only. Old settings.properties files
 do not affect this app.

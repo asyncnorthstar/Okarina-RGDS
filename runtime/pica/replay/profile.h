@@ -1,4 +1,4 @@
-// Where a replayed frame's time goes (round 081, ROADMAP queue item 66): the time of each stage
+// Where a replayed frame's time goes: the time of each stage
 // of the replay, summed, for the per-stage breakdown in docs/perf.md. Off unless a caller turns it
 // on (the app with --ei profile 1 or 2); then each Scope adds the time spent in its stage,
 // exclusive: entering a stage pauses the one around it, so the stages add up to the time spent
@@ -37,15 +37,17 @@ enum Stage : int {
 };
 
 extern bool on;      // accumulate (default false)
+#ifndef OKARINA_VK_DISPLAY
 extern bool finish;  // glFinish in gpu_wait() (default false)
+#endif
 extern uint64_t ns[kStages];
 extern uint64_t count[kStages];  // round 111: how often each stage was entered (a Scope's start)
-// Round 153 (ROADMAP item 113 (d)): the count path's glGetQueryObjectuiv (Pipeline::draw, a draw
+// The count path's glGetQueryObjectuiv (Pipeline::draw, a draw
 // over a buffer with unknown alpha): calls and their time while `on`. A part of kDrawGl, not a
 // stage of its own, so the stages' sums stay what they were; reset() clears them.
 extern uint64_t query_ns, query_count;
 // What changed between one drawn draw and the draw before it (Pipeline::draw, while `on`), for
-// ROADMAP item 107: a GLES driver checks the state changed since the last draw inside the draw
+// A GLES driver checks the state changed since the last draw inside the draw
 // call, so the draw call's time follows what changed before it. A draw counts in each item that
 // changed for it (and in no item when only its vertex range and indices are new).
 enum Change : int {
@@ -141,10 +143,12 @@ void format_tex_frame(char* buf, unsigned long size, const TexFrame& f);
 uint64_t now_ns();
 // Clears every stage's sum and count, and the changes.
 void reset();
+#ifndef OKARINA_VK_DISPLAY
 // With `finish`: glFinish(), its time in kGpuWait.
 void gpu_wait();
 // With `finish`: glFinish(), its time in the stage that runs.
 void gpu_done();
+#endif
 
 class Scope {
  public:

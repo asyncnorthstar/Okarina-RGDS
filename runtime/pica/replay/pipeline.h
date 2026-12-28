@@ -115,6 +115,31 @@ constexpr uint32_t renderer_levers(uint32_t lever, bool top_fills_panel) {
 }
 extern uint32_t levers;
 
+#ifdef OKARINA_VK_DISPLAY
+// The Vulkan player owns both panels and all mesh and shader caches. PICA flush
+// and invalidate refer to the framebuffer cache. There is no staged write-back
+// here: display_transfer and copy_colour resolve the ordered draws themselves.
+class Pipeline final : public pica::Renderer {
+ public:
+  Pipeline(const uint8_t* vram, const uint8_t* linear) : vram_(vram), linear_(linear) {}
+  bool flush(const pica::Gpu&, uint32_t*) override { return true; }
+  bool invalidate(const pica::Gpu&, uint32_t*) override { return true; }
+  bool draw(const pica::Gpu& gpu, const pica::Draw& d, uint32_t* stop) override;
+  void written(uint32_t addr, uint32_t size) { boss::written(addr, size); }
+  using LeftOut = bool (*)(void*, const pica::Gpu&, uint32_t);
+  void leave_out(LeftOut fn, void* ctx) { left_out_ = fn, left_out_ctx_ = ctx; }
+  bool left_out(const pica::Gpu& gpu, uint32_t stop) override {
+    return left_out_ && left_out_(left_out_ctx_, gpu, stop);
+  }
+
+ private:
+  const uint8_t* vram_;
+  const uint8_t* linear_;
+  hud::Classifier hud_;
+  LeftOut left_out_ = nullptr;
+  void* left_out_ctx_ = nullptr;
+};
+#else
 class Pipeline final : public pica::Renderer {
  public:
   // `vram`: pica::kVramBytes bytes from physical pica::kVramPhysical; `fcram`: kFcramBytes from
@@ -547,5 +572,7 @@ class Pipeline final : public pica::Renderer {
   // profile::changes and makes it the one seen last; the draw call's time is added after it.
   uint32_t count_changes(const pica::Draw& d, uint32_t pipeline, uint32_t units, uint32_t tag);
 };
+
+#endif  // OKARINA_VK_DISPLAY
 
 }  // namespace pipeline

@@ -3,9 +3,7 @@
 # player copies into /data/roms/3ds - and README.txt beside it (the release text; the same file is
 # inside). Okarina.sh is tools/linux/banana/Okarina.sh with FILES, VERSION, SUM and SKIP filled in and a
 # separately checked display in the header. The appended gzip archive holds
-# okarina-linux, okarina-import, libguest.so (the NDK guest,
-# build/guest/guest), run.sh, pick.sh, install.sh, README.txt, LICENSE, THIRD-PARTY.txt and
-# VERSION, plus the Vulkan files listed below when enabled.
+# the Vulkan player and its guest, private driver, importer, scripts and licenses.
 # No game data. Each binary is checked for its kind and only
 # named files are packed. The tar uses fixed names, order, owner 0, mtime 0 and gzip -n, so
 # the same files give the same Okarina.sh.
@@ -16,11 +14,11 @@
 #   sh tools/linux/package.sh [--bin DIR] [--guest FILE] [OUT]
 #     --bin DIR     okarina-linux and okarina-import already built (default: tools/linux/build.sh
 #                   into build/linux-arm64)
-#     --guest FILE  the guest (default build/guest/guest)
+#     --guest FILE  override the Vulkan guest (default DIR/libguest.so)
 #     OUT           the folder to make (default build/linux-release; made anew)
 set -eu
 here=$(cd "$(dirname "$0")/../.." && pwd)
-bin="" guest="$here/build/guest/guest" out="$here/build/linux-release"
+bin="" guest="" out="$here/build/linux-release"
 while [ $# -gt 0 ]; do
   case "$1" in
     --bin) bin=$2; shift 2 ;;
@@ -33,6 +31,7 @@ if [ -z "$bin" ]; then
   sh "$here/tools/linux/build.sh" build/linux-arm64 >&2
   bin="$here/build/linux-arm64"
 fi
+guest=${guest:-$bin/libguest.so}
 # kind FILE: aarch64, arm32 (an NDK build), arm32-not-ndk, text (no NUL byte) or other.
 kind() {
   python3 -I -c '
@@ -43,8 +42,6 @@ if d[:4] == b"\x7fELF":
     k = {(2, 183): "aarch64", (1, 40): "arm32"}.get((d[4], m), "other")
     # The guest is the NDK build: its ELF note names Android (code.elf, also 32-bit ARM, has none).
     print(k if k != "arm32" or b"Android" in d else "arm32-not-ndk")
-elif d[:4] == b"\x03\x02\x23\x07":
-    print("spirv")
 else:
     print("text" if b"\0" not in d else "other")' "$1"
 }
@@ -58,6 +55,19 @@ need "$bin/okarina-linux" aarch64
 need "$bin/okarina-import" aarch64
 need "$bin/okarina-ui" aarch64
 need "$guest" arm32
+# --bin can point at an earlier dual-renderer build. Never ship its root player.
+dynamic=$(LC_ALL=C readelf -d "$bin/okarina-linux")
+if ! printf '%s\n' "$dynamic" | grep -Fq '[libvulkan.so.1]' ||
+   printf '%s\n' "$dynamic" | grep -Eq 'NEEDED.*\[lib(EGL|GLES|gbm)'; then
+  echo "package: expected a Vulkan-only player in $bin" >&2
+  exit 1
+fi
+. "$here/tools/linux/vulkan/libraries.sh"
+vk=$bin/vulkan
+need "$vk/pan.json" text
+need "$vk/NOTICES.txt" text
+for f in $vulkan_libs; do need "$vk/$f" aarch64; done
+need "$here/tools/linux/vulkan/launch.sh" text
 for f in $scripts Okarina.sh; do
   need "$here/tools/linux/banana/$f" text
 done
@@ -71,27 +81,14 @@ for f in $scripts; do cp "$here/tools/linux/banana/$f" "$st/"; done
 need "$st/LICENSE" text
 need "$st/THIRD-PARTY.txt" text
 files="okarina-linux okarina-import libguest.so $scripts LICENSE THIRD-PARTY.txt"
-if [ -f "$bin/vulkan.enabled" ]; then
-  . "$here/tools/linux/vulkan/libraries.sh"
-  vk=$bin/vulkan
-  need "$vk/okarina-linux" aarch64
-  need "$vk/libguest.so" arm32
-  need "$vk/0.vert.spv" spirv
-  need "$vk/0.frag.spv" spirv
-  need "$vk/pan.json" text
-  need "$vk/NOTICES.txt" text
-  for f in $vulkan_libs; do need "$vk/$f" aarch64; done
-  mkdir "$st/vulkan"
-  cp "$here/tools/linux/vulkan/launch.sh" "$st/vulkan/"
-  for f in okarina-linux libguest.so 0.vert.spv 0.frag.spv pan.json NOTICES.txt $vulkan_libs; do
-    cp "$vk/$f" "$st/vulkan/"
-    files="$files vulkan/$f"
-  done
-  files="$files vulkan/launch.sh"
-  chmod 644 "$st"/vulkan/*
-  chmod 755 "$st/vulkan/okarina-linux" "$st/vulkan/libguest.so"
-  sed -i 's/^vulkan=0$/vulkan=1/' "$st/run.sh"
-fi
+mkdir "$st/vulkan"
+cp "$here/tools/linux/vulkan/launch.sh" "$st/vulkan/"
+for f in pan.json NOTICES.txt $vulkan_libs; do
+  cp "$vk/$f" "$st/vulkan/"
+  files="$files vulkan/$f"
+done
+files="$files vulkan/launch.sh"
+chmod 644 "$st"/vulkan/*
 chmod 755 "$st/okarina-linux" "$st/okarina-import" "$st/libguest.so" "$st/run.sh" "$st/pick.sh" "$st/install.sh"
 chmod 644 "$st/README.txt" "$st/LICENSE" "$st/THIRD-PARTY.txt"
 name=$(git -C "$here" describe --always --dirty 2>/dev/null || echo unknown)

@@ -1,6 +1,6 @@
-# The APK builder (design, ROADMAP item 138, D50)
+# The APK builder
 
-Status: **slices 1 to 3 built** (rounds 220, 221, 224), then **frozen** by the owner (2026-12-05): on the
+Status: **slices 1 to 3 built**, then **frozen** by the owner (2026-12-05): on the
 PC only the command line is offered (`oot3d-builder build`, `shell`); the window stays in the tree,
 unoffered, and the AppImage (slice 4) is not pursued. This file is the design the slices of item 138
 were briefed from; each slice updated it with what it actually built (the "built" sections below).
@@ -71,7 +71,7 @@ rom.cci  ─► romtool verif / elf / romfs-range ─► assets/game/code.elf   
    `docs/reference/` before code relies on it. On first use the builder makes an RSA-2048 key and a
    self-signed certificate in the user's config directory (`~/.config/oot3d-builder/` on Linux) and
    reuses it, so a new build installs as an update. Without it, a new build installs only after an
-   uninstall; since ROADMAP item 140 the saves outlive that (below, "Saves"), so the window's key
+   uninstall; the saves outlive that (below, "Saves"), so the window's key
    panel is a calm note with an optional export, no longer a warning.
 
 ## What changes in the app
@@ -89,7 +89,7 @@ rom.cci  ─► romtool verif / elf / romfs-range ─► assets/game/code.elf   
   today. `app.cpp`'s `plain_name` accepts only names in `files/`; the packaged case gets its own
   checked path (exactly the app's `sourceDir`), never a path taken from the extras.
 
-## Saves (ROADMAP item 140)
+## Saves
 
 A packaged game keeps its saves in shared storage, `Okarina-RGDS/saves` (on the RG DS
 `/storage/emulated/0/Okarina-RGDS/saves/savedata/`), which an uninstall keeps; the owner chose
@@ -102,7 +102,7 @@ this (2026-12-05, option B) over a fixed public key and an in-app export.
 - **Path.** `Main.java` derives it from `Environment.getExternalStorageDirectory()`, never from an
   extra; `app.cpp` takes it only for a packaged game and only in the shape
   `/storage/.../Okarina-RGDS/saves`, and refuses a symlink or a non-directory
-  (`app/jni/shared_save.h`). The round-128 checks of a private directory (0700, own uid) cannot
+  (`app/jni/shared_save.h`). The checks of a private directory (0700, own uid) cannot
   hold on shared storage: any app with all files access can change these files. That is the
   price of a folder the player can see and keep.
 - **Moving over.** Saves a packaged game kept in `files/save/savedata` before are copied once
@@ -128,7 +128,7 @@ this (2026-12-05, option B) over a fixed public key and an in-app export.
   prompt there too (`appops`: default mode allow) and found a save that was in the folder. Its
   savestates: `docs/savestate.md`, "Checked on the RG DDS".
 
-## The second way: the import on the RG DS (ROADMAP D51, item 144)
+## The second way: the import on the RG DS
 
 Built (owner 2026-12-05; item 144, closed that day): see "Slice 3 built", "Slice 4 built" and "Slice 5 built" below; the paragraphs here are the design they were briefed from. Beside this builder, a player can install one
 shell APK and import their own decrypted ROM on the RG DS itself, with no computer tool. The
@@ -150,7 +150,7 @@ builder stays; both ways are one app and one template.
   keep `files/game/` and need no new import. It has the same package as a built APK but another
   signer, so moving between the ways needs an uninstall. The saves survive that ("Saves" above);
   an imported game counts as packaged for them.
-- **What it gives up.** The launcher shows our own icon, not the ROM's (round 222 applies to
+- **What it gives up.** The launcher shows our own icon, not the ROM's (the launcher icon change applies to
   built APKs only).
 - **Not done here.** Nothing is built on the device: no zip, no signing, no package install.
   Publishing the shell is H17's question, as for the AppImage.
@@ -182,9 +182,7 @@ builder stays; both ways are one app and one template.
   gone activity's stop cannot end the next one's. `romtool import <rom> --out DIR` runs the same
   from a shell. A refusal's detail is cut before any `expected <hex>` (no ROM bytes in logs).
 - **Saves**: an imported game counts as packaged for item 140 (`Okarina-RGDS/saves`, `states`).
-- Not in this slice: the signed shell ("Slice 5 built") and item 141's program list, which a packaged
-  or imported game links into `files/shader-cache` before its first run (`app/jni/shaders.cpp`). The
-  settings screen: "Slice 4 built".
+- The signed shell and settings screen are described below.
 
 ## Slice 4 built (item 144, the settings on the device)
 
@@ -283,7 +281,7 @@ builder window's, nothing of the game's menus.
 
 Mac and Windows packages; other Android devices or one-screen layouts; other revisions, `.cia`/`.cxi` files and regions beyond US, Europe and Japan (D52); the savestates' menu (D43).
 
-## Slice 1 built (round 220)
+## Slice 1 built
 
 Differs from the design above:
 
@@ -305,7 +303,7 @@ Differs from the design above:
   <settings.properties> <out.apk>` (zip, `zip -0` for `romfs.bin`, zipalign, apksigner with the
   SDK's debug key), tested by `tests/app/check-template.sh` with synthetic data.
 
-## Slice 2 built (round 221)
+## Slice 2 built
 
 `builder/oot3d_builder/` (`python3 builder/oot3d-builder build …` in a checkout; `pyproject.toml`
 for an install). Differs from or adds to the design above:
@@ -336,7 +334,7 @@ for an install). Differs from or adds to the design above:
   always written, `audio` always 1.
 - Tests: `tests/builder/` (area `builder`, needs the SDK's apksigner and zipalign).
 
-## The launcher icon (round 222)
+## The launcher icon
 
 - The template is format 2: the activity is MAIN/LAUNCHER, the application's icon is
   `res/mipmap-mdpi-v4/ic_launcher.png` (STORED, `aapt2 compile --no-crunch`), a placeholder of our
@@ -351,7 +349,7 @@ for an install). Differs from or adds to the design above:
   may be used; nothing of it is in the repository). A ROM without one keeps the placeholder.
 - The label stays "Okarina RGDS" (the project's name since D61).
 
-## Slice 3 built (round 224)
+## Slice 3 built
 
 **Frozen** (owner 2026-12-05): on the PC only the command line is offered (`oot3d-builder build`,
 `shell`); no command prints the usage, and nothing opens the window. `gui.py` stays as built below,
@@ -363,7 +361,7 @@ command needs no PySide6. The layout is the reviewed mockup's (v3): one screen, 
 and "Save to" on the left, the state and the console on the right, the actions in the footer;
 system fonts. The background is the mockup's stone (`stone.jpg`, generated for this project, owner
 2026-12-05; 1024 px at quality 88 from the 2048 px original), at 1:1 and repeated as the
-mockup's CSS did; the panels are see-through over it (round 225).
+mockup's CSS did; the panels are see-through over it.
 
 - States: no ROM, checking, refused, ready, building (percent and bar), failed, done. The ROM is
   checked on pick in a worker (`rom.verify`, the same checks as the build), so "Your ROM passed
@@ -399,7 +397,7 @@ mockup's CSS did; the panels are see-through over it (round 225).
 - Tests: `tests/builder/gui_check.py` (offscreen, 52 checks, screenshots of each state under
   `build/fixtures/builder/gui/shots/`) and `tests/builder/core_check.py` (the kinds, progress,
   cancel). Without PySide6 the area fails.
-- Not done (docs/findings.md): toggles are announced as buttons, not switches; disabled buttons
+- Not done: toggles are announced as buttons, not switches; disabled buttons
   keep the pointer cursor; contrast is unmeasured; the console shows ~4 lines in the done
   state with the key panel; the window has not been run on a real desktop by the owner yet.
   From review 224 (non-blockers): a ROM made unreadable after the pick fails as "could not be
@@ -414,7 +412,7 @@ mockup's CSS did; the panels are see-through over it (round 225).
 
 ## Builder APK screens (item 155 step 4)
 
-Built in round 272 (host only; the device run follows the merge).
+Built (host only; the device run follows the merge).
 
 - **The dump on the device.** The builder no longer needs a `code.elf` from the PC: its own JNI
   library (`builder-apk/jni/dump.cpp` → `lib/arm64-v8a/liboot3dbuilder.so`) runs romtool's core
@@ -426,7 +424,7 @@ Built in round 272 (host only; the device run follows the merge).
   key, given the core's deflate bytes, icon IDAT and settings comment line (`tests/builder-apk`
   (6), synthetic dumps with and without an icon; once on the real dump on the host, 474 MB,
   identical). A refused dump leaves no `code.elf` behind.
-- **One engine.** `Engine.java` (from round 266's `Drive`) does the work for both faces: the adb
+- **One engine.** `Engine.java` (formerly `Drive`) does the work for both faces: the adb
   driver `Drive` and the screens. States as before, plus `CHECKING`/`CHECKED`/`REFUSED <kind>`,
   `NO-SPACE` (under 1.4 GiB free, `Flow.NEED_BYTES`, after S36's 1.35 GiB peak) and `CANCELLED`
   (the install or uninstall dialog cancelled; it was `FAILED`).
@@ -452,7 +450,7 @@ Built in round 272 (host only; the device run follows the merge).
 
 ## Settings in a built game (item 155 step 5)
 
-Built in round 273 (host only), after D58: settings the game can change at run time are
+Built (host only), after D58: settings the game can change at run time are
 overridden in the game's own storage; the builder's values stay the defaults.
 
 - **The file.** `files/settings-override.properties` in the game's private storage holds only the
@@ -478,47 +476,9 @@ overridden in the game's own storage; the builder's values stay the defaults.
   override and keeps `files/settings.properties` as before; so does the builder APK's own screen.
 - Not seen yet: any of it on the RG DS.
 
-## The shader cache in the APK
+## Shader preparation
 
-The first start on the RG DS builds 1080 shader programs, which takes 18 s from an empty cache
-(2026-12-16). The game links the pairs of them while it is played, 1.8 s each on a thread of their
-own ([graphics](architecture/06-graphics.md), "The pairs, linked in play"). A pack saves both: the
-wait, and the pairs that the pulled cache already has. The measurements below are older, when the
-first start linked 3188 programs, pairs among them.
-A PC cannot do that work: only the device's own Mali driver makes binaries that it loads again. But
-a cache that one start has made can go into the next APK:
-
-```bash
-sh tools/shader-cache.sh pull                       # from dev.okarina.game to build/shader-cache
-python3 builder/oot3d-builder build --rom <rom> --out <apk> --shader-cache build/shader-cache
-```
-
-- The pull only reads. It needs a game that has finished its first start, and a root shell over
-  adb (the RG DS has one) or a debuggable app.
-- The builder writes `assets/game/shader-cache.pack`, STORED (`builder/oot3d_builder/shaderpack.py`;
-  the layout is in `app/jni/shader_pack.h`). The APK grows by the cache's size, 101 MB in the
-  measurement below. The binaries would deflate to less than half, but reading them would bring
-  zlib into the app.
-- Before each link the app looks the program's key up in the pack and copies the file. After a
-  whole list it copies the rest of the pack too: programs that the list misses and an earlier run
-  linked in play.
-- A key holds the program's text and the driver's strings. With another graphics driver, or after a
-  change to our shader translation, the app does not find its keys and builds the programs itself.
-  Pull again after such a first start.
-- The pack holds what the pulled cache holds. Since 2026-12-16 the first start of a new build
-  deletes the binaries of older ones, so a cache pulled after it has no leftovers (before: 127 of
-  3315 files in the measurement).
-- The shaders come from the game. The cache stays out of git, and the APK is for the player's own
-  use, as before.
-
-| First start on the RG DS, USA Rev 1, empty cache (2026-12-15) | Time to the run's start |
-| --- | --- |
-| without a pack | 16.9 min |
-| with the pack of the same driver: 3188 of 3188 programs from it, none linked | 5.4 s |
-| the second start | 0.2 s |
-
-With a pack whose keys were changed, as another driver's are, the same start linked its programs
-itself (1115 of 3188 after about 45 s, then we ended it).
-
-The command line has this option. The frozen window, the builder on the RG DS and the import on the
-device do not.
+Vulkan prepares shaders on the device and keeps its cache in private storage.
+Remove `--shader-cache DIR` from older build commands. The builder refuses
+that option before opening the ROM or changing the output APK. The old
+GLES programs cannot be used by Vulkan. See [Vulkan cache lifetimes](architecture/12-vulkan.md#separate-the-caches).

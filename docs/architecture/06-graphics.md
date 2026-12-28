@@ -1,10 +1,11 @@
 # Graphics
 
-This chapter explains how the game gives its pictures to the PICA200 and how the port draws them
-on the Mali-G52 of the RG DS. The guest process draws nothing. It records what the game gives to
-the GPU and sends that record over the boundary. The renderer in the app process converts it into
-GLES calls. The app's render thread is the largest cost of the port, so most of the performance
-work is here too (see [Performance](09-performance.md)).
+The guest records PICA200 commands and sends them across the boundary to the app.
+The Linux and Android players use [Vulkan](12-vulkan.md) to render and present both screens.
+
+This chapter covers the shared command stream and the GLES reference renderer used in
+host tests. The GLES measurements describe earlier runs on the RG DS's Mali-G52
+(see [Performance](09-performance.md)).
 
 ## How the game talks to the PICA200
 

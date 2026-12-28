@@ -44,6 +44,9 @@ if sh tests/app/check-core-portable.sh "$FIX/app-core-portable" >"$FIX/app-core-
 else
   echo "FAIL: the app's core without Android:"; sed 's/^/      /' "$FIX/app-core-portable.txt"; fail=1
 fi
+if ! sh tests/app/check-android-redraw.sh "$FIX/app-android-redraw"; then
+  echo "FAIL: Android Vulkan panel retries and menu resize"; fail=1
+fi
 # --- item 168: the links before play without Android (app/jni/shader_link.cpp, shared by
 # shaders.cpp's JNI and okarina-linux's shaders_linux.cpp), the same check.
 if sh tests/app/check-core-portable.sh "$FIX/app-shader-link-portable" app/jni/shader_link.cpp >"$FIX/app-shader-link-portable.txt" 2>&1 &&
@@ -52,16 +55,15 @@ if sh tests/app/check-core-portable.sh "$FIX/app-shader-link-portable" app/jni/s
 else
   echo "FAIL: the links before play without Android:"; sed 's/^/      /' "$FIX/app-shader-link-portable.txt"; fail=1
 fi
-# --- item 147 slice 2b (D63): okarina-linux cross-built for aarch64 glibc in the arm64 container
-# (tools/linux/build.sh), loaded there: an AArch64 ELF that prints its usage and refuses a device
-# without KMS by name. Skipped by name where the container image is missing.
+# Build with the cached Debian sysroot or extract it from the arm64 image.
+# QEMU runs the Vulkan player with the packaged loader and a non-KMS device.
 if ! sh tools/linux/build.sh --check >/dev/null 2>&1; then
-  echo "skip: okarina-linux cross-build: no arm64 container"
+  echo "skip: okarina-linux cross-build: missing cross-build tools or Debian sysroot and image"
 elif sh tools/linux/build.sh build/linux-arm64 >"$FIX/app-linux-build.txt" 2>&1 &&
      grep -q '^usage: okarina-linux ' "$FIX/app-linux-build.txt" &&
      grep -q '^FAIL kms: /dev/null has no KMS resources' "$FIX/app-linux-build.txt" &&
      [ "$(python3 -c 'import sys; d=open(sys.argv[1],"rb").read(20); print(d[:4]==b"\x7fELF" and d[4]==2 and int.from_bytes(d[18:20],"little")==183)' build/linux-arm64/okarina-linux)" = True ]; then
-  echo "ok:   okarina-linux cross-built for aarch64 glibc (arm64 Debian 12 container): an AArch64 ELF that runs there, prints its usage and refuses a device without KMS by name"
+  echo "ok:   okarina-linux cross-built for aarch64 glibc (Debian 12 sysroot): an AArch64 ELF that runs under QEMU, prints its usage and refuses a device without KMS by name"
 else
   echo "FAIL: okarina-linux cross-build:"; sed 's/^/      /' "$FIX/app-linux-build.txt" | tail -n 12; fail=1
 fi
@@ -237,6 +239,14 @@ mkdir -p "$FIX/guest-file"
 timeout -s KILL 60 "$BUILD/app/t_guest_file" "$FIX/guest-file" >"$FIX/t_guest_file.txt" 2>&1; tgf=$?
 mkdir -p "$FIX/linux-audio"
 timeout -s KILL 60 "$BUILD/app/t_linux_audio" "$FIX/linux-audio" >"$FIX/t_linux_audio.txt" 2>&1; tla=$?
+mkdir -p "$FIX/vulkan-display"
+if timeout -s KILL 30 "$BUILD/app/t_vulkan_display" "$FIX/vulkan-display" "$BUILD/app/fake_guest" \
+    >"$FIX/t_vulkan_display.txt" 2>&1; then
+  echo "ok:   Vulkan panel placement, flips, menu, lid, screenshots and counter over fake DRM"
+else
+  echo "FAIL: t_vulkan_display:"; tail -n 20 "$FIX/t_vulkan_display.txt"; fail=1
+fi
+
 # t_linux_core measures time on the host's clock beside the other areas, so a run that fails is run
 # once more, as t_app's timing cases below: a host that stops the test for 30 ms breaks its cadence
 # (measured 2026-12-19). A run that fails twice is a failure, and the retry is named in the output.
@@ -346,11 +356,11 @@ if javac --release 11 -Xlint:-options -d "$SJ" app/src/dev/okarina/app/Settings.
 else
   echo "FAIL: SettingsTest:"; cat "$SJ/javac.txt" "$SJ/run.txt" 2>/dev/null | sed 's/^/      /' | tail -n 12; fail=1
 fi
-# ROADMAP item 141 slice 2: the screen of the links before play (Shaders.java on the host JVM).
+# Vulkan startup and preparation progress on the host JVM.
 HJ=$FIX/app-shaders; rm -rf "$HJ"; mkdir -p "$HJ"
 if javac --release 11 -Xlint:-options -d "$HJ" app/src/dev/okarina/app/Shaders.java tests/app/ShadersTest.java >"$HJ/javac.txt" 2>&1 &&
    java -cp "$HJ" dev.okarina.app.ShadersTest >"$HJ/run.txt" 2>&1 && [ "$(tail -n 1 "$HJ/run.txt")" = "PASS shaders" ]; then
-  echo "ok:   the screen of the links before play: shown only while the list is made or linked (a matching stamp: none), shaders.cpp's result parsed (none is a failure), the bar's per mille, its words in English and German (ShadersTest)"
+  echo "ok:   Vulkan launch modes, preparation phases, progress and labels (ShadersTest)"
 else
   echo "FAIL: ShadersTest:"; cat "$HJ/javac.txt" "$HJ/run.txt" 2>/dev/null | sed 's/^/      /' | tail -n 12; fail=1
 fi

@@ -1,10 +1,15 @@
-// The panels of okarina-linux (ROADMAP item 147, D63): which DRM connector shows which 3DS
+// The panels of okarina-linux: which DRM connector shows which 3DS
 // screen, on which CRTC and in which mode, and the presents to them by KMS page flips. The logic
 // here sees the device only through Ops - on the device drm_ops.cpp over libdrm and libgbm, in
 // the host tests a fake (tests/app/t_linux_kms.cpp) - so that the choice, the order of the mode
 // set and the flips and every refusal run on the host.
 //
-// The present of one panel (Screens::present, after eglSwapBuffers on its GBM surface): the
+// Vulkan registers four linear DMA-BUFs per panel once. The same queue then
+// carries pointers to these images in place of GBM buffers. The flip thread
+// checks the producer fence before submitting a flip. Only a replacing flip
+// event makes the previous image available again.
+//
+// The GLES present of one panel (Screens::present, after eglSwapBuffers on its GBM surface): the
 // panel's last flip is waited for (its DRM event), the surface's new front buffer is locked and
 // made a framebuffer, and that buffer is scanned out - by a mode set on the panel's first present
 // (drmModeSetCrtc: "executed immediately"), then by a page flip, which "schedules your page-flip
@@ -115,14 +120,19 @@ struct Ops {
   // CLOCK_MONOTONIC now, in ns; and a sleep until CLOCK_MONOTONIC time t (ns).
   int64_t (*now)(void* ctx);
   void (*sleep_until)(void* ctx, int64_t t);
+  int (*import_fb)(void* ctx, const Panel& panel, int fd, uint32_t pitch, uint32_t offset,
+                   bool bgra, uint32_t* fb) = nullptr;
+  int (*remove_fb)(void* ctx, uint32_t fb) = nullptr;
+  // A readable sync file can carry a GPU error. Positive for success.
+  int (*sync_status)(int fd) = nullptr;
 };
 
 // The two panels' surfaces and presents. The platform calls it on the core's present lock only
 // (app_core.h: window_surface, swap, release_window), and its display clock on the render thread
 // (app_core.h: frame_times_on .. present_at), which holds that lock at a present. With kFlipThread
 // a thread of its own submits the held flips; the panels' state is then shared with it under mu_.
-// Every GBM call and every read of the device's events stays on the calling (render) thread: the
-// flip thread only sleeps, reads the clock and submits page flips.
+// GBM stays on the render thread. In threaded mode the flip thread reads
+// events, checks producer fences and submits page flips.
 //
 // The display clock (app_core.h "The display's clock", on Linux; platform_linux.cpp): each swap
 // presented on a panel is a frame, numbered from 1 per surface. Its present time is its flip's
@@ -216,6 +226,12 @@ class Screens {
   Screens& operator=(const Screens&) = delete;
   ~Screens();
   void open(const Ops& ops, const Panel panels[2], int flip = kFlipPaired);
+  // Linear Vulkan images (vulkan_kms.h), sharing the GBM flip queue and clock.
+  static constexpr int kImages = 4;
+  const Panel& panel(int i) const { return panel_[i]; }
+  bool register_image(int i, int slot, int fd, uint32_t pitch, uint32_t offset, bool bgra);
+  int acquire(int i);
+  bool present_image(int i, int slot, int sync_fd);
   // Panel i's GBM surface in `format` (the EGL config's EGL_NATIVE_VISUAL_ID); null, logged,
   // when none can be made. Made once until release(i). A new surface's frames count from 1.
   void* surface(int i, uint32_t format);
@@ -271,6 +287,12 @@ class Screens {
     Screens* owner = nullptr;
     int index = 0;
     void* surface = nullptr;
+    uint32_t images[kImages] = {};  // framebuffer IDs, zero until registered
+    int registered = 0;
+    int acquired = -1;
+    int ready_fence = -1;
+    std::chrono::steady_clock::time_point fence_deadline;
+    bool lost = false;  // never reuse a panel with an unaccounted flip event
     void* shown = nullptr;    // the buffer scanned out
     void* queued = nullptr;   // the buffer of the flip in flight
     bool mode_set = false;    // the CRTC scans out this surface's buffers
@@ -305,11 +327,13 @@ class Screens {
     bool refused_logged = false, cut_logged = false, late_logged = false;
   };
   using Lock = std::unique_lock<std::mutex>;
+  void reset_clock(State& st);
+  bool present_locked(Lock& l, int i, int sync_fd);
   void record(State& st, uint64_t id, int64_t t);
   bool wait_flip(Lock& l, int i);
   bool wait_thread(Lock& l, int i, bool flight);
   void give_back(State& st);
-  bool present_one(Lock& l, int i, int64_t due);
+  bool present_one(Lock& l, int i, int64_t due, int sync_fd);
   bool submit_ready();
   void flip_loop();
   void stop_thread();
@@ -317,7 +341,7 @@ class Screens {
   void hold_until(int64_t t);
   int wait_event(int timeout_ms);
   void* lock_front(void* surface);
-  void release_bo(void* surface, void* bo);
+  void release_bo(State& st, void* bo);
   int framebuffer(void* bo, uint32_t* fb);
   int set_crtc(const Panel& p, uint32_t fb);
   int page_flip(uint32_t crtc_id, uint32_t fb, void* data);

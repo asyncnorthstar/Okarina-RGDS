@@ -66,8 +66,8 @@ void observe(const shaderlist::Row &r, uint64_t hash, bool alpha, bool fog) {
     ranks[{Fixed{5,1,513,0,1,770,1,770,1,32779,32779,15},0,hash}] += 18;
     return;
   }
-  constexpr int factors[] = {0,1,768,769,774,775,770,771,772,773,32769,32770,32771,32772};
-  constexpr int ops[] = {32774,32778,32779,32775,32776};
+  // Recipe blend fields use the same PICA indices as live draws.
+  const auto &ops = scene_format::kBlendEquations;
   unsigned blend = 0;
   for (unsigned i = 0; i < r.n; ++i)
     if (r.words[i].reg == 0x101) blend = r.words[i].value;
@@ -76,11 +76,11 @@ void observe(const shaderlist::Row &r, uint64_t hash, bool alpha, bool fog) {
   auto factor = [&](int shift) {
     unsigned i = blend >> shift & 15;
     TEST(i < 14);
-    return factors[i];
+    return int(scene_format::kBlendFactors[i]);
   };
   Fixed state{4, r.cull == 1, r.test ? r.depth : 519, r.test && r.write, blend != 0x01010000,
-              factor(16), factor(20), factor(24), factor(28), ops[blend & 255],
-              ops[blend >> 8 & 255], alpha ? 7 : 15};
+              factor(16), factor(20), factor(24), factor(28), int(ops[blend & 255]),
+              int(ops[blend >> 8 & 255]), alpha ? 7 : 15};
   // Keep the host ranking for shared UI, frequent actors and overrides.
   auto prefix = [&](const char *s) { return !strncmp(r.archive, s, strlen(s)); };
   unsigned weight = prefix("/actor/") ? 4 : 2;

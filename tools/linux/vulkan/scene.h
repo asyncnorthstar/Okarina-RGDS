@@ -43,17 +43,39 @@ enum {
 #else
   Block = 3072,
 #endif
-#ifndef __ANDROID__
+#ifndef OKARINA_VK_DISPLAY
   Width = 480,
   Height = 800,
   BottomHeight = 640
 #endif
 };
-#ifdef __ANDROID__
-#define Width (240 * PanelScale)
-#define Height (400 * PanelScale)
-#define BottomHeight (320 * PanelScale)
+#ifdef OKARINA_VK_DISPLAY
+#define Width PanelWidth(0)
+#define Height PanelHeight(0)
+#define BottomHeight PanelHeight(1)
 #endif
+#ifdef __cplusplus
+// State and Texture keep the original capture's numeric codes. Material
+// lookups and cached recipes compare these values before Vulkan translation.
+namespace scene_format {
+constexpr int kTriangles = 4, kTriangleStrip = 5;
+constexpr int kRepeat = 10497, kMirror = 33648, kClamp = 33071;
+constexpr int kNearest = 9728, kLinear = 9729;
+// In Texture.min, bit 0 selects linear texels and bit 1 linear mip filtering
+// (play-samplers.h).
+constexpr int kNearestMipNearest = 9984, kLinearMipNearest = 9985;
+constexpr int kNearestMipLinear = 9986, kLinearMipLinear = 9987;
+
+// Indexed by the PICA register fields, in the same order as shaderlist.cpp
+// (kCompares, kBlendFactors and the five supported kBlendEqs).
+constexpr int kAlways = 519, kZero = 0, kOne = 1, kAdd = 32774;
+constexpr uint32_t kDepthFuncs[] = {512, kAlways, 514, 517, 513, 515, 516, 518};
+constexpr uint32_t kBlendFactors[] = {
+    kZero, kOne, 768, 769, 774, 775, 770, 771, 772, 773, 32769, 32770, 32771, 32772};
+constexpr uint32_t kBlendEquations[] = {kAdd, 32778, 32779, 32775, 32776};
+} // namespace scene_format
+#endif
+
 typedef struct {
   int w, h, min, mag, s, t, lo, hi, offset;
 #ifdef PLUS_VULKAN

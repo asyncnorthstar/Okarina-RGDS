@@ -1,7 +1,6 @@
 // okarina-linux (D63): the app's portable core (app/jni/app.cpp, app_core.h) on
-// Linux - the RG DS under BananaOS. The two 3DS screens go to two DRM connectors by KMS, each a
-// GBM surface with an EGL window surface on EGL_PLATFORM_GBM_KHR
-// (`docs/reference/EGL_KHR_platform_gbm - Khronos.txt`), shown by page flips and paced and
+// Linux - the RG DS under BananaOS. The two 3DS screens go to two DRM connectors by KMS,
+// using either direct Vulkan scan-out or an EGL window on GBM. Page flips are paced and
 // measured on their events (kms.h, platform_linux.cpp); the log goes to stderr by a thread of its
 // own (log_ring.h); the run is the core's, started from the command line (cli.h) and ended by its
 // own end, SIGINT, SIGTERM or the home key. The sound goes to an ALSA PCM (audio_alsa.cpp); the
@@ -23,8 +22,10 @@
 //   Android ends a task left in the background.
 //   Volume: not read - bananad holds gpio-keys-volume (BananaOS 0.5.0, /proc/<pid>/fd on the
 //   RG DS Plus, 2026-12-11) and sets the volume itself; okarina-linux does not fight it.
+#ifndef OKARINA_VK_DISPLAY
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
+#endif
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -47,7 +48,9 @@
 #include "message.h"
 #include "pcm.h"
 #include "platform_linux.h"
+#ifndef OKARINA_VK_DISPLAY
 #include "prelink.h"
+#endif
 
 namespace {
 kms::Device* g_device = nullptr;
@@ -81,12 +84,14 @@ extern "C" void play_progress(unsigned done, unsigned total, int stages) {
 }
 #endif
 
+#ifndef OKARINA_VK_DISPLAY
 // The EGL display of the GBM device; the other platform functions are platform_linux.cpp's.
 namespace platform {
 EGLDisplay egl_display() {
   return eglGetPlatformDisplay(EGL_PLATFORM_GBM_KHR, kms::gbm(g_device), nullptr);
 }
 }  // namespace platform
+#endif
 
 int main(int argc, char** argv) {
   if (!log_ring::start(2)) LOG("log: no thread for it: each line is written by its caller");
@@ -182,6 +187,7 @@ int main(int argc, char** argv) {
     LOG("okarina-linux: input check ended");
     return 0;
   }
+#ifndef OKARINA_VK_DISPLAY
   // The first start links the program list before the run (prelink.h):
   // after the Mesa cache is set (above) and before the run's KMS and GBM surfaces exist, so its
   // text has the panels to itself. Whatever it returns, the run starts (a program not linked
@@ -190,6 +196,7 @@ int main(int argc, char** argv) {
   if (!getenv("DUAL_SCREEN"))
 #endif
     prelink::run(g_device, panels, o.files, o.romfs, o.image, &g_signal);
+#endif
   if (g_signal.load() != 0) {
     LOG("okarina-linux: signal %d before the run: nothing started", g_signal.load());
     kms::device_close(g_device);
@@ -223,6 +230,10 @@ int main(int argc, char** argv) {
         chosen.dead_zone, menu::language_name(chosen.language));
   }
   core::Start a = cli::start(o, source, sizeof source);
+#ifdef OKARINA_VK_DISPLAY
+  a.vulkan = 1;
+  if (a.native_res < 0) a.native_res = 2;
+#endif
   if (have_settings && chosen.counter != 0) a.counter_on = 1;
   const uint32_t panel_w[2] = {panels[0].width, panels[1].width},
                  panel_h[2] = {panels[0].height, panels[1].height};

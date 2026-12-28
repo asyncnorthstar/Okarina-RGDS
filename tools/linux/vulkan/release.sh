@@ -1,8 +1,10 @@
 #!/bin/sh
-# Build the Linux Vulkan player against the same arm64 headers as the GLES player.
+# A standalone build puts everything under vulkan/. The package builder
+# sources this script with a separate player directory and reuses the toolchain.
 # The host NDK provides Clang and LLD. Only the guest uses the Android ABI.
 set -eu
 out=$1/vulkan
+player=${3:-$out}
 deps=$PWD/build/linux-vulkan
 sys=$deps/sysroot
 ndk=${ANDROID_NDK:-$HOME/Tools/android-sdk/ndk/27.2.12479018}/toolchains/llvm/prebuilt/linux-x86_64
@@ -16,14 +18,14 @@ if [ ! -f "$sys/.ready" ]; then
   touch "$sys/.ready"
 fi
 lib=$deps/usr/lib/aarch64-linux-gnu
-base="--target=aarch64-linux-gnu --sysroot=$sys --gcc-toolchain=$sys/usr -D__GBM__ -I$sys/usr/include/libdrm -idirafter $deps/usr/include"
+base="--target=aarch64-linux-gnu --sysroot=$sys --gcc-toolchain=$sys/usr -I$sys/usr/include/libdrm -idirafter $deps/usr/include"
 export CC="$ndk/bin/clang $base" CXX="$ndk/bin/clang++ $base"
 export GAME_LDFLAGS="-fuse-ld=lld -Wl,--allow-shlib-undefined -L$lib $lib/libc.so.6"
 # No ROM-specific catalogue in a distribution build.
 unset PLAY_ROM PLAY_CATALOG PLAY_RECIPES
-PLUS_VULKAN=1 TUNE_PLUS=1 LINUX_PLAYER="$out" bash tools/linux/vulkan/game-build.sh
-BOSS_GAME=1 sh tools/build-guest.sh "$out"
-cp "$out/guest" "$out/libguest.so"
+PLUS_VULKAN=1 TUNE_PLUS=1 LINUX_PLAYER="$player" bash tools/linux/vulkan/game-build.sh
+BOSS_GAME=1 sh tools/build-guest.sh "$player"
+cp "$player/guest" "$player/libguest.so"
 cp "$deps/usr/share/vulkan/icd.d/panfrost_icd.json" "$out/pan.json"
 cp "$deps/NOTICES.txt" "$out/"
 . tools/linux/vulkan/libraries.sh

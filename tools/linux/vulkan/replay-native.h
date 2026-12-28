@@ -17,7 +17,10 @@ uint32_t transfer(uint32_t address, uint32_t texture, uint32_t width,
                   uint32_t height);
 void draw(const pica::Gpu &gpu, const pica::Draw &d,
           const pica::Framebuffer &fb, const uint8_t *vram,
-          const uint8_t *linear, targets::Targets &targets, vshader::Cache &vs,
-          fshader::Cache &fs, hud::Classifier &hud, const uint32_t *depth,
+          const uint8_t *linear,
+#ifndef OKARINA_VK_DISPLAY
+          targets::Targets &targets, vshader::Cache &vs, fshader::Cache &fs,
+#endif
+          hud::Classifier &hud, const uint32_t *depth,
           const uint32_t *factors, const uint32_t *eq);
 } // namespace boss

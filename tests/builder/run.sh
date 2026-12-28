@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/builder: the APK builder (builder/oot3d_builder, ROADMAP item 138, docs/builder.md) on
+# tests/builder: the APK builder (builder/oot3d_builder, docs/builder.md) on
 # synthetic card images and templates (tests/builder/make_fixtures.py; no ROM data).
 # Run by tests/run.sh, or alone: sh tests/builder/run.sh
 # With the Android SDK (ANDROID_SDK, default $HOME/Tools/android-sdk) apksigner and zipalign
@@ -106,29 +106,6 @@ expect 0 "a repeat of the first build passes" bld "$B/out/a2.apk" "$B/aqee.cci"
 cmp -s "$B/out/a.apk" "$B/out/a2.apk" && echo "ok:   the same inputs and key give the same APK, byte for byte" ||
   { echo "FAIL: two builds of the same inputs differ"; fail=1; }
 
-# (2b) --shader-cache: a cache pulled from a device goes in as one STORED pack; a file cut short is
-# left out and told, files of other names are not looked at.
-mkdir -p "$B/cache" "$B/cache-cut" "$B/cache-none"
-python3 - "$B/cache" <<'PY'
-import struct, sys
-for i, n in ((0xFEDCBA9876543210, 900), (0x11, 33), (0x2222, 5000)):
-    with open(f"{sys.argv[1]}/{i:016x}.bin", "wb") as f:
-        f.write(b"PICABIN1" + struct.pack("<II", 0x8F61, n) + bytes((i + k) & 255 for k in range(n)))
-PY
-echo "shader-list 2" >"$B/cache/list.stamp"
-cp "$B/cache/"* "$B/cache-cut/"
-head -c 400 "$B/cache/0000000000002222.bin" >"$B/cache-cut/0000000000003333.bin"
-expect 0 "a build with a shader cache passes" bld "$B/out/s.apk" "$B/aqee.cci" --shader-cache "$B/cache"
-check "with a shader cache" "$B/out/s.apk" "$DEFAULTS" --icon rom --shaders "$B/cache"
-verify "build with a shader cache" "$B/out/s.apk"
-expect 0 "a shader cache with a file cut short passes" bld "$B/out/s2.apk" "$B/aqee.cci" --shader-cache "$B/cache-cut"
-case "$LAST_OUT" in
-  *"1 files left out, not whole: 0000000000003333.bin"*) echo "ok:   the build names the file it left out" ;;
-  *) echo "FAIL: the file cut short is not named: $LAST_OUT"; fail=1 ;;
-esac
-cmp -s "$B/out/s.apk" "$B/out/s2.apk" && echo "ok:   without it the pack is the whole cache's, byte for byte" ||
-  { echo "FAIL: the cut file changed the APK"; fail=1; }
-
 # (3) Refusals: each by name, exit 1, nothing written, an older file at the output kept.
 echo "older file" >"$B/out/keep.apk"
 refuse() { # refuse <label> <text in the message> <rom> [args...]
@@ -155,8 +132,7 @@ refuse "a template with game data is refused" "already holds assets/game/romfs.b
 for gone in --no-sound --sound --hud --no-hud --panel --no-panel; do
   expect 2 "the removed switch $gone is refused" bld "$B/out/keep.apk" "$B/aqee.cci" $gone
 done
-refuse "a folder without shader binaries is refused" "holds no shader binaries" "$B/aqee.cci" --shader-cache "$B/cache-none"
-refuse "a shader cache that is no folder is refused" "is not a folder" "$B/aqee.cci" --shader-cache "$B/no-such"
+refuse "legacy GLES caches are refused" "remove --shader-cache: Vulkan" "$B/aqee.cci" --shader-cache "$B"
 refuse "a gyro sensitivity out of range is refused" "1-1000" "$B/aqee.cci" --gyro-sens 0
 # The output never replaces an input: the dump, the template; a directory is not an output.
 cp "$B/aqee.cci" "$B/out/dump.cci"; cp "$B/template.apk" "$B/out/tpl.apk"
@@ -221,7 +197,7 @@ if python3 tests/builder/sign_check.py "$B/sign" $AS >"$B/sign.txt" 2>&1 && grep
 else
   echo "FAIL: the signer's check:"; sed 's/^/      /' "$B/sign.txt"; fail=1
 fi
-# (6) Round 221's falsification (tests/builder/sign_falsify.py): the key's first run raced by
+# (6) Falsification (tests/builder/sign_falsify.py): the key's first run raced by
 # several processes, a certificate of another key, bytes before the end record, and with the SDK
 # section 1 of whole MiBs, a central directory over 2 MiB, alignment kept.
 AZ=""
@@ -233,7 +209,7 @@ else
   echo "FAIL: the signer's falsification:"; sed 's/^/      /' "$B/falsify.txt"; fail=1
 fi
 
-# (6b) The release shell (ROADMAP item 144 slice 5): `oot3d-builder shell` signs the template as
+# (6b) The release shell: `oot3d-builder shell` signs the template as
 # it is with the existing key; the builder takes the signed shell as its template and drops the
 # shell's signing block, so a build from it is the build from the unsigned template, byte for byte.
 shell() { python3 "$BUILDER/oot3d-builder" shell "$@"; }
