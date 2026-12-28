@@ -613,6 +613,19 @@ void draw(const pica::Gpu &gpu, const pica::Draw &d,
   TEST(frame.draws < MaxDraws && d.count && d.count <= 65536);
   const bool bottom = fb.height == 320;
   TEST((bottom ? dual : fb.height == 400) && (fb.width == 240 || fb.width == 480));
+  bool repeat;
+  auto &state = select_state(gpu, repeat);
+  state_hits += repeat;
+  ++state_total;
+  // Never discards every fragment. Leave the source in VRAM or in
+  // its retained panel until a drawable command actually replaces it.
+  if (!repeat) {
+    TEST(pica::fragment_config(gpu, &state.f) == pica::kNumRegs);
+    if (!state.f.alpha_func) {
+      state.valid = false;
+      return;
+    }
+  }
   // The title can populate both buffers of one screen in a single
   // record. Complete the old pass before recycling its command buffer.
   if (!pending && destination[bottom] >= 0) {
@@ -688,10 +701,6 @@ void draw(const pica::Gpu &gpu, const pica::Draw &d,
   table[mesh].last = frame.frame;
   vertices += d.count;
   drawTime.split(Geometry);
-  bool repeat;
-  auto &state = select_state(gpu, repeat);
-  state_hits += repeat;
-  ++state_total;
   auto &v = state.v;
   auto &c = state.c;
   auto &fog = state.fog;
@@ -717,13 +726,6 @@ void draw(const pica::Gpu &gpu, const pica::Draw &d,
     TEST(pica::vsh_config(gpu, &v) == pica::kNumRegs);
     TEST(pica::combiner_config(gpu, &c) == pica::kNumRegs);
     TEST(pica::fragment_ops(gpu) == pica::kNumRegs);
-    TEST(pica::fragment_config(gpu, &f) == pica::kNumRegs);
-    // With the Never alpha function every fragment is discarded, including
-    // the title demo's draw whose texture unit is disabled.
-    if (!f.alpha_func) {
-      state.valid = false;
-      return;
-    }
     TEST(pica::fog_config(gpu, &fog) == pica::kNumRegs);
     c.fog = fog.on;
     TEST(!c.lit || !c.lit_light[1][3] || pica::combiner_lit_mapped(c, v));
@@ -964,8 +966,11 @@ static struct LowerCache {
   }
 } lower_cache;
 
+static void transfer_empty(const pica::Transfer &t, uint32_t src, uint8_t *vram,
+                           uint8_t *dst, int screen, int slot, uint8_t crop_mode);
+
 void display_transfer(const pica::Transfer &t, uint32_t src,
-                      const uint8_t *dst) {
+                      uint8_t *vram, uint8_t *dst) {
   // At the Plus 2x scale the upper target already has the destination
   // width. Both transfers fetch one texel and reverse the row order.
   bool bottom = t.in_h == 320;
@@ -975,7 +980,11 @@ void display_transfer(const pica::Transfer &t, uint32_t src,
   const bool full = t.in_w == t.out_w &&
                     ((t.in_w == 240 && t.flags == 0x1000) ||
                      (t.in_w == 480 && t.flags == 0x1001000));
-  if (!dst || !pending || pending != src || drawing != int(bottom) ||
+  const bool empty = !pending;
+  const uint32_t bytes = t.in_w * t.in_h * 4;
+  if (!dst || src < pica::kVramPhysical ||
+      uint64_t(src) + bytes > pica::kVramPhysical + pica::kVramBytes ||
+      (!empty && (pending != src || drawing != int(bottom))) ||
       (!bottom && t.in_h != 400) || t.in_h != t.out_h || (!crop && !full)) {
     fprintf(stderr,
             "pica: STOP Vulkan DisplayTransfer %ux%u to %ux%u flags %08x src "
@@ -983,9 +992,14 @@ void display_transfer(const pica::Transfer &t, uint32_t src,
             t.in_w, t.in_h, t.out_w, t.out_h, t.flags, src, pending);
     exit(1);
   }
-  destination[bottom] = screen_slot(bottom, dst, nullptr);
-  cropped[bottom][destination[bottom]] =
-      crop ? 1 : t.in_w == 480 && panel_halves(bottom) ? 2 : 0;
+  const int slot = screen_slot(bottom, dst, nullptr);
+  const uint8_t crop_mode = crop ? 1 : t.in_w == 480 && panel_halves(bottom) ? 2 : 0;
+  if (empty) {
+    transfer_empty(t, src, vram, dst, bottom, slot, crop_mode);
+    return;
+  }
+  destination[bottom] = slot;
+  cropped[bottom][slot] = crop_mode;
   // With two recordings a miss always resets the one not submitted
   // last. A hit only selects a buffer. Delay the wait until both the
   // CPU and the GPU have finished, before any new submission.

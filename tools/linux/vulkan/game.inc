@@ -268,7 +268,7 @@ int game_frame(Session *s, const uint8_t *record, uint32_t size, uint32_t k) {
     if (i && lower_cache.enabled)
       shown[i] = lower_cache.physical[shown[i]];
   }
-  if (times.calls || lower.calls || initial[0] || initial[1]) {
+  if (destination[0] >= 0 || destination[1] >= 0 || initial[0] || initial[1]) {
     // Initial uploads also reuse command buffers. A normal draw has
     // already waited at display_transfer before recording commands.
     if (initial[0] || initial[1])
@@ -362,6 +362,92 @@ void wait_game() {
   wait_display();
 }
 
+static std::vector<uint8_t> read_colour(const Debt &d) {
+  // Complete even an early submission before copying the panel.
+  drain_game();
+  if (destination[d.screen] == d.slot) {
+    const uint8_t *initial[2] = {};
+    submit_screens(destination, shown, initial);
+    finish_top();
+    destination[0] = destination[1] = submitted = -1;
+  }
+  std::vector<uint8_t> pixels(PanelState::bytes(d.screen));
+  TEST(panel_pixels(d.screen, d.slot, pixels));
+  std::vector<uint8_t> tiled(d.image.end() - d.image.base);
+  tile_colour(tiled.data(), reinterpret_cast<const uint32_t *>(pixels.data()),
+              d.image.width, d.image.height, PanelWidth(d.screen), PanelHeight(d.screen), PanelUnscaled);
+  ++panel_reads;
+  return tiled;
+}
+
+static void resolve_colour(uint8_t *vram, size_t i, const std::vector<uint8_t> &tiled) {
+  const auto &d = debts[i];
+  memcpy(vram + (d.begin - pica::kVramPhysical),
+         tiled.data() + (d.begin - d.image.base), d.end - d.begin);
+  invalidate(d.begin, d.end - d.begin);
+  debts[i] = debts.back();
+  debts.pop_back();
+}
+
+static void transfer_empty(const pica::Transfer &t, uint32_t src, uint8_t *vram,
+                           uint8_t *dst, int screen, int slot, uint8_t crop_mode) {
+  const uint32_t bytes = t.in_w * t.in_h * 4;
+  // A previous pass can still own some or all of the source. Overlay
+  // those ranges on a private copy so partial clears survive and unknown
+  // alpha never becomes authoritative in VRAM. DisplayTransfer reads RGB.
+  const auto *source = vram + (src - pica::kVramPhysical);
+  std::vector<uint8_t> merged;
+  for (size_t i = 0; i < debts.size();) {
+    const auto &d = debts[i];
+    if (d.screen == screen && d.slot == slot && d.begin == src && d.end == src + bytes &&
+        d.image.base == src && d.image.width == t.in_w) {
+      // The destination still owns every sample, even at higher resolutions.
+      cropped[screen][slot] = crop_mode;
+#ifndef __ANDROID__
+      if (screen && track_lower)
+        lower_picture.transfer(slot, crop_mode);
+#endif
+      return;
+    }
+    auto begin = std::max(src, d.begin), end = std::min(src + bytes, d.end);
+    if (begin >= end) {
+      ++i;
+      continue;
+    }
+    if (d.slot < 0) {
+      VK_LOG("pica: STOP Vulkan DisplayTransfer reading a recycled colour attachment\n");
+      exit(1);
+    }
+    if (merged.empty())
+      merged.assign(source, source + bytes);
+    auto tiled = read_colour(d);
+    memcpy(merged.data() + (begin - src), tiled.data() + (begin - d.image.base), end - begin);
+    if (d.screen == screen && d.slot == slot && !d.image.unknown) {
+      // Preserve the original alpha before recycling this destination.
+      resolve_colour(vram, i, tiled);
+    } else
+      ++i;
+  }
+  pica::display_transfer(t, merged.empty() ? source : merged.data(), dst);
+  drain_game();
+  // The CPU transfer already applied crop or downsampling. Upload its
+  // BGR result after any recorded passes, even if FBINFO selects another slot.
+  cropped[screen][slot] = 0;
+#ifndef __ANDROID__
+  if (screen && track_lower)
+    lower_picture.transfer(slot, 0);
+#endif
+  const uint8_t *initial[2] = {};
+  initial[screen] = dst;
+  int slots[2] = {slot, slot};
+  submit_screens(destination, slots, initial);
+  finish_top();
+  destination[0] = destination[1] = submitted = -1;
+  for (auto &d : debts)
+    if (d.screen == screen && d.slot == slot)
+      d.slot = -1;
+}
+
 const char *copy_colour(uint8_t *vram, uint32_t src, uint32_t bytes,
                         uint32_t dst, uint32_t out_bytes, bool gaps) {
   auto overlaps = [](uint32_t a, uint32_t n, uint32_t lo, uint32_t hi) {
@@ -392,25 +478,8 @@ const char *copy_colour(uint8_t *vram, uint32_t src, uint32_t bytes,
       return "reading a recycled Vulkan colour attachment";
     if (d.image.unknown)
       return "reading unknown Vulkan colour alpha";
-    // Complete even an early submission before copying the panel.
-    drain_game();
-    if (destination[d.screen] == d.slot) {
-      const uint8_t *initial[2] = {};
-      submit_screens(destination, shown, initial);
-      finish_top();
-      destination[0] = destination[1] = submitted = -1;
-    }
-    std::vector<uint8_t> pixels(PanelState::bytes(d.screen));
-    TEST(panel_pixels(d.screen, d.slot, pixels));
-    std::vector<uint8_t> tiled(d.image.end() - d.image.base);
-    tile_colour(tiled.data(), reinterpret_cast<const uint32_t *>(pixels.data()),
-                d.image.width, d.image.height, PanelWidth(d.screen), PanelHeight(d.screen), PanelUnscaled);
-    memcpy(vram + (d.begin - pica::kVramPhysical),
-           tiled.data() + (d.begin - d.image.base), d.end - d.begin);
-    debts[i] = debts.back();
-    debts.pop_back();
-    invalidate(d.begin, d.end - d.begin);
-    ++panel_reads;
+    auto tiled = read_colour(d);
+    resolve_colour(vram, i, tiled);
   }
   return nullptr;
 }

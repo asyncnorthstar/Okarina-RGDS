@@ -318,7 +318,7 @@ bool act(ReplayState& s, const uint8_t* r, uint32_t k, uint32_t index, bool* sto
         return bad("pica: STOP GX DisplayTransfer 0x%08X+0x%X to 0x%08X+0x%X frame %u", w[1],
                    in_bytes, w[2], out_bytes, k);
 #ifdef BOSS_REPLAY
-      boss::display_transfer(t, physical(w[1]), to);
+      boss::display_transfer(t, physical(w[1]), s.vram, to);
 #else
       if (!s.pipeline->sync(physical(w[1]), in_bytes, false) ||
           !s.pipeline->sync(physical(w[2]), out_bytes, true)) {

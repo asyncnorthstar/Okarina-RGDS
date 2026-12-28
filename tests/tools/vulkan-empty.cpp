@@ -1,0 +1,103 @@
+// Run the live player's command decoder and panel path on software Vulkan.
+#include "game.h"
+#include "native.h"
+#include "panel-state.h"
+#include "play-glsl.h"
+#include "session_test.h"
+#include <fstream>
+
+// Use the host command-line compiler in place of the player's glslang library.
+double play_clock() { return 0; }
+void play_trace_live() {}
+void play_cost(PlayCost, double) {}
+void store_shaders() {}
+void learn_state(State, int) {}
+void save_recipe(State, int) { abort(); }
+int intensity_program(int) { return 0; }
+void play_instance_shader(int, int) { abort(); }
+static std::vector<uint32_t> words[2];
+int play_shader(const char *vertex, const char *fragment) {
+  std::string vs(vertex), fs(fragment);
+  trim_varyings(vs, fs);
+  std::ofstream("quad.vert") << play_glsl(vs.c_str(), true);
+  std::ofstream("quad.frag") << play_glsl(fs.c_str(), false);
+  TEST(!system("glslangValidator --quiet -V quad.vert quad.frag"));
+  for (int i = 0; i < 2; ++i) {
+    std::ifstream in(i ? "frag.spv" : "vert.spv", std::ios::binary | std::ios::ate);
+    TEST(in && in.tellg() > 0);
+    words[i].resize(in.tellg() / 4);
+    TEST(in.seekg(0).read(reinterpret_cast<char *>(words[i].data()), words[i].size() * 4));
+  }
+  return 1;
+}
+const uint32_t *play_spirv(int id, int index, int instanced, size_t *bytes) {
+  TEST(id == 1 && !instanced);
+  *bytes = words[index].size() * 4;
+  return words[index].data();
+}
+
+static void play(void *) {
+  using namespace st;
+  Session *s = session_open();
+  TEST(s);
+  session_leave_out_draws(s);
+  session_force_draw_stop(s, 1);
+  const uint16_t indices[] = {0, 1, 2, 0, 2, 3};
+  const float vertices[][8] = {{-1,-1,-0.5,1,1,0,0,1}, {1,-1,-0.5,1,1,0,0,1},
+                               {1,1,-0.5,1,1,0,0,1}, {-1,1,-0.5,1,1,0,0,1}};
+  for (unsigned k = 0; k < 5; ++k) {
+    Frame f;
+    if (!k) {
+      f.memory_bytes(kVram + 0x10100, indices, sizeof indices);
+      f.memory_bytes(kVram + 0x10200, vertices, sizeof vertices);
+    }
+    if (k < 2) {
+      std::vector<uint32_t> source(kDrawW * kDrawH, k ? 0 : 0x123456ff);
+      f.memory_bytes(kVram + kColourPhys - pica::kVramPhysical, source.data(), source.size() * 4);
+    }
+    List l;
+    l.w = draw_setup();
+    l.put(0x104, k == 0 || k >= 3); // Never, forced omission, ordinary draw, Never.
+    l.draw();
+    l.put(0x111, 1);
+    l.put(0x010, 0x12345678);
+    f.list(kLinear, l.w);
+    if (k == 4) {
+      // Restore known RGB with unknown alpha. Transfer to a different
+      // address after clearing one pixel of the retained source.
+      boss::PanelState state;
+      boss::describe_panels(state);
+      TEST(state.ranges.size() == 1);
+      state.ranges[0].image.unknown = true;
+      const uint8_t *addresses[2][ScreenSlots] = {};
+      for (int i = 0; i < 2; ++i)
+        addresses[i][0] = boss::panel_address(i, 0);
+      boss::load_panels(state, addresses);
+      uint32_t clear = 0;
+      f.memory_bytes(kVram + kColourPhys - pica::kVramPhysical, &clear, sizeof clear);
+      constexpr uint32_t dim = (kDrawH << 16) | kDrawW;
+      f.gx({3, kVram + kColourPhys - pica::kVramPhysical, kTopOut2, dim, dim, 0x1000});
+      f.fbinfo(true);
+    } else {
+      display_quad(f);
+    }
+    auto record = f.record(k);
+    TEST(!boss::game_frame(s, record.data(), record.size(), k));
+    boss::wait_game();
+    TEST(session_left_out_draws(s) == (k >= 1));
+    auto pixels = read_screen(1, k == 4);
+    uint32_t expected = k == 0 ? 0xff563412 : k == 1 ? 0xff000000 : 0xff0000ff;
+    for (int y = 0; y < PanelHeight(1); ++y)
+      for (int x = 0; x < PanelWidth(1); ++x) {
+        const bool cleared = k == 4 && x < 2 && y >= PanelHeight(1) - 2;
+        uint32_t colour = cleared ? 0xff000000 : expected;
+        TEST(!memcmp(pixels + (y * PanelWidth(1) + x) * 4, &colour, 4));
+      }
+  }
+  session_close(s);
+}
+
+int main() {
+  boss::with_game(play, nullptr);
+  puts("ok:   Vulkan empty passes and the next draw");
+}
