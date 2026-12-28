@@ -289,6 +289,8 @@ set_target_properties(app_t_vulkan_display PROPERTIES OUTPUT_NAME t_vulkan_displ
 # okarina-linux's audio sink over a fake ALSA PCM (tests/app/t_linux_audio.cpp, item 147 slice 4).
 add_executable(app_t_linux_audio tests/app/t_linux_audio.cpp app/linux/audio_alsa.cpp)
 target_include_directories(app_t_linux_audio PRIVATE app/linux app/jni)
+# Exercise the Plus player's startup reserve, read notifications and final drain.
+target_compile_definitions(app_t_linux_audio PRIVATE BOSS_GAME)
 target_compile_options(app_t_linux_audio PRIVATE -Wall -Wextra -Werror -fno-exceptions -fno-rtti)
 target_link_libraries(app_t_linux_audio PRIVATE pthread)
 set_target_properties(app_t_linux_audio PROPERTIES OUTPUT_NAME t_linux_audio

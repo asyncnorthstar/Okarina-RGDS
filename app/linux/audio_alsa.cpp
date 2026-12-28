@@ -39,13 +39,12 @@
 #include "app_log.h"
 #include "audio.h"
 #include "audio_linux.h"
+#include "audio_ring.h"
 #include "cbtime.h"
-#include "resample.h"
 
 namespace audio {
 namespace {
 
-constexpr uint32_t kFrame = boundary::kAudioFrameSamples;
 constexpr unsigned long kMaxChunk = 4096;  // the most frames one write takes (the period, capped)
 constexpr uint32_t kFadeMs = 5;            // fade in and out to avoid clicks
 constexpr int kFadeWaitMs = 250;           // pause() waits at most this long for the fade-out
@@ -77,9 +76,7 @@ bool g_running = false, g_quit = false, g_pause_req = false, g_paused_ack = fals
 std::atomic<boundary::Map*> g_map{nullptr};
 
 // The thread's own state (only it touches these while it runs).
-resample::Linear g_rs;
-int16_t g_pending[kFrame * 2];
-uint32_t g_pos = 0, g_count = 0;
+RingReader g_ring;
 int16_t g_out[kMaxChunk * 2];
 uint32_t g_ramp_frames = 240, g_ramp_in = 0, g_ramp_out = 0;
 uint64_t g_ramp_tail = 0;
@@ -87,10 +84,9 @@ bool g_dead = false;      // a write the device could not recover from: no more 
 bool g_fade_in = true;
 bool g_faded = false;     // the fade-out's ramp and a buffer of silence have been written
 
-std::atomic<uint32_t> c_read{0}, c_underruns{0}, c_callbacks{0};
-std::atomic<uint64_t> c_silent{0}, c_first{0}, c_last{0};
+std::atomic<uint32_t> c_underruns{0}, c_callbacks{0};
+std::atomic<uint64_t> c_silent{0};
 std::atomic<int32_t> c_xruns{0}, c_min{0}, c_max{0}, c_rate{0};
-std::atomic<bool> c_bad{false};
 cbtime::Histogram g_times;
 
 template <typename Gain>
@@ -103,7 +99,7 @@ void ramp(int16_t* out, size_t from, size_t to, uint32_t n, Gain gain) {
 }
 
 bool guest_runs(boundary::Map* m) {
-  return m != nullptr && c_read.load(std::memory_order_relaxed) > 0 &&
+  return m != nullptr && g_ring.blocks.load(std::memory_order_relaxed) > 0 &&
          boundary::load(m->control->run_state) == boundary::kRunning &&
          boundary::load(m->control->app_request) == boundary::kRun;
 }
@@ -112,7 +108,6 @@ bool guest_runs(boundary::Map* m) {
 // asked for the fade-out.
 void fill(size_t want, bool fading) {
   int16_t* out = g_out;
-  size_t done = 0;
   boundary::Map* m = g_map.load(std::memory_order_acquire);
   const uint32_t calls = c_callbacks.fetch_add(1, std::memory_order_relaxed);
   if (calls == 0) c_min.store(int32_t(want), std::memory_order_relaxed);
@@ -121,23 +116,7 @@ void fill(size_t want, bool fading) {
   if (g_fade_in) g_fade_in = false, g_ramp_in = 0, g_ramp_out = 0, g_ramp_tail = 0;
   const uint32_t n = g_ramp_frames;
   const size_t limit = !fading ? want : g_ramp_out >= n ? 0 : std::min<size_t>(want, n - g_ramp_out);
-  while (done < limit && m != nullptr && !c_bad.load(std::memory_order_relaxed)) {
-    if (g_pos == g_count) {
-      bool bad = false;
-      if (boundary::read_audio(*m, g_pending, 1, &bad) != 1) {
-        if (bad) c_bad.store(true, std::memory_order_relaxed);
-        break;
-      }
-      const uint64_t t = now_ns();
-      if (c_read.fetch_add(1, std::memory_order_relaxed) == 0) c_first.store(t, std::memory_order_relaxed);
-      c_last.store(t, std::memory_order_relaxed);
-      g_pos = 0, g_count = kFrame;
-    }
-    size_t used = 0;
-    done += resample::run(&g_rs, g_pending + g_pos * 2, g_count - g_pos, out + done * 2,
-                          limit - done, &used);
-    g_pos += uint32_t(used);
-  }
+  const size_t done = g_ring.pull(m, out, limit);
   if (g_dead) {  // nothing reaches the device: all of it is silence
     if (guest_runs(m)) {
       c_underruns.fetch_add(1, std::memory_order_relaxed);
@@ -274,19 +253,19 @@ void* thread_main(void*) {
   // Only on a normal guest exit. The producer has stopped, so the ring
   // cannot refill. Finish any partially resampled block before closing.
   auto* m = g_map.load(std::memory_order_acquire);
-  if (!g_dead && !g_faded && !c_bad.load() && m &&
+  if (!g_dead && !g_faded && !g_ring.bad.load() && m &&
       boundary::load(m->control->run_state) == boundary::kStopped &&
       m->control->exit_code == 4) {
     auto remaining = [&] {
-      return g_pos < g_count || boundary::load(m->control->audio_written) !=
-                                   boundary::load(m->control->audio_read);
+      return g_ring.pending() ||
+             boundary::load(m->control->audio_written) != boundary::load(m->control->audio_read);
     };
-    const unsigned before = c_read.load();
-    while (remaining() && !g_dead && !c_bad.load()) {
+    const unsigned before = g_ring.blocks.load();
+    while (remaining() && !g_dead && !g_ring.bad.load()) {
       fill(g_chunk, false);
       write_all(g_chunk);
     }
-    LOG("AUDIO tail: %u blocks, pending %u", c_read.load() - before, unsigned(remaining()));
+    LOG("AUDIO tail: %u blocks, pending %u", g_ring.blocks.load() - before, unsigned(remaining()));
   }
 #endif
   return nullptr;
@@ -302,10 +281,10 @@ void configure(const pcm::Ops& ops, const char* name, unsigned long buffer) {
 
 bool open() {
   std::lock_guard<std::mutex> l(g_mu);
-  for (std::atomic<uint32_t>* c : {&c_read, &c_underruns, &c_callbacks}) c->store(0);
-  for (std::atomic<uint64_t>* c : {&c_silent, &c_first, &c_last}) c->store(0);
+  for (std::atomic<uint32_t>* c : {&c_underruns, &c_callbacks}) c->store(0);
+  c_silent.store(0);
   for (std::atomic<int32_t>* c : {&c_xruns, &c_min, &c_max, &c_rate}) c->store(0);
-  c_bad.store(false);
+  g_ring.reset_counts();
   if (!g_configured) {
     LOG("AUDIO FAIL no output device configured (audio::configure)");
     return false;
@@ -328,7 +307,7 @@ bool open() {
     return false;
   }
   if (got.period == 0 || got.buffer < got.period ||
-      !resample::init(&g_rs, boundary::kAudioRate, got.rate)) {
+      !g_ring.init(got.rate)) {
     LOG("AUDIO FAIL the device %s opened at %u Hz, period %lu, buffer %lu frames: the sink needs "
         "a rate of 1-1000000 Hz and a buffer of at least one period", g_name, got.rate,
         got.period, got.buffer);
@@ -337,7 +316,6 @@ bool open() {
   }
   g_got = got;
   g_chunk = std::min(got.period, kMaxChunk);
-  g_pos = g_count = 0;
   g_ramp_frames = got.rate * kFadeMs / 1000;
   g_fade_in = true, g_faded = false, g_dead = false;
   g_quit = g_pause_req = g_paused_ack = false;
@@ -414,11 +392,11 @@ void stop() {
 
 Counts counts() {
   Counts c;
-  c.read = c_read.load(std::memory_order_relaxed);
+  c.read = g_ring.blocks.load(std::memory_order_relaxed);
   c.underruns = c_underruns.load(std::memory_order_relaxed);
   c.silent = c_silent.load(std::memory_order_relaxed);
-  c.first_ns = c_first.load(std::memory_order_relaxed);
-  c.last_ns = c_last.load(std::memory_order_relaxed);
+  c.first_ns = g_ring.first_ns.load(std::memory_order_relaxed);
+  c.last_ns = g_ring.last_ns.load(std::memory_order_relaxed);
   c.callbacks = c_callbacks.load(std::memory_order_relaxed);
   c.min_frames = c_min.load(std::memory_order_relaxed);
   c.max_frames = c_max.load(std::memory_order_relaxed);
@@ -427,7 +405,7 @@ Counts counts() {
   // BananaOS rewrites what "default" names) is not followed until the next run.
   c.reopened = 0;
   c.rate = c_rate.load(std::memory_order_relaxed);
-  c.bad = c_bad.load(std::memory_order_relaxed);
+  c.bad = g_ring.bad.load(std::memory_order_relaxed);
   return c;
 }
 

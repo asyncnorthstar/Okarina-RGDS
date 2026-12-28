@@ -7,6 +7,7 @@
 //   open-fails    the device refuses to open: open() false, the device named, nothing started
 //   bad-params    a device that opens with a buffer below its period: refused, the device closed
 //   prime         experimental player only, wait for the reserve and finish the final block
+//   batch         same samples and read positions as one block at a time, fewer wakes
 //   pace          the guest writes as fast as the ring lets it: the sink reads it at the DSP's real
 //                 rate (204.55 audio frames a second, +-10 %) - the clock D24 paces the guest by -
 //                 with no underrun; the sound is the guest's level after a fade-in with no step;
@@ -42,6 +43,7 @@
 
 #include "audio.h"
 #include "audio_linux.h"
+#include "audio_ring.h"
 #include "pcm.h"
 
 namespace {
@@ -260,6 +262,79 @@ struct Run {
 // The DSP's audio frames a second (boundary.h): 32728 / 160.
 constexpr double kFramesASecond = double(boundary::kAudioRate) / boundary::kAudioFrameSamples;
 
+// Feed the same stream to the sink's reader and to the former one-block
+// loop. Check the ring position after every request, including requests
+// ending on an interpolation boundary or in the middle of a block.
+void compare_reads(Run& single, Run& batch, uint32_t rate) {
+  constexpr uint32_t start = UINT32_MAX - 1;  // wrap both the ring and its counters
+  for (auto* c : {single.m.control, batch.m.control}) {
+    boundary::store(c->run_state, boundary::kRunning);
+    boundary::set_audio_high_water(*c, boundary::kAudioRingFrames);
+    boundary::store(c->audio_read, start);
+    boundary::store(c->audio_written, start);
+  }
+  audio::RingReader reader;
+  resample::Linear rs;
+  check(reader.init(rate) && resample::init(&rs, boundary::kAudioRate, rate), "init");
+  constexpr size_t frame = boundary::kAudioFrameSamples;
+  size_t pos = frame;
+  int16_t block[frame * 2], expected[4096 * 2], out[4096 * 2];
+  uint32_t seed = 1;
+  auto pull = [&](size_t want) {
+    size_t done = 0;
+    while (done < want) {
+      if (pos == frame) {
+        bool bad;
+        if (!boundary::read_audio(single.m, block, 1, &bad)) break;
+        pos = 0;
+      }
+      size_t used;
+      done += resample::run(&rs, block + pos * 2, frame - pos, expected + done * 2,
+                            want - done, &used);
+      pos += used;
+    }
+    const size_t got = reader.pull(&batch.m, out, want);
+    const uint32_t read = boundary::load(single.m.control->audio_read);
+    check(got == done && !memcmp(out, expected, done * 2 * sizeof(int16_t)), "same stereo samples");
+    check(!reader.bad && reader.blocks == read - start &&
+              boundary::load(batch.m.control->audio_read) == read, "same blocks consumed");
+  };
+  boundary::AudioWriter a, b;
+  struct Request { uint32_t add, want; };
+  for (int repeat = 0; repeat < 8; ++repeat) {
+    for (Request r : {Request{3, 160}, {0, 1}, {0, 480}, {1, 960}, {0, 96}, {8, 0},
+                      {0, 159}, {1, 241}, {2, 479}, {5, 960}, {16, 4096}, {0, 127}}) {
+      for (uint32_t i = 0; i < r.add; ++i) {
+        auto& c = *single.m.control;
+        const auto queued = boundary::load(c.audio_written) - boundary::load(c.audio_read);
+        if (queued == boundary::kAudioRingFrames) break;
+        int16_t input[frame * 2];
+        for (auto& sample : input) {
+          seed = seed * 1664525u + 1013904223u;
+          sample = int16_t(seed >> 16);
+        }
+        check(boundary::write_audio(single.m, a, input) == boundary::Audio::kWritten &&
+                  boundary::write_audio(batch.m, b, input) == boundary::Audio::kWritten,
+              "feed both rings");
+      }
+      const auto before = boundary::load(batch.m.control->audio_signal);
+      pull(r.want);
+      if (repeat == 0 && rate == boundary::kAudioRate && r.want == frame)
+        check(boundary::load(batch.m.control->audio_signal) == before + 1,
+              "the first read includes the next block's interpolation neighbour");
+    }
+  }
+  boundary::set_state(batch.m, boundary::kStopped, 4);
+  boundary::set_state(single.m, boundary::kStopped, 4);
+  do {
+    pull(960);
+  } while (pos != frame || single.m.control->audio_read != single.m.control->audio_written);
+  check(!reader.pending(), "tail drained");
+  auto& c = *batch.m.control;
+  boundary::store(c.audio_read, c.audio_written + 1);
+  check(!reader.pull(&batch.m, out, 1) && reader.bad, "broken ring stops the reader");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -331,6 +406,38 @@ int main(int argc, char** argv) {
   }
   unsetenv("PRIME_AUDIO");
 #endif
+
+  g_case = "batch";
+  {
+    Run single(dir, "single"), batch(dir, "batched");
+    for (uint32_t rate : {8000, 32000, 32728, 44100, 48000, 96000})
+      compare_reads(single, batch, rate);
+  }
+  for (bool single : {false, true}) {
+    fake_reset();
+    Run r(dir, single ? "one-block" : "batch");
+    boundary::AudioWriter writer;
+    int16_t block[boundary::kAudioFrameSamples * 2] = {};
+    for (int i = 0; i < 3; ++i)
+      check(boundary::write_audio(r.m, writer, block) == boundary::Audio::kWritten, "DSP block");
+    const uint32_t signal = boundary::load(r.m.control->audio_signal);
+    if (single) setenv("AUDIO_SINGLE_BLOCK", "1", 1);
+#ifdef BOSS_GAME
+    setenv("RESERVE_WAKE", "1", 1);
+#endif
+    check(audio::open(), "open with a full period");
+    unsetenv("AUDIO_SINGLE_BLOCK");  // the reader chose its mode at open
+    check(audio::start(&r.m), "start with a full period");
+    for (int i = 0; i < 100 && !fake_writes(); ++i) sleep_ms(1);
+    audio::stop();
+    check(audio::counts().read == 3, "the first 480 output frames need three DSP blocks");
+    const uint32_t wakes = single ? 3 : 1;
+    check(boundary::load(r.m.control->audio_signal) - signal == wakes, "one wake per read");
+#ifdef BOSS_GAME
+    unsetenv("RESERVE_WAKE");
+    check(boundary::load(r.m.control->app_signal) == wakes, "one low reserve hint per read");
+#endif
+  }
 
   g_case = "pace";
   {

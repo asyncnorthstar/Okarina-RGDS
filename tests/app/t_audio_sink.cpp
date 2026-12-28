@@ -1,4 +1,4 @@
-// Host test of the app's audio sink (app/jni/audio.cpp, round 105): the very file the app runs,
+// Host test of the app's audio sink (app/jni/audio.cpp): the very file the app runs,
 // compiled against the AAudio and liblog stand-ins of tests/app/fake/ (tests/app/fake.h), with a
 // real boundary file in the scratch directory. One case per process, since the sink is one global
 // stream: t_audio_sink <case> <scratch dir>. Prints "PASS <case>" last, or "FAIL <case>: ..."
@@ -7,12 +7,11 @@
 //              (read), stop: the stream is closed and nothing runs
 //   open-fails an openStream that fails: open() false, no stream
 //   reopen     an error callback: the stream is closed and a new one opened and started; a late
-//              error of the closed stream (round 107) changes nothing
+//              error of the closed stream changes nothing
 //   error-in-reopen  the reopened stream reports an error before the reopen has ended: one more
-//              reopen (review 196: the sound was lost for the rest of the run)
+//              reopen so the sound keeps playing
 //   second-run open, an error and its reopen, stop; then open again (a second run in the same
 //              process): the counts start at 0, and an error reopens again
-// Round 107 (review 197 N1):
 //   late-error an error callback of the first run's stream that comes after stop() and after the
 //              second run's open() (one in flight across the close, ledger A333): the second
 //              run's stream stays open and running, nothing is reopened
@@ -22,18 +21,15 @@
 //              returns with no stream open, and the next run's stream is left alone
 //   pause      pause(): the stream stops being called; an error while paused reopens without
 //              starting; resume() starts the new stream, and an error after it reopens started
-// Round 107, review 199's falsification:
 //   reopen-reused  a reopen whose new stream has the old one's address; a late error of the old
 //              stream then changes nothing (only the stream's serial tells them apart)
 //   pause-next-run a run that ends paused; the next run's reopen after an error starts its stream
 //   reopen-fails   the reopen's openStream fails: no stream, and stop() closes nothing twice
-// Round 148 (ROADMAP item 100, the owner's click on power off and on):
-//   fade       a guest that writes a constant level: the sound never steps by more than one 5 ms
+//   fade       a constant left channel and a varying right one. The left never steps by more than one 5 ms
 //              ramp's step - at the start, at pause() (a fade-out that reads at most the ramp's
 //              sound from the ring, then silence, and pause() pauses and flushes only after a
 //              buffer of it), at resume(), at an underrun and after it; a pause() whose stream
 //              nobody calls returns at the wait's cap, and one of a paused stream at once
-// Round 151 (ROADMAP item 106, cbtime.h):
 //   callback-times  the histogram's p50 / p95 on synthetic times, a time past its last bucket, the
 //              exact max and its reset, the difference of two copies; the sink's 30 callbacks,
 //              the last 5 slowed to 2 ms: each counted once, p95 and max at least 2 ms, p50 not
@@ -48,6 +44,7 @@
 #include "audio.h"
 #include "cbtime.h"
 #include "fake.h"
+#include "resample.h"
 
 namespace {
 
@@ -73,7 +70,7 @@ bool guest_writes(boundary::Map& m, int16_t v) {
   return boundary::write_audio(m, w, frame) == boundary::Audio::kWritten;
 }
 
-// Round 148: the output so far (left channel) and its largest step from one frame to the next,
+// The output so far (left channel) and its largest step from one frame to the next,
 // with silence before the first frame.
 int g_last = 0, g_step = 0;
 long g_frames = 0;
@@ -128,10 +125,11 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 3; ++i) check(guest_writes(m, 1000), "the guest could not write a frame");
     check(fake::pull(s, out, 960), "the stream refused a callback");
     check(audio::counts().read == 3, "the callback did not read the three frames");
+    check(boundary::load(m.control->audio_signal) == 1, "one wake even for a short read");
     audio::stop();
     check(fake::stream_closed(s) && fake::streams_open() == 0, "stop() left a stream open");
   } else if (strcmp(g_case, "callback-times") == 0) {
-    // Round 151 (cbtime.h): the histogram and its quantiles on synthetic times, then the sink's
+    // The cbtime.h histogram and its quantiles on synthetic times, then the sink's
     // own callbacks: each one counted once, a slow one's time among them and in the max.
     static cbtime::Histogram h;
     for (int i = 0; i < 90; ++i) h.add(5400);    // 5 us
@@ -183,7 +181,7 @@ int main(int argc, char** argv) {
     check(fake::streams_opened() == 2 && fake::streams_running() == 1,
           "the reopened stream is not the one running");
     check(audio::counts().reopened == 1, "counts().reopened is not 1");
-    // Round 107: an error of the stream already replaced (one in flight across its close) does
+    // An error of the stream already replaced (one in flight across its close) does
     // nothing to the new stream.
     fake::fire_error_late(0);
     sleep_ms(100);
@@ -192,7 +190,7 @@ int main(int argc, char** argv) {
     audio::stop();
     check(fake::streams_open() == 0, "stop() left a stream open");
   } else if (strcmp(g_case, "error-in-reopen") == 0) {
-    // Review 196: the reopened stream reports an error while the reopen that opened it still
+    // The reopened stream reports an error while the reopen that opened it still
     // runs (here from inside its requestStart). That error must bring a further reopen.
     fake::on_start([](AAudioStream* s) {
       static bool fired = false;
@@ -328,21 +326,64 @@ int main(int argc, char** argv) {
     const int kStep = 1000 / 240 + 2;
     check(audio::open() && audio::start(&m), "open() or start() refused");
     AAudioStream* s = fake::stream_last();
-    for (int i = 0; i < 8; ++i) check(guest_writes(m, 1000), "the guest could not write a frame");
-    check(pull_tracked(s, out, 960), "the stream refused a callback");
+    // Keep the left channel flat for the click check. The right channel
+    // exposes a lost or repeated sample across pause, even within a block.
+    constexpr size_t frame = boundary::kAudioFrameSamples;
+    int16_t input[13][frame * 2];
+    uint32_t seed = 1;
+    for (auto& block : input) {
+      for (size_t i = 0; i < frame; ++i) {
+        block[i * 2] = 1000;
+        seed = seed * 1664525u + 1013904223u;
+        block[i * 2 + 1] = int16_t(seed >> 16);
+      }
+    }
+    // The single-block reader supplies 960 frames before pause, 240
+    // during the fade and 960 after resume. Paused silence consumes none.
+    resample::Linear rs;
+    check(resample::init(&rs, boundary::kAudioRate, 48000), "reference rate");
+    int16_t expected[2160 * 2] = {};
+    size_t made = 0;
+    for (const auto& block : input) {
+      size_t used;
+      made += resample::run(&rs, block, frame, expected + made * 2, 2160 - made, &used);
+      if (made == 2160) break;
+    }
+    check(made == 2160, "complete single-block reference");
+    for (int i = 0; i < 240; ++i) {
+      for (int c = 0; c < 2; ++c) {
+        const int k = 2 * i + c;
+        expected[k] = int16_t(expected[k] * i / 240);
+        expected[960 * 2 + k] = int16_t(expected[960 * 2 + k] * (240 - i) / 240);
+        expected[1200 * 2 + k] = int16_t(expected[1200 * 2 + k] * i / 240);
+      }
+    }
+    boundary::AudioWriter writer;
+    auto put = [&](int i) {
+      check(boundary::write_audio(m, writer, input[i]) == boundary::Audio::kWritten, "DSP block");
+    };
+    for (int i = 0; i < 8; ++i) put(i);
+    // A one-frame callback needs a block. The next 479 frames finish
+    // that block and need two more. Another 480 take two more blocks.
+    check(pull_tracked(s, out, 1) && audio::counts().read == 1, "first sample");
+    check(pull_tracked(s, out + 2, 479) && audio::counts().read == 3, "remaining period");
+    check(pull_tracked(s, out + 960, 480) && audio::counts().read == 5, "next period");
+    check(boundary::load(m.control->audio_signal) == 3, "one wake per callback");
     check(out[0] == 0 && out[2 * 300] == 1000 && out[2 * 959] == 1000,
           "the start did not ramp up from 0 to the level within 5 ms");
-    while (guest_writes(m, 1000)) {
-    }
+    check(memcmp(out, expected, 960 * 2 * sizeof(int16_t)) == 0, "single-block start");
+    for (int i = 8; i < 13; ++i) put(i);
     const uint32_t read0 = audio::counts().read;
     std::atomic<bool> paused{false};
     pthread_t t;
     pthread_create(&t, nullptr, pause_thread, &paused);
     sleep_ms(30);  // pause() has asked for the fade-out
-    check(pull_tracked(s, out, 960), "the stream refused a callback in the fade-out");
+    check(pull_tracked(s, out, 96) && pull_tracked(s, out + 192, 864),
+          "the stream refused a callback in the fade-out");
     check(out[2 * 239] < kStep && out[2 * 240] == 0 && out[2 * 959] == 0,
           "the fade-out did not reach silence in 5 ms");
-    check(audio::counts().read - read0 <= 2, "the fade-out read more of the ring than its ramp");
+    check(memcmp(out, expected + 960 * 2, 240 * 2 * sizeof(int16_t)) == 0, "single-block fade");
+    check(audio::counts().read - read0 == 1, "the fade-out read more of the ring than its ramp");
     sleep_ms(30);
     check(!paused.load() && fake::pauses() == 0, "the stream was paused before a buffer of silence");
     for (int i = 0; i < 10 && !paused.load(); ++i) {
@@ -353,12 +394,14 @@ int main(int argc, char** argv) {
     check(paused.load() && fake::pauses() == 1 && fake::flushes() == 1,
           "pause() did not pause and flush the stream after the fade-out");
     check(fake::log_lines("AUDIO the sound faded out in") == 1, "no line for the fade-out");
-    check(audio::counts().read - read0 <= 2 && audio::counts().underruns == 0,
+    check(audio::counts().read - read0 == 1 && audio::counts().underruns == 0,
           "the fade-out's silence read the ring or counted as an underrun");
     check(!fake::pull(s, out, 960), "a paused stream was called");
     audio::resume();
     check(pull_tracked(s, out, 960), "the stream refused a callback after resume()");
     check(out[0] == 0 && out[2 * 300] == 1000, "resume() did not ramp up from 0");
+    check(audio::counts().read == 10, "resume continues from the unused samples");
+    check(memcmp(out, expected + 1200 * 2, 960 * 2 * sizeof(int16_t)) == 0, "single-block resume");
     // An underrun: the ring runs dry, the end of the sound ramps down; the next sound ramps up.
     for (int i = 0; i < 4; ++i) pull_tracked(s, out, 960);
     check(g_last == 0, "the ring did not run dry");  // (no guest runs: no underrun is counted)
