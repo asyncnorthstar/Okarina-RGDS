@@ -30,6 +30,10 @@ if [ ! -x "$SDK/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarc
 fi
 fail() { echo "TEMPLATE CHECK: FAIL $*"; exit 1; }
 
+# Serialize updates to the cached template and the APK build's shaderc tree.
+mkdir -p build
+exec 9>build/.apk.lock
+flock 9
 TPL_DIR=${BUILD:-build}/app-template
 TPL=$TPL_DIR/oot3d-template.apk
 stale=0

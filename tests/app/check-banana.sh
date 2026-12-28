@@ -9,7 +9,7 @@ IMP=$(cd "$(dirname "$1")" && pwd)/$(basename "$1"); T=$2
 rm -rf "$T"; mkdir -p "$T"; T=$(cd "$T" && pwd)
 # The card's folder: install.sh refuses a path with a space (the repository's has one).
 K=$(mktemp -d)
-trap 'rc=$?; rm -rf "$K"; if [ "$rc" -ne 0 ] && [ "$verdict" -eq 0 ]; then echo "FAIL: $0 stopped with exit $rc before its verdict"; fi' EXIT
+trap 'rc=$?; rm -rf "$K" "$FIX"; if [ "$rc" -ne 0 ] && [ "$verdict" -eq 0 ]; then echo "FAIL: $0 stopped with exit $rc before its verdict"; fi' EXIT
 fail=0
 ok() { echo "ok:   $1"; }
 no() { echo "FAIL: $1"; fail=1; }

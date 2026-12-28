@@ -51,11 +51,14 @@ if [ -f "$ROMFILE" ]; then
 fi
 export REGION
 CHECKS=${ROM_CHECKS:-tests/rom/checks}
-W=${ROM_STAGE_DIR:-$BUILD/rom-stage}
+# ROM_STAGE_DIR is a parent directory. Checks in one run share only their own cache.
+stage=${ROM_STAGE_DIR:-$BUILD/rom-stage}
+mkdir -p "$stage"
+W=$(mktemp -d "$stage/run.XXXXXX")
+trap 'rm -rf "$W"' EXIT
 fail=0
 
 run_checks() {
-  rm -rf "$W/romtool-cache"   # tests/rom/lib.sh: romtool output shared by the checks of this stage
   n=0 longest=0 slowest=
   for c in "$CHECKS"/*.sh; do
     [ -e "$c" ] || continue
@@ -67,7 +70,7 @@ run_checks() {
     if [ -n "$only" ] && [ "$REGION" != usa ] && [ -z "$own" ]; then
       echo "skip  ROM check $name: US-only: $only ($REGION)"; continue
     fi
-    out="$W/check-$name"; rm -rf "$out"; mkdir -p "$out"
+    out="$W/check-$name"; mkdir "$out"
     started=$(date +%s)
     rc=0
     IMAGE=$IMPORT/code.elf ELF=$IMPORT/code.elf GUEST=$BUILD/guest/guest ROM=$ROM OUT=$out sh "$c" >"$out.txt" 2>&1 || rc=$?
@@ -95,7 +98,6 @@ run_checks() {
   echo "note  ROM checks: $n in $CHECKS"
 }
 
-mkdir -p "$W"
 if [ "${1:-}" = --checks-only ]; then
   run_checks
   [ "$fail" -eq 0 ] && echo "ROM STAGE: PASS" || { echo "ROM STAGE: FAIL"; exit 1; }
@@ -113,7 +115,7 @@ done
 [ "$fail" -eq 0 ] || { echo "ROM STAGE: FAIL"; exit 1; }
 
 # 1. The real program, 60 frames, a fresh save directory.
-rm -rf "$W/save60"; mkdir -p "$W/save60"
+mkdir "$W/save60"
 rc=0
 sh tools/run-guest.sh "$IMPORT/code.elf" 60 "$BUILD/guest/guest" --romfs "$ROM" \
   --save-dir "$W/save60" --frames 60 >"$W/run60.txt" 2>&1 || rc=$?

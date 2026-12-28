@@ -16,6 +16,10 @@ case "${1:-}" in
       { echo "build-linux: no sysroot or image $image" >&2; exit 3; }
     exit 0 ;;
 esac
+# Concurrent app tests share the sysroot and the Linux output directory.
+mkdir -p build
+exec 9>build/.linux-build.lock
+flock 9
 # Use the player's sysroot, compiler and link flags for both installer helpers.
 bin=${1:-build/linux-arm64}
 set -- "$bin" "$image" "$bin"

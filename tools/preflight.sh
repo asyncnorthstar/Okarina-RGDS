@@ -116,7 +116,9 @@ build() {
   cmake --build "$BUILD" --parallel "$jobs"
 }
 build_code=0
-build >"$tmp/build" 2>&1 || build_code=$?
+# Lock only the build. The tools area starts its own docs-only preflight.
+mkdir -p "$BUILD" build || die "cannot create build directories"
+( flock 9 && build ) 9>"$BUILD/.preflight.lock" >"$tmp/build" 2>&1 || build_code=$?
 times=", build $(( $(date +%s) - build_start )) s"
 if [ "$build_code" -ne 0 ]; then
   say "FAIL: build ($BUILD)"
@@ -139,20 +141,20 @@ elif [ ! -x "$BUILD/guest/guest" ]; then
 fi
 say "ok:   build ($BUILD)"
 
-# The APK and ROM stage run alongside the fixtures. Keep the ROM checks separate
-# from the stub runs in tests/tools, which clear files under $BUILD/rom-stage.
+# The APK and ROM stage run alongside the fixtures. The APK and template
+# builds share build/android-shaderc even with different output directories.
 apk_pid=
 if [ "$MODE" = full ]; then
   APP_SDK=${ANDROID_SDK:-$HOME/Tools/android-sdk}
   if [ -x "$APP_SDK/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android34-clang++" ] &&
      [ -x "$APP_SDK/build-tools/35.0.0/aapt2" ] && [ -f "$APP_SDK/platforms/android-34/android.jar" ]; then
-    run_gate "$tmp/apk" sh app/build.sh "$BUILD/app" &
+    run_gate "$tmp/apk" flock build/.apk.lock sh app/build.sh "$BUILD/app" &
     apk_pid=$!
   else
     say "skip  app APK build: no NDK/SDK under $APP_SDK (the device path was not built)"
     skipped="$skipped; app APK build"
   fi
-  run_gate "$tmp/rom" env ROM_STAGE_DIR="$BUILD/rom-stage-full" sh tests/rom/run.sh &
+  run_gate "$tmp/rom" sh tests/rom/run.sh &
   rom_pid=$!
 fi
 
