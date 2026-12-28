@@ -160,6 +160,4 @@ int battery() {
   return percent;
 }
 
-bool chooses_size() { return true; }
-
 }  // namespace platform

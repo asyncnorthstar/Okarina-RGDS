@@ -144,6 +144,11 @@ int main(int argc, char** argv) {
     EXPECT(press(s, kKeyUp) == kRedraw && s.sel == kQuitGame);
     EXPECT(press(s, kKeyDown) == kRedraw && s.sel == kResume);
     EXPECT(press(s, kKeyDown, kItems) == kRedraw && s.sel == kResume);
+    EXPECT(press(s, kKeyDown, 3) == kRedraw && s.sel == kFps60);
+    EXPECT(strcmp(label(s.sel), "Frames per Second") == 0);
+    EXPECT(press(s, kKeyDown) == kRedraw && s.sel == kCounter);
+    EXPECT(strcmp(label(s.sel), "Frame counter") == 0);
+    EXPECT(press(s, kKeyUp) == kRedraw && s.sel == kFps60);
   }
   {  // closing: Resume's A, B anywhere, the menu key anywhere, also on the info page
     State s = opened();
@@ -195,51 +200,32 @@ int main(int argc, char** argv) {
       EXPECT(press(s, kKeyAccept) == kClose);
     }
   }
-  {  // Standalone Android keeps the view and counter together with the other menu settings.
-    State s = opened();
-    s.sel = kRender;
-    s.standalone = true;
-    s.sizes = false;
-    s.set.view = android_view(s.set.view, false);
-    EXPECT(s.set.view == 0 && kAndroidViews[0].full && kAndroidViews[0].resolution == 2);
-    s.set.counter = s.set.fps60 = 1;
+  {  // Changing the frame rate or counter preserves the display settings from older versions.
+    EXPECT(android_view(-1, false) == 0 && android_view(-1, true) == 4);
+    EXPECT(android_view(99, false) == 0);
     for (int i = 0; i < kAndroidViewsCount; ++i) {
-      EXPECT(s.set.view == i);
+      EXPECT(android_view(i, false) == i && android_view(i, true) == 3 + i % 3);
       EXPECT(kAndroidViews[i].resolution == 2 - i % 3 && kAndroidViews[i].full == (i < 3));
-      Settings saved;
+      State s = opened();
       char text[160];
-      format(s.set, text, sizeof text);
-      parse(text, &saved);
-      EXPECT(saved.view == i && saved.fps60 == 1 && saved.counter == 1);
+      snprintf(text, sizeof text, "render=2\nview=%d\n", i);
+      parse(text, &s.set);
+      s.sel = kFps60;
       EXPECT(press(s, kKeyRight) == kSetting);
+      EXPECT(press(s, kKeyDown) == kRedraw && s.sel == kCounter);
+      EXPECT(press(s, kKeyAccept) == kSetting);
+      format(s.set, text, sizeof text);
+      Settings saved;
+      parse(text, &saved);
+      EXPECT(saved.render == 2 && saved.view == i && saved.fps60 == 0 && saved.counter == 1);
     }
-    EXPECT(s.set.view == 0 && press(s, kKeyLeft) == kSetting && s.set.view == 5);
-    s.dds = true;
-    EXPECT(press(s, kKeyRight) == kSetting && s.set.view == 3);
-    EXPECT(press(s, kKeyLeft) == kSetting && s.set.view == 5);
-    s.set.view = android_view(-1, true);
-    EXPECT(s.set.view == 4 && kAndroidViews[s.set.view].resolution == 1);
-    char label[32];
-    value(s, View{}, kRender, label, sizeof label);
-    EXPECT(strcmp(label, "< 3x 5:3 >") == 0);
-    EXPECT(android_view(3, true) == 3 && android_view(99, false) == 0);
   }
   {  // the settings: each change is told as kSetting; the ranges hold
     State s = opened();
-    s.sel = kRender;
-    EXPECT(press(s, kKeyRight) == kSetting && s.set.render == 1);
-    EXPECT(press(s, kKeyRight, 2) == kSetting && s.set.render == 0);
-    EXPECT(press(s, kKeyLeft) == kSetting && s.set.render == kRenders - 1);
-    EXPECT(press(s, kKeyAccept) == kNone);
     s.sel = kCounter;
     EXPECT(press(s, kKeyRight) == kSetting && s.set.counter == 1);
     EXPECT(press(s, kKeyAccept) == kSetting && s.set.counter == 0);
     EXPECT(press(s, kKeyLeft) == kSetting && s.set.counter == 1);
-    s.sizes = false;    // a platform that sets the size elsewhere: nothing moves either
-    s.sel = kRender;
-    const int render = s.set.render;
-    EXPECT(press(s, kKeyRight) == kNone && s.set.render == render);
-    s.sizes = true;
     s.sel = kControls;  // its own page
     EXPECT(press(s, kKeyRight) == kNone && press(s, kKeyAccept) == kRedraw && s.page == 2);
     s.control = kDeadZone;
@@ -337,7 +323,7 @@ int main(int argc, char** argv) {
     EXPECT(save(path, a));
     Settings b;
     EXPECT(load(path, &b));
-    EXPECT(b.render == 2 && b.counter == 1 && b.dead_zone == 25);
+    EXPECT(b.render == 2 && b.view == -1 && b.counter == 1 && b.dead_zone == 25);
     EXPECT(b.language == 0);
     a.language = 3;
     EXPECT(save(path, a) && load(path, &b) && b.language == 3);
@@ -352,7 +338,7 @@ int main(int argc, char** argv) {
     snprintf(path, sizeof path, "%s/none.txt", argv[1]);
     EXPECT(!load(path, &b) && b.render == 0 && b.dead_zone == 10);
   }
-  {  // pictures a second: 60 by default, switched at once, kept as fps=30/60
+  {  // Frames per Second: 60 by default, switched at once, kept as fps=30/60
     State s = opened();
     s.sel = kFps60;
     EXPECT(fps60_on(s) && s.set.fps60 == -1);
@@ -454,21 +440,8 @@ int main(int argc, char** argv) {
           EXPECT(int(strlen(hint(s, v))) <= cols);
         }
     s.region = -1, s.set.language = 0;
-    // The size: every entry but the default says it can cost speed, chosen for the next start or
-    // running already; a change says when it applies.
-    s.sel = kRender;
-    for (int now = -1; now < kRenders; ++now)
-      for (int r = 0; r < kRenders; ++r) {
-        s.set.render = r, v.render_now = now;
-        const char* h = hint(s, v);
-        EXPECT(int(strlen(h)) <= cols);
-        EXPECT((strstr(h, "next start") != nullptr) == (r != now));
-        EXPECT(kRenderList[r].costs == (r != 0));
-        if (r != 0 || now == 0) EXPECT(strstr(h, "can cost speed") != nullptr || strstr(h, "Can cost speed") != nullptr);
-      }
-    s.set.render = 1, v.render_now = 0;
     EXPECT(kItems * list_row(s, bottom) + row_of(bottom) <= bottom.h &&
-           list_row(s, bottom) == 32);  // the list and the hint line
+           list_row(s, bottom) == 35);  // the list and the hint line
     const int high = list_row(s, bottom);
     // The chosen row is one bar of the accent colour, as wide as the canvas.
     s.sel = kCounter;
@@ -492,7 +465,7 @@ int main(int argc, char** argv) {
     std::vector<uint32_t> sm(320 * 240);
     const Canvas small{sm.data(), 320, 240};
     EXPECT(scale_of(small) == 1 && kItems * list_row(s, small) + row_of(small) <= small.h &&
-           list_row(s, small) == 20);
+           list_row(s, small) == 22);
     paint_bottom(s, v, small);
     EXPECT(count(small, kChosen) > 0);
     s.slot = 99;
@@ -531,16 +504,16 @@ int main(int argc, char** argv) {
       const int label_x = 20, right = c.w - 8 * scale_of(c);
       auto lift = [&] { return touch(s, v, kFingerUp, 0, 0, c); };
       // Android can interrupt a confirmation. Neither a stale move nor a lift may revive it.
-      for (int item : {kSaveState, kLoadState, kQuitGame, kRender}) {
+      for (int item : {kSaveState, kLoadState, kQuitGame, kFps60}) {
         s = opened();
         s.sel = item;
         s.confirm = item == kQuitGame;
-        const int x = item == kRender ? right : label_x;
+        const int x = item == kFps60 ? right : label_x;
         EXPECT(touch(s, v, kFingerDown, x, row_y(item), c) == kNone);
         EXPECT(touch(s, v, kFingerCancel, 0, 0, c) == kNone);
         EXPECT(!s.finger && s.finger_row == -1);
         EXPECT(touch(s, v, kFingerMove, x, row_y(kResume), c) == kNone);
-        EXPECT(lift() == kNone && s.sel == item && s.set.render == 0 && s.slot == 1);
+        EXPECT(lift() == kNone && s.sel == item && s.set.fps60 == -1 && s.slot == 1);
         const Action expected = state_row(s) ? kCheckSlot :
                                 item == kQuitGame ? kQuit : kSetting;
         EXPECT(tap(x, row_y(item)) == expected);
@@ -579,12 +552,13 @@ int main(int argc, char** argv) {
       EXPECT(tap(label_x, row_y(kResume)) == kClose);
       EXPECT(tap(label_x, row_y(kScreenshot)) == kShot && s.sel == kScreenshot);
       // A value: its right half one on, its left half one back, its label what A does.
-      EXPECT(tap(right, row_y(kRender)) == kSetting && s.set.render == 1);
+      EXPECT(tap(right, row_y(kLanguage)) == kSetting && s.set.language == 1);
       char val[48];
-      value(s, v, kRender, val, sizeof val);
+      value(s, v, kLanguage, val, sizeof val);
       const int left = c.w - 6 * scale_of(c) - width(val, scale_of(c));
-      EXPECT(tap(left, row_y(kRender)) == kSetting && s.set.render == 0);
-      EXPECT(tap(label_x, row_y(kRender)) == kNone && s.set.render == 0);
+      EXPECT(tap(left, row_y(kLanguage)) == kSetting && s.set.language == 0);
+      EXPECT(tap(label_x, row_y(kLanguage)) == kSetting && s.set.language == 1);
+      EXPECT(tap(label_x, row_y(kFps60)) == kSetting && s.set.fps60 == 0);
       EXPECT(tap(label_x, row_y(kCounter)) == kSetting && s.set.counter == 1);
       // Load: the first tap only chooses it, its value turns the slot, the second tap checks the slot.
       EXPECT(tap(label_x, row_y(kLoadState)) == kNone && s.sel == kLoadState);

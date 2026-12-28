@@ -16,7 +16,7 @@ from the same code (PyInstaller), a later queue item.
 
 Owner's choices (2026-12-04): Python + Qt (PySide6), `cryptography` for signing; the game data goes
 into the APK; the RG DS was the only target device then. The same APK runs on the RG DDS since
-2026-12-17 (`docs/architecture/04-native-execution.md`, "The 64-bit guest").
+2026-12-17 (`docs/experiments/04-native-execution.md`, "The 64-bit guest").
 
 ## What the builder does
 

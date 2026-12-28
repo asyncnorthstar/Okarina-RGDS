@@ -76,7 +76,6 @@ done
 # turn it off; the developer build keeps the hard STOP, as every host tool does.
 MODE=
 [ "$TEMPLATE" -eq 1 ] && MODE=-DOOT3D_PLAYER_MODE=1
-[ "$LAUNCHER" = 1 ] && MODE="$MODE -DOKARINA_LAUNCHER"
 # Both guests publish the same draw stream. Only the arm64 app needs Vulkan.
 VK=tools/linux/vulkan
 for stage in vert frag; do
@@ -131,7 +130,9 @@ if [ "$TEMPLATE" -eq 1 ]; then
         </activity>|' \
       app/AndroidManifest.xml >"$MANIFEST"
   if [ "$LAUNCHER" = 1 ]; then
-    sed -i -e 's/android:label="Okarina RGDS"/android:label="Okarina"/' \
+    sed -i -e '/<uses-sdk /i\    <uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />' \
+           -e '/<activity android:name="dev.okarina.app.Main"/i\        <provider android:name="dev.okarina.app.UpdateProvider" android:authorities="dev.okarina.launcher.updates" android:exported="false" android:grantUriPermissions="true" />' \
+           -e 's/android:label="Okarina RGDS"/android:label="Okarina"/' \
            -e 's/android:versionName="[^"]*"/android:versionName="0.0.6"/' \
            -e '/<activity android:name="dev.okarina.app.SettingsScreen"/,/\/>/d' "$MANIFEST"
   fi
@@ -162,6 +163,7 @@ else
   "$BT/aapt2" link -o "$OUT/base.apk" --manifest "$MANIFEST" -I "$JAR"
 fi
 javac --release 11 -Xlint:-options -cp "$JAR" -d "$OUT/classes" \
+  app/src/dev/okarina/app/Release.java app/src/dev/okarina/app/Updates.java app/src/dev/okarina/app/UpdateProvider.java \
   app/src/dev/okarina/app/GameStore.java app/src/dev/okarina/app/Launcher.java app/src/dev/okarina/app/Main.java app/src/dev/okarina/app/Input.java \
   app/src/dev/okarina/app/Settings.java app/src/dev/okarina/app/Volume.java \
   app/src/dev/okarina/app/GameImport.java app/src/dev/okarina/app/SettingsScreen.java \
