@@ -33,7 +33,7 @@ while IFS= read -r p || [ -n "$p" ]; do
   case "$p" in
     tests/run.sh|tests/lib.sh|tools/preflight.sh|tools/install-hooks.sh|tools/test-areas.sh|\
     CMakeLists.txt|.github/*) sel=" $ALL " ;;
-    tests/rom/run.sh) add tools ;;  # tests/tools runs this with stubs
+    tests/rom/run.sh|tests/rom/checks/state-same-frames.sh) add tools ;;  # tests/tools runs these with stubs
     tests/rom/*) ;;  # the ROM stage: the full stage only (it needs the owner's ROM)
     romtool/*|tests/fixtures/*) add romtool app builder builder-apk ;;  # all import synthetic images
     tests/romtool/*|tests/elf-symtab.py) add romtool ;;

@@ -365,9 +365,9 @@ for its syncs holds the game for 4.3 to 6.4 s there, against 0.36 to 0.42 s with
   packaged game (the builder's APK) keeps its states in shared storage instead,
   `Okarina-RGDS/states/` beside `Okarina-RGDS/saves/`, so they also survive an uninstall; states in
   `files/states` are moved over once (`docs/builder.md`, "Saves").
-- **Without RENAME_EXCHANGE** (item 140): Android's shared storage (FUSE) answers `renameat2`'s
-  exchange with EINVAL (RG DS, 2026-12-05). The guest then renames the old `<dir>` to `<dir>.old`,
-  the new `<dir>.tmp` to `<dir>`, and removes `<dir>.old`; a kill between the two renames leaves
+- On Android shared storage (FUSE), `renameat2` with **RENAME_EXCHANGE** returned EINVAL
+  (RG DS, 2026-12-05). The guest then renames the old `<dir>` to `<dir>.old`,
+  the new `<dir>.tmp` to `<dir>`, and removes `<dir>.old`. A kill between the two renames leaves
   `<dir>.old` alone, which the next save or load puts back (`guest: STATE <dir> put back from
   ...`). A `<dir>.old` without the marker is never removed: the save is refused by name.
   `OOT3D_STATE_NO_EXCHANGE=1` forces this way on the host (`tests/guest/state_fuse.sh`). A
@@ -509,12 +509,19 @@ unrelated bytes, resume writes and refuse missing, short or non-regular files be
 `tests/guest/state_behind.sh` (a save written behind the game: the pictures after its load, the run's
 end, the order of the syncs from strace's trace, a SIGKILL at every call that changes the directory)
 run in `tests/guest/run.sh`; `tests/pica/t_state` checks the processor's part; the app's half is
-`tests/app/t_app`'s `state-*` cases and `t_menu` (`tests/app/run.sh`). The
-real program: `sh tools/state-same.sh <route> <N> <M>` saves a run at frame N, loads it and runs
-on to M, and compares the GX fingerprints and the filtered log with the uninterrupted run's
-(`STATE: SAME`); with `capture` or `boundary` as a fourth argument also the pictures from frame
-N on (above). The ROM stage runs it on the title, sword and menu routes, and in both modes on the
-title and sword routes (`tests/rom/checks/state-same*.sh`).
+`tests/app/t_app`'s `state-*` cases and `t_menu` (`tests/app/run.sh`).
+
+For the real program, `sh tools/state-same.sh <route> <N> <M>` saves a run at frame N,
+loads it in a new process and runs to M. It compares the GX fingerprints, filtered log,
+final state, save files and sound with an uninterrupted run. The ROM stage uses the title,
+sword and menu routes (`tests/rom/checks/state-same*.sh`).
+
+`state-same-frames` also compares both screens at every frame from N through M. The title
+test covers frames 30 through 60 in every region. The sword input is timed for the US game
+and covers frames 4000 through 4600 there. Each route runs `capture` and `boundary` in
+parallel with separate guests, saves and renderers. They run in sequence on one CPU or
+with `AREA_SERIAL=1`. The capture test also compares each recorded frame byte for byte
+before replaying the recordings.
 
 ## Checking on the RG DS
 

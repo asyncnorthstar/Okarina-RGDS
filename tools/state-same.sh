@@ -1,5 +1,5 @@
 #!/bin/sh
-# Savestates of the real program (ROADMAP item 131, D43; docs/savestate.md): a run saved at
+# Savestates of the real program (docs/savestate.md): a run saved at
 # frame N and loaded in a new process must go on to frame M exactly as the run that was never
 # interrupted.
 #
@@ -7,11 +7,11 @@
 #   route   title (no input), or a name with docs/input/<route>.input as its --input-script
 #           (menu, sword, ...). The menu route needs the owner's save (docs/input/menu.input):
 #           SAVE, default <main checkout>/build/owner-save-20261128/tree, holding savedata/.
-#   capture  (round 185) A, B and L also record (--capture): L's recording, which starts at
+#   capture  A, B and L also record (--capture): L's recording, which starts at
 #           frame N, must hold A's frame records N..M byte for byte, and its pictures replayed
 #           (pica-replay digest --load, from the renderer's part pica-replay digest --save wrote
 #           from B's recording before frame N) must be A's from frame N on.
-#   boundary (round 185) A, B and L run under pica-live as the app runs the guest (--boundary,
+#   boundary A, B and L run under pica-live as the app runs the guest (--boundary,
 #           the frames rendered as they come): B's save asks pica-live for the renderer's part,
 #           L starts pica-live from it (--state), and L's pictures (the screens' digests, one per
 #           frame) must be A's from frame N on.
@@ -50,8 +50,8 @@ case $N$M in *[!0-9]*) err "N and M must be whole numbers" ;; esac
 BUILD=${BUILD:-build}
 ROM=${ROM:-"$PWD/romfile/Legend of Zelda, The - Ocarina of Time 3D (USA) (En,Fr,Es) (Rev 1).cci:0x2fd800:0x1c00c3f0"}
 [ -f "${ROM%:*:*}" ] || err "no ROM at ${ROM%:*:*}"
-ROM=$(sh tools/rom-range.sh "$ROM") || exit 2   # a plain file gets its range from romtool (item 145)
-IMAGE=${IMAGE:-$BUILD/import/code.elf}   # another region's code.elf (item 145)
+ROM=$(sh tools/rom-range.sh "$ROM") || exit 2   # a plain file gets its range from romtool
+IMAGE=${IMAGE:-$BUILD/import/code.elf}   # another region's code.elf
 for f in "$BUILD/guest/guest" "$IMAGE"; do [ -e "$f" ] || err "missing $f"; done
 [ "$MODE" != capture ] || [ -x "$BUILD/pica-replay" ] || err "missing $BUILD/pica-replay"
 [ "$MODE" != boundary ] || [ -x "$BUILD/pica-live" ] || err "missing $BUILD/pica-live"
@@ -183,31 +183,37 @@ import sys
 a=open(sys.argv[1],'rb').read()[44:]; b=open(sys.argv[2],'rb').read()[44:]
 sys.exit(0 if len(b) <= len(a) and a[len(a)-len(b):] == b else 1)" "$WORK/a.wav" "$WORK/l.wav" ||
   { echo "STATE: DIFF $ROUTE the sound after the load is not the end of the uninterrupted run's"; exit 1; }
-# The pictures (round 185): what the renderer shows from frame N on, the loaded run's against
+# The pictures: what the renderer shows from frame N on, the loaded run's against
 # the uninterrupted run's, one digest of both screens per frame.
 pictures=
 if [ "$MODE" = capture ]; then
   # L's recording starts at frame N and must be A's from there, record for record.
-  python3 - "$WORK/a.cap" "$WORK/l.cap" "$N" >"$WORK/records.txt" <<'EOF' || { echo "STATE: DIFF $ROUTE capture: $(cat "$WORK/records.txt")"; exit 1; }
+  python3 - "$WORK/a.cap" "$WORK/l.cap" "$N" "$M" >"$WORK/records.txt" <<'EOF' || { echo "STATE: DIFF $ROUTE capture: $(cat "$WORK/records.txt")"; exit 1; }
 import struct, sys
-def frames(d):
-    idx = open(d + '/index.bin', 'rb').read()
-    data = open(d + '/capture.bin', 'rb').read()
-    out = []
-    for k in range((len(idx) - 16) // 16):
-        f, size, off = struct.unpack_from('<IIQ', idx, 16 + 16 * k)
-        out.append((f, data[off:off + size]))
-    return out
-a, l, n = frames(sys.argv[1]), frames(sys.argv[2]), int(sys.argv[3])
-want = [x for x in a if x[0] >= n]
-if not l or l[0][0] != n:
-    print("the loaded run's recording does not start at frame %d" % n); sys.exit(1)
-for x, y in zip(want, l):
-    if x != y:
-        print('frame record %d differs' % y[0]); sys.exit(1)
-if len(want) != len(l):
-    print('%d frame records against %d' % (len(want), len(l))); sys.exit(1)
-print('%d frame records' % len(l))
+def index(d):
+    with open(d + '/index.bin', 'rb') as f:
+        idx = f.read()
+    if len(idx) < 16 or len(idx) % 16:
+        print('incomplete index in ' + d); sys.exit(1)
+    return struct.iter_unpack('<IIQ', idx[16:])
+
+# Keep only the indices and one pair of records. Replay below still reads every frame.
+a, l = sys.argv[1:3]
+n, m = map(int, sys.argv[3:])
+want = [e for e in index(a) if e[0] >= n]
+got = list(index(l))
+if len(want) != len(got) or len(got) != m - n + 1:
+    print('%d frame records against %d, expected %d' % (len(want), len(got), m - n + 1)); sys.exit(1)
+with open(a + '/capture.bin', 'rb') as full, open(l + '/capture.bin', 'rb') as loaded:
+    for k, (x, y) in enumerate(zip(want, got), n):
+        if x[0] != k or y[0] != k or x[1] != y[1]:
+            print('frame record %d differs in the index' % k); sys.exit(1)
+        full.seek(x[2])
+        loaded.seek(y[2])
+        record = full.read(x[1])
+        if len(record) != x[1] or record != loaded.read(y[1]):
+            print('frame record %d differs or is incomplete' % k); sys.exit(1)
+print('%d frame records' % len(got))
 EOF
   "$BUILD/pica-replay" digest "$WORK/a.cap" >"$WORK/a.dig" 2>&1 || err "pica-replay of A: $(tail -n 1 "$WORK/a.dig")"
   "$BUILD/pica-replay" digest "$WORK/b.cap" --save "$N" "$WORK/renderer.bin" >"$WORK/b.dig" 2>&1 ||

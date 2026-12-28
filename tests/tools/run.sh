@@ -65,6 +65,7 @@ ta_case "docs tools" "README.md"
 ta_case "docs tools" "site/index.html"
 ta_case "docs tools" "tools/site-render.py" "tools/site-release-json.py"
 ta_case "docs tools" "tests/rom/run.sh"
+ta_case "docs tools" "tests/rom/checks/state-same-frames.sh"
 ta_case "docs app guest tools" "docs/input/load-file1.input"
 ta_case "docs guest guest64" "runtime/hle/svc.cpp"
 ta_case "docs app guest guest64" "runtime/guest/title.cpp"
@@ -251,6 +252,9 @@ if [ "$(printf '%s\n' "$LAST_OUT" | grep -c '^FAIL: ROM check ')" -eq 3 ]; then
 else
   echo "FAIL: the bad ROM checks: $LAST_OUT"; fail=1
 fi
+
+expect 0 "state-same-frames runs each region's routes and rejects incomplete results" python3 tests/tools/state-same-frames-check.py
+[ "$LAST_OUT" = "STATE-SAME-FRAMES CHECK: PASS" ] || { echo "FAIL: missing state-same-frames check verdict"; fail=1; }
 
 # (6) The picture comparison (tools/route-compare.sh), on synthetic images only:
 # no ROM, no build/reference; Python's standard library only, so it always runs.

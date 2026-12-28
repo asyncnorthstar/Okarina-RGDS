@@ -4,6 +4,7 @@
 // "RFC 1950 zlib - IETF.txt" (CMF, FLG, ADLER32) and "RFC 1951 deflate - IETF.txt" (3.2.3 block
 // header, 3.2.4 non-compressed blocks: LEN, NLEN).
 #include "png.h"
+#include "../../shared/png_crc.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -125,17 +126,7 @@ void release(Image* image) {
 }
 
 uint32_t crc32(const uint8_t* bytes, size_t size, uint32_t crc) {
-  static uint32_t table[256];
-  if (table[1] == 0) {
-    for (uint32_t n = 0; n < 256; ++n) {
-      uint32_t c = n;
-      for (int k = 0; k < 8; ++k) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
-      table[n] = c;
-    }
-  }
-  crc = ~crc;
-  for (size_t i = 0; i < size; ++i) crc = table[(crc ^ bytes[i]) & 0xFF] ^ (crc >> 8);
-  return ~crc;
+  return png_store::crc32(crc, bytes, size);
 }
 
 bool write(const char* path, const Image& image, const char** why) {
