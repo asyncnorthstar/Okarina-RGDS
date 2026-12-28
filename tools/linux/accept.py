@@ -225,9 +225,10 @@ def main(argv):
     paths = Counter(r.path for rs in runs.values() for r in rs)
     complete = {}
     for k, rs in runs.items():
+        # END and SLOW both identify the scene. Only the scored runs must meet the speed target.
         complete[k] = (folders[k] not in rep.invalid and
                        [(r.kind, r.scene, r.number) for r in rs] == EXPECTED[k] and
-                       all(paths[r.path] == 1 and r.ended for r in rs))
+                       all(paths[r.path] == 1 and r.ended and r.locked is not None for r in rs))
     played_dir = sorted(glob.glob(os.path.join(argv[0], "*-accept-played")))
     played = Run(played_dir[-1], "played", "free", "1") if played_dir else None
     for k, f in folders.items():
@@ -247,15 +248,14 @@ def main(argv):
     # P1
     counted = [r for r in runs["rate"] if r.number != "0"]
     slow = [r for r in counted if r.locked is False]
-    rate_done = complete["rate"] and all(r.locked is not None for r in counted)
     rate_faults = [r.name for r in runs["rate"] if r.faults]
     per = ", ".join("%s %d of %d" % (s, sum(r.locked is True for r in counted if r.scene == s),
                                      sum(r.scene == s for r in counted)) for s in SCENES)
-    if not rate_done:
+    if not complete["rate"]:
         per += "; incomplete or invalid replay sequence"
     if rate_faults:
         per += "; failed: " + ", ".join(rate_faults)
-    say(1, "rate", verdict(slow or rate_faults, rate_done),
+    say(1, "rate", verdict(slow or rate_faults, complete["rate"]),
         "locked: %s" % per if runs["rate"] else "no run (accept.sh rate)")
 
     # P2
@@ -266,7 +266,7 @@ def main(argv):
         if f and os.path.exists(os.path.join(f, "power-changed")):
             rs = []
         last = [r for r in rs if r.number == "2" and r.scene in ("hyrule", "boss")]
-        if not rs or not complete[k] or any(r.locked is None for r in last):
+        if not rs or not complete[k]:
             done = False
             text.append("%s: no whole chain" % what)
             continue
@@ -324,7 +324,7 @@ def main(argv):
         wait = "%.0f s" % (float(t["frame"]) - float(t["game"])) if len(t) == 2 else "not read"
         seen = read(os.path.join(f, "text-seen.txt")).strip()
         bad = r.locked is False or r.faults or seen == "no"
-        say(5, "first start", verdict(bad, complete["first"] and r.locked is not None and seen == "yes"),
+        say(5, "first start", verdict(bad, complete["first"] and seen == "yes"),
             "waited %s, the progress text %s, then %s (%s)%s" % (
                 wait, {"yes": "seen", "no": "NOT seen"}.get(seen, "not looked at"),
                 "locked" if r.locked else "not locked" if r.locked is False else r.last, r.numbers,

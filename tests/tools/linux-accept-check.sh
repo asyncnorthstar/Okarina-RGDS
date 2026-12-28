@@ -192,6 +192,21 @@ keep "$early/okarina.log"
 sed -i '/^END /d' "$early/okarina.log"
 expect 0 "P2 heat: not measured" "first round without a termination record" -- report
 back "$early/okarina.log"
+# Unscored runs must identify the scene even when they miss the performance target.
+check_unscored_kokiri() {
+  keep "$1/verdict.txt"
+  echo "perf: END boss" >"$1/verdict.txt"
+  expect 0 "$2: not measured" "$3 names the wrong scene" -- report
+  mv "$1/verdict.txt" "$S/wrong-scene.txt"
+  expect 0 "$2: not measured" "$3 has no verdict" -- report
+  echo "perf: SLOW kokiri frames 1-60 guest:game 35.0" >"$1/verdict.txt"
+  expect 0 "$2: pass" "$3 may be slow" -- report
+  back "$1/verdict.txt"
+}
+check_unscored_kokiri "$warm" "P1 rate" "warm-up"
+check_unscored_kokiri "$early" "P2 heat" "first heat round"
+late=$S/out/replays/$(awk 'NR==4 {print $4}' "$charger")
+check_unscored_kokiri "$late" "P2 heat" "second heat round Kokiri"
 keep "$p/okarina.log"
 echo "END FAIL: third session" >>"$p/okarina.log"
 expect 0 "P6 played run: fail" "failure after clean sessions" -- report
