@@ -14,7 +14,8 @@ fail = 0
 GOOD = {"repo": "someone/okarina-rgds", "file": "Okarina.apk", "size": 11534336,
         "sha256": "ab" * 32,
         "linux": {"file": "Okarina.sh", "size": 9437184, "sha256": "cd" * 32},
-        "releases": [{"tag": "v0.2.0", "date": "2026-12-20", "prerelease": True, "notes": ["Second <one>."]},
+        "releases": [{"tag": "v0.2.0", "date": "2026-12-20", "prerelease": True,
+                      "notes": ["Second <one>.", "Android and BananaOS now check GitHub for updates."]},
                      {"tag": "v0.1.0", "date": "2026-12-10", "prerelease": True,
                       "notes": ["US Rev 1 adds a mode.", "First launch of US Rev 1."]}]}
 
@@ -96,9 +97,41 @@ check("Okarina uses interpolation in all three regions." in page
       and "2× the 3DS resolution" in page and "and 3× on RG&nbsp;DDS" in page
       and "default frame rate for the top screen is 60 FPS" in page,
       "site-render: launcher graphics options")
+features = page.partition('id="features"')[2].partition('</section>')[0]
+check("Shoulder buttons and D-pad</dt>" in features and "change these shortcuts" in features,
+      "site-render: Features describes the configurable controls")
 check("Install Okarina.apk" in page and "All files access" in page and "Install &amp; Play" in page
       and "builder" not in page.lower() and "#upgrade" not in page,
       "site-render: first-time Android installation")
+
+# The language links and both guides must work on a static server without scripts.
+languages = {"en": "index.html", "de": "de.html", "fr": "fr.html", "es": "es.html"}
+check('<html lang="en">' in page and not (out / "locales").exists(),
+      "site-render: English is the default and no translation files are needed at runtime")
+for lang, name in languages.items():
+    localized = (out / name).read_text() if (out / name).exists() else ""
+    check(f'<html lang="{lang}">' in localized and f'class="language-code">{lang.upper()}<' in localized
+          and localized.count('aria-current="page"') == 1
+          and f'lang="{lang}" aria-current="page"' in localized
+          and all(f'href="{file}" hreflang="{code}"' in localized for code, file in languages.items()),
+          f"site-render: {lang} links to every language and marks the current page")
+    if lang == "en":
+        continue
+    invariant = r'(?:href|src|id)="[^"]+"|<(?:kbd|code|cite)\b[^>]*>[^<]+<'
+    check(re.findall(invariant, localized) == re.findall(invariant, page)
+          and "OWNER/REPO" not in localized and "Sample entry" not in localized,
+          f"site-render: {lang} keeps the releases, images, anchors, buttons, paths and hashes")
+    catalog = json.loads((ROOT / "site" / "locales" / f"{lang}.json").read_text())
+    messages = catalog["messages"]
+    check(all(messages[key] in localized for key in ("Installation guide", "Open full screenshot",
+                                                     "Copy", "Copied", "Selected", "Screenshot"))
+          and "Select a storage location" not in localized
+          and "How do you send a bug report?" not in localized,
+          f"site-render: {lang} translates the guides, FAQ, image viewer and clipboard controls")
+    check(catalog["notes"][GOOD["releases"][0]["notes"][1]] in localized
+          and '<li lang="en">Second &lt;one&gt;.</li>' in localized and "Rev 1" not in localized
+          and "20 December 2026" not in localized and "pre-release" not in localized,
+          f"site-render: {lang} translates release data and escapes new English notes")
 
 # Render an older tag too, independently of the checkout that runs the renderer.
 for release in GOOD["releases"]:

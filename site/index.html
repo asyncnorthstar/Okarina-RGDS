@@ -17,7 +17,7 @@
 
 <header class="top">
   <a class="mark" href="#main" aria-label="Okarina RGDS, top of page">Okarina <span>RGDS</span></a>
-  <nav aria-label="Sections">
+  <nav id="sections" aria-label="Sections">
     <a href="#main">Download</a>
     <a href="#features">Features</a>
     <a href="#install">Install</a>
@@ -25,10 +25,28 @@
     <a href="#changes">Changes</a>
     <a href="#source">Source</a>
   </nav>
-  <a class="github" data-release-href="source" href="https://github.com/OWNER/REPO/tree/v0.0.0">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .7a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.55v-2.14c-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.74.4-1.25.73-1.54-2.56-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.18-3.1-.12-.3-.51-1.48.12-3.06 0 0 .96-.31 3.16 1.18a11 11 0 0 1 5.76 0c2.2-1.49 3.16-1.18 3.16-1.18.63 1.58.24 2.76.12 3.06a4.49 4.49 0 0 1 1.18 3.1c0 4.42-2.69 5.39-5.25 5.68.42.35.78 1.06.78 2.14v3.14c0 .31.21.66.79.55A11.5 11.5 0 0 0 12 .7Z"/></svg>
-    GitHub
-  </a>
+  <div class="top-tools">
+    <details class="languages">
+      <summary aria-label="Language">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>
+        <span class="language-code">EN</span>
+        <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 6 4.5 4.5 4.5-4.5"/></svg>
+      </summary>
+      <div class="language-links">
+        <a href="index.html" hreflang="en" lang="en" aria-current="page">English</a>
+        <a href="de.html" hreflang="de" lang="de">Deutsch</a>
+        <a href="fr.html" hreflang="fr" lang="fr">Français</a>
+        <a href="es.html" hreflang="es" lang="es">Español</a>
+      </div>
+    </details>
+    <a class="github" data-release-href="source" href="https://github.com/OWNER/REPO/tree/v0.0.0">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .7a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.55v-2.14c-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.74.4-1.25.73-1.54-2.56-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.18-3.1-.12-.3-.51-1.48.12-3.06 0 0 .96-.31 3.16 1.18a11 11 0 0 1 5.76 0c2.2-1.49 3.16-1.18 3.16-1.18.63 1.58.24 2.76.12 3.06a4.49 4.49 0 0 1 1.18 3.1c0 4.42-2.69 5.39-5.25 5.68.42.35.78 1.06.78 2.14v3.14c0 .31.21.66.79.55A11.5 11.5 0 0 0 12 .7Z"/></svg>
+      GitHub
+    </a>
+    <button class="menu-button" aria-label="Sections" aria-controls="sections" aria-expanded="false" hidden>
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+    </button>
+  </div>
 </header>
 
 <main id="main">
@@ -39,7 +57,7 @@
       <span class="notes">Release notes</span>
       <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M7 6h11v11"/></svg>
     </a>
-    <h1 class="logo" id="hero-title">Okarina <span>RGDS</span></h1>
+    <h1 class="logo" id="hero-title"><span class="wordmark">Okarina</span> <span class="edition">RGDS</span></h1>
     <p class="lede">A native port of <cite>The Legend of Zelda: Ocarina of Time&nbsp;3D</cite> <span>for Anbernic handhelds with two screens.</span></p>
 
     <div class="get">
@@ -105,6 +123,10 @@
       <div>
         <dt><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/><path d="M12 1v5m11 6h-5m-6 11v-5M1 12h5"/></svg>Motion aiming</dt>
         <dd>To aim, tilt the RG&nbsp;DS or RG&nbsp;DDS. The RG&nbsp;DS&nbsp;Plus has no gyroscope.</dd>
+      </div>
+      <div class="shortcuts">
+        <dt><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h10c3 0 4 3 5 10 1 5-2 6-5 2l-1-1H8l-1 1c-3 4-6 3-5-2C3 8 4 5 7 5Z"/><path d="M6 10.5h4M8 8.5v4m7-1h.1m2-2h.1"/></svg>Shoulder buttons and D-pad</dt>
+        <dd>Use the in-game menu to change these shortcuts.</dd>
       </div>
     </dl>
   </section>
@@ -380,7 +402,7 @@
       <h2 id="source-title">Source and checksums</h2>
       <p>Compare the SHA-256 checksum of your download with the value for the same file on this page.</p>
     </header>
-    <div class="source">
+    <div class="source" data-copied="Copied" data-selected="Selected">
       <p>Each release uses the source code from the public GitHub repository. The source links open the code for this version.</p>
       <p>The project uses public documentation and observations of the game for clean-room development. Okarina contains no code from emulators or decompilations.</p>
       <p><strong>AI agents write the code.</strong> The maintainer selects the tasks and does tests on each handheld.</p>
@@ -404,7 +426,7 @@
   <p class="foot-links"><a href="#main">Back to top ↑</a> <a href="#source">SHA-256</a></p>
 </footer>
 
-<dialog class="lightbox" aria-labelledby="screen-title">
+<dialog class="lightbox" aria-labelledby="screen-title" data-screenshot="Screenshot">
   <form method="dialog">
     <span id="screen-title"></span>
     <a aria-label="Open full screenshot" title="Open full screenshot">
