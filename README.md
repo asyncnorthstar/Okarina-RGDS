@@ -223,6 +223,10 @@ Open **Okarina**. If the launcher finds the last game, it starts the game after 
 To go back to the shelf during play, save your progress first.
 Then hold **Home** for **1.5 seconds**.
 
+In the BananaOS development version, you can also hold **Home** for **1.5 seconds** to cancel shader preparation.
+Wait for the shelf to appear before you switch off the handheld.
+Okarina prepares the shaders again at the next start.
+
 In the BananaOS development version, the screens show an error message if the game stops unexpectedly.
 If the bottom screen offers **Quick**, press the **Anbernic key** to load it without a confirmation prompt.
 To exit instead, hold **Home** for **1.5 seconds**.

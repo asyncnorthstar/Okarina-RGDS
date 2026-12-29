@@ -152,9 +152,14 @@ static bool registered[2];
 static int acquired[2];
 static uint64_t sequence[2];
 static std::thread::id owner;
+static bool hold_boot;
 void with_game(void (*run)(void*), void* arg) {
   owner = std::this_thread::get_id();
-  run(arg);
+  if (hold_boot) {
+    LOG("test: preparing shaders");
+    for (int i = 0; i < 500 && !play_cancelled(); ++i) usleep(10000);
+  }
+  if (!play_cancelled()) run(arg);
 }
 bool live_lists() { return false; }  // The fake guest takes --boundary.
 void reset_game() {}
@@ -503,6 +508,15 @@ int main(int argc, char** argv) {
       check(line && strstr(line, why) && !prompt, "diagnostic without Quick");
       check(!core::stop(run, &final) && final == RunResult::Failure, "failure without save warning");
     };
+    const int boot_from = fake::log_count();
+    boss::hold_boot = true;
+    const auto boot = start();
+    check(fake::log_wait("test: preparing shaders", 3000, boot_from), "entered preparation");
+    check(!core::stop(boot, &final) && final == RunResult::Success,
+          "Home during Vulkan preparation is a clean exit");
+    check(fake::log_wait("END ok: Vulkan preparation cancelled", 0, boot_from) &&
+              !fake::log_wait("guest started:", 0, boot_from), "cancel before launch");
+    boss::hold_boot = false;
     failed("forced at frame 4");
     a.image = "../invalid";
     failed("an extra names no plain file");
