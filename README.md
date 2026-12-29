@@ -84,6 +84,11 @@ When Okarina prepares the shaders, the bottom screen shows the version and the h
   On the start screen, **B** or **Back** closes the launcher.
 - To see the next file, press **A** on **Game**.
   In the Android storage menu, press **A** on **Storage** to see the next location.
+- To replace the game on Android, use **Game** in **Options** to select a different ROM.
+  Select **Install & Play**. Make sure that the file names, regions and storage location are correct.
+  **To install the previous version again, you must use its ROM.**
+  The launcher selects **Cancel**. To go back to **Options**, press **B**.
+  To continue, select **Replace & Play** and press **A**. Okarina keeps your in-game saves and save states.
 
 ### Android
 

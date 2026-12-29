@@ -64,8 +64,8 @@ public final class GameImportTest {
         check(GameImport.romfsIfCurrent(GameImport.stampFor(0, 1, 1), 0, 1, 1) == -1,
               "an empty romfs.bin does not count");
 
-        String[] p = GameImport.parse("ok\n469812208\n");
-        check(p[0].equals("ok") && p[1].equals("469812208") && p[2].isEmpty(), "ok parsed");
+        String[] p = GameImport.parse("ok\n469812208\nUSA");
+        check(p[0].equals("ok") && p[1].equals("469812208") && p[2].equals("USA"), "verified region parsed");
         p = GameImport.parse("verif\n0\nRomFS merkle chain: 1 block(s)\nmismatch");
         check(p[0].equals("verif") && p[2].equals("RomFS merkle chain: 1 block(s)\nmismatch"),
               "the detail keeps its newlines");

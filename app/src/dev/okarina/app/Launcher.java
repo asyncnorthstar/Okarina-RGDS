@@ -32,6 +32,7 @@ final class Launcher {
     private final List<File> files = new ArrayList<>();
     private final List<String> regions = new ArrayList<>();
     private final List<Runnable> items = new ArrayList<>();
+    private GameStore.Title installed;
     private int language, selected, cursor;
     private String model, error = "", invalidName = "", actions = "";
     private boolean automatic, folderUnavailable, waitingForRom;
@@ -78,6 +79,8 @@ final class Launcher {
             this.top = top;
             setVisibility(GONE);
             setClickable(true);
+            // On RG DS, Android consumed the first D-pad key after a tap to focus this view.
+            setFocusable(false);
         }
 
         @Override protected void onDraw(Canvas canvas) {
@@ -347,7 +350,7 @@ final class Launcher {
         backItem(() -> {
             if (java.util.Arrays.asList(locations).contains(saved)) {
                 // Recheck the volume before returning to its game list.
-                reopenOptions = !files.isEmpty() && files.get(0) == null;
+                reopenOptions = installed != null;
                 scanPaused();
             } else app.finish();
         });
@@ -369,7 +372,7 @@ final class Launcher {
         return panels[0] != null && panels[0].getVisibility() == View.VISIBLE;
     }
 
-    void open(File folder, boolean installed, boolean dds) {
+    void open(File folder, GameStore current, boolean dds) {
         model = dds ? "RG DDS" : "RG DS";
         reset();
         importRoot = folder.getParentFile();
@@ -381,9 +384,12 @@ final class Launcher {
             List<File> found = new ArrayList<>();
             List<String> ids = new ArrayList<>();
             String refusal = "", invalid = "";
-            if (installed) {
+            // Older versions kept the description in per-volume preferences.
+            GameStore.Title title = current == null ? null : current.title(new GameStore.Title(
+                    prefs.getString(gameKey("name"), "?"), prefs.getString(gameKey("region"), "?")));
+            if (title != null) {
                 found.add(null); // The private import works after removing the original ROM.
-                ids.add(prefs.getString(gameKey("region"), ""));
+                ids.add(title.region);
             }
             String[] names = SharedFolder.listForImport(folder);
             for (String name : GameImport.roms(names)) {
@@ -391,8 +397,7 @@ final class Launcher {
                 if (!file.isFile()) continue;
                 String id = identify(file.getPath());
                 if ("USA".equals(id) || "EUR".equals(id) || "JPN".equals(id)) {
-                    if (installed && name.equals(prefs.getString(gameKey("name"), ""))
-                            && id.equals(ids.get(0))) continue;
+                    if (title != null && name.equals(title.name) && id.equals(title.region)) continue;
                     found.add(file);
                     ids.add(id);
                 } else {
@@ -407,13 +412,14 @@ final class Launcher {
                 regions.clear();
                 files.addAll(found);
                 regions.addAll(ids);
+                installed = title;
                 selected = 0;
                 folderUnavailable = names == null;
                 invalidName = fileName;
                 error = last;
-                automatic = installed && !pauseAfterPicker && !folderUnavailable && app.isResumedForLauncher();
+                automatic = installed != null && !pauseAfterPicker && !folderUnavailable && app.isResumedForLauncher();
                 pauseAfterPicker = false;
-                if (installed && !folderUnavailable && !reopenOptions) showHome();
+                if (installed != null && !folderUnavailable && !reopenOptions) showHome();
                 else menu();
                 reopenOptions = false;
                 if (automatic) {
@@ -640,7 +646,7 @@ final class Launcher {
             search();
         } else {
             File rom = files.get(selected);
-            String name = rom == null ? prefs.getString(gameKey("name"), "") : rom.getName();
+            String name = rom == null ? installed.name : rom.getName();
             // Put the volume and instructions before the variable-length file name.
             title = "Ocarina of Time 3D  /  " + regions.get(selected) + "\n" + locationName(volumeId());
             if (rom != null) {
@@ -656,7 +662,10 @@ final class Launcher {
             title += "\n\n" + name;
             item(rom == null ? playLabel()
                     : words("Install & Play", "Installieren + Spielen", "Installer et jouer",
-                            "Instalar y jugar", "Installa e gioca"), () -> app.launchChoice(rom));
+                            "Instalar y jugar", "Installa e gioca"), () -> {
+                if (rom != null && installed != null) confirmReplacement(rom);
+                else app.launchChoice(rom);
+            });
             if (files.size() > 1)
                 cycle(words("Game", "Spiel", "Jeu", "Juego", "Gioco")
                         + "  " + (selected + 1) + "/" + files.size(), () -> selected = (selected + 1) % files.size());
@@ -670,9 +679,40 @@ final class Launcher {
             update = new UpdateDialog(true);
             update.check();
         });
-        boolean options = !folderUnavailable && !files.isEmpty() && files.get(0) == null;
+        boolean options = !folderUnavailable && installed != null;
         backItem(options ? this::showHome : app::finish);
         show(title);
+    }
+
+    // Leave room for both names and the warning, even on the smaller panel.
+    private static String shortName(String name) {
+        name = name.replace('\n', ' ').replace('\r', ' ');
+        return name.length() <= 60 ? name : name.substring(0, 29) + "..." + name.substring(name.length() - 28);
+    }
+
+    private String cancelLabel() {
+        return words("Cancel", "Abbrechen", "Annuler", "Cancelar", "Annulla");
+    }
+
+    private void confirmReplacement(File rom) {
+        reset();
+        back = this::menu;
+        item(cancelLabel(), back);
+        item(words("Replace & Play", "Ersetzen + Spielen", "Remplacer et jouer",
+                "Reemplazar y jugar", "Sostituisci e gioca"), () -> app.launchChoice(rom));
+        show(words("Replace installed game?", "Installiertes Spiel ersetzen?",
+                    "Remplacer le jeu installé ?", "¿Reemplazar el juego instalado?",
+                    "Sostituire il gioco installato?")
+                + "\n" + locationName(volumeId()) + "\n\n"
+                + words("Installed", "Installiert", "Jeu installé", "Instalado", "Installato")
+                + "  /  " + installed.region + "\n" + shortName(installed.name) + "\n\n"
+                + words("New", "Neu", "Nouveau jeu", "Nuevo", "Nuovo")
+                + "  /  " + regions.get(selected) + "\n" + shortName(rom.getName()) + "\n\n"
+                + words("To switch back, you need the previous ROM.",
+                        "Für den Wechsel zurück brauchst du die alte ROM.",
+                        "Il faut l'ancienne ROM pour revenir à ce jeu.",
+                        "Para volver, necesitas la ROM anterior.",
+                        "Per tornare indietro serve la ROM precedente."));
     }
 
     boolean waitingForRom() { return waitingForRom; }
@@ -684,6 +724,13 @@ final class Launcher {
     private void activate(Runnable action) {
         cancelGestures();
         action.run();
+    }
+
+    boolean goBack() {
+        if (back == null) return false;
+        pauseCountdown();
+        activate(back);
+        return true;
     }
 
     private void move(int direction) {
@@ -730,8 +777,8 @@ final class Launcher {
         return true;
     }
 
-    void imported(File rom) {
-        prefs.edit().putString(gameKey("name"), rom.getName()).putString(gameKey("region"), regions.get(selected)).apply();
+    boolean matchesSelection(File rom, String region) {
+        return rom.equals(files.get(selected)) && region.equals(regions.get(selected));
     }
 
     void afterInstall(GameStore.Original source, boolean confirm) {
@@ -811,15 +858,22 @@ final class Launcher {
         }
     }
 
-    void refusal(String kind, File root) {
+    void refusal(String kind, File root, boolean canPlay) {
         reset();
-        search();
         String message = issue(kind);
+        if (canPlay) {
+            item(playLabel(), () -> app.launchChoice(null));
+            message += "\n\n" + words("You can play the installed game.", "Du kannst das installierte Spiel starten.",
+                    "Vous pouvez jouer au jeu installé.", "Puedes jugar al juego instalado.",
+                    "Puoi avviare il gioco installato.");
+        }
+        search();
         if ("write".equals(kind)) {
             message += "\n\n" + selectedSpace(root);
             item(storageLabel(), app::chooseStorage);
         }
-        backItem(this::menu);
+        // The source or the card may have changed since confirmation.
+        backItem(installed != null ? this::scanPaused : this::menu);
         show(message);
     }
 
@@ -840,7 +894,7 @@ final class Launcher {
         if (importPercent < 0) {
             reset();
             back = app::cancelImport;
-            item(words("Cancel", "Abbrechen", "Annuler", "Cancelar", "Annulla"), back);
+            item(cancelLabel(), back);
         }
         importPercent = percent;
         show(words("Checking game", "Prüfe Spiel", "Vérification du jeu", "Verificando juego",

@@ -42,7 +42,7 @@ int64_t now_ms() {
 
 }  // namespace
 
-// "<kind>\n<romfs size>\n<detail>"; kind is romcore::kind_name's. out_dir must exist.
+// The last field gives the verified region on success or the reason for refusal.
 extern "C" JNIEXPORT jstring JNICALL Java_dev_okarina_app_Main_importGame(
     JNIEnv* env, jclass, jstring rom, jstring out_dir, jstring data_dir, jlong id) {
   const char* r = env->GetStringUTFChars(rom, nullptr);
@@ -78,7 +78,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_dev_okarina_app_Main_importGame(
         (unsigned long long)c.romfs_size, (long long)(now_ms() - t0), c.detail.empty() ? "" : ": ",
         c.detail.c_str());
     result = std::string(romcore::kind_name(c.kind)) + "\n" + std::to_string(c.romfs_size) + "\n" +
-             c.detail;
+             (c.kind == romcore::Kind::ok ? c.region : c.detail);
   }
   env->ReleaseStringUTFChars(rom, r);
   env->ReleaseStringUTFChars(out_dir, o);

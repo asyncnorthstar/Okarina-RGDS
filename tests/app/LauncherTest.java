@@ -43,8 +43,10 @@ final class Main extends android.content.Context {
     void startActivity(android.content.Intent intent) { throw new AssertionError(); }
     final Thread uiThread = Thread.currentThread();
     int launches, cancellations, exits, storage;
+    File expectedImport;
     void launchChoice(File file) {
-        assert file == null : "unexpected replacement";
+        assert java.util.Objects.equals(file, expectedImport) : "unexpected launch: " + file;
+        expectedImport = null;
         launches++;
     }
     boolean removeOriginal(GameStore.Original source) {
@@ -71,6 +73,7 @@ public final class LauncherTest {
     LauncherTest() throws Exception {
         top = launcher.panel(app, 0);
         bottom = launcher.panel(app, 1);
+        assert !top.focusable && !bottom.focusable : "Android would take the first D-pad key after touch";
         var field = bottom.getClass().getDeclaredField("rows");
         field.setAccessible(true);
         rows = (int[])field.get(bottom);
@@ -244,12 +247,106 @@ public final class LauncherTest {
     }
 
     @SuppressWarnings("unchecked")
+    private void addRom(File file, String region) throws ReflectiveOperationException {
+        // Supply a scan result without calling the native ROM identifier.
+        ((java.util.List<File>)field("files")).add(file);
+        ((java.util.List<String>)field("regions")).add(region);
+    }
+
+    private void firstInstall(File folder) throws Exception {
+        launcher.open(folder, null, false);
+        app.nextCallback();
+        File rom = new File(folder, "first.3ds");
+        addRom(rom, "USA");
+        addRom(new File(folder, "other.cci"), "EUR");
+        // Redraw the picker with both candidates.
+        var menu = Launcher.class.getDeclaredMethod("menu");
+        menu.setAccessible(true);
+        menu.invoke(launcher);
+        assert label(bottom).startsWith("Install & Play\nGame");
+        app.expectedImport = rom;
+        press(Input.A);
+        assert app.launches == 1 : "first install asked for confirmation";
+    }
+
+    private void replacement(File folder, boolean card) throws Exception {
+        var prefs = (android.content.SharedPreferences)field("prefs");
+        prefs.edit().putString("name", "current.cci").putString("region", "USA")
+                .putString("name.SD1", "on-card.cci").putString("region.SD1", "USA")
+                .putString("volume", card ? "SD1" : "internal").apply();
+        GameStore store = new GameStore(Files.createTempDirectory(folder.getParentFile().toPath(), "private").toFile());
+        if (card) {
+            Files.createDirectory(store.staging.toPath());
+            store.stageTitle("installed-on-card.cci", "USA");
+            Files.writeString(store.staging.toPath().resolve("stamp"), "current");
+            store.publish();
+        }
+        launcher.open(folder, store, card);
+        app.nextCallback();
+        app.nextCallback();
+        File other = new File(folder, "replacement.3ds");
+        addRom(other, "EUR");
+        tap(220); // Options
+        tap(220); // Game
+        tap(140); // Install & Play
+        String prompt = "Cancel\nReplace & Play";
+        assert cursor() == 0 && label(bottom).equals(prompt) && top.timer == null;
+        String message = label(top);
+        assert message.contains(card ? "SD card SD1" : "Internal storage");
+        assert message.contains("USA\n" + (card ? "installed-on-card.cci" : "current.cci"))
+                && message.contains("EUR\nreplacement.3ds") && message.contains("previous ROM");
+        assert launcher.matchesSelection(other, "EUR") && !launcher.matchesSelection(other, "JPN");
+        tap(140);
+        assert label(bottom).startsWith("Install & Play") && app.launches == 0 : "repeated tap";
+        press(Input.A);
+        press(Input.A);
+        assert label(bottom).startsWith("Install & Play") && app.launches == 0 : "repeated A";
+
+        press(Input.A);
+        press(Input.DOWN);
+        press(Input.B);
+        assert label(bottom).startsWith("Install & Play") && top.timer == null;
+        press(Input.A);
+        assert launcher.goBack() && label(bottom).startsWith("Install & Play") : "system Back";
+        key(ACTION_DOWN, Input.A);
+        tap(140);
+        press(Input.DOWN);
+        key(ACTION_UP, Input.A);
+        launcher.key(new KeyEvent(ACTION_DOWN, Input.A, 1, false));
+        key(ACTION_UP, Input.A);
+        key(ACTION_DOWN, Input.A);
+        launcher.key(new KeyEvent(ACTION_UP, Input.A, 0, true));
+        touch(MotionEvent.ACTION_DOWN, 220);
+        touch(MotionEvent.ACTION_CANCEL, 220);
+        touch(MotionEvent.ACTION_UP, 220);
+        key(ACTION_DOWN, Input.A);
+        launcher.pause();
+        key(ACTION_UP, Input.A);
+        assert cursor() == 1 && app.launches == 0 && label(bottom).equals(prompt);
+
+        app.expectedImport = other;
+        if (card) tap(220);
+        else press(Input.A);
+        assert app.launches == 1 && app.expectedImport == null : "fresh confirmation";
+        launcher.progress(8);
+        launcher.refusal("stopped", folder, true);
+        assert label(top).contains("Cancelled") && label(bottom).startsWith("Play\nSearch again");
+        press(Input.A);
+        assert app.launches == 2 : "installed game after cancellation";
+        boolean[] rescanned = {false};
+        app.rescan = () -> rescanned[0] = true;
+        press(Input.B);
+        assert rescanned[0] : "stale ROM selection after a failed replacement";
+        launcher.refusal("write", folder, false);
+        assert !label(bottom).contains("Play") : "unverified game offered";
+    }
+
     private void home(File folder) throws Exception {
-        launcher.open(folder, false, false);
+        launcher.open(folder, null, false);
         app.nextCallback();
         assert field("home") == null && launcher.waitingForRom() && top.timer == null;
         assert label(bottom).startsWith("Search again") : "new installation bypassed the guide";
-        launcher.open(folder, true, false);
+        launcher.open(folder, new GameStore(folder), false);
         app.nextCallback();
         String controls = "Play\nOptions\nBack";
         assert label(bottom).equals(controls) && top.timer != null && cursor() == 0;
@@ -283,9 +380,7 @@ public final class LauncherTest {
         touch(MotionEvent.ACTION_UP, 219);
         assert app.launches == 0 && label(bottom).equals(controls) : "moved tap selected an action";
 
-        // Add a second choice without calling the native ROM identifier.
-        ((java.util.List<File>)field("files")).add(new File(folder, "other.3ds"));
-        ((java.util.List<String>)field("regions")).add("EUR");
+        addRom(new File(folder, "other.3ds"), "EUR");
         tap(220);
         press(Input.DOWN);
         press(Input.A);
@@ -313,7 +408,7 @@ public final class LauncherTest {
     }
 
     private void joystick(File folder) throws Exception {
-        launcher.open(folder, true, false);
+        launcher.open(folder, new GameStore(folder), false);
         app.nextCallback();
         app.nextCallback();
         assert !launcher.motion(new MotionEvent(MotionEvent.ACTION_MOVE, 0));
@@ -341,7 +436,7 @@ public final class LauncherTest {
     }
 
     private void back(File folder) throws Exception {
-        launcher.open(folder, true, false);
+        launcher.open(folder, new GameStore(folder), false);
         app.nextCallback();
         app.nextCallback();
         press(Input.DOWN);
@@ -363,7 +458,7 @@ public final class LauncherTest {
     private void storage(File folder) throws Exception {
         SharedFolder.Volumes volumes = new SharedFolder.Volumes(folder);
         volumes.addCard("sd", new File(folder, "SD"));
-        launcher.open(folder, true, false);
+        launcher.open(folder, new GameStore(folder), false);
         app.nextCallback();
         app.nextCallback();
         tap(220); // Options
@@ -381,7 +476,7 @@ public final class LauncherTest {
         assert app.storage == 2 : "Refresh must rescan storage";
         app.rescan = () -> {
             launcher.hide();
-            launcher.open(folder, true, false);
+            launcher.open(folder, new GameStore(folder), false);
         };
         press(Input.B);
         app.nextCallback();
@@ -392,7 +487,7 @@ public final class LauncherTest {
     }
 
     private void updates(File folder) throws Exception {
-        launcher.open(folder, true, false);
+        launcher.open(folder, new GameStore(folder), false);
         app.nextCallback(); // scan
         assert label(top).startsWith("OKARINA v0.0.1   /   RG DS\n") : "installed APK during countdown";
         app.nextCallback(); // automatic check
@@ -403,7 +498,7 @@ public final class LauncherTest {
         key(ACTION_UP, Input.A);
         assert app.launches == 1 : "pause tap opened the updater";
 
-        launcher.open(folder, true, true);
+        launcher.open(folder, new GameStore(folder), true);
         app.nextCallback();
         app.nextCallback();
         key(ACTION_DOWN, Input.START); // not visible on the home screen
@@ -441,14 +536,14 @@ public final class LauncherTest {
         press(Input.B);
         assert label(bottom).endsWith("Check for updates\nBack") && app.launches == 3
                 : "B must return to Options after a manual update check";
-        launcher.open(folder, true, true);
+        launcher.open(folder, new GameStore(folder), true);
         app.nextCallback();
         app.nextCallback();
         top.timer.run();
         press(Input.B);
         assert label(bottom).equals("Play\nOptions\nBack") && app.launches == 3 && top.timer == null
                 : "B must pause an automatic update offer without launching";
-        launcher.open(folder, true, true);
+        launcher.open(folder, new GameStore(folder), true);
         app.nextCallback();
         app.nextCallback();
         top.timer.run();
@@ -463,6 +558,9 @@ public final class LauncherTest {
     public static void main(String[] args) throws Exception {
         java.util.Locale.setDefault(java.util.Locale.ENGLISH);
         new LauncherTest().run(File.createTempFile("source", ".cci", new File(args[0])));
+        new LauncherTest().firstInstall(new File(args[0], "empty"));
+        new LauncherTest().replacement(new File(args[0], "empty"), false);
+        new LauncherTest().replacement(new File(args[0], "empty"), true);
         new LauncherTest().home(new File(args[0], "empty"));
         new LauncherTest().joystick(new File(args[0], "empty"));
         new LauncherTest().back(new File(args[0], "empty"));

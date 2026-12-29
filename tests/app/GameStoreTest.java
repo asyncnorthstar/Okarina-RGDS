@@ -7,14 +7,55 @@ import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermissions;
 
 public final class GameStoreTest {
+    private static void checkTitle(GameStore store, String name, String region) {
+        GameStore.Title title = store.title(new GameStore.Title("legacy.3ds", "USA"));
+        if (!name.equals(title.name) || !region.equals(title.region))
+            throw new AssertionError("unexpected game label: " + title.name + " / " + title.region);
+    }
+
+    private static void writeProgress(Path volume, String value) throws IOException {
+        Path folder = volume.resolve("Okarina-RGDS");
+        Files.writeString(Files.createDirectories(folder.resolve("saves/savedata")).resolve("save"), value + " save");
+        Files.writeString(Files.createDirectories(folder.resolve("states/quick")).resolve("state"), value + " state");
+    }
+
+    private static void checkProgress(Path volume, String value) throws IOException {
+        Path folder = volume.resolve("Okarina-RGDS");
+        if (!Files.readString(folder.resolve("saves/savedata/save")).equals(value + " save")
+                || !Files.readString(folder.resolve("states/quick/state")).equals(value + " state"))
+            throw new AssertionError("replacement changed progress on " + volume);
+    }
+
     public static void main(String[] args) throws IOException {
         Path root = Files.createTempDirectory(Path.of(args[0]), "game-store");
-        GameStore store = new GameStore(root.toFile());
-        Path live = root.resolve("game"), old = root.resolve("game.previous");
+        Path files = Files.createDirectory(root.resolve("files"));
+        Path external = Files.createDirectory(root.resolve("sd"));
+        writeProgress(root, "internal");
+        writeProgress(external, "card");
+        GameStore store = new GameStore(files.toFile());
+        Path live = files.resolve("game"), old = files.resolve("game.previous");
         Path next = store.staging.toPath();
         Files.createDirectory(next);
+        Files.writeString(next.resolve("romfs.bin"), "internal USA");
+        Files.writeString(next.resolve("code.elf"), "USA");
         Files.writeString(next.resolve("stamp"), "one");
         store.publish();
+        checkTitle(store, "legacy.3ds", "USA");
+
+        Path card = Files.createDirectory(external.resolve("app"));
+        Path runtime = Files.createDirectory(files.resolve("card-private"));
+        GameStore sd = new GameStore(runtime.toFile(), card.toFile());
+        Path staged = Files.createDirectory(sd.staging.toPath());
+        Path first = sd.prepareData().toPath().resolve("romfs.bin");
+        Files.writeString(first, "one");
+        Files.writeString(staged.resolve("code.elf"), "USA");
+        sd.stageTitle("card.3ds", "USA");
+        Files.writeString(staged.resolve("stamp"), "one");
+        sd.publish();
+        Path data = runtime.resolve("game/romfs.bin");
+        if (!Files.isSameFile(data, first) || !first.startsWith(card))
+            throw new AssertionError("the installed data is not on the card");
+
         Files.createDirectory(next);
         Files.writeString(next.resolve("romfs.bin.part"), "unfinished");
         try {
@@ -23,13 +64,21 @@ public final class GameStoreTest {
         } catch (IOException expected) {
             if (!Files.readString(live.resolve("stamp")).equals("one")) throw expected;
         }
-        Files.move(live, old);
-        store.recover();
-        if (!Files.readString(live.resolve("stamp")).equals("one"))
-            throw new AssertionError("interrupted rename lost the live game");
         Files.delete(next.resolve("romfs.bin.part"));
+        Files.writeString(next.resolve("romfs.bin"), "internal EUR");
+        Files.writeString(next.resolve("code.elf"), "EUR");
+        store.stageTitle("Europa.3ds", "EUR");
         Files.writeString(next.resolve("stamp"), "two");
+        // Restart between the two renames, with a complete replacement waiting.
+        Files.move(live, old);
+        store = new GameStore(files.toFile());
+        store.recover();
+        checkTitle(store, "legacy.3ds", "USA");
+        if (!Files.readString(live.resolve("stamp")).equals("one")
+                || !Files.readString(live.resolve("romfs.bin")).equals("internal USA"))
+            throw new AssertionError("interrupted rename lost the live game");
         store.publish();
+        checkTitle(store, "Europa.3ds", "EUR");
         if (Files.exists(old) || !Files.readString(live.resolve("stamp")).equals("two"))
             throw new AssertionError("replacement did not finish");
         Files.createDirectory(old);
@@ -38,30 +87,40 @@ public final class GameStoreTest {
         if (Files.exists(old) || !Files.readString(live.resolve("stamp")).equals("two"))
             throw new AssertionError("cleanup after publication failed");
 
-        Path card = Files.createDirectory(root.resolve("card"));
-        Path runtime = Files.createDirectory(root.resolve("card-private"));
-        GameStore sd = new GameStore(runtime.toFile(), card.toFile());
-        Path staged = Files.createDirectory(sd.staging.toPath());
-        Path first = sd.prepareData().toPath().resolve("romfs.bin");
-        Files.writeString(first, "one");
-        Files.writeString(staged.resolve("code.elf"), "private");
-        Files.writeString(staged.resolve("stamp"), "one");
-        sd.publish();
-        Path data = runtime.resolve("game/romfs.bin");
-        if (!Files.isSameFile(data, first) || !first.startsWith(card))
-            throw new AssertionError("the installed data is not on the card");
+        checkTitle(sd, "card.3ds", "USA");
+        if (!Files.isSameFile(data, first) || !Files.readString(data).equals("one")
+                || !Files.readString(runtime.resolve("game/code.elf")).equals("USA"))
+            throw new AssertionError("internal installation changed card game");
         Files.createDirectory(staged);
         Path second = sd.prepareData().toPath().resolve("romfs.bin");
         Files.writeString(second, "incomplete");
+        sd.stageTitle("Europäische Version.cci", "EUR");
         Files.move(runtime.resolve("game"), runtime.resolve("game.previous"));
+        sd = new GameStore(runtime.toFile(), card.toFile());
+        try {
+            sd.discardStaging();
+            throw new AssertionError("selected a slot before recovery");
+        } catch (IOException expected) {
+            if (!Files.readString(first).equals("one")) throw expected;
+        }
         sd.recover();
+        checkTitle(sd, "card.3ds", "USA");
         if (!Files.readString(data).equals("one")) throw new AssertionError("lost old card data");
+        sd.discardStaging();
+        if (Files.exists(second) || !Files.readString(data).equals("one"))
+            throw new AssertionError("cancel must clear only the inactive slot");
         Files.writeString(sd.prepareData().toPath().resolve("romfs.bin"), "two");
+        Files.writeString(staged.resolve("code.elf"), "EUR");
+        sd.stageTitle("Europäische Version.cci", "EUR");
         Files.writeString(staged.resolve("stamp"), "two");
         sd.publish();
+        checkTitle(sd, "Europäische Version.cci", "EUR");
         if (Files.exists(first) || !Files.isSameFile(data, second) || !Files.readString(data).equals("two"))
             throw new AssertionError("card replacement failed");
-        if (!Files.readString(live.resolve("stamp")).equals("two"))
+        checkTitle(store, "Europa.3ds", "EUR");
+        if (!Files.readString(live.resolve("stamp")).equals("two")
+                || !Files.readString(live.resolve("code.elf")).equals("EUR")
+                || !Files.readString(live.resolve("romfs.bin")).equals("internal EUR"))
             throw new AssertionError("card installation changed internal game");
 
         Path rom = root.resolve("source.3ds");
@@ -76,10 +135,17 @@ public final class GameStoreTest {
         Path rejected = sd.prepareData().toPath().resolve("romfs.bin");
         Files.writeString(rejected, "staged");
         Files.writeString(staged.resolve("code.elf"), "pending");
+        sd.stageTitle("new.3ds", "JPN");
         Files.writeString(staged.resolve("stamp"), "pending");
         if (sd.publish(source) || Files.exists(rejected) || Files.exists(staged.resolve("code.elf"))
-                || Files.exists(staged.resolve("stamp")) || !Files.readString(data).equals("two"))
+                || Files.exists(staged.resolve("source")) || Files.exists(staged.resolve("stamp"))
+                || !Files.readString(data).equals("two"))
             throw new AssertionError("a replacement before publication changed the installed game");
+        checkTitle(sd, "Europäische Version.cci", "EUR");
+        checkProgress(root, "internal");
+        checkProgress(external, "card");
+        Files.writeString(live.resolve("source"), "broken");
+        checkTitle(store, "?", "?");
         if (source.deleteIfUnchanged() || !Files.readString(rom).equals("original"))
             throw new AssertionError("removed another file with the same size and timestamp");
         source = GameStore.Original.capture(rom.toFile());

@@ -44,6 +44,8 @@ public class View {
     public void setVisibility(int value) {}
     public int getVisibility() { return VISIBLE; }
     public void setClickable(boolean value) {}
+    public boolean focusable = true;
+    public void setFocusable(boolean value) { focusable = value; }
     public int getHeight() { return 800; }
     public int getWidth() { return 1024; }
     public void invalidate() {}

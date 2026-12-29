@@ -697,9 +697,17 @@ game. For SD installs it is split into 500 MB for RomFS and 10 MB internally
 for the executable and stamp. This excludes the original ROM and later
 graphics caches. Low space does not prevent selecting an installed game.
 
+If the selected volume contains an installed game, **Install & Play** shows
+a prompt with **Cancel** selected. The player must tap **Replace & Play**
+or select it and press **A** again. If the import stops before publication,
+the app compares the RomFS size, executable size and executable CRC with
+the installation stamp. The launcher shows **Play** only if the selected
+volume is available and the values agree.
+
 Each volume has a separate installation. Internal storage keeps the original
 private `files/game` layout. For a card, the private runtime directory is
 `files/card-<volume ID>`. It holds the executable, stamp, settings and caches.
+The ROM file name and region in `game.next/source` move with the executable.
 The importer writes RomFS directly to the matching Android app directory
 on the card, in the inactive one of `game-0` and `game-1`. No full internal
 copy is needed. A private symbolic link at `game.next/romfs.bin` points to

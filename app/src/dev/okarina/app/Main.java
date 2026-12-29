@@ -210,7 +210,7 @@ public final class Main extends Activity {
                                      String gameRomfs, String language, int vulkan, int stopFrame,
                                      int picaStopFrame);
     // item 144 (app/jni/import.cpp): the import into files/game/, blocking (run on a
-    // thread of its own); "<kind>\n<romfs size>\n<detail>" (GameImport.parse). importStop(id)
+    // thread of its own). GameImport.parse reads the result. importStop(id)
     // stops import `id` and any earlier one; the progress is the running import's bytes hashed.
     private static native String importGame(String rom, String outDir, String dataDir, long id);
     private static native long importDone();
@@ -944,7 +944,10 @@ public final class Main extends Activity {
     }
 
     void cancelImport() {
-        if (importId != 0) importStop(importId);
+        if (importId != 0) {
+            importCancelled = true;
+            importStop(importId);
+        }
         if (importWorker != null) importWorker.interrupt();
     }
 
@@ -958,17 +961,42 @@ public final class Main extends Activity {
     }
 
     private Thread importWorker;
+    private boolean importCancelled;
+
+    private boolean sameStorage() {
+        return hasStorage() && storageRoot().equals(volumes().resolve(launcher.volumeId()));
+    }
+
+    private boolean recoverAfterFailure() {
+        try {
+            if (!sameStorage()) return false;
+            store.recover();
+            try {
+                store.discardStaging();
+            } catch (IOException | SecurityException e) {
+                // A failed cleanup need not prevent starting the installed game.
+                Log.w(TAG, "Cannot clear the incomplete import", e);
+            }
+            return importedRomfs() != null;
+        } catch (IOException | SecurityException e) {
+            Log.w(TAG, "Cannot verify the installed game", e);
+            return false;
+        }
+    }
 
     boolean removeOriginal(GameStore.Original original) {
         // A card may disappear during confirmation or the full ROM read.
-        return original.deleteIfUnchanged(() -> hasStorage()
-                && storageRoot().equals(volumes().resolve(launcher.volumeId()))
-                && importedRomfs() != null);
+        return original.deleteIfUnchanged(() -> sameStorage() && importedRomfs() != null);
     }
 
     private void startImport(File rom) {
+        importCancelled = false;
         if (launcher != null) launcher.progress(0);
         else importScreen(GameImport.text("title", de), GameImport.importing(rom.getName(), de));
+        if (launcher != null && !sameStorage()) {
+            importFinished(rom, "write\n0\nstorage unavailable");
+            return;
+        }
         final File dir = launcher != null ? store.staging : gameDir();
         File importData = dir;
         new File(dir, GAME_STAMP).delete();  // the files below do not count until it is back
@@ -982,7 +1010,7 @@ public final class Main extends Activity {
         }
         try {
             if (store != null) importData = store.prepareData();
-        } catch (IOException x) {
+        } catch (IOException | SecurityException x) {
             Log.e(TAG, "Cannot stage game data", x);
             importFinished(rom, "write\n0\n" + x.getMessage());
             return;
@@ -1011,7 +1039,7 @@ public final class Main extends Activity {
             });
             final String result = importGame(rom.getPath(), out, data, id);
             runOnUiThread(() -> {
-                if (!isDestroyed() && importId == id) importFinished(rom, result, source);
+                if (!isDestroyed() && !isFinishing() && importId == id) importFinished(rom, result, source);
             });
         }, "import");
         importWorker.start();
@@ -1026,15 +1054,27 @@ public final class Main extends Activity {
         importWorker = null;
         poll.removeCallbacks(importPoll);
         final String[] r = GameImport.parse(result);
+        // Cancel can arrive after the native worker queued its successful result.
+        if (launcher != null && importCancelled) {
+            r[0] = "stopped";
+            r[2] = "Cancelled before publication";
+        } else if (launcher != null && r[0].equals("ok") && !launcher.matchesSelection(rom, r[2])) {
+            r[0] = "verif";
+            r[2] = "ROM changed since selection";
+        }
         if (r[0].equals("ok")) {
             try {
+                if (launcher != null) {
+                    if (!sameStorage()) throw new IOException("Storage unavailable");
+                    store.stageTitle(rom.getName(), r[2]);
+                }
                 writeStamp(launcher == null ? gameDir() : store.staging, r[1]);
                 if (launcher != null && !store.publish(source)) {
                     r[0] = "verif";
                     r[2] = "ROM changed before installation";
                 }
-            } catch (IOException x) {
-                Log.e(TAG, "import: the stamp cannot be written: " + x.getMessage());
+            } catch (IOException | SecurityException x) {
+                Log.e(TAG, "import: cannot publish the game: " + x.getMessage());
                 r[0] = "write";
                 r[2] = x.getMessage();
             }
@@ -1042,7 +1082,7 @@ public final class Main extends Activity {
         if (!r[0].equals("ok")) {
             Log.i(TAG, "import: refused " + rom.getName() + ": " + r[0] + " " + r[2]);
             if (launcher != null) {
-                launcher.refusal(r[0], storageRoot());
+                launcher.refusal(r[0], storageRoot(), recoverAfterFailure());
                 return;
             }
             final String[] words = GameImport.refusal(r[0], r[2], de);
@@ -1059,7 +1099,6 @@ public final class Main extends Activity {
         }
         Log.i(TAG, "import: done, " + rom.getName() + " may be deleted");
         if (launcher != null) {
-            launcher.imported(rom);
             if (source == null) launchChoice(null);
             else launcher.afterInstall(source, false);
             return;
@@ -1291,7 +1330,8 @@ public final class Main extends Activity {
                 if (launcher != null && (!chosen || gameRomfs == null)) {
                     answeredStorage();
                     importing = true;
-                    launcher.open(romFolder(), gameRomfs != null, Settings.rgDds(panelSize));
+                    chosen = false;
+                    launcher.open(romFolder(), gameRomfs == null ? null : store, Settings.rgDds(panelSize));
                     return;
                 }
                 if (gameRomfs == null) {
@@ -1452,6 +1492,7 @@ public final class Main extends Activity {
     // opts in (android:enableOnBackInvokedCallback="true"; false makes the system ignore it,
     // docs/reference/Predictive back - Android Developers.txt); before 33 onBackPressed gets it.
     private void back() {
+        if (!started && launcher != null && launcher.visible() && launcher.goBack()) return;
         if (started && running(run)) {
             Log.i(TAG, "back: the run goes on, the task moves to the back (as HOME)");
             moveTaskToBack(true);

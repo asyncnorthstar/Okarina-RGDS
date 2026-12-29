@@ -61,7 +61,7 @@ final class GameImport {
         return stamp.trim().equals(stampFor(romfsSize, elfSize, elfCrc)) ? romfsSize : -1;
     }
 
-    // import.cpp's result, "<kind>\n<romfs size>\n<detail>": {kind, size, detail}.
+    // import.cpp returns the kind, RomFS size and verified region or failure detail.
     static String[] parse(String result) {
         final String[] p = result == null ? new String[0] : result.split("\n", 3);
         return new String[] {p.length > 0 ? p[0] : "write", p.length > 1 ? p[1] : "0",

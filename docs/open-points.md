@@ -151,6 +151,31 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   check the moving arrow, Up and Down, A and touch. Use B to go from
   Storage to Options and then to the start screen. Check that Back is
   last in Options and that both ways back keep automatic start paused.
+  After touch input on RG DS, only the second `KEYCODE_DPAD_DOWN`
+  from ADB moved the selection from **Cancel** to **Replace & Play**.
+  With `setFocusable(false)` on the launcher panel, the first event
+  moved the selection in two tests. Do the test with the D-pad
+  (`HAT_Y`) on the handheld.
+
+- **Replace USA Rev 1 with EUR on Android.** The 2026-12-30 tests on
+  RG DS (Android 14) used an isolated APK in internal storage without
+  an SD card. A double tap on **Install & Play**, **Cancel**, **B** and
+  Android **Back** did not start an import. The launcher rejected the
+  EUR ROM with missing data. During file writes, we used **B** in one
+  test and stopped the process in the other. The SHA-256 values for
+  the four installation files and the test files in `saves/savedata` and
+  `states/quick` did not change. After we tapped **Replace & Play**, the
+  launcher showed EUR. The two test files kept the same SHA-256 values.
+  Do these tests on RG DDS and with an SD card on each handheld.
+  Make sure that the installation on the other volume does not change.
+
+- **Measure audio underruns at startup on RG DS.** After the rejected
+  import, **Play** started USA Rev 1 with a warm Vulkan cache. The log
+  showed two guest timeouts and 242 audio underruns. For EUR, compilation
+  time was 8.270 s. The log showed one guest timeout and 185 audio underruns.
+  Each cold start used wireless ADB (`--ei frames 120`) and a new process.
+  Each log showed `END ok` after 121 frames.
+  Do the tests again without wireless ADB.
 
 - **Android updates on RG DS and RG DDS.** Do a test with the next
   Android release from GitHub. On 2026-12-28, the RG DS did an
@@ -196,7 +221,6 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   each volume. Check the warning and import refusal with either volume
   low on space, then launch an existing game.
   Verify internal free space after Vulkan preparation on SD.
-  Interrupt a replacement and recheck the previous game on both volumes.
   With a spare ROM copy, verify keep, cancel and confirmed removal on both
   volumes, including a double tap and a file replaced during confirmation.
   Check Play, Options and Back by touch and buttons. Verify the three

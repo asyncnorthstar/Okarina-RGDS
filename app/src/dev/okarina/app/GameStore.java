@@ -1,6 +1,10 @@
 package dev.okarina.app;
 
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
@@ -134,6 +138,37 @@ final class GameStore {
         staging = new File(files, "game.next");
     }
 
+    // Publish the launcher's description with the files it describes. A
+    // process exit after the rename must not leave the old game's label.
+    static final class Title {
+        final String name, region;
+
+        Title(String name, String region) {
+            this.name = name;
+            this.region = region;
+        }
+    }
+
+    void stageTitle(String name, String region) throws IOException {
+        try (FileOutputStream file = new FileOutputStream(new File(staging, "source"));
+             DataOutputStream out = new DataOutputStream(file)) {
+            out.writeUTF(name);
+            out.writeUTF(region);
+            file.getFD().sync();
+        }
+    }
+
+    Title title(Title legacy) {
+        File file = new File(game, "source");
+        if (!file.exists()) return legacy;
+        try (DataInputStream in = new DataInputStream(new FileInputStream(file))) {
+            return new Title(in.readUTF(), in.readUTF());
+        } catch (IOException e) {
+            // A damaged label must not hide an otherwise playable installation.
+            return new Title("?", "?");
+        }
+    }
+
     // A private link travels with the executable and stamp in the same
     // atomic rename. Only the large read-only RomFS lives on the card.
     // Never use a path read from the card to choose a file to overwrite.
@@ -153,9 +188,15 @@ final class GameStore {
         throw new IOException("Installation belongs to another SD card");
     }
 
+    private File inactiveSlot() throws IOException {
+        int active = activeSlot();
+        if (active < 0 && previous.exists()) throw new IOException("Pending installation recovery");
+        return slot(active == 0 ? 1 : 0);
+    }
+
     File prepareData() throws IOException {
         if (card == null) return staging;
-        File data = slot(activeSlot() == 0 ? 1 : 0);
+        File data = inactiveSlot();
         if (!data.isDirectory() && !data.mkdirs()) throw new IOException("Cannot create " + data);
         for (String file : new String[] {"romfs.bin", "romfs.bin.part"})
             Files.deleteIfExists(new File(data, file).toPath());
@@ -174,21 +215,25 @@ final class GameStore {
                 Files.deleteIfExists(new File(slot(1 - active), "romfs.bin").toPath());
         }
         if (previous.isDirectory()) {
-            for (String file : new String[] {"romfs.bin", "code.elf", "stamp", "stamp.tmp",
+            for (String file : new String[] {"romfs.bin", "code.elf", "source", "stamp", "stamp.tmp",
                                             "romfs.bin.part", "code.elf.part"})
                 new File(previous, file).delete();
             if (!previous.delete()) throw new IOException("Cannot clean up " + previous);
         }
     }
 
-    // The worker has finished but the UI thread may have been queued while
-    // the player changed the selection. Only discard the inactive files.
+    // The native copy can finish while Cancel is already queued. Only
+    // discard the inactive files, including the private link on SD.
+    void discardStaging() throws IOException {
+        if (!staging.isDirectory()) return;
+        if (card != null) Files.deleteIfExists(new File(inactiveSlot(), "romfs.bin").toPath());
+        for (String file : new String[] {"stamp", "source", "code.elf", "romfs.bin"})
+            Files.deleteIfExists(new File(staging, file).toPath());
+    }
+
     boolean publish(Original source) throws IOException {
         if (source != null && !source.unchanged()) {
-            if (card != null)
-                Files.deleteIfExists(new File(slot(activeSlot() == 0 ? 1 : 0), "romfs.bin").toPath());
-            for (String file : new String[] {"stamp", "code.elf", "romfs.bin"})
-                Files.deleteIfExists(new File(staging, file).toPath());
+            discardStaging();
             return false;
         }
         publish();
