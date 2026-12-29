@@ -116,6 +116,125 @@ composition. The Android swapchains still need [hardware checks](../open-points.
 on the RG DS and RG DDS for orientation, menu overlays, pause, resume and
 frame pacing. The earlier Android measurements below used a different final pass.
 
+### Dialogue at display resolution
+
+On 2026-12-29 the RG DS Plus replayed the USA Rev 1 Kokiri recording from
+a state at guest frame 5201 through 6200. Each variant used the same guest,
+state, input script, save copy, private driver, 2× renderer, lever 1048
+and sound. BananaOS launched the players from an isolated replay folder.
+Each player first took a screenshot in a separate run. The two timed runs
+used warm shader caches, adaptive 60 FPS and no screenshots.
+
+The control was `18f8f69`. The [dialogue pass](../architecture/12-vulkan.md#dialogue-at-display-resolution)
+used 64×64 cells and a 1024×768 picture. The table uses the completion
+times of upper KMS flips after two seconds of warm-up. CPU is mean renderer
+thread time per record over the same guest frames 5400–6200. RSS is the
+app process at the end of the measurement window. It excludes some GPU
+memory. Available memory is the lowest system sample taken once per second.
+
+| Player | Upper FPS | Longest gap (ms) | CPU (ms) | App RSS (KiB) | Available (KiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Control 1 | 59.930 | 33.349 | 2.071 | 67,716 | 526,348 |
+| Control 2 | 59.930 | 33.338 | 2.099 | 67,804 | 525,544 |
+| Dialogue 1 | 59.930 | 33.343 | 2.183 | 68,368 | 507,816 |
+| Dialogue 2 | 59.930 | 33.339 | 2.183 | 68,328 | 510,880 |
+
+- Each run had one interval over 20 ms, at the same upper flip. The lower
+  picture stopped changing after the first 0.32 s. All four runs delivered
+  all 3,405 audio blocks with no silence, underruns, xruns or timeouts.
+- Each dialogue run uploaded eight pages and used the extra pass 496 times
+  on the upper screen. At frame 5332 the first page cost 8.27 and 8.31 ms
+  of total renderer CPU time, compared with 3.11 and 3.06 ms. During the
+  dialogue at 5937–6004 the mean rose from 2.21 to 2.38 ms per record.
+- An intermediate build kept all eight decoded pages on the CPU and ended
+  at 75,536 and 75,524 KiB RSS. Reusing the scratch space after upload
+  produced the same screenshot byte for byte.
+- At frame 6000, 17,804 upper pixels differed from the control, all within
+  x = 141–775 and y = 619–693, the two lines of dialogue. The lower picture
+  matched exactly. The runs tested English text in this scene. The host
+  also matched the masks of all 199 US and European codes and all 3,757
+  Japanese codes against the corresponding imported fonts.
+
+### HUD at display resolution
+
+On 2026-12-29 the RG DS Plus (RK3568, BananaOS, PanVK) replayed two
+sections of the USA Rev 1 Hyrule Field recording from 2026-12-13. The
+control included the 64×64 dialogue font. The [HUD player](../architecture/12-vulkan.md#hud-at-display-resolution)
+also drew hearts, action buttons, the bow, counters and the field minimap
+at 1024×768. The Linux player SHA-256 prefixes were `a7250cb61c68` and
+`f6dfcb471a0b` respectively. Both used guest `8f612502ba18`, the same
+driver, sound, recorded input and a fresh copy of the saved data for
+each restore in a private replay folder.
+
+The first restore ran from guest frame 4021 through 4720, on foot and
+mounting. The second ran from 7401 through 8000, riding. Each player
+ran each section twice with warm caches, adaptive 60 FPS,
+`--lever 1048 --native 2` and no capture. The rates and longest upper gap use completed
+KMS flips after two seconds of warm-up on each panel. CPU is the mean
+renderer thread time per record over 4160–4720 and 7540–8000 respectively.
+RSS is the app measurement at the end of the interval. It excludes some
+GPU allocations.
+
+| Scene | Player | Upper FPS | Lower FPS | Upper gap (ms) | CPU (ms) | RSS (KiB) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| On foot | Control 1 | 59.999 | 29.999 | 16.760 | 4.185 | 71,600 |
+| On foot | Control 2 | 59.999 | 29.999 | 16.752 | 4.122 | 71,604 |
+| On foot | HUD 1 | 59.999 | 29.999 | 16.752 | 4.441 | 76,372 |
+| On foot | HUD 2 | 59.999 | 29.999 | 16.736 | 4.511 | 76,112 |
+| Riding | Control 1 | 58.862 | 29.936 | 33.338 | 4.686 | 71,608 |
+| Riding | Control 2 | 58.735 | 29.936 | 33.346 | 4.684 | 71,588 |
+| Riding | HUD 1 | 58.862 | 29.936 | 33.352 | 5.168 | 76,020 |
+| Riding | HUD 2 | 57.978 | 29.873 | 33.374 | 5.048 | 75,852 |
+
+- Each HUD run uploaded six pages once. Mean app RSS increased by
+  4.5 MiB on foot and 4.2 MiB while riding. The lowest available
+  memory sample in the HUD runs was 449,232 KiB.
+  All eight runs delivered all audio blocks (2,383 or 2,042 per run)
+  without underruns, inserted silence, xruns, drops or timeouts.
+- During riding, full backdrops on both displays gave 52.294 and 52.167
+  upper FPS. Drawing directly into the cleared lower display gave 53.430
+  twice. Limiting the upper pass to the 224 rows occupied by the HUD
+  gave 56.209 twice. Specializing the two composition shaders gave
+  58.483 and 58.736 with the same pixels on both displays. The table
+  includes the final artwork for all 23 English action labels.
+- Separate fixed-pose captures at 4034 and 7413 matched outside the
+  minimap and button corners on the upper display. The first control
+  capture on foot recorded a guest timeout and 24,311 frames of silence.
+  The HUD capture on foot recorded 2,711 frames of silence.
+  These short runs include startup and readback and were excluded
+  from the timing comparison.
+
+The [Kokiri dialogue replay](#dialogue-at-display-resolution) exposed a
+separate cost. Player `d4adcf24f623` drew the lower screen 500 times
+while the lower picture stayed still. Upper throughput fell to 56.369
+and 55.410 FPS. Reusing the image on an exact match in the same slot
+reduced the lower passes to two. The final player reached 59.930 FPS
+twice, matching the dialogue control. The longest upper gaps were
+33.342 and 33.336 ms. Renderer CPU time over 5400–6200 averaged
+2.140 and 2.162 ms per record. Both runs delivered all 3,405 audio
+blocks without loss or timeouts. Both panels at frame 6000 matched the
+dialogue control byte for byte.
+
+#### Soft item filter
+
+The Plus timings above predate the [soft item filter](../../tools/linux/vulkan/hud-filter.h).
+On 2026-12-29 a host Vulkan replay substituted each of the 112 occupied
+item rectangles in turn for one lower-screen icon. All 112 crops of
+178×178 pixels matched the soft preview byte for byte. At frames 4034
+and 7413 the normal draws matched the previous player outside the
+item regions on both panels.
+
+Three host runs of frames 4021–4260 switched between 32 item slots
+while mounting. The first used the normal cache. The second forced
+texture eviction at 4089, 4161 and 4217. All 720 crops in each run
+matched a control that rebuilt textures every frame.
+
+For the two fixed poses, the Items page grew from 528×688 to 864×688
+and the Health page from 528×384 to 528×496. This adds 1,161,216 bytes
+of RGBA pixels before driver alignment. Each new item transfers 170×170
+pixels including its border. The upload buffer remains 8 MiB. Additional
+pages depend on the sequence of equipment changes.
+
 ### Menu canvas allocations
 
 The [menu canvas](../architecture/12-vulkan.md#menu-canvas-allocations)

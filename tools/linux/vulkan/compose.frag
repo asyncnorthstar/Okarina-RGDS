@@ -1,4 +1,6 @@
 #version 450
+// The fast variants sample the whole source. Only the final panel rotates it.
+layout(constant_id = 0) const int direct = 0;
 layout(location = 0) in vec2 uv;
 layout(location = 0) out vec4 colour;
 layout(binding = 0) uniform sampler2D source;
@@ -20,26 +22,35 @@ vec3 pairAt(ivec2 p) {
 }
 
 void main() {
+  if (direct != 0) {
+    colour = vec4(texture(source, uv).rgb, 1.0);
+    return;
+  }
   vec2 extent = vec2(textureSize(source, 0));
   if (mode == 3) {
     colour = texture(source, uv * vec2(size) / extent);
     return;
   }
-  vec2 tc = 1.0 - uv.yx;
-  if (mode == 0) {
+  // HUD and dialogue backdrops stay in guest orientation for a second game pass.
+  // The final panel rotates the completed image, including the HUD.
+  bool backdrop = (mode & 8) != 0;
+  int filterMode = mode & 7;
+  vec2 tc = backdrop ? uv : 1.0 - uv.yx;
+  vec2 target = vec2(backdrop ? place : place.yx);
+  if (filterMode == 0) {
     colour = vec4(texture(source, tc * vec2(size) / extent).rgb, 1.0);
     return;
   }
-  if (mode == 4) {
+  if (filterMode == 4) {
     colour = vec4(pairAt(clamp(ivec2(tc * vec2(size)), ivec2(0), size - 1)), 1.0);
     return;
   }
   // Same area weights as app/jni/blit.h, in attachment coordinates.
-  vec2 ratio = vec2(size) / vec2(place.yx);
-  vec2 pixel = floor(tc * vec2(place.yx));
+  vec2 ratio = vec2(size) / target;
+  vec2 pixel = floor(tc * target);
   vec2 a = pixel * ratio, b = (pixel + 1.0) * ratio;
   vec2 first = floor(a);
-  if (mode == 2) {
+  if (filterMode == 2) {
     vec2 sampleAt = first + 0.5 + max(b - first - 1.0, vec2(0)) / ratio;
     colour = vec4(texture(source, sampleAt / extent).rgb, 1.0);
     return;
@@ -54,7 +65,7 @@ void main() {
       float wx = min(b.x, x + 1.0) - max(a.x, x);
       if (wx <= 0.0) break;
       ivec2 q = clamp(ivec2(x, y), ivec2(0), size - 1);
-      sum += wx * wy * (mode >= 4 ? pairAt(q) : texelFetch(source, q, 0).rgb);
+      sum += wx * wy * (filterMode >= 4 ? pairAt(q) : texelFetch(source, q, 0).rgb);
     }
   }
   colour = vec4(sum / (ratio.x * ratio.y), 1.0);

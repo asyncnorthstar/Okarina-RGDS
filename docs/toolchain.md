@@ -31,7 +31,10 @@ Optional, each a named skip or one failing check without it: `strace` (three sav
 
 ## Linux (BananaOS)
 
-Install `glslangValidator`, `curl`, GNU tar, xz and binutils on the host.
+Install `glslangValidator`, `curl`, GNU tar, xz, binutils, `libcairo.so.2` and Nimbus Sans
+on the host. On Debian the last two packages are `libcairo2` and `fonts-urw-base35`.
+The host C++ compiler (`HOSTCXX`, default `c++`) builds the HUD artwork generator.
+Only the generated artwork goes into the Linux player. Use the same font for repeatable button labels.
 Build the arm64 image once with `sh tools/linux/build.sh --image`.
 From the repository root run
 

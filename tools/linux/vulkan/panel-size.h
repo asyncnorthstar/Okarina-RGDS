@@ -18,6 +18,13 @@ typedef struct {
 } PanelSizes;
 #define DEFAULT_PANEL_SIZES {{480, 480}, {800, 640}, 0}
 extern PanelSizes panel_sizes;
+#ifdef LIVE_CATALOG
+typedef struct {
+  int width[2], height[2];
+  int smooth;
+} DialogueSizes;
+extern DialogueSizes dialogue_sizes;
+#endif
 #define PanelWidth(i) (panel_sizes.width[i])
 #define PanelHeight(i) (panel_sizes.height[i])
 #define PanelUnscaled (panel_sizes.unscaled)
@@ -55,6 +62,12 @@ inline void panel_viewport(int vp[4], int i, int width, int x, int y, int w, int
 #ifdef PLUS_VULKAN
 inline void configure_panels(int native, const int w[2], const int h[2]) {
   panel_sizes = DEFAULT_PANEL_SIZES;
+#ifdef LIVE_CATALOG
+  for (int i = 0; i < 2; ++i) {
+    dialogue_sizes.width[i] = h[i];
+    dialogue_sizes.height[i] = w[i];
+  }
+#endif
   if (native == 1) {
     for (int i = 0; i < 2; ++i) {
       bool given = w[i] > 0 && h[i] > 0;

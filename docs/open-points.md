@@ -7,6 +7,16 @@ refer to the [measurement history](open-points-history.md).
 
 Unless stated otherwise, measurements in this section are from RG DS Plus.
 
+- **Check the display-resolution HUD beyond Hyrule Field.** The
+  [Plus measurements](experiments/12-vulkan.md#hud-at-display-resolution)
+  covered six USA Rev 1 texture sheets. The maintainer approved the
+  [soft item filter](experiments/12-vulkan.md#soft-item-filter) on the
+  Plus with player `fa3cdb92c256`. The lower world map and menu tabs
+  still use the original artwork. Measure first use, opening the inventory
+  and changing equipment on the Plus. Check other maps, languages
+  and cache use across area transitions. Compare
+  long rides and cold starts without capture. Two separate screenshot
+  runs had audio gaps, one with each player.
 - **Check other resolutions and longer routes on the Plus.** On 2026-12-28 the
   [warm Kokiri comparison](../tools/linux/vulkan/README.md#vulkan-only-presentation-on-the-plus)
   covered the first 6,000 frames at 2×. The Vulkan-only `Okarina.sh` matched
@@ -179,6 +189,9 @@ The supported EUR and JPN builds produce the same Vulkan pipeline catalogue
 as USA Rev 1. Only USA has been checked on the Plus with Vulkan-only presentation.
 
 - Verify preparation, first play and warm restart for both regions.
+- Check accented letters and Japanese dialogue on the devices. All regional
+  font masks passed the host checks. The [display resolution test](experiments/12-vulkan.md#dialogue-at-display-resolution)
+  used an English dialogue on the Plus.
 - Test interpolation during gameplay on both Linux and both Android configurations.
   The [Plus measurements](open-points-history.md#19-interpolation-and-vulkan)
   used the earlier renderer without input. Investigate why the Japanese version skipped so many

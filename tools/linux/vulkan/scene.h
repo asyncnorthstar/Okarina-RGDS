@@ -102,6 +102,9 @@ typedef struct {
   } viewport[MaxDraws];
   uint8_t same_fragment[MaxDraws];
 #endif
+#ifdef LIVE_CATALOG
+  int dialogue_first, dialogue_width, dialogue_filter, hud_strip;
+#endif
   Draw d[MaxDraws];
   Texture t[MaxTextures];
 } Scene;

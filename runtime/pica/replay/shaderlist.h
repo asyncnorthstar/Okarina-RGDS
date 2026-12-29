@@ -29,6 +29,11 @@ struct RomFs {
   uint64_t base, size;
 };
 
+// Read one small resource (up to 1 MiB). The null-terminated list of absolute
+// paths allows for different game regions. The caller frees the returned
+// bytes. A missing file or read failure returns nullptr and a reason in err.
+uint8_t* read_file(const RomFs& fs, const char* const* paths, size_t* size, char* err, size_t err_size);
+
 // One register write of a material: register id, the value written with mask 0xF.
 struct Word {
   uint16_t reg;

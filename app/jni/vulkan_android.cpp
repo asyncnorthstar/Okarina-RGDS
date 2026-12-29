@@ -24,6 +24,7 @@ void boss::android_game(const char *files, const char *libs, const char *elf,
   cache = files;
   code = cache + "/" + elf;
   game = *romfs == '/' ? romfs : cache + "/" + romfs;
+  if (!*elf || !*romfs) game.clear();
   prepare = warm && *elf && *romfs;
   progress.store(prepare ? 0 : -1);
   // A snapshot stores portable SPIR-V, never the driver's pipeline binaries.

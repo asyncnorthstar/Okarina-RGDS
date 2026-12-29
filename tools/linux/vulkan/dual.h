@@ -19,7 +19,18 @@ int panel_images(int screen) {
 #endif
 }
 #endif
+#ifdef LIVE_CATALOG
+typedef struct {
+  Image colour;
+  VkFramebuffer fb;
+  int active, width, strip;
+} DialoguePanel;
+#endif
 static struct {
+#ifdef LIVE_CATALOG
+  DialoguePanel dialogue[2][ScreenSlots];
+  Image dialogue_depth[2];
+#endif
   Image colour[2], bottom_depth, output[2][MaxPanelImages];
   VkFramebuffer bottom_fb, fb[2][MaxPanelImages];
   VkCommandBuffer recorded[2];
@@ -67,9 +78,37 @@ static void create_screens(DrawContext *ctx,
   }
 }
 
+#ifdef LIVE_CATALOG
+// Allocate a second colour image only for addresses that receive an
+// overlay. Both passes use the same render pass and attachment formats.
+static void make_dialogue_panel(DrawContext *ctx, const VkPhysicalDeviceMemoryProperties *mem,
+                                int i, DialoguePanel *p) {
+  VkExtent2D e = dialogue_extent(i);
+  VkDevice d = ctx->device;
+  if (!screens.dialogue_depth[i].image)
+    screens.dialogue_depth[i] = make_image(d, mem, e.width, e.height,
+        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, 1, VK_FORMAT_D24_UNORM_S8_UINT, 0);
+  p->colour = make_image(d, mem, e.width, e.height, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+      VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, 1, VK_FORMAT_R8G8B8A8_UNORM, 0);
+  VkImageView views[] = {p->colour.view, screens.dialogue_depth[i].view};
+  VkFramebufferCreateInfo fc = {.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
+      .renderPass = ctx->render->renderPass, .attachmentCount = 2, .pAttachments = views,
+      .width = e.width, .height = e.height, .layers = 1};
+  CHECK(vkCreateFramebuffer(d, &fc, NULL, &p->fb));
+}
+#endif
+
 static void destroy_screens(VkDevice device) {
   vkDestroyFramebuffer(device, screens.bottom_fb, NULL);
   for (int i = 0; i < 2; ++i) {
+#ifdef LIVE_CATALOG
+    for (int j = 0; j < panel_images(i); ++j) {
+      DialoguePanel *p = &screens.dialogue[i][j];
+      vkDestroyFramebuffer(device, p->fb, NULL);
+      release_image(device, p->colour);
+    }
+    release_image(device, screens.dialogue_depth[i]);
+#endif
     for (int j = 0; j < panel_images(i); ++j) {
       vkDestroyFramebuffer(device, screens.fb[i][j], NULL);
       release_image(device, screens.output[i][j]);
@@ -108,6 +147,9 @@ static void initial_screen(DrawContext *ctx, int slot[2],
   for (int i = 0; i < 2; ++i) {
     if (!initial[i])
       continue;
+#ifdef LIVE_CATALOG
+    screens.dialogue[i][slot[i]].active = 0;
+#endif
     const uint8_t *bgr = initial[i];
     int w = PanelWidth(i), h = PanelHeight(i);
     unsigned offset = i * Width * Height * 4;
@@ -145,3 +187,37 @@ static void initial_screen(DrawContext *ctx, int slot[2],
   }
   CHECK(vkEndCommandBuffer(c));
 }
+
+#ifdef LIVE_CATALOG
+// Panel saves and GX reads use the original attachment dimensions. Reduce
+// on demand only. The retained display image remains at its full resolution.
+static void reduce_dialogue(VkCommandBuffer c, int i, int slot) {
+  DialoguePanel *p = &screens.dialogue[i][slot];
+  Image im = screens.output[i][slot];
+  VkExtent2D e = dialogue_extent(i);
+  transition(c, p->colour, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+             VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+             VK_ACCESS_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+  // Only a partial HUD preserves columns of the original scene. An
+  // all-UI pass may never have written the smaller attachment at all.
+  transition(c, im, p->strip ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
+             VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+             VK_ACCESS_MEMORY_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+  const int width = p->strip ? p->strip : (int)e.width;
+  const int columns = width * p->width / (int)e.width;
+  VkImageBlit blit = {
+      .srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+      .srcOffsets = {{0, 0, 0}, {width, e.height, 1}},
+      .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+      .dstOffsets = {{0, 0, 0}, {columns, PanelHeight(i), 1}}};
+  vkCmdBlitImage(c, p->colour.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, im.image,
+                 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_NEAREST);
+  transition(c, p->colour, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT,
+             VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+             VK_ACCESS_SHADER_READ_BIT);
+  transition(c, im, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+             VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+             VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+}
+#endif

@@ -63,18 +63,23 @@ int main() {
   // slot selected while the other one is overwritten.
   boss::LowerPicture key;
   int material = 0;
+  bool retained = false;
   auto pass = [&](int slot, int crop = 0) {
     key.add(material);
     key.geometry(d, m);
-    key.transfer(slot, crop);
+    retained = key.transfer(slot, crop);
     return key.picture(slot);
   };
   assert(!key.picture(0) && !key.picture(-1));
   auto a = pass(0);
-  assert(a && pass(1) == a);
+  assert(a && !retained);
+  assert(pass(1) == a && !retained);
+  assert(pass(0) == a && retained);
+  key.invalidate(0);
+  assert(pass(0) == a && !retained);
   data[0][1] ^= 1;
   auto b = pass(0);
-  assert(b && b != a && key.picture(1) == a);
+  assert(b && b != a && key.picture(1) == a && !retained);
   bytes[1] ^= 1;
   auto c = pass(1);
   assert(c && c != b && key.picture(0) == b);
@@ -82,10 +87,10 @@ int main() {
   ++material;
   assert(pass(1, 1) != key.picture(0));
   key.reject();
-  assert(!pass(1));
+  assert(!pass(1) && !retained);
   static const uint8_t oversized[sizeof key] = {};
   key.add(oversized);
-  assert(!pass(1));
+  assert(!pass(1) && !retained);
   auto before = pass(0);
   key.reset();
   assert(!key.picture(0) && before && pass(1) != before);

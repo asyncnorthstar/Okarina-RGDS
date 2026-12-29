@@ -61,8 +61,8 @@ static void flush_uploads(void) {
   resources.bytes = 0;
 }
 
-void play_upload(int id, const uint8_t *pixels, size_t size) {
-  TEST(size && size <= UploadBytes && id >= 0 && id < MaxTextures);
+static uint32_t stage_pixels(const uint8_t *pixels, size_t size) {
+  TEST(size && size <= UploadBytes);
   if (resources.bytes + size > UploadBytes)
     flush_uploads();
   VkCommandBuffer command = live->cmd[2];
@@ -73,10 +73,16 @@ void play_upload(int id, const uint8_t *pixels, size_t size) {
     CHECK(vkResetCommandBuffer(command, 0));
     CHECK(vkBeginCommandBuffer(command, &begin));
   }
-  Texture t = scene.t[id];
-  t.offset = resources.staging + resources.bytes;
-  memcpy(live->out.mapped + t.offset, pixels, size);
+  uint32_t offset = resources.staging + resources.bytes;
+  memcpy(live->out.mapped + offset, pixels, size);
   resources.bytes += size;
+  return offset;
+}
+
+void play_upload(int id, const uint8_t *pixels, size_t size) {
+  TEST(id >= 0 && id < MaxTextures);
+  Texture t = scene.t[id];
+  t.offset = stage_pixels(pixels, size);
   // A descriptor may refer to this view before the transfer is flushed.
   if (resources.queued == UploadChunk) record_uploads();
   unsigned i = resources.queued++;
@@ -85,6 +91,50 @@ void play_upload(int id, const uint8_t *pixels, size_t size) {
                                          resources.src, resources.images, id);
   ++resources.uploaded;
 }
+
+#ifdef PLUS_HUD
+// Append only to unused cells. The same image may already be bound by an
+// older frame or have another copy in this batch. Order both uses before
+// changing its layout, and finish the transfer before the next draw.
+void play_upload_region(int id, const uint8_t *pixels, int x, int y, int w, int h, int create) {
+  TEST(id >= 0 && id < scene.textures);
+  Texture t = scene.t[id];
+  TEST(t.texel_bytes == 4 && !t.hi && x >= 0 && y >= 0 && w > 0 && h > 0 &&
+       x + w <= t.w && y + h <= t.h);
+  VkBufferImageCopy copy = {
+      .bufferOffset = stage_pixels(pixels, (size_t)w * h * 4),
+      .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+      .imageOffset = {x, y, 0},
+      .imageExtent = {w, h, 1}};
+  record_uploads();
+  VkCommandBuffer cmd = live->cmd[2];
+  VkImageMemoryBarrier barrier;
+  if (create) {
+    barrier = create_texture(live->device, resources.mem, t, resources.src, resources.images, id);
+    ++resources.uploaded;
+  } else {
+    barrier = (VkImageMemoryBarrier){
+        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+        .srcAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+        .oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .image = resources.src[id].image,
+        .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+  }
+  vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                       VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &barrier);
+  vkCmdCopyBufferToImage(cmd, live->buffer, barrier.image, barrier.newLayout, 1, &copy);
+  barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+  barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+  barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+  barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                       0, 0, NULL, 0, NULL, 1, &barrier);
+}
+#endif
 
 void play_material(int slot, State state, const int tex[3], const float bias[3]) {
   TEST(slot == live->out.states && slot < MaxMaterials && scene.textures);

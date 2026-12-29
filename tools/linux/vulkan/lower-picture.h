@@ -53,7 +53,10 @@ public:
 
   // Every direct pass clears colour and depth over the full render area.
   // FBINFO can choose a different slot, even on a record without draws.
-  void transfer(int slot, uint8_t crop) {
+  // A matching pass in a different slot can save a display flip, but
+  // only the same slot already holds the pixels for a later GX read.
+  bool transfer(int slot, uint8_t crop) {
+    const uint64_t previous = slots[slot];
     if (!used) reject();
     add(crop);
     if (different || used != size) ++serial;
@@ -61,6 +64,7 @@ public:
     size = invalid ? 0 : used;
     used = 0;
     different = invalid = false;
+    return previous && previous == slots[slot];
   }
 
   void invalidate(int slot) { slots[slot] = 0; }

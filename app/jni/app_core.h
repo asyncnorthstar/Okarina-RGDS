@@ -89,6 +89,9 @@ struct Start {
   // gives the place each screen has on its window (app_android.cpp), okarina-linux the one on its
   // panel (cli.cpp panels).
   int screen_w[2], screen_h[2];
+  // Android keeps the native game size above even when the top fills its
+  // window. Use the actual window for the dialogue pass in that case.
+  int top_window_w, top_window_h;
   // 1: a screen drawn larger than it is rendered shows each panel pixel as the mean of the image
   // pixels under it (blit.h, `reduce` 2), 0: the image pixel its centre falls in. Android gives 0.
   int smooth;

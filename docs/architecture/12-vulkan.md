@@ -101,6 +101,86 @@ display timestamps. The counter falls back to submissions if timing is
 unavailable, the query fails or timestamps fall behind the retained
 history. A submitted image can still be waiting for display.
 
+### Dialogue at display resolution
+
+The live player reads the 16×16 QBF from the selected RomFS at startup,
+including on a shader cache hit. The [font reader](../../runtime/pica/replay/dialog-font.h)
+matches every occupied cell of a single-level 256×256 A4 texture against
+the original masks. One unknown cell keeps the whole texture on the normal
+path. Blank cells stay blank. Codes with the same mask share a shape.
+
+The [atlas](../../runtime/pica/replay/dialog-atlas.h) replaces the 16×16
+cells with 64×64 cells and uses linear sampling. The original UVs, advances,
+colours and shadows still come from the game. The [Latin lettering](../../runtime/pica/replay/lettering.h)
+covers all 199 codes in the US and European dialogue font. For additional
+Japanese shapes, the player interpolates the original mask in both directions
+and clamps each sample to its neighbours. The glyph cache holds at most
+256 masks. A texture cache entry retains the cell codes and sampler so that
+the CPU can reuse the decoded pixels immediately after staging the upload.
+
+The [pass selection](../../tools/linux/vulkan/dialogue.h) walks backwards
+from DisplayTransfer to the last draw that tests or writes depth. From the
+first dialogue draw after that point, all draws move together to a second
+attachment at the displayed picture size. The first draw there copies the
+background with the usual crop, pair average and filter. The final panel
+pass rotates the result once. If a depth dependency prevents the split, the
+larger glyphs still render in the original pass. A picture already at display
+resolution needs no extra pass.
+
+The guest address retains the selected image until replaced. GX reads and
+panel saves reduce the result to the original attachment size on demand.
+Restoring a saved panel switches back to that size until the next draw.
+See the [RG DS Plus comparison](../experiments/12-vulkan.md#dialogue-at-display-resolution).
+
+### HUD at display resolution
+
+The Linux player shares the dialogue pass with the HUD. The
+[texture matcher](../../tools/linux/vulkan/play-hud.h) checks the source
+dimensions, PICA format, sampler and a 64-bit FNV-1a fingerprint of the
+encoded sheet. The six matches come from the US Rev 1 Hyrule Field
+recording. Other sheets and other draw layouts retain the game's textures.
+Positions, animation, tint, rotation and the choice of action still come
+from the game. The two-dimensional triangle lists use input 3 for UVs.
+
+The [host generator](../../tools/linux/vulkan/hud-art.cpp) draws hearts,
+counters and button labels at four times the original width and height.
+The build requires no game files. On mixed sheets the player keeps the
+original image with an edge border and packs the new cells around it. The
+[UV transform](../../tools/linux/vulkan/hud-atlas.h) selects one cell
+per expanded triangle. A mesh hit also requires the same atlas layout.
+The number page uses its original UVs. The [minimap](../../runtime/pica/replay/hud-map.h)
+traces regions and paths from the player's decoded Hyrule Field texture.
+The two direction markers rotate independently. The lower world map
+still uses the original artwork.
+
+The [soft filter](../../tools/linux/vulkan/hud-filter.h) scales all 112
+occupied cells of the player's Items sheet, including the bow, from
+42×42 to 168×168. It follows local edges in premultiplied colour and
+opacity and clamps samples to the cell. The B-button sword uses the
+same filter on a separate 26×27 rectangle of the Health sheet.
+
+Each draw binds one [item page](../../tools/linux/vulkan/hud-items.h).
+The player filters missing cells on first use and uploads each with a
+one-pixel gutter. A small page holds eleven cells and the bordered source.
+If no page can fit a draw, the player allocates another page sized for
+that draw. Existing cells keep their coordinates until texture eviction.
+Eviction also invalidates the meshes that reference those coordinates.
+
+The derived images share the GPU cache budget with ordinary textures.
+Only the source page needs a retained decoded copy for comparison. An
+upload copies the temporary bytes to staging before the next decode.
+Texture eviction discards the original and derived IDs together.
+
+On the normal lower screen the player draws the entire cleared UI pass at
+display size. On the upper screen the 3D scene keeps its internal size.
+For nearest sampling at 2× on the Plus, the HUD classifier also supplies
+the right edge of each draw in attachment coordinates. If all remaining
+draws fit, the player draws only a strip along the bottom of the display.
+Complementary scissors use the same full viewport for both images.
+Readback reduces only the strip over the retained scene. A later draw
+that covers the screen requires the full pass. Other sizes and transfer
+filters keep the full backdrop. See the [device comparison](../experiments/12-vulkan.md#hud-at-display-resolution).
+
 ### Menu canvas allocations
 
 The [menu painter](08-boundary-and-app.md#the-menu) uses half the lower
@@ -129,11 +209,18 @@ Treat initial uploads and overflow as unknown. Reject lit, fogged,
 indexed or instanced draws. Clear slot IDs on restore and material
 eviction.
 
-Keep all draws, guest transfers, readbacks and state writes. Only omit
-lower composition and flip if the selected ID matches the last successful
-submission and its KMS event has arrived. A paired lower present can
-also submit a waiting upper flip, so exclude that mode. Redraw on a new
-surface, after restore or menu exit, and for captures.
+Process every draw and guest transfer. When the upper pass has already
+been submitted and the lower pass has no crop, compare the new ID with
+the previous ID in the destination slot. If they match and are nonzero,
+keep that slot's rendered image and skip recording the same commands.
+The guest's colour ranges still refer to the slot for later reads and
+state saves. A match in a different slot cannot skip rendering.
+
+Separately, omit lower composition and flip only if the selected ID
+matches the last successful submission and its KMS event has arrived.
+A paired lower present can also submit a waiting upper flip, so exclude
+that mode. Compose again on a new surface, after restore or menu exit,
+and for captures.
 
 ### Share the allocation and define both directions of ownership
 

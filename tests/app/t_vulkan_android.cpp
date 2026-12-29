@@ -91,6 +91,8 @@ int main(int argc, char** argv) {
   boss::android_game(argv[1], argv[1], "build-b", "", true);
   check(!*play_option("VK_PLAY_KEY") && progress() == -1, "missing game identity");
 
+  check(!*play_option("OKARINA_ROMFS"), "no font source without a RomFS");
+
   using namespace platform;
   check(!display_times().frames, "no timestamps without extension");
   timing = true;

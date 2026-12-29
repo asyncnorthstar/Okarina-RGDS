@@ -7,8 +7,7 @@
 // ev_1c3c841d33dca3a3 (the material bind, sub_003F9B5C), ev_971ee9bd3e8a4f2b (the fragment state,
 // sub_003FAD68). The sweep's docstring holds the whole account; each fact is cited again where
 // the code below rests on it.
-// No per-title values: the EUR and JPN builds hold the same bytes at the same data addresses this
-// file reads (docs/spikes/S38-regions.md, "Question 1", the shader.* rows).
+// The USA Rev 1, EUR and JPN builds have identical shader tables at the same data addresses.
 #include "shaderlist.h"
 
 #include <stdarg.h>
@@ -16,6 +15,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+
+#include <limits>
 
 #include "texunit.h"
 
@@ -174,7 +175,10 @@ bool walk_dir(Tree& t, uint32_t dr, const char* prefix, uint32_t depth) {
     char name[512], path[1600];
     utf8_of(f + 0x20, fl, name, sizeof name);
     snprintf(path, sizeof path, "%s%s", full, name);
-    if (!t.fn(t.ctx, path, t.data + le64(f + 0x8), le64(f + 0x10))) return false;
+    const uint64_t offset = le64(f + 0x8);
+    if (offset > UINT64_MAX - t.data)
+      return say(t.err, t.err_size, "RomFS file offset overflow at 0x%x", x), false;
+    if (!t.fn(t.ctx, path, t.data + offset, le64(f + 0x10))) return false;
     x = le32(f + 0x4);
   }
   for (uint32_t c = le32(d + 0x8); c != 0xFFFFFFFFu;) {
@@ -188,13 +192,16 @@ bool walk_dir(Tree& t, uint32_t dr, const char* prefix, uint32_t depth) {
 
 bool each_file(const RomFs& fs, FileFn fn, void* ctx, char* err, size_t err_size) {
   uint8_t h[0x28];
-  if (!read_at(fs, 0, h, sizeof h))
+  constexpr uint64_t limit = std::numeric_limits<off_t>::max();
+  if (fs.base > limit || fs.size > limit - fs.base || !read_at(fs, 0, h, sizeof h))
     return say(err, err_size, "the RomFS header cannot be read"), false;
   Tree t = {&fs, nullptr, nullptr, le32(h + 0x10), le32(h + 0x20), le32(h + 0x24), fn, ctx, 0,
             err, err_size};
   bool ok = false;
-  t.dm = static_cast<uint8_t*>(malloc(t.dm_size + 1u));
-  t.fm = static_cast<uint8_t*>(malloc(t.fm_size + 1u));
+  if (t.dm_size > fs.size || t.fm_size > fs.size)
+    return say(err, err_size, "the RomFS tables exceed the image"), false;
+  t.dm = static_cast<uint8_t*>(malloc(t.dm_size ? t.dm_size : 1));
+  t.fm = static_cast<uint8_t*>(malloc(t.fm_size ? t.fm_size : 1));
   if (t.dm == nullptr || t.fm == nullptr) say(err, err_size, "no memory for the RomFS tables");
   else if (!read_at(fs, le32(h + 0xC), t.dm, t.dm_size) || !read_at(fs, le32(h + 0x1C), t.fm, t.fm_size))
     say(err, err_size, "the RomFS tables cannot be read");
@@ -1018,15 +1025,19 @@ bool List::add_variant(const Word* words, uint32_t n, uint32_t* skips) {
 namespace {
 
 struct Find {
-  const char* path;
+  const char* const* paths;
+  const char* match;
   uint64_t offset, size;
-  bool found;
 };
 
 bool find_file(void* ctx, const char* path, uint64_t offset, uint64_t size) {
   Find& f = *static_cast<Find*>(ctx);
-  if (f.found || strcmp(path, f.path) != 0) return true;
-  f.offset = offset, f.size = size, f.found = true;
+  if (f.match) return true;
+  for (auto p = f.paths; *p; ++p) {
+    if (strcmp(path, *p) != 0) continue;
+    f.match = *p, f.offset = offset, f.size = size;
+    break;
+  }
   return true;
 }
 
@@ -1036,23 +1047,33 @@ void add_row(void* ctx, const Row& r) {
 
 }  // namespace
 
-bool List::make(const RomFs& fs, char* err, size_t err_size) {
-  Find f = {kVertexShbin, 0, 0, false};
-  if (!each_file(fs, find_file, &f, err, err_size)) return false;
-  if (!f.found) return say(err, err_size, "no %s in the RomFS", kVertexShbin), false;
+uint8_t* read_file(const RomFs& fs, const char* const* paths, size_t* size, char* err, size_t err_size) {
+  Find f = {paths, nullptr, 0, 0};
+  if (!each_file(fs, find_file, &f, err, err_size)) return nullptr;
+  if (!f.match) return say(err, err_size, "no %s in the RomFS", paths[0]), nullptr;
   if (f.size == 0 || f.size > (1u << 20))
-    return say(err, err_size, "%s: size %llu", kVertexShbin, (unsigned long long)f.size), false;
+    return say(err, err_size, "%s: size %llu", f.match, (unsigned long long)f.size), nullptr;
   uint8_t* d = static_cast<uint8_t*>(malloc(f.size));
-  if (d == nullptr) return say(err, err_size, "no memory for %s", kVertexShbin), false;
+  if (d == nullptr) return say(err, err_size, "no memory for %s", f.match), nullptr;
+  if (!read_at(fs, f.offset, d, f.size)) {
+    free(d);
+    return say(err, err_size, "%s: cannot be read", f.match), nullptr;
+  }
+  *size = f.size;
+  return d;
+}
+
+bool List::make(const RomFs& fs, char* err, size_t err_size) {
+  const char* paths[] = {kVertexShbin, nullptr};
+  size_t size;
+  uint8_t* d = read_file(fs, paths, &size, err, err_size);
+  if (!d) return false;
   char why[160] = "";
-  const bool read = read_at(fs, f.offset, d, f.size);
   free(vertex_glsl_);
   vertex_glsl_ = nullptr;
-  const bool vertex =
-      read && vertex_from_shbin(d, f.size, &vertex_, why, sizeof why, &vertex_glsl_);
+  const bool vertex = vertex_from_shbin(d, size, &vertex_, why, sizeof why, &vertex_glsl_);
   free(d);
-  if (!vertex)
-    return say(err, err_size, "%s: %s", kVertexShbin, read ? why : "cannot be read"), false;
+  if (!vertex) return say(err, err_size, "%s: %s", kVertexShbin, why), false;
   recent_ = static_cast<Material*>(calloc(Material::slots, sizeof(Material)));
   const bool ok = walk(fs, add_row, this, &counts_, err, err_size);
   free(recent_);

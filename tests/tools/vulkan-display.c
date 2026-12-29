@@ -66,11 +66,15 @@ static bool software_device(void) {
 
 // Independent reference in bottom-up screenshot coordinates. The two
 // area filters must agree with the integral of each covered source texel.
-static void verify_picture(int stride, int width, int height, const PanelComposition *c) {
+static void verify_picture(int stride, int width, int height, const PanelComposition *c, bool marked) {
   double dx = (double)width / c->h, dy = (double)height / c->w;
   for (int y = 0; y < 768; ++y)
     for (int x = 0; x < 1024; ++x) {
       const uint8_t *pixel = grab[y][x];
+      if (marked && 480 <= x && x < 544 && 352 <= y && y < 416) {
+        TEST(!memcmp(pixel, "\xff\x00\xff\xff", 4));
+        continue;
+      }
       if (x < 3 && y >= 764) {
         TEST(!memcmp(pixel, "\xff\xd9\x33\xff", 4));
         continue;
@@ -162,6 +166,86 @@ static void check_canvas(int index, int w, int h) {
   }
 }
 
+#ifdef LIVE_CATALOG
+// Use the last unscaled upper picture. The game has requested a 2x1
+// average and a filtered enlargement. Its background must look the same
+// in the native pass, even across a display restart and a guest readback.
+static void check_backdrop(const PanelComposition *c, int strip) {
+  VkAttachmentDescription attachments[2] = {
+      {.format = VK_FORMAT_R8G8B8A8_UNORM, .samples = VK_SAMPLE_COUNT_1_BIT,
+       .loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE, .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+       .finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},
+      {.format = VK_FORMAT_D24_UNORM_S8_UINT, .samples = VK_SAMPLE_COUNT_1_BIT,
+       .loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE, .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+       .finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL}};
+  VkAttachmentReference colour = {0, attachments[0].finalLayout}, depth = {1, attachments[1].finalLayout};
+  VkSubpassDescription sub = {.colorAttachmentCount = 1, .pColorAttachments = &colour,
+                              .pDepthStencilAttachment = &depth};
+  VkRenderPassCreateInfo info = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
+      .attachmentCount = 2, .pAttachments = attachments, .subpassCount = 1, .pSubpasses = &sub};
+  VkRenderPassBeginInfo pass = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+                                 .renderArea.extent = {c->h, c->w}};
+  CHECK(vkCreateRenderPass(live->device, &info, NULL, &pass.renderPass));
+  live->render = &pass;
+  dialogue_sizes.width[0] = c->h;
+  dialogue_sizes.height[0] = c->w;
+  // This fixture owns one screen at a time. Supply valid views for both.
+  memcpy(screens.output[1], screens.output[0], sizeof screens.output[0]);
+  create_backdrop();
+  DialoguePanel *p = &screens.dialogue[0][0];
+  make_dialogue_panel(live, resources.mem, 0, p);
+  pass.framebuffer = p->fb;
+  p->active = 1;
+  p->strip = strip;
+  if (strip) pass.renderArea.extent.width = strip;
+  p->width = PanelWidth(0);
+  const int width = p->width / (1 + c->average);
+  VkCommandBuffer cmd = live->cmd[0];
+  VkCommandBufferBeginInfo begin = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+  CHECK(vkBeginCommandBuffer(cmd, &begin));
+  vkCmdBeginRenderPass(cmd, &pass, VK_SUBPASS_CONTENTS_INLINE);
+  dialogue_backdrop(cmd, 0, 0, width, PanelHeight(0), c->filter + 4 * c->average);
+  // A solid centre mark stands in for the lettering. The guest sees a
+  // reduced image, while the panel retains the full-size mark.
+  VkClearAttachment mark = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                             .clearValue.color.float32 = {1, 0, 1, 1}};
+  VkClearRect centre = {{{352, 480}, {64, 64}}, 0, 1};
+  vkCmdClearAttachments(cmd, 1, &mark, 1, &centre);
+  vkCmdEndRenderPass(cmd);
+  transition(cmd, p->colour, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+             VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+             VK_ACCESS_SHADER_READ_BIT);
+  CHECK(vkEndCommandBuffer(cmd));
+  submit(0);
+  const uint8_t magenta[] = {255, 0, 255, 255};
+  for (int i = 0; i < 2; ++i) {
+    if (i) {
+      close_display();
+      display.format = VK_FORMAT_B8G8R8A8_UNORM;
+      const uint8_t *image = read_screen(0, 0);
+      TEST(!memcmp(image + 4 * (PanelHeight(0) / 2 * p->width + p->width / 2), magenta, 4));
+    }
+    TEST(compose_screen(0, 0, width, c));
+    TEST(flip_screen(0));
+    verify_picture(p->width, width, PanelHeight(0), c, true);
+  }
+  restore_panel(0, 0, (const uint8_t *)src);
+  TEST(!p->active && compose_screen(0, 0, width, c));
+  TEST(flip_screen(0));
+  verify_picture(p->width, width, PanelHeight(0), c, false);
+  close_display();
+  destroy_backdrop();
+  vkDestroyFramebuffer(live->device, p->fb, NULL);
+  release_image(live->device, p->colour);
+  release_image(live->device, screens.dialogue_depth[0]);
+  *p = (DialoguePanel){0};
+  screens.dialogue_depth[0] = (Image){0};
+  vkDestroyRenderPass(live->device, pass.renderPass, NULL);
+  live->render = NULL;
+}
+#endif
+
 static void check_panel(int index) {
   target_extent = (VkExtent2D){1024, 768};
   memset(menu, 0, sizeof menu);
@@ -226,8 +310,17 @@ static void check_panel(int index) {
     TEST(flip_screen(index));
     TEST(!memcmp(shot[767][0], menu, 4) && !memcmp(shot[766][1], menu, 4));
     TEST(!memcmp(shot[767][2], grab[767][2], 4));
-    verify_picture(stride, width, height, &c);
+    verify_picture(stride, width, height, &c, false);
   }
+#ifdef LIVE_CATALOG
+  if (!index && PanelUnscaled) check_backdrop(&c, 0);
+  if (!index && !PanelUnscaled && stride == 480 && height == 800) {
+    // The marker fits the strip. The remainder must come from the
+    // regular attachment even after the guest requests a readback.
+    c.filter = 0;
+    check_backdrop(&c, 448);
+  }
+#endif
 }
 
 int main(void) {

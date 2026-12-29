@@ -128,6 +128,7 @@ struct Options {
   int native;       // --ei native, resolved by resolve_native: 1 the screens rendered at the panels' size, 2 at twice theirs (panel-size.h)
   int smooth;       // core::Start's: 1 an upscaled screen is drawn with blit.h's area filter
   int shot;         // core::Start's: the guest frame from which each panel's picture is written once
+  int top_window_w, top_window_h;
   int screen_w[2], screen_h[2];  // core::Start's: the screens' sizes at native 1; 0 the RG DS's
   char state[64];   // --es state: the run starts from <states>/<state>; "" = from the start
   // Item 140: where the savestates live: <files>/states, or Okarina-RGDS/states beside the shared
@@ -4114,6 +4115,13 @@ void* run(void*) {
                      g_opt.vulkan != 2);
 #endif
   boss::configure_panels(g_opt.native, g_opt.screen_w, g_opt.screen_h);
+#ifdef LIVE_CATALOG
+  dialogue_sizes.smooth = g_opt.smooth;
+  if (top_fills_panel(unsigned(g_opt.lever)) && g_opt.top_window_w && g_opt.top_window_h) {
+    dialogue_sizes.width[0] = g_opt.top_window_h;
+    dialogue_sizes.height[0] = g_opt.top_window_w;
+  }
+#endif
   boss::with_game([](void* arg) { (*static_cast<decltype(runs)*>(arg))(); }, &runs);
 #ifndef __ANDROID__
   // Cancellation during preparation skips the play callback and its END line.
@@ -4240,6 +4248,8 @@ uint64_t start(const Start& a) {
   g_opt.native = resolve_native(a.native_res, dds);
   g_opt.vulkan = a.vulkan;
   for (int i = 0; i < 2; ++i) g_opt.screen_w[i] = a.screen_w[i], g_opt.screen_h[i] = a.screen_h[i];
+  g_opt.top_window_w = a.top_window_w;
+  g_opt.top_window_h = a.top_window_h;
   g_opt.smooth = a.smooth;
   g_opt.shot = a.shot;
   g_opt.gyro = motion_options(a.gyro, a.gyro_sens, a.gyro_invert);

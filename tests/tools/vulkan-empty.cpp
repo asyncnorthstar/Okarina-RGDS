@@ -1,5 +1,7 @@
 // Run the live player's command decoder and panel path on software Vulkan.
 #include "game.h"
+#include "dialogue.h"
+#include "hud-atlas.h"
 #include "native.h"
 #include "panel-state.h"
 #include "replay-native.h"
@@ -211,7 +213,81 @@ static void draw_stop(void *arg) {
   session_close(s);
 }
 
+// Two triangles use opposite sides of a cell boundary. A matching
+// corner must not pull the regular triangle into the replacement.
+static void hud_atlas() {
+  using namespace hud_art;
+  constexpr Layout page{2, 2, 8, 16, 0, 1};
+  constexpr Cell cell{0, 0, 1, 1, 2, 5, 0};
+  uint32_t src[] = {1, 2, 3, 4};
+  uint32_t ink[16] = {5};
+  ink[15] = 6;
+  uint32_t dst[128] = {};
+  assemble(page, &cell, ink, reinterpret_cast<uint8_t *>(src), reinterpret_cast<uint8_t *>(dst));
+  auto pixel = [&](int x, int y) { return dst[8 * (15 - y) + x]; };
+  TEST(pixel(0, 0) == 3 && pixel(1, 1) == 3 && pixel(3, 3) == 2);
+  TEST(pixel(2, 5) == 5 && pixel(5, 8) == 6 && !pixel(6, 8));
+  float uv[][3] = {{0, 1, 3}, {.5f, 1, 3}, {0, .5f, 3},
+                   {.5f, 1, 3}, {1, 1, 3}, {1, .5f, 3}};
+  remap(page, &cell, reinterpret_cast<uint8_t *>(uv), 6, sizeof uv[0]);
+  TEST(uv[0][0] == .25f && uv[0][1] == 11.f / 16);
+  TEST(uv[1][0] == .75f && uv[2][1] == 7.f / 16);
+  TEST(uv[3][0] == .25f && uv[3][1] == 15.f / 16);
+  TEST(uv[4][0] == 3.f / 8 && uv[5][1] == 14.f / 16);
+  for (const auto &v : uv) TEST(v[2] == 3);
+}
+
+// A caption may be followed by regular UI. Keep their order and the full
+// viewport, even if GX averages pairs of pixels in the background.
+static void dialogue_range() {
+  static Scene frame;
+  ReplayBuffers out = {};
+  Draw materials[4] = {};
+  int slots[] = {0, 1, 2, 3};
+  bool font[] = {false, true};
+  out.frame = &frame;
+  out.slots = slots;
+  out.materials = materials;
+  frame.draws = 4;
+  for (int i = 0; i < frame.draws; ++i) {
+    materials[i].state.depth = scene_format::kAlways;
+    materials[i].tex[0] = i == 1 || i == 2 ? 1 : -1;
+    frame.viewport[i] = {{0, 0, 480, 800}, 0, 1};
+  }
+  dialogue_sizes = {{768, 480}, {1024, 640}, 0};
+  materials[3].state.write = 1;
+  TEST(!boss::dialogue_pass(out, font, 0, 0, 2, 480));
+  materials[3].state.write = 0;
+  materials[3].state.depth = 513;
+  TEST(!boss::dialogue_pass(out, font, 0, 0, 2, 480));
+  materials[3].state.depth = scene_format::kAlways;
+  TEST(!boss::dialogue_pass(out, font, 0, 3, 0, 240));
+  TEST(!boss::dialogue_pass(out, font, 1, 0, 0, 240));
+  TEST(boss::dialogue_pass(out, font, 0, 0, 2, 480));
+  TEST(frame.dialogue_first == 1 && frame.dialogue_width == 240 && frame.dialogue_filter == 4);
+  TEST(frame.viewport[0].rect[2] == 480 && frame.viewport[0].rect[3] == 800);
+  for (int i = 1; i < frame.draws; ++i)
+    TEST(frame.viewport[i].rect[2] == 768 && frame.viewport[i].rect[3] == 1024);
+  float bound[] = {1, .25f, .22f, .27f};
+  TEST(!boss::hud_strip(frame, bound, 0)); // Paired samples.
+  frame.dialogue_filter = 0;
+  frame.dialogue_width = 480;
+  TEST(boss::hud_strip(frame, bound, 0) == 224);
+  bound[3] = 1.f;
+  TEST(!boss::hud_strip(frame, bound, 0)); // A later full-screen draw.
+  dialogue_sizes.width[1] = 768;
+  dialogue_sizes.height[1] = 1024;
+  for (int i = 0; i < frame.draws; ++i)
+    frame.viewport[i] = {{0, 0, 480, 640}, 0, 1};
+  materials[0].state.write = 1;
+  TEST(boss::dialogue_pass(out, font, 1, 0, 0, 240));
+  TEST(frame.dialogue_first == 0 && frame.viewport[0].rect[2] == 768);
+  dialogue_sizes = {};
+}
+
 int main(int argc, char **argv) {
+  hud_atlas();
+  dialogue_range();
   TEST(argc == 2);
   boss::with_game(!strcmp(argv[1], "empty") ? play : draw_stop, argv[1]);
   printf("ok:   Vulkan draw handling %s\n", argv[1]);

@@ -1083,6 +1083,14 @@ else
   fail=1
 fi
 
+if "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -O2 -Itools/linux/vulkan \
+    tests/tools/vulkan-items.cpp -o "$FIX/vulkan-items" && "$FIX/vulkan-items"; then
+  echo "ok:   Vulkan item cells, texture coordinates and soft filter"
+else
+  echo "FAIL: Vulkan item filter"
+  fail=1
+fi
+
 if "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -DPLUS_VULKAN -Itools/linux/vulkan \
     tests/tools/vulkan-groups.c -o "$FIX/vulkan-groups" && "$FIX/vulkan-groups"; then
   echo "ok:   Vulkan draw grouping, material selection and pass boundaries"

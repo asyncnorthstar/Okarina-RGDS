@@ -22,6 +22,11 @@ for stage in vert frag; do
   glslangValidator --quiet -V "$src/compose.$stage" --vn "compose_$stage" -o "$out/compose.$stage.inc"
 done
 if [[ -n ${LINUX_PLAYER:-} ]]; then
+  # Only the host needs Cairo. Never read a game image to build the player.
+  "${HOSTCXX:-c++}" -std=c++20 -O2 -Wall -Wextra -Werror "$src/hud-art.cpp" \
+    -l:libcairo.so.2 -o "$out/hud-art"
+  "$out/hud-art" >"$out/hud-art.inc"
+  flags+=(-DPLUS_HUD)
   flags+=(-DLIVE_CATALOG)
   files+=("$src/live-catalog.cpp")
 fi

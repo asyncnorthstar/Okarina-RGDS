@@ -60,6 +60,7 @@ target_include_directories(pica_list PUBLIC runtime/pica/replay)
 target_link_libraries(pica_list PUBLIC pica)
 target_compile_options(pica_list PRIVATE -Wall -Wextra -Werror -fno-exceptions -fno-rtti)
 target_link_libraries(pica_t_shaderlist PRIVATE pica_list)
+target_link_libraries(pica_t_dialog_font PRIVATE pica_list)
 # shader-list: the list on the host (`shader-list <rom>:<offset>:<size>`), its words for the ROM
 # check against tools/material-sweep.py, and its check against a --capture recording.
 add_executable(shader-list tools/shader-list.cpp)

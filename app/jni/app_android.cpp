@@ -94,8 +94,9 @@ extern "C" JNIEXPORT jlong JNICALL Java_dev_okarina_app_Main_start(
   // (rg_dds).
   for (int i = 0; i < 2; ++i) {
     if (g_window[i] == nullptr) continue;
-    const blit::Place p = blit::place(ANativeWindow_getWidth(g_window[i]),
-                                      ANativeWindow_getHeight(g_window[i]), i == 0 ? 400 : 320);
+    const int w = ANativeWindow_getWidth(g_window[i]), h = ANativeWindow_getHeight(g_window[i]);
+    if (i == 0) a.top_window_w = w, a.top_window_h = h;
+    const blit::Place p = blit::place(w, h, i == 0 ? 400 : 320);
     a.screen_w[i] = p.w, a.screen_h[i] = p.h;
   }
   a.state = text[7];

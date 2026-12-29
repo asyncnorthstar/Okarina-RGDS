@@ -66,10 +66,13 @@ void reset_game() {
 #endif
   prefix_reads = panel_reads = 0;
   sources.clear();
+#ifdef LIVE_CATALOG
+  if (letters) letters->pages.clear();
+#endif
   texture_pages.reset();
   meshes.new_store();
   used = end = 0;
-  pixel_bytes = 0;
+  pixel_bytes = retained_bytes = 0;
   memset(output, 0, sizeof output);
   memset(cropped, 0, sizeof cropped);
   frames = idle_records = top_frames = bottom_frames = upper_hits = 0;
@@ -153,6 +156,12 @@ static void play_game(ReplayBuffers *b) {
   TEST(!lower_cache.enabled || (overlap && direct && !mixed));
   fprintf(stderr, "DEFER_IDLE %d\n", defer_idle);
   VK_LOG("renderer: Vulkan dual display, overlap %d\n", overlap);
+#if defined(LIVE_CATALOG) && defined(PLAY_PREPARE)
+  if (const char *romfs = play_option("OKARINA_ROMFS"); romfs && *romfs) {
+    letters = std::make_unique<Dialogue>();
+    load_dialogue_font(letters->font);
+  }
+#endif
   play_callback(play_data);
   drain_game();
   close_display();
@@ -177,8 +186,21 @@ static void play_game(ReplayBuffers *b) {
     }
   }
   VK_LOG("Vulkan: colour reads %u prefix %u panel\n", prefix_reads, panel_reads);
+#ifdef LIVE_CATALOG
+  if (letters) {
+    VK_LOG("Vulkan: dialogue 64x64 uploads %u display passes %u %u at %dx%d %dx%d\n",
+           letters->uploads, letters->passes[0], letters->passes[1],
+           dialogue_sizes.height[0], dialogue_sizes.width[0],
+           dialogue_sizes.height[1], dialogue_sizes.width[1]);
+#ifdef PLUS_HUD
+    VK_LOG("Vulkan: HUD uploads %u pages 0x%x strips %u\n", hud_uploads, hud_pages, hud_strips);
+    hud_uploads = hud_pages = hud_strips = 0;
+#endif
+    letters.reset();
+  }
+#endif
   play_pixels.reset();
-  pixel_bytes = 0;
+  pixel_bytes = retained_bytes = 0;
   b->textures = nullptr;
   delete[] b->shadow;
   b->shadow = nullptr;
@@ -206,11 +228,21 @@ int game_frame(Session *s, const uint8_t *record, uint32_t size, uint32_t k) {
 #ifndef __ANDROID__
     lower_picture.reset();
 #endif
-    pixel_bytes = 0;
+    pixel_bytes = retained_bytes = 0;
     sources.clear();
+#ifdef LIVE_CATALOG
+    if (letters) letters->pages.clear();
+#endif
     texture_pages.reset();
   }
   if (!scene.textures) {
+#ifdef PLUS_HUD
+    // The texture cache can turn over while the mesh cache stays live.
+    // Item coordinates depend on the order in which cells were uploaded.
+    for (unsigned i = 0; i < used; ++i)
+      if (table[i].layout == hud_art::Items) ++table[i].generation;
+    item_pages.clear();
+#endif
     // All four layout bindings must be valid even for an untextured draw.
     // The shader only declares and reads the actual PICA sampler units.
     static constexpr uint8_t black[4] = {};

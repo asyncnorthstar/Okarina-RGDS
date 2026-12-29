@@ -34,7 +34,7 @@ jobs:
       - name: Vulkan headers, loader, Mesa software driver and shader compiler
         run: |
           sudo apt-get install -y -qq --no-install-recommends \
-            pkg-config libvulkan-dev libvulkan1 mesa-vulkan-drivers glslang-tools
+            pkg-config libvulkan-dev libvulkan1 mesa-vulkan-drivers glslang-tools libcairo2 fonts-urw-base35
       # The builder's tests judge its window and its signatures and fail without these. The packages
       # are docs/toolchain.md's; the runner has an SDK of its own, without this NDK. The
       # guest's tests stay a named skip here: the runner gives a user no pid namespace.

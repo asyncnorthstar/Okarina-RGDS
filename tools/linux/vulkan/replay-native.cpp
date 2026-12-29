@@ -1,8 +1,13 @@
 #include "replay-native.h"
 #include "play-vertices.h"
+#include "hud-atlas.h"
 #include "play-draw-state.h"
 #ifdef LIVE_CATALOG
 #include "play-intensity.h"
+#include "dialogue.h"
+#endif
+#ifdef PLUS_HUD
+#include "play-hud.h"
 #endif
 #include "game.h"
 #include "panel-state.h"
@@ -142,6 +147,10 @@ struct Mesh {
   pica::Attribute attr[12];
   uint32_t count, offset, length, generation, last, index;
   bool packed;
+  hud_art::Page layout;
+#ifdef PLUS_HUD
+  unsigned item_page;
+#endif
 };
 static Mesh table[2048];
 static bool stable;
@@ -154,25 +163,53 @@ struct Source {
 static std::vector<Source> sources;
 static constexpr size_t PixelLimit = 64u << 20;
 static std::unique_ptr<uint8_t[]> play_pixels;
-static size_t pixel_bytes;
+static size_t pixel_bytes, retained_bytes;
 #ifdef LIVE_CATALOG
-static bool white_rgb[MaxTextures];
+static bool white_rgb[MaxTextures], display_layer[MaxTextures];
+#ifdef PLUS_HUD
+struct HudSource {
+  hud_art::Page page;
+  int image;
+};
+static HudSource artwork[MaxTextures];
+static std::vector<hud_art::ItemPage> item_pages;
+static unsigned hud_uploads, hud_pages, hud_strips;
+static float hud_right[MaxDraws];
 #endif
-static int add_image(Texture t, std::span<const uint8_t> pixels) {
+static std::unique_ptr<Dialogue> letters;
+#endif
+static int reserve_image(Texture t, size_t bytes, bool overlay) {
   auto &s = *buffers->frame;
-  TEST(s.textures < MaxTextures && pixels.size() <= PixelLimit - pixel_bytes);
+  TEST(s.textures < MaxTextures && bytes <= PixelLimit - pixel_bytes);
   if (!play_pixels) play_pixels.reset(new (std::nothrow) uint8_t[PixelLimit]);
   TEST(play_pixels);
-  t.offset = int(pixel_bytes);
-  auto *dst = play_pixels.get() + pixel_bytes;
-  if (dst != pixels.data()) memcpy(dst, pixels.data(), pixels.size());
-  pixel_bytes += pixels.size();
+  // Count every upload against the GPU budget. Font codes and HUD
+  // source IDs identify overlays. Reuse their scratch bytes after staging.
+  t.offset = int(retained_bytes);
+  if (!overlay) retained_bytes += bytes;
+  pixel_bytes += bytes;
   buffers->textures = play_pixels.get();
   int id = s.textures++;
   s.t[id] = t;
 #ifdef LIVE_CATALOG
-  white_rgb[id] = t.texel_bytes == 4 && intensity::white(pixels);
+  display_layer[id] = overlay;
+#ifdef PLUS_HUD
+  artwork[id] = {hud_art::None, -1};
 #endif
+  white_rgb[id] = false;
+#endif
+  return id;
+}
+
+static int add_image(Texture t, std::span<const uint8_t> pixels, bool overlay = false) {
+  int id = reserve_image(t, pixels.size(), overlay);
+  if (!overlay) {
+    auto *dst = play_pixels.get() + buffers->frame->t[id].offset;
+    if (dst != pixels.data()) memcpy(dst, pixels.data(), pixels.size());
+#ifdef LIVE_CATALOG
+    white_rgb[id] = t.texel_bytes == 4 && intensity::white(pixels);
+#endif
+  }
   PLAY_START(beginCost);
   play_upload(id, pixels.data(), pixels.size());
   PLAY_END(UploadCost, beginCost);
@@ -280,6 +317,33 @@ static int texture(const pica::TexUnit &t, const uint8_t *src,
                  0,
                  texel,
   };
+#ifdef LIVE_CATALOG
+  if (letters && t.format == pica::kTexA4 && t.width == 256 && t.height == 256 &&
+      t.levels == 1 && t.bytes == 256 * 256 / 2) {
+    Dialogue::Page page;
+    if (letters->font.identify(src, page.codes)) {
+      key.w = key.h = 1024;
+      key.min = scene_format::kLinearMipNearest;
+      key.mag = scene_format::kLinear;
+      page.id = letters->find(*buffers->frame, key, page);
+      if (page.id < 0) {
+        size_t bytes = key.w * key.h * texel;
+        if (buffers->frame->textures >= MaxTextures || bytes > PixelLimit - pixel_bytes) {
+          failure = "dialogue texture cache exhausted";
+          return -1;
+        }
+        auto *dst = play_pixels.get() + retained_bytes;
+        letters->atlas.render(letters->font, page.codes, dst, texel);
+        page.id = add_image(key, {dst, bytes}, true);
+        letters->pages.push_back(page);
+        ++letters->uploads;
+      }
+      if (found == sources.end()) add_source(t, page.id);
+      else found->id = page.id;
+      return page.id;
+    }
+  }
+#endif
   PLAY_START(tDecodeCost);
   auto decode = stamp();
   size_t size = 0;
@@ -295,7 +359,7 @@ static int texture(const pica::TexUnit &t, const uint8_t *src,
       return -1;
     }
   }
-  std::span<uint8_t> pixels(scratch ? scratch.get() : play_pixels.get() + pixel_bytes, size);
+  std::span<uint8_t> pixels(scratch ? scratch.get() : play_pixels.get() + retained_bytes, size);
   uint32_t off = 0;
   size_t at = 0;
   for (uint32_t j = 0; j < t.levels; ++j) {
@@ -322,6 +386,9 @@ static int texture(const pica::TexUnit &t, const uint8_t *src,
   decoded += pixels.size();
   ++refreshes;
   for (int id = 0; id < buffers->frame->textures; ++id) {
+#ifdef LIVE_CATALOG
+    if (display_layer[id]) continue;
+#endif
     const auto &image = buffers->frame->t[id];
     key.offset = image.offset;
     if (memcmp(&key, &image, sizeof key))
@@ -345,10 +412,116 @@ static int texture(const pica::TexUnit &t, const uint8_t *src,
     return -1;
   }
   const int id = add_image(key, pixels);
+#ifdef PLUS_HUD
+  if (letters) artwork[id].page = hud_art::identify(t, src);
+#endif
   if (found == sources.end()) add_source(t, id);
   else found->id = id;
   return id;
 }
+
+#ifdef PLUS_HUD
+// Keep the small original for non-HUD draws. The original texture ID
+// includes both decoded pixels and sampler state. Its lifetime and
+// invalidation rules apply to the derived image as well.
+static int hud_image(int source, const pica::TexUnit &t, const uint8_t *data,
+                     const char *&failure) {
+  auto &entry = artwork[source];
+  if (entry.image >= 0)
+    return entry.image;
+  const auto &page = hud_art::pages[entry.page];
+  Texture key = buffers->frame->t[source];
+  key.w = page.width;
+  key.h = page.height;
+  key.texel_bytes = 4;
+  const size_t size = size_t(key.w) * key.h * 4;
+  if (buffers->frame->textures >= MaxTextures || size > PixelLimit - pixel_bytes) {
+    failure = "HUD texture cache exhausted";
+    return -1;
+  }
+  const Texture &original = buffers->frame->t[source];
+  const auto *pixels = buffers->textures + original.offset;
+  auto *dst = play_pixels.get() + retained_bytes;
+  // Only a packed 4444 source needs a second decode for the RGBA sheet.
+  if (original.texel_bytes != 4 && hud_art::packed(entry.page)) {
+    if (size + size_t(t.width) * t.height * 4 > PixelLimit - retained_bytes) {
+      failure = "HUD texture scratch exhausted";
+      return -1;
+    }
+    if (pica::texture_decode(t.format, t.width, t.height, data, t.bytes, dst + size, true) !=
+        pica::TexResult::kOk) {
+      failure = "HUD texture decode";
+      return -1;
+    }
+    pixels = dst + size;
+  }
+  if (entry.page == hud_art::Field)
+    hud_map::render(pixels, dst);
+  else {
+    hud_art::assemble(page, hud_art::cells, hud_art::art,
+                      hud_art::packed(entry.page) ? pixels : nullptr, dst);
+    for (unsigned i = page.first; i < page.first + page.count; ++i) {
+      const auto &c = hud_art::cells[i];
+      if (c.offset != hud_art::from_source) continue;
+      auto *out = dst + 4 * ((page.height - c.top - c.h * hud_art::scale) * page.width + c.left);
+      hud_art::soft_filter(pixels, page.w, page.h, c.x, c.y, c.w, c.h, out, page.width * 4);
+    }
+  }
+  entry.image = add_image(key, {dst, size}, true);
+  ++hud_uploads;
+  hud_pages |= 1u << entry.page;
+  return entry.image;
+}
+
+// Select one image for the whole draw. Prefer a complete hit, then a page
+// with room for all missing cells. Old descriptors and UVs remain valid.
+static int item_image(int source, const hud_art::ItemSet &used) {
+  using namespace hud_art;
+  size_t selected = item_pages.size();
+  size_t missing = used.size() + 1;
+  for (size_t i = 0; i < item_pages.size(); ++i) {
+    const auto &p = item_pages[i];
+    if (p.source != source) continue;
+    size_t add = (used & ~p.present).count();
+    if (!add) return int(i);
+    if (add < missing && p.layout.count + add <= p.capacity()) {
+      selected = i;
+      missing = add;
+    }
+  }
+  const Texture &original = buffers->frame->t[source];
+  const auto *pixels = buffers->textures + original.offset;
+  auto *dst = play_pixels.get() + retained_bytes;
+  if (selected == item_pages.size()) {
+    ItemPage page(source, used.count());
+    Texture key = original;
+    key.w = page.layout.width;
+    key.h = page.layout.height;
+    const size_t size = size_t(key.w) * key.h * 4;
+    if (buffers->frame->textures >= MaxTextures || size > PixelLimit - pixel_bytes) return -1;
+    page.image = reserve_image(key, size, true);
+    // Charge the full image but only stage its bordered source and the
+    // cells actually used. Even the largest draw fits in small transfers.
+    constexpr Layout copy{item_sheet, item_sheet, item_border, item_border, 0, 0};
+    assemble(copy, nullptr, nullptr, pixels, dst);
+    play_upload_region(page.image, dst, 0, key.h - item_border, item_border, item_border, true);
+    item_pages.push_back(page);
+    ++hud_uploads;
+    hud_pages |= 1u << Items;
+  }
+  auto &page = item_pages[selected];
+  constexpr int pitch = item_pitch;
+  for (unsigned slot = 0; slot < used.size(); ++slot) {
+    if (!used[slot] || page.present[slot]) continue;
+    const auto &c = page.append(slot);
+    memset(dst, 0, 4 * pitch * pitch);
+    soft_filter(pixels, item_sheet, item_sheet, c.x, c.y, c.w, c.h, dst + 4 * (pitch + 1), 4 * pitch);
+    play_upload_region(page.image, dst, c.left - 1, page.layout.height - (c.top - 1) - pitch,
+                       pitch, pitch, false);
+  }
+  return int(selected);
+}
+#endif
 
 static int match_sources(const char *vert, const char *frag) {
   return play_shader(vert, frag);
@@ -479,7 +652,8 @@ static bool layout(const Mesh &m, const pica::Draw &d) {
 }
 
 static uint32_t expand(const pica::Draw &d, const hud::Vertices &m,
-                       const kept::Arrays *held, bool bottom) {
+                       const kept::Arrays *held, bool bottom, hud_art::Page page,
+                       [[maybe_unused]] int source, const char *&failure) {
   bool packed = buffers->packed_stride && packable(d);
   uint32_t stride = packed ? buffers->packed_stride : uint32_t(Stride);
   // The old frame has completed. Refresh a dirty mesh at its former
@@ -511,8 +685,10 @@ static uint32_t expand(const pica::Draw &d, const hud::Vertices &m,
       ++slot;
   }
   if (slot == used) {
-    if (used == std::size(table) || end + d.count * stride > uint32_t(buffers->capacity))
+    if (used == std::size(table) || end + d.count * stride > uint32_t(buffers->capacity)) {
+      failure = "vertex buffer exhausted";
       return UINT32_MAX;
+    }
     table[slot].offset = MaxDraws * Block + end;
     table[slot].offset += MaxDraws * Block;
     end += d.count * stride;
@@ -522,6 +698,7 @@ static uint32_t expand(const pica::Draw &d, const hud::Vertices &m,
   ++mesh.generation;
   mesh.length = d.count;
   mesh.packed = packed;
+  mesh.layout = page;
   mesh.count = d.attributes;
   memcpy(mesh.attr, d.attr, sizeof mesh.attr);
   auto *dst = buffers->mapped + mesh.offset;
@@ -536,6 +713,7 @@ static uint32_t expand(const pica::Draw &d, const hud::Vertices &m,
   // Keep the index list in the space saved inside this mesh's allocation.
   uint32_t span = m.hi - m.lo + 1;
   bool indexed = mixed && d.count >= span + 1100;
+  if (hud_art::packed(page)) indexed = false;
   if (indexed) {
     TEST(span * Stride + 2 * d.count <= d.count * Stride);
     mesh.index = mesh.offset + span * Stride;
@@ -577,6 +755,25 @@ static uint32_t expand(const pica::Draw &d, const hud::Vertices &m,
       memcpy(dst + 16 * a.reg, val, 16);
     }
   }
+#ifdef PLUS_HUD
+  if (hud_art::packed(page)) {
+    // The verified UV input is a float2 in register 3. Remap the
+    // expanded triangles before flushing a staged mesh to the GPU.
+    auto *uv = dst - count * Stride + 3 * 16;
+    if (page == hud_art::Items) {
+      int id = item_image(source, hud_art::used_items(uv, count, Stride));
+      if (id < 0) {
+        failure = "HUD item texture cache exhausted";
+        return UINT32_MAX;
+      }
+      mesh.item_page = id;
+      const auto &items = item_pages[id];
+      hud_art::remap(items.layout, items.cells.data(), uv, count, Stride);
+    } else {
+      hud_art::remap(hud_art::pages[page], hud_art::cells, uv, count, Stride);
+    }
+  }
+#endif
   if (buffers->shadow)
     memcpy(buffers->mapped + mesh.offset, dst - count * Stride, count * Stride);
   return slot;
@@ -762,6 +959,24 @@ DrawResult draw(const pica::Gpu &gpu, const pica::Draw &d,
       if (tex[j] < 0) return {pica::texunit_reg(j, 4)};
       bias[j] = t.bias;
     }
+  hud_art::Page page = hud_art::None;
+#ifdef PLUS_HUD
+  if (units == 1 && artwork[tex[0]].page != hud_art::None &&
+      (bottom || hud::top_2d(fb.width, fb.height, floats[3])) && hud_art::compatible(d)) {
+    page = artwork[tex[0]].page;
+    if (page != hud_art::Items) {
+      const char *failure = nullptr;
+      tex[0] = hud_image(tex[0], tex_units[0], pixels[0], failure);
+      if (failure) return {.failure = failure};
+    }
+  }
+  // The same mesh can be drawn again with a different sheet or the
+  // original guest texture. It then needs different UV coordinates.
+  if (hit && table[held->index_at].layout != page) hit = false;
+  if (hit && page == hud_art::Items &&
+      item_pages[table[held->index_at].item_page].source != tex[0])
+    hit = false;
+#endif
   drawTime.split(Textures);
   if (!repeat) {
     const auto stop = native_pair(vertex, v, c, units, f.alpha_func, range.fragment, state.id);
@@ -782,11 +997,15 @@ DrawResult draw(const pica::Gpu &gpu, const pica::Draw &d,
   if (hit)
     mesh = held->index_at;
   else {
-    mesh = expand(d, m, held, bottom);
-    if (mesh == UINT32_MAX) return {.failure = "vertex buffer exhausted"};
+    const char *failure = nullptr;
+    mesh = expand(d, m, held, bottom, page, tex[0], failure);
+    if (mesh == UINT32_MAX) return {.failure = failure};
     uint32_t generation[12] = {table[mesh].generation};
     meshes.put(d, m.lo, m.hi, mesh, generation);
   }
+#ifdef PLUS_HUD
+  if (page == hud_art::Items) tex[0] = item_pages[table[mesh].item_page].image;
+#endif
   if (stable && !bottom)
     previous_mesh[frame.frame & 1][frame.draws] = mesh;
   table[mesh].last = frame.frame;
@@ -806,7 +1025,7 @@ DrawResult draw(const pica::Gpu &gpu, const pica::Draw &d,
   draw_mask |= bottom ? 2 : 1;
   const int cull = d.cull == 1 ? 2 : int(bool(d.cull));
   if (!pending) {
-    if (early && first_draw && destination[!bottom] >= 0) {
+    if (early && submitted < 0 && first_draw && destination[!bottom] >= 0) {
       double begin = now();
       int other = !bottom;
       Measure measure(Queue);
@@ -920,8 +1139,14 @@ DrawResult draw(const pica::Gpu &gpu, const pica::Draw &d,
     memcpy(u + (167 + j) * 16, bias + j, 4);
   float z[] = {d.depth_scale, d.depth_offset}, squash[2] = {},
         ref = f.alpha_ref;
+  float right = 1;
   if (classify)
-    hud::squash_of(hud.classify(gpu, v, d, m), squash);
+    hud::squash_of(hud.classify(gpu, v, d, m, nullptr, &right), squash);
+#ifdef PLUS_HUD
+  // The classifier already computed this clip-space bound. Unknown
+  // bounds and non-2D draws conservatively retain the whole display.
+  hud_right[i] = (1 + (1 + squash[0]) * right + squash[1]) * .5f;
+#endif
   memcpy(u + 170 * 16, z, 8);
   memcpy(u + 171 * 16, squash, 8);
   memcpy(u + 172 * 16, &v.bools, 4);
@@ -1061,9 +1286,15 @@ void display_transfer(const pica::Transfer &t, uint32_t src,
   };
   if (overlap && !record_ahead && !first_draw)
     wait_previous();
+  bool retained = false;
 #ifndef __ANDROID__
-  if (bottom && track_lower)
-    lower_picture.transfer(destination[1], cropped[1][destination[1]]);
+  if (bottom && track_lower) {
+    const bool same = lower_picture.transfer(slot, crop_mode);
+    // The upper pass is already in the queue. Its fence still belongs
+    // to submit_screens. Keep the lower attachment and its readback slot
+    // when the complete cleared pass matches the pixels in this slot.
+    retained = same && !crop_mode && submitted == 0;
+  }
 #endif
   if (bottom && lower_cache.enabled) {
     // The upper submit already drained all older work. Its fence is
@@ -1072,8 +1303,22 @@ void display_transfer(const pica::Transfer &t, uint32_t src,
     Measure measure(Retain);
     destination[1] = lower_cache.resolve(destination[1], first_draw);
   }
-  if (destination[bottom] >= 0) {
+  if (!retained && destination[bottom] >= 0) {
     Measure measure(Record);
+#ifdef LIVE_CATALOG
+    auto &frame = *buffers->frame;
+    frame.dialogue_first = -1;
+    frame.hud_strip = 0;
+    if (letters && dialogue_pass(*buffers, display_layer, bottom, first_draw, crop_mode, t.in_w)) {
+      ++letters->passes[bottom];
+#ifdef PLUS_HUD
+      if (!bottom && !crop_mode && hud_uploads) {
+        frame.hud_strip = hud_strip(frame, hud_right, first_draw);
+        hud_strips += frame.hud_strip != 0;
+      }
+#endif
+    }
+#endif
     record_screen(bottom, destination[bottom], first_draw,
                   bottom ? &lower : &times);
   }
@@ -1084,6 +1329,7 @@ void display_transfer(const pica::Transfer &t, uint32_t src,
       d.slot = -1;
   if (copied_draws != buffers->frame->draws)
     debts.push_back({active, pending, active.end(), bottom, destination[bottom]});
+  if (retained) destination[1] = -1;
   first_draw = buffers->frame->draws;
   pending = 0;
   drawing = -1;

@@ -4,6 +4,14 @@
 PanelSizes panel_sizes = DEFAULT_PANEL_SIZES;
 #endif
 #include <vulkan/vulkan.h>
+#ifdef LIVE_CATALOG
+DialogueSizes dialogue_sizes;
+static VkExtent2D dialogue_extent(int screen) {
+  return (VkExtent2D){dialogue_sizes.width[screen], dialogue_sizes.height[screen]};
+}
+static void dialogue_backdrop(VkCommandBuffer c, int screen, int slot,
+                              int width, int height, int filter);
+#endif
 #define REQUIRE TEST
 #define CHECK(call)                                                            \
   do {                                                                         \
@@ -337,6 +345,13 @@ static VkPipeline make_pipeline(VkDevice device,
   // The same pipelines render both panels. The render area clips the smaller one.
   VkRect2D rect = {{0, 0}, {Width > PanelWidth(1) ? Width : PanelWidth(1),
                            Height > BottomHeight ? Height : BottomHeight}};
+#ifdef LIVE_CATALOG
+  for (int i = 0; i < 2; ++i) {
+    VkExtent2D panel = dialogue_extent(i);
+    if (rect.extent.width < panel.width) rect.extent.width = panel.width;
+    if (rect.extent.height < panel.height) rect.extent.height = panel.height;
+  }
+#endif
   VkPipelineViewportStateCreateInfo vs = {
       .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
       .viewportCount = 1,
@@ -526,14 +541,44 @@ static int record(DrawContext *ctx, int sequence, int instanced, int indexed,
   } else
 #endif
   {
+#ifdef LIVE_CATALOG
+    if (scene.dialogue_first == first) {
+      render.framebuffer = screens.dialogue[screen][panel_slot[screen]].fb;
+      render.renderArea.extent = dialogue_extent(screen);
+    }
+#endif
     vkCmdBeginRenderPass(c, &render, VK_SUBPASS_CONTENTS_INLINE);
-    calls =
-        draw_range(ctx, c, first, scene.draws, sequence, instanced, indexed);
+#ifdef LIVE_CATALOG
+    if (scene.dialogue_first > first) {
+      // Draw the scene once at its usual resolution. Composite it into the
+      // second pass before the depth-independent HUD and any later UI.
+      int slot = panel_slot[screen];
+      calls = draw_range(ctx, c, first, scene.dialogue_first, sequence, instanced, indexed);
+      vkCmdEndRenderPass(c);
+      transition(c, screens.output[screen][slot], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                 VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                 VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                 VK_ACCESS_SHADER_READ_BIT);
+      render.framebuffer = screens.dialogue[screen][slot].fb;
+      render.renderArea.extent = dialogue_extent(screen);
+      if (scene.hud_strip) render.renderArea.extent.width = scene.hud_strip;
+      vkCmdBeginRenderPass(c, &render, VK_SUBPASS_CONTENTS_INLINE);
+      dialogue_backdrop(c, screen, slot, scene.dialogue_width, PanelHeight(screen),
+                        scene.dialogue_filter);
+      ++calls;
+      first = scene.dialogue_first;
+    }
+#endif
+    calls += draw_range(ctx, c, first, scene.draws, sequence, instanced, indexed);
   }
   vkCmdEndRenderPass(c);
 #ifdef BOSS_REPLAY
   if (direct_panel) {
     Image image = screens.output[screen][panel_slot[screen]];
+#ifdef LIVE_CATALOG
+    if (scene.dialogue_first >= 0) image = screens.dialogue[screen][panel_slot[screen]].colour;
+#endif
     transition(c, image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
@@ -670,6 +715,11 @@ static uint32_t command_layout(const ReplayBuffers *out, int i) {
   uint32_t key = out->packed[i];
 #ifdef PLUS_VULKAN
   if (allow_instances) key |= (uint32_t)out->frame->same_fragment[i] << 1;
+#endif
+#ifdef LIVE_CATALOG
+  if (out->frame->dialogue_first == i)
+    key |= 4u | (uint32_t)scene.dialogue_filter << 3 | (uint32_t)scene.dialogue_width << 8 |
+           (uint32_t)scene.hud_strip << 20;
 #endif
   return key;
 }
@@ -835,6 +885,15 @@ void record_screen(int screen, int slot, int first, ReplayTimes *times) {
   flush_uploads();
   prepare_pipelines(first);
 #endif
+#ifdef LIVE_CATALOG
+  DialoguePanel *p = &screens.dialogue[screen][slot];
+  p->active = scene.dialogue_first >= 0;
+  if (p->active) {
+    if (!p->fb) make_dialogue_panel(live, resources.mem, screen, p);
+    p->strip = scene.hud_strip;
+    p->width = scene.dialogue_width * (scene.dialogue_filter >= 4 ? 2 : 1);
+  }
+#endif
   panel_slot[screen] = slot;
   double start = now();
   TEST(dual && !screens.recorded[screen]);
@@ -900,6 +959,11 @@ const uint8_t *read_screen(int i, int slot) {
   CHECK(vkResetCommandBuffer(c, 0));
   CHECK(vkBeginCommandBuffer(c, &begin));
   Image im = screens.output[i][slot];
+#ifdef LIVE_CATALOG
+  if (screens.dialogue[i][slot].active)
+    reduce_dialogue(c, i, slot);
+  else
+#endif
   transition(c, im, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
              VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
              VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_WRITE_BIT,
@@ -1020,6 +1084,10 @@ int main(int argc, char **argv) {
   // (texunit.cpp). Only move the bias if the entire range fits.
   play_sampler_bias = sampler_bias_supported(props.limits.maxSamplerLodBias,
                                              props.limits.maxSamplerAllocationCount);
+  VkFormatProperties colour;
+  vkGetPhysicalDeviceFormatProperties(gpu, VK_FORMAT_R8G8B8A8_UNORM, &colour);
+  TEST(colour.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT);
+  TEST(colour.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT);
   VkFormatProperties alpha, rgba4;
   vkGetPhysicalDeviceFormatProperties(gpu, VK_FORMAT_R8_UNORM, &alpha);
   vkGetPhysicalDeviceFormatProperties(gpu, VK_FORMAT_R4G4B4A4_UNORM_PACK16, &rgba4);
@@ -1420,7 +1488,14 @@ int main(int argc, char **argv) {
 #else
   const int prepared = 1;
 #endif
+#ifdef LIVE_CATALOG
+  const int backdrop_ready = prepared && (dialogue_sizes.width[0] || dialogue_sizes.width[1]);
+  if (backdrop_ready) create_backdrop();
+#endif
   if (prepared) replay_boss(&draws.out);
+#ifdef LIVE_CATALOG
+  if (backdrop_ready) destroy_backdrop();
+#endif
 #ifdef PLUS_VULKAN
   if (prepared) store_shaders();
   end_resources();
