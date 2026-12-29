@@ -687,6 +687,7 @@ DrawResult draw(const pica::Gpu &gpu, const pica::Draw &d,
                  d.viewport_w, d.viewport_h);
   if (vp[2] <= 0) return {0x041};
   if (vp[3] <= 0) return {0x043};
+  if (auto stop = pipeline::depth_range_stop(d); stop != pica::kNumRegs) return {stop};
   drawTime.split(ConfigVS);
   auto at = [&](uint64_t addr, uint32_t bytes) -> const uint8_t * {
     if (addr >= pica::kVramPhysical &&
@@ -865,7 +866,9 @@ DrawResult draw(const pica::Gpu &gpu, const pica::Draw &d,
   if (material_hint)
     *material_hint = slot;
   int i = frame.draws++;
-  memcpy(frame.viewport[i], vp, sizeof vp);
+  memcpy(frame.viewport[i].rect, vp, sizeof vp);
+  frame.viewport[i].min_depth = d.depth_offset;
+  frame.viewport[i].max_depth = d.depth_offset - d.depth_scale;
   // Only a hit in the very same DrawState as the previous draw preserves
   // all fragment constants, texture biases and active fog data. A lit
   // material always misses. Recheck the live texture bindings at record time.
@@ -948,7 +951,6 @@ DrawResult draw(const pica::Gpu &gpu, const pica::Draw &d,
     key.add(c.constant);
     key.add(c.buffer_colour);
     key.add(bias);
-    key.add(z);
     key.add(squash);
     key.add(v.bools);
     key.add(ref);

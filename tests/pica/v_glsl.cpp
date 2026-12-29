@@ -100,9 +100,9 @@ int main() {
   run_vk(shader, cfg, -0.5f, 0.25f, 2, in, got);
   CHECK(matches(a, cfg, -0.5f, 0.25f, 2, in, got));
   // As worked out in t_shader: o0 = (-1, 0, 2, 0), o3 = (21, 12, -27, 164), so the position is
-  // (12, 21, -0.5 * 164 + 0.25 * -27, -27) = (12, 21, -88.75, -27).
+  // (12, 21, -164, -27) before the viewport applies the depth map.
   CHECK(got[0][0][0] == -1 && got[0][0][2] == 2 && got[0][7][0] == 12 && got[0][7][1] == 21);
-  CHECK(got[0][7][2] == -88.75f && got[0][7][3] == -27);
+  CHECK(got[0][7][2] == -164.f && got[0][7][3] == -27);
 
   // The 2D squash (vsh.h, replay/hud.h): pica_squash (a - 1, b) = (-0.2, 0.2) makes
   // gl_Position.x 0.8 x + 0.2 w, every output and the other components as without it: vertex 0's
@@ -112,7 +112,7 @@ int main() {
     float sq[2][8][4];
     run_vk(shader, cfg, -0.5f, 0.25f, 2, in, sq, up);
     CHECK(matches(a, cfg, -0.5f, 0.25f, 2, in, sq, up));
-    CHECK(fabsf(sq[0][7][0] - 4.2f) < 1e-5f && sq[0][7][1] == 21 && sq[0][7][2] == -88.75f &&
+    CHECK(fabsf(sq[0][7][0] - 4.2f) < 1e-5f && sq[0][7][1] == 21 && sq[0][7][2] == -164.f &&
           sq[0][7][3] == -27);
     CHECK(memcmp(sq[1], got[1], 7 * 16) == 0 && memcmp(&sq[1][7][1], &got[1][7][1], 12) == 0);
     CHECK(sq[1][7][0] != got[1][7][0]);

@@ -47,6 +47,8 @@ void main() { pica_colour = vec4(coords(), pica_o6.zw); }
   const auto select = "pica_record = gl_InstanceIndex == " + std::to_string(PlayInstances) +
                       " ? gl_VertexIndex / " + std::to_string(PlayGroupVertices) +
                       " : gl_InstanceIndex; guest_main();";
+  assert(vert.find("gl_Position.z =") == std::string::npos);
+  assert(group.find("gl_Position.z =") == std::string::npos);
   assert(group.find(select) != std::string::npos);
   for (std::string name : {"c", "pica_b", "pica_depth", "pica_squash"})
     assert(group.find("#define " + name + " draws[pica_record]." + name + "\n") !=

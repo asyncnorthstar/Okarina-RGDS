@@ -27,10 +27,10 @@ inline bool same(float got, float want) {
 }
 
 // The interpreter's outputs of `n` vertices, mapped as Vulkan writes them: output k = o(out_reg[k]),
-// gl_Position = the position components with the depth map applied (vsh.cpp, ledger A135) and x
+// gl_Position = the position components with z negated for clipping and x
 // as (1 + squash[0]) x + squash[1] w when `squash` is not (0, 0) (vsh.h).
 // True when Vulkan's `got` matches them; else prints the first difference.
-inline bool matches(const pica::Gpu& g, const pica::VshConfig& v, float scale, float offset,
+inline bool matches(const pica::Gpu& g, const pica::VshConfig& v, float /*scale*/, float /*offset*/,
                     uint32_t n, const float (*in)[16][4], const float (*got)[8][4],
                     const float squash[2] = kNoSquash) {
   for (uint32_t i = 0; i < n; ++i) {
@@ -42,7 +42,7 @@ inline bool matches(const pica::Gpu& g, const pica::VshConfig& v, float scale, f
     for (uint32_t c = 0; c < 4; ++c) p[c] = want[v.position[c] / 4][v.position[c] % 4];
     const bool squashed = squash[0] != 0 || squash[1] != 0;
     const float x = squashed ? (1 + squash[0]) * p[0] + squash[1] * p[3] : p[0];
-    const float pos[4] = {x, p[1], 0.5f * (2 * scale * p[2] + (2 * offset - 1) * p[3] + p[3]), p[3]};
+    const float pos[4] = {x, p[1], -p[2], p[3]};
     memcpy(want[7], pos, 16);
     for (uint32_t k = 0; k < 8; ++k) {
       if (k < 7 && k >= v.outputs) continue;

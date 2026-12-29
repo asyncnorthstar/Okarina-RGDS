@@ -68,6 +68,10 @@ bool Snapshot::restore(Reader r) {
         return false;
       Stage stage;
       stage.source.assign(reinterpret_cast<const char *>(r.p), length);
+      // Old vertex stages already applied the depth map before clipping.
+      // Reject their learned pipelines even with a manually reused build key.
+      if (&list == &loaded[0] && stage.source.find("uniform vec2 pica_depth;") != std::string::npos)
+        return false;
       // A driver update can change the sampler limit without changing the
       // build key. Do not retain both fragment catalogues in one snapshot.
       if (&list == &loaded[1]) {

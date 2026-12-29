@@ -56,6 +56,10 @@ int main() {
   }
 
   // Reject obsolete sources even when the file has a matching build key and CRC.
+  stages[0].push_back({"#version 450\nuniform vec2 pica_depth;\nvoid main() {}", vertex.words});
+  start_learning();
+  store_shaders();
+  TEST(load() == 0 && stages[0].empty() && stages[1].empty() && learned.empty());
   stages[0].push_back({"#version 400\nvoid main() {}", vertex.words});
   start_learning();
   store_shaders();

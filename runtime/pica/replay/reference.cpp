@@ -761,7 +761,8 @@ struct Renderer {
     cmd.bindDescriptorSets(PipelineBindPoint::eGraphics, *ctx.layout, 0, ctx.current().set, {});
     cmd.bindVertexBuffers(0, *ctx.current().geometry.buffer, DeviceSize(0));
     cmd.bindIndexBuffer(*ctx.current().geometry.buffer, bytes, IndexType::eUint16);
-    Viewport vp(d.viewport_x, d.viewport_y, d.viewport_w, d.viewport_h, 0, 1);
+    Viewport vp(d.viewport_x, d.viewport_y, d.viewport_w, d.viewport_h,
+                d.depth_offset, d.depth_offset - d.depth_scale);
     if (ctx.extent != Extent2D(fb.width, fb.height)) {
       // As in the player, round both endpoints so adjacent viewports meet.
       auto scale = [](int v, int n, int d) { return (v * n + (v < 0 ? -d : d) / 2) / d; };
@@ -792,6 +793,8 @@ const char* Pipeline::failure() const {
 }
 bool Pipeline::draw(const pica::Gpu& gpu, const pica::Draw& d, uint32_t* stop) {
   forget_stop_case();
+  *stop = depth_range_stop(d);
+  if (*stop != pica::kNumRegs) return false;
   try {
     if (renderer_) {
       const bool ok = renderer_->draw(gpu, d, stop, stop_, sizeof stop_);

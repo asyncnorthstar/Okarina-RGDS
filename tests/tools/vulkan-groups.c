@@ -58,7 +58,9 @@ int main(void) {
   SPLIT(scene.d[cut].index);
   SPLIT(scene.d[cut].uniform);
   SPLIT(scene.blend[cut][3]);
-  SPLIT(scene.viewport[cut][3]);
+  SPLIT(scene.viewport[cut].rect[3]);
+  SPLIT(scene.viewport[cut].min_depth);
+  SPLIT(scene.viewport[cut].max_depth);
   // Consecutive triangle lists address one record per sublist. A hole,
   // an index list or a switch to identical offsets ends the group.
   _Static_assert(PlayGroupVertices % 3 == 0, "whole triangles");

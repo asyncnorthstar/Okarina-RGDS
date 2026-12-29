@@ -28,7 +28,7 @@ static inline int instance_count(const ReplayBuffers *out, int first, int end) {
         out->packed[first] != out->packed[j] ||
         a->count != b->count || a->index != b->index || a->uniform + n * Block != b->uniform ||
         memcmp(s->blend[first], s->blend[j], sizeof s->blend[j]) ||
-        memcmp(s->viewport[first], s->viewport[j], sizeof s->viewport[j]))
+        memcmp(&s->viewport[first], &s->viewport[j], sizeof s->viewport[j]))
       break;
   }
   return n;
