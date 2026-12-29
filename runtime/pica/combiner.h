@@ -109,6 +109,8 @@ uint32_t combiner_config(const Gpu& gpu, Combiner* c);
 // result's alpha is compared with
 // `uniform float pica_alpha_ref` and a fragment that fails is discarded (card 075, A156). With
 // `c.fog` the result goes through fog_glsl()'s pica_fog() (card 076).
+// With fragment_depth the viewport supplies -z/w. Apply the map once
+// for both gl_FragDepth and fog, after clipping.
 // For zero_factor(c), kCountFactorNonZero additionally discards fragments where
 // the other Modulate argument is zero in R, G and B after the alpha test.
 // Returns kNumRegs, or SH_OUTMAP_O0 (0x050) when a stage reads the primary colour and `v` does
@@ -116,7 +118,8 @@ uint32_t combiner_config(const Gpu& gpu, Combiner* c);
 // combiner_lit_mapped().
 enum : uint8_t { kCountNone = 0, kCountFactorNonZero = 2 };
 uint32_t combiner_glsl(const Combiner& c, const VshConfig& v, const char* textures,
-                       char** source, uint8_t alpha_func = 1, uint8_t count = kCountNone);
+                       char** source, uint8_t alpha_func = 1, uint8_t count = kCountNone,
+                       bool fragment_depth = false);
 
 // Whether the result's colour channels depend on sources 1 and 2 (c.unknown_rgb, its alpha not:
 // !c.unknown_alpha) only as one factor of a product: stage s, the first stage that reads source

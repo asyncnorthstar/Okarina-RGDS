@@ -79,7 +79,9 @@ void clipping(pipeline::Pipeline& p) {
                             {-.25f, -.75f}};
   struct Map { uint32_t scale, offset; float a, b; };
   constexpr Map maps[] = {{0xBF0000, 0, -1, 0}, {0xBE0000, 0x3D0000, -.5f, .25f},
-                          {0x3E0000, 0x3E8000, .5f, .75f}, {0x3F0000, 0x3F0000, 1, 1}};
+                          {0x3E0000, 0x3E8000, .5f, .75f}, {0x3F0000, 0x3F0000, 1, 1},
+                          {0xBF0000, 0xB00000, -1, -1.f / 32768},
+                          {0xBF0000, 0x3D0000, -1, .25f}, {0x3F0000, 0x3E8000, 1, .75f}};
   for (auto m : maps) for (auto [l, r] : spans) {
     const float quad[4][3] = {{-1, -1, l}, {-1, 1, l}, {1, 1, r}, {1, -1, r}};
     memcpy(vram + (kBase + 0x10 + 3 * 12 - pica::kVramPhysical), quad, sizeof quad);
@@ -108,7 +110,7 @@ void clipping(pipeline::Pipeline& p) {
         printf("coverage at %u,%u z=%g scale=%g offset=%g colour=%08x\n", x, y, z, m.a, m.b, colour);
       CHECK(colour == (inside ? 0x65513E20u : 0u));
       if (inside) {
-        const double expected = (m.a * z + m.b) * 16777215.0;
+        const double expected = fmin(1, fmax(0, m.a * z + m.b)) * 16777215.0;
         CHECK(fabs(double(depth & 0xFFFFFF) - expected) <= 1);
       } else CHECK(depth == 0xAAAAAAAA);
     }
@@ -164,13 +166,13 @@ int main() {
     else CHECK((z & 0xFFFFFF) == (t.depth ? 0xFFFFFF : 0));
   }
   clipping(p);
-  // A viewport outside [0,1] needs an extension we do not enable.
+  // A nonfinite map has no defined D24 conversion.
   for (bool offset : {false, true}) {
     pica::Gpu h;
     program(h, p);
     put(h, 0x04C, 1);
-    put(h, 0x04D, 0xBF0000);
-    put(h, 0x04E, offset ? 0xBF0000 : 0x3E0000);
+    put(h, 0x04D, offset ? 0xBF0000 : 0x7F0000);
+    put(h, 0x04E, offset ? 0x7F0001 : 0x3E0000);
     draw(h);
     CHECK(line_is(h.status(), offset ? "pica: STOP DEPTHMAP_OFFSET (0x04E) frame 0"
                                      : "pica: STOP DEPTHMAP_SCALE (0x04D) frame 0"));

@@ -111,7 +111,7 @@ def candidates(rows, mesh, sources, read):
         origin = dict(archive=archive, model=model, material=int(index), override=override,
                       layouts=sorted(layouts_seen))
         origins[key].append(origin)
-        fog = 'pica_fog(prev)' in sources[key]
+        fog = 'pica_fog(prev,' in sources[key]
         if not archive:
             if va:
                 origin.update(template=hex(va), template_state=template_state(read, va))

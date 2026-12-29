@@ -155,15 +155,19 @@ static void draw_stop(void *arg) {
   Frame f;
   List l;
   l.w = draw_setup();
+  if (depth) {
+    l.put(0x04C, 1);
+    l.put(0x04D, f24(-1));
+    l.put(0x04E, 0xB00000);  // USA title frame 50.
+  }
   l.uniform(20, -1.5f, 0);
   l.draw();
   l.uniform(20, 0, 0);
   if (depth) {
-    l.put(0x04C, 1);
-    l.put(0x04D, f24(-1));
+    l.put(0x04D, 0x7F0000);  // Infinite scale.
     l.put(0x04E, f24(.25f));
-    l.draw();  // Unsupported viewport endpoint 1.25.
-    l.put(0x04D, f24(-.5f));
+    l.draw();
+    l.put(0x04D, f24(-1));
     l.put(0x2C0, 0x80000000u | 20);
     l.put(0x2C1, 0);
     l.put(0x2C1, 0x3F400000);  // Add 0.75 to z, outside at 0.25.

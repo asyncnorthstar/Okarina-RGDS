@@ -207,7 +207,7 @@ int main() {
     c.fog = true;
     CHECK(pica::combiner_glsl(c, v, nullptr, &src) == pica::kNumRegs);
     CHECK(strstr(src, pica::fog_glsl()) != nullptr &&
-          strstr(src, "pica_colour = pica_fog(prev);") != nullptr);
+          strstr(src, "pica_colour = pica_fog(prev, gl_FragCoord.z);") != nullptr);
     free(src);
   }
   return pass("fog");

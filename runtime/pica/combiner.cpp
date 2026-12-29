@@ -338,7 +338,7 @@ void combiner_run(const Combiner& c, const float primary[4], const float texel[3
 // with their operands, the combine, then the scale and clamp into `prev`, which the next stage
 // reads as "previous" (ledger A140, A141).
 uint32_t combiner_glsl(const Combiner& c, const VshConfig& v, const char* textures,
-                       char** source, uint8_t alpha_func, uint8_t count) {
+                       char** source, uint8_t alpha_func, uint8_t count, bool fragment_depth) {
   static const char kComp[] = "rgba";
   *source = nullptr;
   const bool primary = (c.sources >> kSrcPrimary & 1) != 0;
@@ -361,6 +361,7 @@ uint32_t combiner_glsl(const Combiner& c, const VshConfig& v, const char* textur
       alpha_func != 1 ? "uniform float pica_alpha_ref;\n" : "",
       textures ? textures : "",
       c.fog ? fog_glsl() : "");
+  if (fragment_depth) put(t, "uniform vec2 pica_depth;\n");
   // The buffer only where a stage reads it, so that the GLSL of every other draw, and
   // with it the program caches' keys, stays as it was.
   const bool buffer = (c.sources >> kSrcPreviousBuffer & 1) != 0;
@@ -524,8 +525,16 @@ uint32_t combiner_glsl(const Combiner& c, const VshConfig& v, const char* textur
     put(t, "  if (!(floor(prev.a * 255.0 + 0.5) %s pica_alpha_ref)) discard;\n",
         kAlphaOps[alpha_func & 7]);
   if (zero_stage < 6) put(t, "  if (pica_zero) discard;\n");
-  put(t, "  pica_colour = %s;\n}\n",
-      c.fog ? "pica_fog(prev)" : "prev");
+  if (fragment_depth) {
+    // Limit the final D24 value, never the endpoints of the affine map.
+    put(t, "  precise float mapped = pica_depth.x * (-gl_FragCoord.z) + pica_depth.y;\n"
+           "  gl_FragDepth = clamp(mapped, 0.0, 1.0);\n");
+  }
+  if (c.fog)
+    put(t, "  pica_colour = pica_fog(prev, %s);\n", fragment_depth ? "gl_FragDepth" : "gl_FragCoord.z");
+  else
+    put(t, "  pica_colour = prev;\n");
+  put(t, "}\n");
   *source = t.p;
   t.p = nullptr;
   return kNumRegs;
