@@ -550,9 +550,8 @@ void remove_files(const char* dir) {
   rmdir(dir);
 }
 
-// A save writes this empty file first into <dir>.tmp, so every directory it made has it. A
-// directory is removed (a killed save's <dir>.tmp, the old state swapped out by the rename) only
-// when it holds the marker: anything else at those names is not the save's to delete.
+// A save creates the marker before writing any other file and removes it last.
+// Only a marked directory may have its contents removed.
 using state_dir::has_marker;
 using state_dir::kMarker;
 
@@ -576,6 +575,29 @@ void remove_dir(const char* dir) {   // what a save puts into a directory, then 
   snprintf(path, sizeof path, "%s/%s", dir, kMarker);
   unlink(path);
   rmdir(dir);
+}
+
+// Only for .tmp and .old. A kill between mkdir and marker creation, or
+// between marker removal and rmdir, leaves an empty directory. Let rmdir
+// check emptiness and remove it in one operation. Never follow a slot link.
+bool clear_work_dir(const char* dir, char* why, size_t size) {
+  struct stat st;
+  if (lstat(dir, &st) != 0) {
+    if (errno == ENOENT) return true;
+    snprintf(why, size, "cannot inspect %s: %s", dir, strerror(errno));
+    return false;
+  }
+  if (S_ISDIR(st.st_mode)) {
+    if (has_marker(dir)) {
+      remove_dir(dir);
+      if (lstat(dir, &st) != 0 && errno == ENOENT) return true;
+      snprintf(why, size, "cannot remove %s", dir);
+      return false;
+    }
+    if (rmdir(dir) == 0) return true;
+  }
+  snprintf(why, size, "%s exists and is not a state (no %s marker): not replaced", dir, kMarker);
+  return false;
 }
 
 // --boundary: the app writes the renderer's part into the temporary directory (boundary.h,
@@ -639,12 +661,8 @@ const char* place_refusal(const char* dir, char* why, size_t size) {
     return why;
   }
   struct stat st;
-  if (lstat(dir, &st) == 0 && !has_marker(dir)) {
+  if (lstat(dir, &st) == 0 && (!S_ISDIR(st.st_mode) || !has_marker(dir))) {
     snprintf(why, size, "%s exists and is not a state (no %s marker): not replaced", dir, kMarker);
-    return why;
-  }
-  if (lstat(tmp_name, &st) == 0 && !has_marker(tmp_name)) {
-    snprintf(why, size, "%s exists and is not a state (no %s marker): not replaced", tmp_name, kMarker);
     return why;
   }
   return nullptr;
@@ -848,8 +866,8 @@ bool write_state(Save& save, char* why, size_t size) {
   if (place_refusal(dir, why, size) != nullptr) return false;
   char tmp[4210];
   snprintf(tmp, sizeof tmp, "%s.tmp", dir);
+  if (!clear_work_dir(tmp, why, size)) return false;
   recover_old(dir);
-  remove_dir(tmp);   // left by a save that was killed
   char marker[4300];
   snprintf(marker, sizeof marker, "%s/%s", tmp, kMarker);
   if (mkdir(tmp, 0755) != 0) {
@@ -881,11 +899,7 @@ bool write_state(Save& save, char* why, size_t size) {
   const char* old_at = tmp;
   if (r != 0 && old && no_exchange(errno)) {
     snprintf(aside, sizeof aside, "%s.old", dir);
-    remove_dir(aside);   // a state only (the marker), left by an earlier save
-    struct stat ast;
-    if (lstat(aside, &ast) == 0) {
-      snprintf(why, size, "%s exists and is not a state (no %s marker): not replaced", aside,
-               kMarker);
+    if (!clear_work_dir(aside, why, size)) {
       remove_dir(tmp);
       return false;
     }
