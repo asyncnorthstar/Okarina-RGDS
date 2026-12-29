@@ -223,6 +223,10 @@ Open **Okarina**. If the launcher finds the last game, it starts the game after 
 To go back to the shelf during play, save your progress first.
 Then hold **Home** for **1.5 seconds**.
 
+In the BananaOS development version, the screens show an error message if the game stops unexpectedly.
+If the bottom screen offers **Quick**, press the **Anbernic key** to load it without a confirmation prompt.
+To exit instead, hold **Home** for **1.5 seconds**.
+
 #### Update on BananaOS
 
 The v0.0.6 launcher uses manual updates. Updates keep your saves in `/data/okarina`.

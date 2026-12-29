@@ -111,6 +111,9 @@ struct Start {
   // 0: they are files in `files`, read when needed. Android gives 0, okarina-linux 1 (BananaOS's /data is an exFAT
   // card).
   int slow_files;
+  // Linux interactive runs only. The render thread shows the reason after
+  // retiring scan-out, then passes nullptr to close the prompt before restart.
+  bool (*quick_prompt)(const char* reason) = nullptr;
 };
 
 // The parts of a measured run's profile (Start::profile, 1 or 2) that Start::profile_off leaves
@@ -146,6 +149,9 @@ void menu_touch(menu::Finger what, float x, float y);
 // The newest line about a savestate once (nullptr: none since the last call, or another run).
 // The text stays valid until the next call.
 const char* note(uint64_t id);
+// Quick keeps the input loop alive although the guest has already ended.
+enum class RunResult { Running, Quick, Success, Failure };
+RunResult result(uint64_t id);
 // Whether run `id` goes on.
 bool running(uint64_t id);
 // How run `id` ended, a line for the player (nullptr while it goes on, or another run). The
@@ -161,7 +167,8 @@ void pause(uint64_t id);
 void resume(uint64_t id, void (*attach)(void* ctx), void* ctx);
 // The activity ends: the run ends and everything it held is released.
 // Returns a static warning if an in-game commit failed or was interrupted, otherwise null.
-const char* stop(uint64_t id);
+// The optional result is final after the render thread has joined.
+const char* stop(uint64_t id, RunResult* final_result = nullptr);
 
 }  // namespace core
 

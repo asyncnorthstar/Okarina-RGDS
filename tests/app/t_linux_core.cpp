@@ -41,6 +41,7 @@
 #include "fake.h"
 #include "kms.h"
 #include "ledger.h"
+#include "input.h"
 #include "platform_linux.h"
 
 void app_log(const char* fmt, ...) {
@@ -280,7 +281,8 @@ int main(int argc, char** argv) {
   check(id != 0, "the run started");
   const char* end = fake::log_wait("END ", 20000);
   check(end != nullptr && strncmp(end, "END ok", 6) == 0, "the run ended ok");
-  core::stop(id);
+  core::RunResult final;
+  check(!core::stop(id, &final) && final == core::RunResult::Success, "measurement succeeded");
 
   // slow_files: no boundary file, an earlier build's removed; the guest's log and recording came
   // through the app and are whole.
@@ -475,6 +477,71 @@ int main(int argc, char** argv) {
   check(result && strncmp(result, "END ok", 6) == 0, "the restored run ended ok");
   core::stop(restore);
   check(boss::lower == before + 3, "redraw on restore, surface replacement and menu exit");
+  if (!timed) {
+    using core::RunResult;
+    auto await_result = [](uint64_t run) {
+      for (int i = 0; i < 500 && core::result(run) == RunResult::Running; ++i) usleep(10000);
+      return core::result(run);
+    };
+    static std::atomic<bool> prompt{false};
+    a.quick_prompt = [](const char* reason) {
+      prompt.store(reason != nullptr);
+      return true;
+    };
+    a.profile = 0;
+    a.state = "";
+    a.image = "stop";
+    a.frames = 4;
+    auto start = [&] {
+      linux_platform::attach(nullptr);
+      return core::start(a);
+    };
+    auto failed = [&](const char* why) {
+      const auto run = start();
+      check(run && await_result(run) == RunResult::Failure, "terminal failure");
+      const char* line = core::ended(run);
+      check(line && strstr(line, why) && !prompt, "diagnostic without Quick");
+      check(!core::stop(run, &final) && final == RunResult::Failure, "failure without save warning");
+    };
+    failed("forced at frame 4");
+    a.image = "../invalid";
+    failed("an extra names no plain file");
+    a.image = "stop";
+    const std::string quick = std::string(files) + "/states/quick";
+    check(rename(state.c_str(), quick.c_str()) == 0, "install the synthetic Quick slot");
+    a.input = "play.input";
+    failed("forced at frame 4");
+    a.input = "";
+    const auto quit = start();
+    check(await_result(quit) == RunResult::Quick && prompt, "offer Quick after guest STOP");
+    check(!core::stop(quit, &final) && final == RunResult::Failure && !prompt,
+          "Home leaves recovery with the original failure");
+
+    a.image = "paced";
+    a.frames = 600;
+    fake::stop_at_frame(4);
+    const auto retry = start();
+    check(await_result(retry) == RunResult::Quick && prompt, "offer Quick after renderer STOP");
+    fake::stop_at_frame(-1);
+    const int next = fake::log_count();
+    input::menu_button(true);
+    input::menu_button(false);
+    check(fake::log_wait("first frame shown", 5000, next) && !prompt &&
+              core::result(retry) == RunResult::Running && !core::ended(retry),
+          "Anbernic closes the prompt and restarts from Quick");
+    check(!core::stop(retry, &final) && final == RunResult::Success,
+          "Home during recovered play succeeds");
+
+    const int menu_from = fake::log_count();
+    const auto menu_run = start();
+    check(fake::log_wait("first frame shown", 5000, menu_from) && core::menu_toggle(), "open quit menu");
+    core::menu_key(menu::kKeyUp);  // wrap from Resume to Quit game
+    core::menu_key(menu::kKeyAccept);
+    core::menu_key(menu::kKeyAccept);
+    check(await_result(menu_run) == RunResult::Success && core::player_quit(menu_run),
+          "confirmed menu exit succeeds without Quick");
+    check(!core::stop(menu_run, &final) && final == RunResult::Success, "clean menu exit");
+  }
   if (g_fail != 0) {
     printf("FAIL linux_core: %d checks\n", g_fail);
     return 1;

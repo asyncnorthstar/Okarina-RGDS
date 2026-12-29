@@ -79,7 +79,15 @@ struct Options {
   const char* message_bottom = nullptr;
   const char* message_keys = "a";
   int message_timeout = 600;
+
+  // Frame-limited runs include unattended replays from a savestate.
+  bool interactive() const { return !frames && !measure && !profile && !input[0]; }
 };
+
+// Only a clean end without a save warning is a successful command.
+inline int exit_code(core::RunResult result, const char* warning) {
+  return result == core::RunResult::Success && !warning ? 0 : 1;
+}
 
 // Parses argv into `o`: 0 a run, 1 --help, 2 an error (named in `err`).
 int parse(int argc, char** argv, Options* o, char* err, size_t err_size);

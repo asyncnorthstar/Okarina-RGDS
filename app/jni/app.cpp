@@ -91,6 +91,7 @@ struct Options {
   int frames, interval, warmup_s, measure_s, wait_ms, profile;
   int profile_off;  // core::Start's: the kProfileOff* parts of the profile left out
   int pace;         // core::Start's: 1 queues a new picture by its distance in guest VBlanks
+  bool (*quick_prompt)(const char*);
   int slow_files;  // core::Start's: 1 keeps the run's threads off the files directory's disk
   int audio, audio_hw;  // 1 plays the audio ring; its normal high-water mark in frames
   bool audio_follows_interp;
@@ -179,6 +180,8 @@ std::atomic<bool> g_quit{false}, g_running{false};
 char g_end_text[768] = "";
 // Read by the UI after the render thread ends, including a stop during activity teardown.
 const char* g_save_error = nullptr;
+// Published by g_running becoming false. A failure before play() stays a failure.
+bool g_success = false;
 // After a stop the menu button can restart from Quick. No live session remains.
 std::atomic<bool> g_ended{false}, g_restart_quick{false};
 // Round 150 (ROADMAP item 110, counter.h): R3's counter of new pictures a second. g_counter is
@@ -3079,7 +3082,13 @@ void play(Run& r, const Display& out, Screen* screen, DisplayClock& clock) {
   if (g_quit) {
     posix_spawn_file_actions_destroy(&actions);
     LOG("the run ended before its guest was started");
-    return end(r, g_quit_why.load());
+    const char* why = g_quit_why.load();
+    end(r, why);
+#ifndef __ANDROID__
+    // Home can arrive while the Linux renderer is still starting.
+    if (strcmp(why, kActivityEnded) == 0) r.ok = true;
+#endif
+    return;
   }
   pid_t& child = r.child;
   run_nice(r, true);  // round 155: before the spawn, so that the guest inherits it
@@ -3713,7 +3722,7 @@ void play(Run& r, const Display& out, Screen* screen, DisplayClock& clock) {
     }
   }
   if (counting && !stopping && measuring) report(true);  // round 151
-  if (g_quit) {
+  if (g_quit && r.ok) {
     // Round 141 (item 99): BACK (the activity ending) is a normal exit, not a failure; a run
     // another activity took over keeps its FAIL. The frames the stop leaves unread are counted
     // in finish() (Run::stopped_by_app), not judged as a mismatch.
@@ -3906,8 +3915,10 @@ bool wait_for_load() {
   g_restart_quick.store(false);
   {
     std::lock_guard<std::mutex> l(g_note_mu);
+#ifdef __ANDROID__
     const size_t n = strlen(g_end_text);
     snprintf(g_end_text + n, sizeof g_end_text - n, " (Menu loads Quick)");
+#endif
     g_ended.store(true);
   }
   LOG("state: the run has ended; Menu loads %s", dir);
@@ -3937,14 +3948,37 @@ bool wait_for_load() {
   return false;
 }
 
+bool recover(const Run& r) {
+#ifndef __ANDROID__
+  if (r.ok || g_save_error || !g_opt.quick_prompt || !StateSlot::find(r.states, 0).occupied())
+    return false;
+  {
+    std::lock_guard lock(g_present_mu);
+    boss::release_display();
+  }
+  if (!g_opt.quick_prompt(g_end_text)) return false;
+  const bool retry = wait_for_load();
+  g_opt.quick_prompt(nullptr);
+  return retry;
+#else
+  (void)r;
+  return wait_for_load();
+#endif
+}
+
+void* startup_failure(const char* reason) {
+  LOG("END FAIL: start-up: %s", reason);
+  snprintf(g_end_text, sizeof g_end_text, "The game could not start: %s", reason);
+  return nullptr;
+}
+
 void* run(void*) {
   const Display out;
   fprintf(stderr, "SHARP_ONLY %d\n", getenv("SHARP_ONLY") != nullptr);
   {
     std::lock_guard lock(g_present_mu);
     if (!g_paused && !make_surfaces()) {
-      LOG("END FAIL: start-up: no Vulkan panel");
-      return nullptr;
+      return startup_failure("no Vulkan panel");
     }
   }
   profile::on = profile_has(core::kProfileOffStages);
@@ -3956,17 +3990,16 @@ void* run(void*) {
   // --- the boundary and the guest (play) ---------------------------------------------------
   // The names the extras give (Main.java): files of the app's private storage only. The romfs
   // name is what comes before its first ':'; the guest checks <offset>:<size> itself. The input
-  // script (round 094) is optional like the image; the guest checks its lines itself.
-  // ROADMAP item 138, the packaged RomFS: its path is exactly the app's own sourceDir (Main.java
+  // script is optional like the image. The guest checks its lines itself.
+  // The packaged RomFS path is exactly the app's own sourceDir (Main.java
   // takes it from the system), and it is not given together with a RomFS name from the extras.
   if (g_opt.apk_romfs[0] != '\0' &&
       (g_opt.romfs[0] != '\0' || !apk_romfs_ok(g_opt.apk_romfs, g_opt.source))) {
     LOG("FAIL packaged romfs \"%s\" is not \"%s:<offset>:<size>\" or comes with romfs \"%s\"",
         g_opt.apk_romfs, g_opt.source, g_opt.romfs);
-    LOG("END FAIL: start-up: the packaged RomFS is not in the app's own APK");
-    return nullptr;
+    return startup_failure("the packaged RomFS is not in the app's own APK");
   }
-  // ROADMAP item 144, the imported RomFS: exactly <files>/game/romfs.bin from offset 0
+  // The imported RomFS is exactly <files>/game/romfs.bin from offset 0
   // (game_romfs.h), and alone: no image, romfs or packaged RomFS beside it.
   if (g_opt.game_romfs[0] != '\0' &&
       (g_opt.image[0] != '\0' || g_opt.romfs[0] != '\0' || g_opt.apk_romfs[0] != '\0' ||
@@ -3974,8 +4007,7 @@ void* run(void*) {
     LOG("FAIL imported romfs \"%s\" is not \"%s/game/romfs.bin:0:<size>\" or comes with image "
         "\"%s\", romfs \"%s\" or a packaged RomFS", g_opt.game_romfs, g_opt.files, g_opt.image,
         g_opt.romfs);
-    LOG("END FAIL: start-up: the imported RomFS is not the app's own files/game/romfs.bin");
-    return nullptr;
+    return startup_failure("the imported RomFS is not the app's own files/game/romfs.bin");
   }
   // Item 140: the shared save folder only for a packaged or imported game (item 144), only in
   // the shape Main.java makes.
@@ -3984,15 +4016,13 @@ void* run(void*) {
        !shared_save_path_ok(g_opt.shared_save))) {
     LOG("FAIL shared save \"%s\" is not /storage/.../Okarina-RGDS/saves or comes without a "
         "packaged or imported RomFS", g_opt.shared_save);
-    LOG("END FAIL: start-up: the save folder is not the app's own shared folder");
-    return nullptr;
+    return startup_failure("the save folder is not the app's own shared folder");
   }
   if (g_opt.shared_save[0] != '\0'
           ? !shared_states_path(g_opt.shared_save, g_opt.states, sizeof g_opt.states)
           : size_t(snprintf(g_opt.states, sizeof g_opt.states, "%s/states", g_opt.files)) >=
                 sizeof g_opt.states) {
-    LOG("END FAIL: start-up: the states directory's path is too long");
-    return nullptr;
+    return startup_failure("the states directory's path is too long");
   }
   if (g_opt.shared_save[0] != '\0'
           ? !shared_logs_path(g_opt.shared_save, g_opt.logs, sizeof g_opt.logs)
@@ -4008,16 +4038,14 @@ void* run(void*) {
       (g_opt.state[0] != '\0' && !plain_name(g_opt.state, strlen(g_opt.state)))) {
     LOG("FAIL image \"%s\", romfs \"%s\", save \"%s\", input \"%s\", state \"%s\": each must name a "
         "file in %s", g_opt.image, g_opt.romfs, g_opt.save, g_opt.input, g_opt.state, g_opt.files);
-    LOG("END FAIL: start-up: an extra names no plain file");
-    return nullptr;
+    return startup_failure("an extra names no plain file");
   }
-  // Round 105: --es fault <name> forces one start-up failure on the device, where it cannot be
+  // --es fault <name> forces one start-up failure on the device, where it cannot be
   // made otherwise: "session" (no replay session), "spawn" (posix_spawn fails).
   if (strcmp(g_opt.fault, "") != 0 && strcmp(g_opt.fault, "session") != 0 &&
       strcmp(g_opt.fault, "spawn") != 0) {
     LOG("FAIL fault \"%s\": not one of session, spawn", g_opt.fault);
-    LOG("END FAIL: start-up: an unknown fault");
-    return nullptr;
+    return startup_failure("an unknown fault");
   }
   // Only an interactive run can restart after a stop.
   const bool player = g_opt.measure_s <= 0 && g_opt.profile == 0 && g_opt.input[0] == '\0';
@@ -4050,7 +4078,8 @@ void* run(void*) {
       const bool taken = r.load_next[0] != '\0' && r.ok && r.code == 7 && !g_quit;
       if (r.state_req != 0 && !taken)
         note("%s %s cancelled: the run ended", save_open(r) ? "save" : "load", strrchr(r.state_dir, '/') + 1);
-      if (!taken && (!player || g_quit || !wait_for_load())) {
+      if (!taken && (!player || g_quit || !recover(r))) {
+        g_success = r.ok;
         g_boundary = r.m;  // stop() unmaps it (also one create() left half made)
         break;
       }
@@ -4191,6 +4220,7 @@ uint64_t start(const Start& a) {
   g_opt.profile_off = a.profile_off;
   g_opt.pace = a.pace;
   g_opt.slow_files = a.slow_files;
+  g_opt.quick_prompt = a.quick_prompt;
   g_opt.audio = a.audio;
   g_opt.quiet_ms = a.quiet_ms;
   g_opt.skip = a.skip;
@@ -4215,6 +4245,7 @@ uint64_t start(const Start& a) {
                           (a.measure_s <= 0 && a.profile == 0 && g_opt.input[0] == '\0'));
   if (a.counter_on == 1) LOG("counter: shown from the start (--ei counter 1)");
   g_quit.store(false);
+  g_success = false;
   g_save_error = nullptr;
   g_quit_why.store("the activity ended");
   g_end_text[0] = '\0';
@@ -4332,6 +4363,12 @@ const char* note(uint64_t id) {
   return line;
 }
 
+RunResult result(uint64_t id) {
+  if (!id || id != g_run_id) return RunResult::Failure;
+  if (!g_running.load()) return g_success ? RunResult::Success : RunResult::Failure;
+  return g_ended.load() ? RunResult::Quick : RunResult::Running;
+}
+
 bool running(uint64_t id) { return id == g_run_id && g_running.load() && !g_ended.load(); }
 
 bool player_quit(uint64_t id) {
@@ -4379,13 +4416,15 @@ void resume(uint64_t id, void (*attach)(void* ctx), void* ctx) {
   g_resume_cv.notify_all();
 }
 
-const char* stop(uint64_t id) {
+const char* stop(uint64_t id, RunResult* final_result) {
+  if (final_result) *final_result = RunResult::Failure;
   if (id != g_run_id) {
     LOG("stop: run %llu was already ended and released (the current run is %llu)",
         (unsigned long long)id, (unsigned long long)g_run_id);
     return nullptr;
   }
-  release_run("the activity ended");
+  release_run(kActivityEnded);
+  if (final_result) *final_result = result(id);
   g_run_id = 0;
   LOG("stopped: the run, its guest, its sink, the boundary file, and the displays are released");
   return g_save_error;

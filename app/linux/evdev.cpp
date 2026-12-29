@@ -350,6 +350,11 @@ bool Reader::add(int fd, const char* name, const Caps& caps, int role, int panel
   d.map.home = &home_since_;
   d.have = 0;
   if (role == kLid) lid_.store(0);
+  if (role == kJoypad) menu_available_.store(caps.has_key(BTN_MODE));
+  if (role == kHome) {
+    for (uint8_t keys : caps.key)
+      if (keys) home_available_.store(true);
+  }
   return true;
 }
 
@@ -404,13 +409,17 @@ int Reader::open_all(const char* dir, const char* touch_path, int panel_w, int p
     if (role == kTouch) touch_found = true;
     // Whether another process grabbed the device (EVIOCGRAB: its events then reach only that
     // process): our own grab is refused with EBUSY. Ours is let go at once; we never keep one.
-    if (ioctl(fd, EVIOCGRAB, 1) == 0) ioctl(fd, EVIOCGRAB, 0);
-    else if (errno == EBUSY)
+    const bool grabbed = ioctl(fd, EVIOCGRAB, 1) == 0;
+    const bool busy = !grabbed && errno == EBUSY;
+    if (grabbed) ioctl(fd, EVIOCGRAB, 0);
+    else if (busy)
       LOG("evdev: %s \"%s\": grabbed by another process (EVIOCGRAB): its events do not arrive",
           names[k], name);
     char label[80];
     snprintf(label, sizeof label, "%.12s \"%.60s\"", names[k], name);
     if (!add(fd, label, caps, role, panel_w, panel_h)) continue;
+    if (busy && role == kJoypad) menu_available_.store(false);
+    if (busy && role == kHome) home_available_.store(false);
     if (role == kHome) {  // timestamps on the clock the main loop reads
       int clk = CLOCK_MONOTONIC;
       dev_[n_ - 1].map.mono_ts = ioctl(fd, EVIOCSCLOCKID, &clk) == 0;
@@ -443,7 +452,11 @@ bool Reader::start() {
     return false;
   }
   running_ = true;
-  thread_ = std::thread([this] { run(); });
+  thread_ = std::thread([this] {
+    run();
+    menu_available_.store(false);
+    home_available_.store(false);
+  });
   return true;
 }
 
@@ -456,6 +469,8 @@ void Reader::stop() {
   for (int i = 0; i < n_; ++i)
     if (dev_[i].fd >= 0) close(dev_[i].fd), dev_[i].fd = -1;
   n_ = 0;
+  menu_available_.store(false);
+  home_available_.store(false);
   for (int& f : wake_)
     if (f >= 0) close(f), f = -1;
 }
@@ -486,6 +501,8 @@ void Reader::run() {
         if (r <= 0) {
           LOG("evdev: %s (%s) gone (%s): its input ends, what it held is released", d.name,
               role_name(d.map.role), r == 0 ? "end of file" : strerror(errno));
+          if (d.map.role == kJoypad) menu_available_.store(false);
+          if (d.map.role == kHome) home_available_.store(false);
           d.map.gone();
           if (d.map.role == kLid) lid_.store(-1);
           close(d.fd);
