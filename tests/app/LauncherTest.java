@@ -59,15 +59,21 @@ final class Main extends android.content.Context {
 public final class LauncherTest {
     private final Main app = new Main();
     private final Launcher launcher = new Launcher(app);
-    private final View bottom;
+    private final View top, bottom;
 
     LauncherTest() throws Exception {
-        launcher.panel(app, 0);
+        top = launcher.panel(app, 0);
         bottom = launcher.panel(app, 1);
         // Supply the row height normally returned by native paint().
         var row = bottom.getClass().getDeclaredField("row");
         row.setAccessible(true);
         row.setInt(bottom, 100);
+    }
+
+    private String label(View panel) throws ReflectiveOperationException {
+        var field = panel.getClass().getDeclaredField("label");
+        field.setAccessible(true);
+        return (String) field.get(panel);
     }
 
     private void key(int action, int bit) {
@@ -175,14 +181,16 @@ public final class LauncherTest {
     private void updates(File folder) throws Exception {
         launcher.open(folder, true, false);
         app.nextCallback(); // scan
+        assert label(top).startsWith("OKARINA v0.0.1   /   RG DS\n") : "installed APK during countdown";
         app.nextCallback(); // automatic check
         bottom.onTouchEvent(new MotionEvent(MotionEvent.ACTION_DOWN, 500)); // SELECT becomes START
         bottom.onTouchEvent(new MotionEvent(MotionEvent.ACTION_UP, 500));
+        assert label(top).startsWith("OKARINA v0.0.1   /   RG DS\n") : "installed APK after pause";
         key(ACTION_DOWN, Input.A);
         key(ACTION_UP, Input.A);
         assert app.launches == 1 : "pause tap opened the updater";
 
-        launcher.open(folder, true, false);
+        launcher.open(folder, true, true);
         app.nextCallback();
         app.nextCallback();
         key(ACTION_DOWN, Input.START); // not visible until the countdown pauses
@@ -197,6 +205,8 @@ public final class LauncherTest {
         key(ACTION_UP, Input.START);
         key(ACTION_DOWN, Input.B); // Back during the check must not become Later
         app.nextCallback(); // manual offer
+        assert label(top).startsWith("OKARINA v0.0.1   /   RG DDS\n") && label(top).contains("v0.0.1 -> v0.0.2")
+                : "the offered update must not replace the installed version";
         key(ACTION_UP, Input.B);
         key(ACTION_UP, Input.A);
         bottom.onTouchEvent(new MotionEvent(MotionEvent.ACTION_UP, 100));
@@ -210,6 +220,8 @@ public final class LauncherTest {
         key(ACTION_DOWN, Input.A);
         key(ACTION_UP, Input.A);
         assert app.launches == 3 : "fresh Play after Later";
+        launcher.graphics(true, 0, 0, 0);
+        assert label(bottom).equals("RG DDS   /   v0.0.1") : "installed APK during graphics preparation";
     }
 
     public static void main(String[] args) throws Exception {

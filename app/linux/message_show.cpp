@@ -22,11 +22,6 @@ namespace message {
 
 namespace {
 
-// Light text on a dark ground; the top's at 4x (38 columns, 14 lines on a 1024x768 panel with a
-// 48-pixel margin), the bottom's keys at 6x.
-constexpr uint32_t kFg = 0x00F0F0E8, kBg = 0x00182030, kKeysFg = 0x00F8D050;
-constexpr int kTopScale = 4, kBottomScale = 6, kMargin = 48;
-
 int64_t now_ms() {
   timespec t;
   clock_gettime(CLOCK_MONOTONIC, &t);
@@ -85,8 +80,7 @@ int show(kms::Device* device, const kms::Panel panels[2], const char* top, const
     }
     const text::Canvas c{b[i].px, int(panels[i].width), int(panels[i].height),
                          int(b[i].pitch / 4)};
-    if (i == 0) text::draw(c, top, kTopScale, kMargin, kFg, kBg);
-    else text::draw(c, bottom, kBottomScale, kMargin, kKeysFg, kBg);
+    text::draw_panel(c, i == 0 ? top : bottom, i == 0);
   }
   for (int i = 0; i < 2; ++i) {
     const int r = kms::dumb_show(device, panels[i], b[i]);
@@ -176,7 +170,14 @@ static void animate(Board* board, const kms::Panel panels[2], int finish_ms) {
   const text::Canvas bottom{board->canvas[1], bw, bh, bw};
   const int64_t elapsed = now_ms() - board->opened_ms;
   text::sword(top, board->progress, elapsed, finish_ms);
-  text::splash(bottom, text::model(w, h, bw, bh), elapsed);
+  const char* model = text::model(w, h, bw, bh);
+  const char* version = getenv("OKARINA_VERSION");
+  char label[128];
+  if (version && *version) {
+    snprintf(label, sizeof label, "%s%s%s", model, *model ? "   /   " : "", version);
+    model = label;
+  }
+  text::splash(bottom, model, elapsed);
   present(board, 0, top);
   present(board, 1, bottom);
 }
@@ -200,8 +201,7 @@ void board_draw(Board* board, const kms::Panel panels[2], const char* top, const
   for (int i = 0; i < 2; ++i) {
     const int w = int(panels[i].width), h = int(panels[i].height);
     const text::Canvas c{board->canvas[i], w, h, w};
-    if (i == 0) text::draw(c, top, kTopScale, kMargin, kFg, kBg);
-    else text::draw(c, bottom, kBottomScale, kMargin, kKeysFg, kBg);
+    text::draw_panel(c, i == 0 ? top : bottom, i == 0);
     present(board, i, c);
   }
 }

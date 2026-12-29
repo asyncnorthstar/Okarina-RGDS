@@ -68,6 +68,9 @@ When you first start the game, Okarina prepares Vulkan shaders. This step can ad
 **Keep the handheld on until the game starts.**
 Subsequent starts use the shader cache.
 
+**Development version only (after v0.0.7).** On Android and BananaOS, the launcher shows the installed Okarina version on the top screen.
+When Okarina prepares the shaders, the bottom screen shows the version and the handheld model.
+
 ### Android
 
 #### Install the app

@@ -278,7 +278,7 @@ with tarfile.open(fileobj=io.BytesIO(data[skip:]), mode='r:gz') as old, tarfile.
         if m.name == 'okarina-import':
             content = imp.read_bytes()
         if m.name == 'okarina-linux':
-            content = b'#!/bin/sh\nprintf "%s\\n" "$@" >"$W/played"\n'
+            content = b'#!/bin/sh\nprintf "%s\\n" "$OKARINA_VERSION" "$@" >"$W/played"\n'
         m.size = len(content)
         new.addfile(m, io.BytesIO(content))
 payload = out.getvalue()
@@ -395,13 +395,16 @@ STUB_KEY='x b' start "$T/host.sh" && grep -q 'Installieren' "$W/said" && [ ! -e 
 cp "$ROM" "$W/another.cci"
 STUB_KEY='r a' start "$T/host.sh" && grep -q 'Pruefe Spiel' "$W/said" && grep -q '100 %' "$W/said" &&
   grep -q 'Zelda.3DS:' "$W/played" && [ -f "$O/VERSION" ] && [ ! -e "$O/.okarina-part" ] &&
+  [ "$(head -n 1 "$W/played")" = "${VA%% *}" ] &&
   [ ! -e "$O/Install Okarina.sh" ] && cmp -s "$WC" "$T/conf0" && keep | cmp -s - "$T/keep0" &&
   ok "pick a game, check it and play without a shelf change" || no "direct launch: $(cat "$W/out" "$W/said")"
 rm -f "$W/played"
 STUB_KEY=none start "$T/host.sh" && grep -q 'Zelda.3DS:' "$W/played" && grep -q 'reused' "$W/said" &&
+  grep -Fq "${VA%% *}" "$W/said" && ! grep -Fq "$VA" "$W/said" &&
   ok "warm launch remembers the selection and starts on timeout" || no "warm launch: $(cat "$W/out" "$W/said")"
 rm -f "$W/played"
 STUB_KEY='select none' start "$T/host.sh" && [ ! -e "$W/played" ] && grep -q 'SELECT' "$W/said" &&
+  [ "$(grep -Fc "${VA%% *}" "$W/said")" = 2 ] &&
   ok "SELECT stops automatic launch" || no "pause automatic launch"
 STUB_KEY='select start a b' start "$T/host.sh" && grep -q 'Suche fehlgeschlagen' "$W/said" &&
   ok "manual check reports offline" || no "offline manual check"
@@ -671,6 +674,8 @@ case "$url" in
 esac
 CURL
 start "$T/local/Okarina.sh" --install-only || no "install update fixture"
+start "$T/newer/Okarina.sh" && grep -Fq 'OKARINA v0.0.9   /   BananaOS' "$W/said" &&
+  ok "a replacement script shows the installed version before confirmation" || no "version before replacement"
 STUB_KEY='start x b' start "$T/local/Okarina.sh" && grep -q 'Release note' "$W/said" &&
   grep -qx 'v0.0.10' "$O/launcher-skip" && ok "skip a newer numeric pre-release" || no "skip: $(cat "$W/said")"
 cp "$W/asset" "$W/download"
@@ -688,6 +693,7 @@ cp "$T/newer/Okarina.sh" "$W/asset"
 cp "$W/asset" "$W/download"
 STUB_KEY='start a b' start "$T/local/Okarina.sh" && cmp -s "$W/Okarina.sh" "$W/asset" &&
   cmp -s "$W/Okarina.sh.bak" "$T/local/Okarina.sh" && grep -q '^v0.0.10 ' "$O/VERSION" &&
+  grep -Fq 'OKARINA v0.0.10   /   BananaOS' "$W/said" &&
   keep | cmp -s - "$T/before-linux-uninstall" &&
   ok "manual update overrides skip, backs up and restarts" || no "update: $(cat "$W/out" "$W/said")"
 verdict=1

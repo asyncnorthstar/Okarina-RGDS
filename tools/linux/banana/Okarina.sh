@@ -46,7 +46,16 @@ labels() {
 }
 labels
 ask() {
-  key=$("$ui" "$1" "OKARINA   /   BananaOS
+  # A replacement shelf script may be newer than the installed player.
+  local installed heading
+  if [[ -f $O/VERSION ]]; then read -r installed _ <"$O/VERSION"; fi
+  heading="OKARINA${installed:+ $installed}   /   BananaOS"
+  # The Plus fits 38 columns with text::draw_panel. Give long builds their own line.
+  if (( ${#heading} > 38 )); then
+    heading="OKARINA   /   BananaOS
+$installed"
+  fi
+  key=$("$ui" "$1" "$heading
 
 $2" "$3" "${4:-wait}") || { log "display unavailable"; exit 1; }
 }
@@ -181,7 +190,7 @@ update_menu() {
   { read -r tag size digest; IFS= read -r notes; } <"$result"
   if [[ $tag == current ]]; then
     if [[ $1 == manual ]]; then
-      ask a,b "$current   /   $(words 'Up to date' 'Aktuell' 'A jour' 'Al dia' 'Aggiornato')" "A  $back"
+      ask a,b "$(words 'Up to date' 'Aktuell' 'A jour' 'Al dia' 'Aggiornato')" "A  $back"
     fi
     return
   fi
@@ -362,5 +371,6 @@ fi
 # before exec, which does not run the shell's EXIT trap.
 OKARINA_PREPARED=$(cat "$tmp/import") || fail "$space"
 export OKARINA_PREPARED
+export OKARINA_VERSION=${VERSION%% *}
 rm -rf "$tmp"
 exec sh "$O/run.sh" "$rom"

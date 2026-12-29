@@ -101,6 +101,10 @@ int main() {
   for (int w : {640, 960, 1024}) {
     const int h = w * 3 / 4, pitch = w + 1;
     const char* name = w == 960 ? "RG DDS" : text::model(w, h, w, h);
+    const char* header = "OKARINA v0.0.10   /   BananaOS";
+    const int row = text::draw_panel({first, w, h, pitch}, header, true);
+    check(row > 0 && int(strlen(header)) * text::kCellW * (row / text::kCellH) <= w - 2 * (h / 16),
+          "the launcher version and platform fit on one line");
     memset(first, 0, sizeof first);
     memset(second, 0, sizeof second);
     text::splash({first, w, h, pitch}, name, 0);

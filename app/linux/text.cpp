@@ -224,6 +224,12 @@ int draw(const Canvas& c, const char* t, int scale, int margin, uint32_t fg, uin
   return n;
 }
 
+int draw_panel(const Canvas& c, const char* label, bool top) {
+  const int scale = std::max(1, c.width / (top ? 240 : 165));
+  draw(c, label, scale, c.height / 16, top ? 0xf0f0e8 : 0xf8d050, 0x182030);
+  return scale * kCellH;
+}
+
 const char* model(int width, int height, int other_width, int other_height) {
   // ASSUMPTION: the selected KMS modes are native. Revisit if a device scales
   // both displays to the other model's resolution.

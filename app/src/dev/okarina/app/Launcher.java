@@ -25,6 +25,7 @@ final class Launcher {
 
     private final Main app;
     private final SharedPreferences prefs;
+    private final String installedVersion;
     private final Panel[] panels = new Panel[2];
     private final List<File> files = new ArrayList<>();
     private final List<String> regions = new ArrayList<>();
@@ -51,6 +52,11 @@ final class Launcher {
 
     Launcher(Main app) {
         this.app = app;
+        try {
+            installedVersion = "v" + app.getPackageManager().getPackageInfo(app.getPackageName(), 0).versionName;
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            throw new AssertionError(e);
+        }
         prefs = app.getSharedPreferences("launcher", Context.MODE_PRIVATE);
         int index = java.util.Arrays.asList("en", "de", "fr", "es", "it")
                 .indexOf(Locale.getDefault().getLanguage());
@@ -179,7 +185,7 @@ final class Launcher {
     }
 
     private void show(String message) {
-        panels[0].show("OKARINA   /   " + model + (guide == null ? "\n\n" + message : ""));
+        panels[0].show("OKARINA " + installedVersion + "   /   " + model + (guide == null ? "\n\n" + message : ""));
         panels[1].show(actions);
     }
 
@@ -399,17 +405,11 @@ final class Launcher {
 
     private final class UpdateDialog {
         final boolean manual;
-        final String current;
         Release offer;
         boolean downloading, ready;
 
         UpdateDialog(boolean manual) {
             this.manual = manual;
-            try {
-                current = "v" + app.getPackageManager().getPackageInfo(app.getPackageName(), 0).versionName;
-            } catch (android.content.pm.PackageManager.NameNotFoundException e) {
-                throw new AssertionError(e);
-            }
         }
 
         boolean active() {
@@ -417,15 +417,15 @@ final class Launcher {
         }
 
         void check() {
-            if (manual) message("GitHub   /   " + current + "\n\n" + words("Checking for updates...",
+            if (manual) message("GitHub   /   " + words("Checking for updates...",
                     "Suche Updates...", "Verification...", "Buscando...", "Verifica..."));
             new Thread(() -> {
                 try {
-                    Release found = Updates.check(current);
+                    Release found = Updates.check(installedVersion);
                     app.runOnUiThread(() -> {
                         if (!active()) return;
                         if (found == null) {
-                            if (manual) message(current + "   /   " + words("Up to date", "Aktuell",
+                            if (manual) message(words("Up to date", "Aktuell",
                                     "A jour", "Al dia", "Aggiornato"));
                         } else if (manual || !found.tag.equals(prefs.getString("skipUpdate", ""))) {
                             offer = found;
@@ -456,7 +456,7 @@ final class Launcher {
             button(Input.X, "X  " + words("Skip version", "Version auslassen", "Ignorer la version",
                     "Saltar version", "Salta versione"));
             show(words("Update available", "Update verfuegbar", "Mise a jour disponible",
-                    "Actualizacion disponible", "Aggiornamento disponibile") + "\n" + current + " -> "
+                    "Actualizacion disponible", "Aggiornamento disponibile") + "\n" + installedVersion + " -> "
                     + offer.tag + "   (" + ((offer.size + 999999) / 1000000) + " MB)\n\n" + offer.notes);
         }
 
@@ -807,12 +807,12 @@ final class Launcher {
         if (phase < 0) {
             opened = SystemClock.uptimeMillis();
             reset();
+            panels[1].show((dds ? "RG DDS" : "RG DS") + "   /   " + installedVersion);
         }
         phase = stage;
         done = current;
         total = count;
         panels[0].show("");
-        panels[1].show(dds ? "RG DDS" : "RG DS");
     }
 
     void finishGraphics(Runnable next) {

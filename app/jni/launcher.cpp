@@ -75,7 +75,7 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_okarina_app_Launcher_paint(
     return 0;
   text::Canvas canvas{static_cast<uint32_t*>(pixels), int(info.width), int(info.height),
                       int(info.stride / 4)};
-  const int scale = std::max(1, canvas.width / (top ? 240 : 165));
+  int row_height = 0;
   const char* s = env->GetStringUTFChars(label, nullptr);
   if (s) {
     if (phase < 0 && top && guide && env->GetArrayLength(guide) == 4) {
@@ -90,7 +90,7 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_okarina_app_Launcher_paint(
       }
       copy_guide(canvas, s, fields[0].c_str(), fields[1].c_str(), fields[2].c_str(), fields[3].c_str());
     } else if (phase < 0) {
-      text::draw(canvas, s, scale, canvas.height / 16, top ? 0xf0f0e8 : 0xf8d050, 0x182030);
+      row_height = text::draw_panel(canvas, s, top);
     } else if (top) {
       const auto stage = phase == 1 ? text::Stage::Shaders : phase == 2 ? text::Stage::Pipelines
                        : phase == 3 ? text::Stage::Links : text::Stage::Materials;
@@ -109,5 +109,5 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_okarina_app_Launcher_paint(
     }
   }
   AndroidBitmap_unlockPixels(env, bitmap);
-  return scale * text::kCellH;
+  return row_height;
 }

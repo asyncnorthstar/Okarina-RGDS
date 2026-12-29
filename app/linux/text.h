@@ -41,6 +41,9 @@ struct Canvas {
 // bottom are left out and the last line drawn ends in "..." then. Returns the lines drawn.
 int draw(const Canvas& c, const char* text, int scale, int margin, uint32_t fg, uint32_t bg);
 
+// Launcher text on either platform. Return the row height for touch input.
+int draw_panel(const Canvas& c, const char* label, bool top);
+
 // Both panels must match a known native mode to name the handheld.
 const char* model(int width, int height, int other_width, int other_height);
 void splash(const Canvas& c, const char* device, int64_t elapsed_ms);
