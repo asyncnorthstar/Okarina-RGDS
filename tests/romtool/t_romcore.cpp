@@ -1,4 +1,4 @@
-// romtool's core as the app's import uses it (romtool/src/romcore.h, ROADMAP item 144): built
+// romtool's core as the app's import uses it (romtool/src/romcore.h): built
 // from romtool.cpp with -DROMTOOL_NO_MAIN and the app's -fno-exceptions -fno-rtti, so the core
 // compiles the way the app will compile it.
 // Usage: t_romcore <aqee.cci> <bad-merkle aqee.cci> <romfs-range line of aqee.cci> <scratch dir>
@@ -56,10 +56,23 @@ bool exists(const std::string& p) {
   return std::filesystem::exists(p, ec);
 }
 
-// None of the import's four files is in dir.
-bool nothing_left(const std::string& dir) {
-  for (const char* n : {"/romfs.bin", "/romfs.bin.part", "/code.elf", "/code.elf.part"})
-    if (exists(dir + n)) return false;
+struct Change {
+  std::filesystem::path selected, other;
+  bool replace, ran = false;
+};
+
+bool change_source(void* ctx, uint64_t done, uint64_t total) {
+  if (done != total) return true;
+  auto& change = *static_cast<Change*>(ctx);
+  namespace fs = std::filesystem;
+  const auto time = fs::last_write_time(change.selected);
+  if (change.replace) {
+    fs::rename(change.other, change.selected);
+  } else {
+    fs::copy_file(change.other, change.selected, fs::copy_options::overwrite_existing);
+  }
+  fs::last_write_time(change.selected, time);
+  change.ran = true;
   return true;
 }
 
@@ -167,30 +180,48 @@ int main(int argc, char** argv) {
              slurp(code + "/code.elf") == cli && !exists(card + "/code.elf") &&
              !exists(code + "/romfs.bin"), "the SD import writes only game data to the card");
   const auto failed = romcore::import_romfs(bad, code.c_str(), nullptr, nullptr, card.c_str());
-  expect(failed.kind != romcore::Kind::ok && !exists(card + "/romfs.bin") &&
-             !exists(card + "/romfs.bin.part") && !exists(code + "/code.elf"),
-         "a refused split import clears both staging directories");
+  expect(failed.kind != romcore::Kind::ok && slurp(card + "/romfs.bin") == copy &&
+             !exists(card + "/romfs.bin.part") && slurp(code + "/code.elf") == cli,
+         "a refused split import preserves both earlier files");
 
-  // Refusals leave nothing, an earlier import's files included: a changed RomFS block (verif,
-  // found while level 3 is copied or before), another title (refused by the headers), an ExeFS
-  // hash that fails (refused before any byte is copied), a stop, a missing ROM.
+  const auto preserved = [&] {
+    return slurp(imp + "/romfs.bin") == copy && slurp(imp + "/code.elf") == cli &&
+           !exists(imp + "/romfs.bin.part") && !exists(imp + "/code.elf.part");
+  };
+  for (bool replace : {true, false}) {
+    Change change{scratch + "/selected.cci", scratch + "/other.cci", replace};
+    fs::copy_file(good, change.selected, fs::copy_options::overwrite_existing);
+    fs::copy_file(replace ? fs::path(good).parent_path() / "aqep.cci" : fs::path(argv[8]),
+                  change.other, fs::copy_options::overwrite_existing);
+    const auto result = romcore::import_romfs(change.selected.c_str(), imp.c_str(), change_source, &change);
+    expect(change.ran && result.kind == romcore::Kind::verif && preserved(),
+           replace ? "a path swap at the last callback preserves the previous import"
+                   : "an in-place change with restored mtime preserves the previous import");
+  }
+  // Make the second rename fail after the first file has been published.
+  fs::create_directory(code + "/romfs.bin");
+  put(code + "/code.elf", "previous");
+  const auto earlier = slurp(code + "/code.elf");
+  const auto blocked = romcore::import_romfs(good, code.c_str());
+  expect(blocked.kind == romcore::Kind::write && slurp(code + "/code.elf") == earlier &&
+         !exists(code + "/romfs.bin.part"), "a publication failure restores the earlier ELF");
+
+  // All refusals remove partial files and keep a complete installation.
   struct { const char* rom; romcore::Kind kind; int stop_after; const char* what; } refusals[] = {
-      {bad, romcore::Kind::verif, -1, "a changed RomFS block is refused as verif, nothing left"},
-      {argv[6], romcore::Kind::foreign, -1, "another title is refused as foreign, nothing left"},
-      {argv[7], romcore::Kind::verif, -1, "a failed ExeFS hash is refused as verif, nothing left"},
+      {bad, romcore::Kind::verif, -1, "a changed RomFS block is refused as verif, earlier files kept"},
+      {argv[6], romcore::Kind::foreign, -1, "another title is refused as foreign, earlier files kept"},
+      {argv[7], romcore::Kind::verif, -1, "a failed ExeFS hash is refused as verif, earlier files kept"},
       {argv[8], romcore::Kind::verif, -1,
        "a level-3 byte changed is refused while copying, its .part deleted"},
-      {good, romcore::Kind::stopped, 2, "a stop on the second report leaves nothing"},
-      {"/no/such.cci", romcore::Kind::unreadable, -1, "a missing ROM is unreadable, nothing left"},
+      {good, romcore::Kind::stopped, 2, "a stop on the second report keeps earlier files"},
+      {"/no/such.cci", romcore::Kind::unreadable, -1, "a missing ROM is unreadable, earlier files kept"},
   };
   for (const auto& r : refusals) {
-    put(imp + "/romfs.bin", "earlier");
-    put(imp + "/code.elf", "earlier");
     put(imp + "/romfs.bin.part", "half");
     Seen sp;
     sp.stop_after = r.stop_after;
     const romcore::Check x = romcore::import_romfs(r.rom, imp.c_str(), on_progress, &sp);
-    expect(x.kind == r.kind && nothing_left(imp), r.what);
+    expect(x.kind == r.kind && preserved(), r.what);
     if (x.kind != r.kind) std::printf("      got %s %s\n", romcore::kind_name(x.kind), x.detail.c_str());
   }
   // A ROM refused by its ExeFS is refused before level 3: no progress past the small layers.

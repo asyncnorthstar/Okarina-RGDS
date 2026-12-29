@@ -64,8 +64,6 @@ import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.nio.file.Files;
-import java.nio.file.Paths;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Arrays;
@@ -271,10 +269,8 @@ public final class Engine {
             return;
         }
         final long t0 = System.nanoTime();
-        if (r.elf == null || d == InstallDecision.Action.REINSTALL_NEEDED) {
-            phase = "checking";
-            state(a, Ev.CHECKING, "rom=" + r.rom);
-        }
+        phase = "checking";
+        state(a, Ev.CHECKING, "rom=" + r.rom);
         new Installer() {
             @Override
             protected void checked(Dump.Prepared p) {
@@ -318,23 +314,11 @@ public final class Engine {
         try (InputStream in = a.getAssets().open("template.apk")) {
             template = readAll(in);
         }
-        final GameApk apk;
-        final long crcMs, planMs;
         phase = "building";
         state(a, Ev.BUILDING, "game=" + game + " rom=" + r.rom);
-        if (p != null) {
-            final long c0 = System.nanoTime();
-            apk = Dump.plan(template, game, r.settings, r.rom, p, new V2Signer(key.key, key.cert));
-            crcMs = ms(c0);
-            planMs = 0;
-        } else {
-            final byte[] elf = Files.readAllBytes(Paths.get(r.elf));
-            final GameApk.Source romfs = new GameApk.FileRange(r.rom, r.romfsOffset, r.romfsSize);
-            final long crc = GameApk.crc32(romfs);
-            crcMs = ms(t0);
-            apk = GameApk.plan(template, game, r.settings, elf, romfs, crc, null, new V2Signer(key.key, key.cert));
-            planMs = ms(t0) - crcMs;
-        }
+        final long start = System.nanoTime();
+        final GameApk apk = Dump.plan(template, game, r.settings, r.rom, p, new V2Signer(key.key, key.cert));
+        final long planMs = ms(start);
 
         final PackageInstaller pi = a.getPackageManager().getPackageInstaller();
         final PackageInstaller.SessionParams sp = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
@@ -360,7 +344,7 @@ public final class Engine {
                 b.flush();
                 s.fsync(o);
             }
-            state(a, Ev.SESSION, "written=" + apk.size() + " ms=" + ms(w0) + " (crc " + crcMs + " plan " + planMs
+            state(a, Ev.SESSION, "written=" + apk.size() + " ms=" + ms(w0) + " (plan " + planMs
                     + ", build in all " + ms(t0) + ")");
         } catch (Throwable t) {
             pi.abandonSession(id);

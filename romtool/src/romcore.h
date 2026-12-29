@@ -1,4 +1,4 @@
-// romtool's core for the app's import of the player's ROM (ROADMAP item 144, D51): the same
+// romtool's core for the app's import of the player's ROM: the same
 // checks as builder/oot3d_builder/rom.py and `romtool verif`, the RomFS's range and code.elf,
 // without printing. Implemented in romtool.cpp; the app compiles that file with
 // -DROMTOOL_NO_MAIN. No exceptions are thrown (the app builds with -fno-exceptions).
@@ -20,7 +20,7 @@ const char* kind_name(Kind k);
 struct Check {
   Kind kind = Kind::ok;
   std::string region;         // for ok: "USA", "EUR" or "JPN" (from the product code)
-  std::string build;          // for ok: the build's identifier (ROADMAP D62), the ExeFS
+  std::string build;          // for ok: the build's identifier, the ExeFS
                               //   header's SHA-256 of .code, 64 lowercase hex digits
   std::string detail;         // for a refusal: what failed, in romtool's words
   uint64_t romfs_offset = 0;  // for ok: the RomFS's level 3 in the file, as `romfs-range`
@@ -40,14 +40,16 @@ using ProgressFn = bool (*)(void* ctx, uint64_t done, uint64_t total);
 // (CTR-P-AQEE, -AQEP or -AQEJ, each by its .code), in rom.py's order
 // (card, game partition, title, encryption, revision), then verif's hashes (exheader, ExeFS
 // files, superblocks, the RomFS's whole hash tree).
-Check check(const char* path, ProgressFn progress = nullptr, void* ctx = nullptr);
+// With romfs_digest, return the SHA-256 of the verified level-3 bytes in its 32 bytes.
+Check check(const char* path, ProgressFn progress = nullptr, void* ctx = nullptr,
+            uint8_t* romfs_digest = nullptr);
 
 // The import in one pass over the ROM: check()'s checks in its order, and while the RomFS's
 // level 3 is hashed against level 2, each run of matched blocks is written to
 // <out_dir>/romfs.bin.part; then code.elf.part (write_code_elf's bytes); both are synced and
 // renamed to romfs.bin and code.elf, and the directory synced. On ok the guest reads
-// --romfs <out_dir>/romfs.bin:0:<romfs_size> (romfs_offset is 0). On any other kind out_dir
-// holds none of romfs.bin, code.elf or their .part files - also none of an earlier import's.
+// --romfs <out_dir>/romfs.bin:0:<romfs_size> (romfs_offset is 0). A refusal removes the .part
+// files and preserves an earlier installation.
 // out_dir must exist. Progress counts the bytes hashed, as check()'s does.
 // Android can direct just romfs.bin and its .part file to a separate
 // staging directory on removable storage. The executable stays private.
@@ -56,7 +58,8 @@ Check import_romfs(const char* rom, const char* out_dir, ProgressFn progress = n
 
 // <out_dir>/code.elf from the ROM's .code, as `romtool elf` writes it. False with *err set if
 // the ROM has no readable .code or the file cannot be written.
-bool write_code_elf(const char* path, const char* out_dir, std::string* err);
+bool write_code_elf(const char* path, const char* out_dir, std::string* err,
+                    const std::string* expected_build = nullptr);
 
 // One ExeFS file of the ROM by name, e.g. "icon" (the SMDH the builder turns into the launcher
 // icon, as builder/oot3d_builder/rom.py's read_exefs_file reads it): its bytes in *out. False

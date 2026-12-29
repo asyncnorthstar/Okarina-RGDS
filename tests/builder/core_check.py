@@ -5,6 +5,7 @@ usage: core_check.py <builder dir> <fixtures dir> <romtool> <work dir>
 Prints one ok:/FAIL: line per check and CORE CHECK: PASS|FAIL. The fixtures are
 tests/builder/make_fixtures.py's (synthetic, no ROM data).
 """
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -99,6 +100,37 @@ with tempfile.TemporaryDirectory(dir=WORK) as tmp:
     ok(r.key_file.read_bytes() == original and link.samefile(r.key_file)
        and late.samefile(r.key_file) and not list(Path(tmp).glob(".*.tmp")),
        "the key and its aliases survive and no temporary APK remains")
+
+# Replace the selected path or edit the same inode while keeping its size and mtime.
+for at in (build.P_CHECKED, build.P_EXTRACTED, build.P_ASSEMBLED, 1.0):
+    for replace in (True, False):
+        selected = WORK / "selected.cci"
+        selected.write_bytes((B / "aqee.cci").read_bytes())
+        stamp = selected.stat()
+        out = WORK / "existing.apk"
+        out.write_bytes(b"earlier APK")
+        changed = False
+
+        def change(x: float) -> None:
+            global changed
+            if changed or x < at:
+                return
+            changed = True
+            target = WORK / "replacement.cci" if replace else selected
+            target.write_bytes((B / "badmerkle.cci").read_bytes())
+            os.utime(target, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            if replace:
+                target.replace(selected)
+
+        label = f"{'replacement' if replace else 'in-place edit'} at {at} keeps the earlier APK"
+        try:
+            build.build(selected, out, B / "template.apk", ROMTOOL, Settings(), WORK / "keys",
+                        log=lambda _: None, progress=change)
+            ok(False, label, "build passed")
+        except rom.RomError as e:
+            ok(changed and e.kind == "verif" and "changed" in str(e)
+               and out.read_bytes() == b"earlier APK" and not list(WORK.glob(".existing.apk.*")),
+               label, str(e))
 
 # A cancel (the callback raises) at any point, the last one included: the older file at the
 # output is kept and no temporary file is left.

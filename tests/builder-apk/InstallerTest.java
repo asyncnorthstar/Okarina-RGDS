@@ -2,8 +2,11 @@
 package dev.okarina.builder;
 
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.FileTime;
 import java.util.Map;
 
 final class InstallerTest extends Installer {
@@ -68,14 +71,47 @@ final class InstallerTest extends Installer {
         events = "";
     }
 
+    private static void sourceChanges(Path dir, Pem key) throws Exception {
+        final Path rom = dir.resolve("changing.cci");
+        final byte[] template = Files.readAllBytes(dir.resolve("template.apk"));
+        final byte[] good = Files.readAllBytes(dir.resolve("aqee.cci"));
+        final byte[] bad = Files.readAllBytes(dir.resolve("badmerkle.cci"));
+        if (good.length != bad.length) throw new AssertionError("fixture sizes differ");
+        for (boolean afterPlan : new boolean[] {false, true}) {
+            for (boolean replace : new boolean[] {false, true}) {
+                Files.write(rom, good);
+                final FileTime stamp = Files.getLastModifiedTime(rom);
+                final Dump.Prepared dump = Dump.prepare(rom.toString(), dir.resolve("work").toFile(), ++id);
+                if (!dump.result.ok()) throw new AssertionError("fixture refused");
+                final V2Signer signer = new V2Signer(key.key, key.cert);
+                final GameApk plan = afterPlan ? Dump.plan(template, GameApk.TEMPLATE_PACKAGE,
+                        BuildRequest.settings(null), rom.toString(), dump, signer) : null;
+                final Path target = replace ? dir.resolve("replacement.cci") : rom;
+                Files.write(target, bad);
+                Files.setLastModifiedTime(target, stamp);
+                if (replace) Files.move(target, rom, StandardCopyOption.REPLACE_EXISTING);
+                try {
+                    if (afterPlan) plan.write(OutputStream.nullOutputStream());
+                    else Dump.plan(template, GameApk.TEMPLATE_PACKAGE, BuildRequest.settings(null),
+                            rom.toString(), dump, signer);
+                    throw new AssertionError("changed dump accepted");
+                } catch (ApkException expected) {
+                    if (!expected.getMessage().contains("changed") && !expected.getMessage().contains("verified"))
+                        throw expected;
+                }
+            }
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         final Path dir = Path.of(args[0]), good = dir.resolve("aqee.cci"), copy = dir.resolve("selected.cci");
+        sourceChanges(dir, new Pem(Path.of(args[1])));
         final InstallerTest t = new InstallerTest();
         Files.write(dir.resolve("empty.cci"), new byte[0]);
         Files.write(dir.resolve("short.cci"), java.util.Arrays.copyOf(Files.readAllBytes(good), 512));
         for (String cmd : new String[] {"build", "reinstall"}) {
             t.start(dir.resolve("missing.cci"), cmd, OTHER);
-            t.expect("error");
+            t.expect("refused");
             for (String name : new String[] {"empty", "short", "foreign", "otherbuild", "encrypted", "badmerkle"}) {
                 t.start(dir.resolve(name + ".cci"), cmd, OTHER);
                 t.expect("refused");
@@ -95,6 +131,9 @@ final class InstallerTest extends Installer {
         Files.write(copy, Files.readAllBytes(good));
         t.change = copy;
         t.start(copy, "reinstall", OTHER);
+        t.expect("checked stage abandon error");
+        Files.write(copy, Files.readAllBytes(good));
+        t.start(copy, "build", null);
         t.expect("checked stage abandon error");
         t.change = null;
         t.start(good, "reinstall", OTHER);

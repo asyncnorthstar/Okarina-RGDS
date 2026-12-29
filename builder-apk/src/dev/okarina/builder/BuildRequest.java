@@ -1,5 +1,4 @@
-// One build the driver asks for, without a screen (ROADMAP item 155 step 3; step 4's screens will
-// make the same request). The app reads it from an intent's string extras:
+// A build request from the driver or the screen. The app reads an intent's string extras:
 //   request   a number larger than every request this builder has run (the driver passes the
 //             time in ms): the trigger is one-shot, see fresh()
 //   cmd       build      build and install; on a key mismatch report "reinstall needed" and stop
@@ -7,8 +6,7 @@
 //   rom       the player's decrypted dump (D7)
 //   romfs     optional, its RomFS range, "<offset>:<size>" (decimal or 0x hex), as tools/run-guest.sh's --romfs
 //   elf       optional, the game's code.elf made from the dump on the PC
-//             romfs and elf come together or not at all: without them the builder checks the dump
-//             and makes both itself (Dump, the request the screens make; step 4)
+//             Supply both or neither. Both must match the verified dump.
 //   settings  optional, "key=value,key=value": settings.properties' values over the defaults
 //
 // Why one-shot by a number and not by the intent: Android re-creates an activity with the intent

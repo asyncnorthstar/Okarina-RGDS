@@ -337,9 +337,9 @@ fixture_builds "$W/dump/good-icon.cci" "$W/dump/good.cci"
 genfix "$W/dump/aqee.cci" python3 tests/builder/make_fixtures.py "$W/dump/good-icon.cci" "$W/dump" \
   "$("$ROMTOOL" romfs-range "$W/dump/good-icon.cci")" "$W/dump/good.cci"
 JD="java --enable-native-access=ALL-UNNAMED -Djava.library.path=$W/lib -cp $W/classes"
-if $JD dev.okarina.builder.InstallerTest "$W/dump" >"$W/installer.txt" 2>&1 &&
+if $JD dev.okarina.builder.InstallerTest "$W/dump" "$W/key-a/signing-key.pem" >"$W/installer.txt" 2>&1 &&
    [ "$(tail -n 1 "$W/installer.txt")" = "PASS installer" ]; then
-  echo "ok:   InstallerTest: dump checked before consent, session staged before removal, cancellation and errors"
+  echo "ok:   InstallerTest: source changes refused before and after planning, dump checked before consent, session staged before removal, cancellation and errors"
 else
   echo "FAIL: InstallerTest:"; tail -n 10 "$W/installer.txt"; fail=1
 fi
