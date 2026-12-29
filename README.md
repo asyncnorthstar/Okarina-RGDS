@@ -410,6 +410,11 @@ The RG DS and RG DS Plus use a 4:3 view. The RG DDS uses the 5:3 aspect ratio of
 After an update, Okarina keeps your saved resolution and aspect ratio.
 You cannot change them in the in-game menu.
 
+**Development version only (after v0.0.7).** On Android and BananaOS, Okarina shows dialogue text at a higher resolution.
+On BananaOS, Okarina also uses vector graphics for English menu labels, counters, area names and boss names in USA Rev 1.
+These graphics include the minimaps and their red and yellow arrows.
+Item icons, hearts and the large maps in the menu keep their 3DS graphics.
+
 ### Game language
 
 | Game version | Available languages |
@@ -462,7 +467,8 @@ This project has no affiliation with Nintendo. Nintendo does not endorse it.
 | [Vulkan on Linux and Android](docs/architecture/12-vulkan.md) | Screen presentation, pipeline preparation and frame pacing |
 | [Development](docs/development.md) | Build and test procedures |
 
-For BananaOS, use the [Linux package instructions](docs/toolchain.md#linux-bananaos).
+To build the BananaOS package, install `libcairo.so.2` and the Nimbus Sans font on the build computer.
+Refer to the [Linux package instructions](docs/toolchain.md#linux-bananaos) for the other tools and the build steps.
 
 ### Build the Android game APK with the CLI
 

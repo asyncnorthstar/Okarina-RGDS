@@ -217,7 +217,7 @@ dialogue control byte for byte.
 
 #### Soft item filter
 
-The Plus timings above predate the [soft item filter](../../tools/linux/vulkan/hud-filter.h).
+The Plus timings above predate the [soft item filter](#soft-item-filter).
 On 2026-12-29 a host Vulkan replay substituted each of the 112 occupied
 item rectangles in turn for one lower-screen icon. All 112 crops of
 178×178 pixels matched the soft preview byte for byte. At frames 4034
@@ -234,6 +234,362 @@ and the Health page from 528×384 to 528×496. This adds 1,161,216 bytes
 of RGBA pixels before driver alignment. Each new item transfers 170×170
 pixels including its border. The upload buffer remains 8 MiB. Additional
 pages depend on the sequence of equipment changes.
+
+#### Lower screen buttons and world map
+
+On 2026-12-29 the RG DS Plus replayed the same two Hyrule Field sections
+with the soft item player `fa3cdb92c256` and the [lower HUD](../architecture/12-vulkan.md#hud-at-display-resolution)
+player `8cb5d86fc718`. Both used guest `8f612502ba18`, warm caches,
+the same input and fresh copies of the saved data. Each row is one run
+without capture. The KMS and CPU windows match the HUD trials above.
+Start is the time from invoking the launch script to the first upper
+flip. RSS is the app measurement at the end of the interval.
+
+| Scene | Player | Upper FPS | Lower FPS | Upper gap (ms) | CPU (ms) | Start (s) | RSS (KiB) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| On foot | Soft items | 59.999 | 29.999 | 16.724 | 4.669 | 4.827 | 76,276 |
+| On foot | Lower HUD | 59.999 | 29.947 | 16.754 | 4.477 | 4.676 | 84,976 |
+| Riding | Soft items | 58.736 | 29.936 | 33.341 | 5.125 | 3.730 | 76,112 |
+| Riding | Lower HUD | 58.735 | 29.999 | 33.347 | 5.092 | 4.697 | 86,196 |
+
+All four runs delivered every audio block without underruns or timeouts.
+The new player uploaded all nine HUD pages once per run. Compared with
+the six old pages, the enlarged and additional images cost 7,849,984
+bytes before driver alignment. The 45 filtered rectangles occupied
+5,458,176 bytes on the CPU. The smallest available memory sample in
+the two new runs was 471,964 KiB.
+
+Filtering the six source files in isolation took 2.724 and 2.698 s
+on one thread and 0.880 and 0.871 s on four threads. Both produced
+identical pixels. In the new player the same preparation took 892 ms
+on foot and 915 ms riding before the guest started. Shader preparation
+also varies. On foot it took 3.12 s for the control and 2.18 s for the
+new player. The riding runs both took 2.17 s for shaders.
+
+Separate captures at frames 4034 and 7413 matched the control byte for
+byte on the upper screen. The lower screen showed the nine button
+faces, the map and its markers, and the active and spent carrots when
+riding. The control capture on foot recorded 289 frames of silence.
+The other three captures had no underruns. On the host, both screens
+matched the corresponding preview exactly in both poses. For all six
+filtered sheets, preloading, filtering on first upload and uploading
+again from the in-memory cache gave identical pixels. Changing one byte
+in each encoded sheet prevented a match.
+
+#### Transparent button edges
+
+The stone faces left dark rectangles and rings around the controls.
+Isolating the Health sprites in the same host replays identified three
+separate backings. The corner buttons use the strip at (120, 0), X and
+Y use the disc at (472, 136), and the tabs use the strip at (64, 56).
+Making the entire last strip transparent also changed the background
+behind hearts and carrots. The fix selects triangles by source rectangle
+and lower panel position before remapping their UVs.
+
+On the RG DS Plus, player `57dfd5286e19` changed 40,148 lower pixels
+relative to `8cb5d86fc718` at each of frames 4034 and 7413. All changes
+were confined to the button backings. The upper images matched byte
+for byte. The mean brightness along the left edge of View rose from
+16.7 to 62.5 on a scale of 0–255 (columns 0–4, rows 35–139). Neither
+capture recorded an audio underrun or timeout.
+
+#### Transparent status bar
+
+The same Hyrule Field replays showed that the hearts and carrots share
+one backing. The lower Health mesh stretches a 1×38 strip at (70, 56)
+over a 192×38 rectangle at (64, 0) in the game's 320×240 coordinates.
+
+On the RG DS Plus, clearing that backing in player `97ce25b0c267` changed
+41,896 pixels on foot at frame 4034 and 60,555 riding at frame 7413
+compared with `57dfd5286e19`. All changes were within columns 205–818
+and rows 0–121 of the lower 1024×768 panel. The magic meter on foot
+and both upper captures matched byte for byte. Neither run logged an
+audio underrun or timeout.
+
+#### Area titles and inventory tabs
+
+The US Rev 1 scene archives contained 77 English title entries and 57
+distinct 256×32 IA8 images. The host test checked all 77 fingerprints,
+decoded and enlarged every distinct image, then changed one encoded
+byte in each and confirmed that the matcher rejected the altered images.
+
+The Linux Vulkan host replay compared the previous transparent status
+bar build with the new player at 1024×768. Hyrule Field at records 2709,
+2753 and 2789 covered the fade in, full title and fade out. Temple of Time
+at 994 and Market at 5317 used the same filter. All five lower images
+matched byte for byte. At Market a full-screen effect follows the title
+and moves into the display pass with it. Outside the caption, channel
+values changed by at most 3 on a scale of 0–255. A control that kept
+the new pass and cleared only the title texture differed from the new
+image only within columns 412–610 and rows 612–670.
+
+The host replay opened Items, Map and Gear in Hyrule Field and the dungeon
+map in the Deku Tree. At records 2859, 2989, 3119 and 2049 respectively,
+the lower panel changed only in columns 205–818 and rows 634–767.
+The upper captures matched byte for byte. Both panels in the normal
+Hyrule Field replays on foot and riding also matched the previous build.
+
+On the RG DS Plus, player `a91794c3d64e` restored frame 2741 for the
+Hyrule Field title and frame 2801 for the Items screen. Both panels
+matched byte for byte between the first and second device captures at
+frames 2754 and 2860. With an empty replay cache, shader preparation
+took 117.40 s. The first field run recorded one guest timeout, one app
+timeout and 50,028 frames of silence. The repeat with the prepared cache
+took 2.00 s for shaders and had no timeout or underrun.
+
+The two inventory captures recorded 12,897 and 11,937 frames of silence.
+With the same state and input, a third run without capture recorded
+12,897 frames of silence at 48 kHz (269 ms). None of the three runs
+timed out. The test did not compare the previous player on this route,
+so it cannot attribute the gap to the tabs.
+
+The first title filter rounded the stroke ends. A second host comparison
+replaced it with the dialogue lettering. All 77 scene entries matched
+their names. Each of the 57 distinct labels had a transparent margin,
+including the longest names. Changing one byte in each source made the
+matcher reject it. At the same five title records, changes on the upper
+panel stayed inside the caption. At record 2753 in Hyrule Field the
+changed pixels occupied columns 348–673 and rows 612–682. All five
+lower images matched the first filter byte for byte. Both panels also
+matched on foot, on horseback and in Items at records 4033, 7412 and 2859.
+
+#### Inventory labels and boss introductions
+
+The US Rev 1 host replay compared Items, the world map, Gear and the
+Deku Tree map at records 2859, 2989, 3119 and 2049. The lower captures
+show the new BACK button and selection corners, including the turquoise
+border around equipped gear. All three upper titles use four times the
+source dimensions. Gear and Items draw before the last depth-tested
+geometry and stay in the 2× guest pass. Map draws in the display pass.
+Both panels matched the previous player byte for byte in the five area
+title captures and at records 4033 on foot and 7412 on horseback.
+
+The host matched all ten boss images and rejected each after a one-byte
+change. All 57 distinct area titles still rendered byte for byte as
+before. In the Barinade replay through frame 5650 the HUD upload count
+rose from seven to eight. Only the upper panel changed, with 49,504
+pixels in columns 250–768 and rows 541–676. Replaying frames 5638–5650
+gave the same final image.
+
+The action sheet had Jump and Drop reversed. The generated labels now
+match the source cells at (0, 184) for Jump and (64, 148) for Drop.
+This check compared the cells directly. The replay did not trigger
+either action.
+
+#### Serif lettering
+
+The dialogue lettering removed the serifs from area names and boss
+introductions. The host now draws both from vector outlines. The
+Linux build generated the same title data for the host and ARM player.
+All 77 scene entries and ten boss images matched their labels. Changing
+one byte in each source made the matcher reject it. The 67 distinct
+images expanded pixel for pixel to the preview, with transparent margins.
+
+The host replay compared the previous dialogue lettering with the new
+serifs. The table gives the bounding box of all changed pixels on the
+upper panel, with inclusive coordinates. The lower images matched byte
+for byte. The original game controlled the fade in both builds.
+
+| Scene | Last record | Columns | Rows |
+| --- | ---: | --- | --- |
+| Hyrule Field | 2709 | 347–674 | 612–682 |
+| Hyrule Field | 2753 | 347–675 | 612–682 |
+| Hyrule Field | 2789 | 340–682 | 611–683 |
+| Temple of Time | 994 | 291–727 | 611–682 |
+| Market | 5317 | 410–611 | 612–673 |
+| Barinade | 5650 | 251–768 | 544–676 |
+
+Both panels matched the previous player on foot, on horseback and in
+Items at records 4033, 7412 and 2859. The ARM player grew from 18,423,248
+to 20,000,832 bytes. The Linux package grew from 11,631,165 to 12,473,584
+bytes. These are file sizes. First use and memory pressure still need a
+device run.
+
+#### Menu lettering
+
+The US Rev 1 host replay compared the serif area and boss build with
+the new menu lettering. Records 2859, 2989 and 3119 show the upper
+Items, Map and Gear headings. Gear and Items still use the 2× guest
+pass because a depth test follows them. The world map also drew
+Hyrule Field as six triangle-list vertices instead of a four-vertex
+strip. Accepting that layout for area names on the upper panel enabled
+the same lettering on the parchment. The lower map showed Kokiri Forest.
+Record 2049 showed Inside the Deku Tree and floors 3F through B2.
+
+The upper Save and Options headings changed at records 2069 and 2159.
+The host checked Enter Name, Select File, Copy File and Erase File
+directly on the generated sheet. File selection and name entry at
+records 599 and 769 did not draw these headings. Both panels matched
+the earlier build in those two scenes, on foot (4033) and on horseback
+(7412). The lower buttons matched pixel for pixel in all ten scenes.
+The 57 area images and ten boss images retained identical encoded runs.
+
+On the Deku Tree replay (1700–2049), generating every new label at 4×
+raised the texture counter to 34,118,660 bytes. The 32 MiB eviction
+threshold caused another upload of several sheets. Using 3× for the
+extra headings and lower map labels kept the counter at 31,954,948 bytes
+and preserved the 4× inventory titles. The table counts texture uploads
+over the same 350 records. The counter measures the texture budget,
+not the resident memory of the player.
+
+| Version | HUD uploads | All uploads |
+| --- | ---: | ---: |
+| Earlier build | 11 | 136 |
+| All new labels at 4× | 18 | 199 |
+| Mixed 3× and 4× | 11 | 136 |
+
+The host and ARM builds generated identical artwork. The ARM player
+grew from 20,000,832 to 23,925,472 bytes. The package grew from
+12,473,584 to 12,715,306 bytes.
+
+The maintainer spotted straight cuts at the plaque corners on the Plus.
+Fitting the half-alpha contours of the nine US Rev 1 headings gave a
+corner radius of about 6.7 source texels. The generator uses 6.75 for
+the rim and 5.75 for the inset. A comparison with build `cffe3395c3bc`
+found changes only at the four corners of each heading. In the ten host
+replays above, all lower panels matched byte for byte.
+
+#### Original item icons
+
+The maintainer chose the original 3DS item sheet for all 112 icons.
+The host replay compared direct sampling with the unfiltered preview,
+which copied the same sheet into a larger texture with a one-pixel
+border and adjusted the texture coordinates.
+
+Both panels matched byte for byte on foot (4033), riding (7412), in
+Items (2859), on the world map (2989) and in the Deku Tree (2049).
+In Gear (3119) the upper panel also matched. On the lower panel,
+differences were confined to the small icons in rows 506–607. Of the
+7,352 changed pixels, 7,238 differed by one level, 112 by two and two
+by three, using the largest absolute channel difference per pixel.
+
+Compared with the [soft item filter](#soft-item-filter), HUD uploads
+fell from six to five in both Items and Gear. The number of display
+passes stayed the same in all six replays. These are host observations.
+First use and audio still need a device check.
+
+#### Ocarina controls
+
+The US Rev 1 host replay opened the ocarina from Hyrule Field with
+a touch at (25, 210) in frames 4032–4037. The comparison used four
+short replays at 1024×768 per panel. The A and R tests each started
+from the same state and pressed one key in frames 4126–4133.
+
+| Lower screen | Last frame | HUD uploads before and after | All uploads before and after |
+| --- | ---: | ---: | ---: |
+| Playing keys | 4159 | 3 | 80 |
+| A pressed | 4135 | 3 | 80 |
+| R pressed | 4135 | 3 | 80 |
+| Song list after a touch at (289, 219) | 4249 | 3 | 79 |
+
+The upper images matched byte for byte in all four comparisons. On
+the lower panel all changes were inside the staff and key rectangles.
+Both panels also matched in Items (2859), on foot (4033) and riding
+(7412). The lower staff used three strips from the instrument sheet. The
+separate dialogue textures did not draw the staff in these scenes.
+The packed RGBA8 sheet grew from 656×272 to 624×1328. Using 3× for the
+twelve song keys kept it below the 1744×576 layout of the first 4× trial.
+These dimensions describe the upload. Device memory and first use on
+the Plus still need a measurement.
+
+#### Text-only HUD
+
+The maintainer chose vector lettering with the game's original images
+for the Linux player. This change supersedes the earlier artwork and
+filter trials above. A control on the host retained the display passes
+and used the original US Rev 1 HUD samples. Both runs used the same
+short replays at 1024×768 per panel.
+
+The HUD upload counts below exclude dialogue glyphs and ordinary game
+textures. The control kept the earlier sheet selection to preserve the
+pass boundaries. The counts measure images, not bytes or frame time.
+
+| Scene | Last frame | Control | Text only |
+| --- | ---: | ---: | ---: |
+| On foot | 4033 | 8 | 4 |
+| Riding | 7412 | 8 | 4 |
+| Items | 2859 | 5 | 4 |
+| World map | 2989 | 7 | 5 |
+| Ocarina | 4159 | 3 | 2 |
+| Song list | 4249 | 3 | 2 |
+
+The heart rows, central world map, inventory cursor and twelve song
+buttons matched the control pixel for pixel in the sampled rectangles.
+Drawing the field minimap through the scene framebuffer changed 13,425
+pixels in the lower left of the upper panel at frame 4033. Using its
+original texture in the display pass reduced that difference to five
+pixels in the direction marker, each by one channel level. The same
+check at frame 7412 also found five differences of one level.
+
+The file list at frame 599 uses separate glyphs for the timestamp.
+The name entry replay at frame 769 loads both keyboard sheets.
+Their 976×1024 and 976×2016 RGBA8 uploads total 11.32 MiB.
+The options check used frame 2159. These are host observations.
+Measure first use, audio and resident memory on the Plus.
+
+#### Vector minimaps
+
+The Linux player adds [vector minimaps](../architecture/12-vulkan.md#hud-at-display-resolution)
+to the text-only control above. The US Rev 1 RomFS contains 24 field
+minimaps and 239 room minimaps in ten dungeons. The host check identified
+all 262 visible inputs. They contain 23 distinct field images and 223
+distinct room images. One room texture is fully transparent. It and all
+24 large area maps and 34 floor plans kept the original sampling path.
+
+The first pass rendered each visible source at 512×512. The peak opacity never
+exceeded the source maximum. Each source wall and outline sample retained
+ink in its corresponding 4×4 block. The check ran with AddressSanitizer
+and UndefinedBehaviorSanitizer. A separate AArch64 run under QEMU matched
+the host byte for byte both after decoding and after rasterising all 262
+visible inputs. Each minimap needs a 1 MiB RGBA8 upload on the first
+compatible draw after a cache miss.
+
+Twelve local Vulkan replays at 1024×768 compared the text-only player
+with the minimap build. They covered Hyrule Field, Kakariko, Kokiri Forest,
+Lake Hylia, Gerudo Valley, Dodongo's Cavern, the Forest, Fire, Water and
+Spirit Temples, and the Deku Tree with the menu closed and open. Only the
+minimap region changed on the upper panel. The lower images matched byte
+for byte. The Items, Map and Gear replays at frames 2859, 2989 and 3119
+matched on both panels. Check room changes and cache pressure on the Plus.
+
+The first trace split the Kokiri Forest tree and the Lake Hylia pier
+whenever their colours crossed the line classification thresholds.
+The maintainer marked the intended contours on the comparison. The
+revised renderer draws a closed inner ring and nine points in Kokiri
+Forest. The Lake Hylia paths keep the house step and platform corners
+and end the diagonal pier at the shoreline for each water level.
+All three corrected textures retained their original alpha bytes.
+The other 259 visible inputs matched the first pass byte for byte.
+The revised host and AArch64 outputs also matched for all 262 inputs.
+
+On field map 17 the first trace treated some dark green texels as shadow
+and the two light green areas as roads. Filling the regions under the
+traced outline preserved every alpha byte on that map. The other 261
+visible inputs matched the preceding pass byte for byte. The host and
+AArch64 builds under QEMU produced identical images for all 262 inputs.
+
+The next comparison used the field 17 revision as the control. The new
+palette and fill rules changed 17 field maps and preserved all field
+alpha bytes. Separating glow from walls changed 49 room entries. One more
+kept a pale marker separate from the glow, and three kept shallow steps
+along straight walls. Counting enclosed regions with four-way connectivity
+gave the same result for each of the 238 visible room entries before and
+after the change, with 257 regions in total. The AArch64 output under
+QEMU matched the host for every visible map.
+
+Of the twelve local Vulkan replays above, four changed on the upper
+display (Kakariko, Gerudo Valley, Water Temple and Spirit Temple).
+The differences were confined to the minimap. All twelve lower images
+matched the control.
+
+The next run replaced the two 16×16 direction arrows on the action
+sheet with 64×64 images drawn from vector paths. Repacking the RGBA8
+sheet changed its size from 784×1056 to 1296×656, an increase of 87 KiB.
+The draw call and HUD upload counts matched the preceding run in all
+twelve replays. Hyrule Field showed the arrows separately and the Deku
+Tree showed them overlapping. Eleven upper images changed at the arrows.
+The Fire Temple frame without arrows and all twelve lower images matched
+the preceding run byte for byte.
 
 ### Menu canvas allocations
 

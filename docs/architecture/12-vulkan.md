@@ -134,37 +134,86 @@ See the [RG DS Plus comparison](../experiments/12-vulkan.md#dialogue-at-display-
 
 ### HUD at display resolution
 
-The Linux player shares the dialogue pass with the HUD. The
-[texture matcher](../../tools/linux/vulkan/play-hud.h) checks the source
-dimensions, PICA format, sampler and a 64-bit FNV-1a fingerprint of the
-encoded sheet. The six matches come from the US Rev 1 Hyrule Field
-recording. Other sheets and other draw layouts retain the game's textures.
-Positions, animation, tint, rotation and the choice of action still come
-from the game. The two-dimensional triangle lists use input 3 for UVs.
+The Linux player uses the dialogue pass for HUD lettering and minimaps. The
+[texture matcher](../../tools/linux/vulkan/play-hud.h) checks source
+dimensions, PICA format, sampler and a 64-bit FNV-1a fingerprint of each
+fixed sheet. The game controls placement, animation, tint and fades.
+Unknown textures and draw layouts keep the original sampling path.
 
-The [host generator](../../tools/linux/vulkan/hud-art.cpp) draws hearts,
-counters and button labels at four times the original width and height.
-The build requires no game files. On mixed sheets the player keeps the
-original image with an edge border and packs the new cells around it. The
-[UV transform](../../tools/linux/vulkan/hud-atlas.h) selects one cell
-per expanded triangle. A mesh hit also requires the same atlas layout.
-The number page uses its original UVs. The [minimap](../../runtime/pica/replay/hud-map.h)
-traces regions and paths from the player's decoded Hyrule Field texture.
-The two direction markers rotate independently. The lower world map
-still uses the original artwork.
+The [host generator](../../tools/linux/vulkan/hud-art.cpp) draws letters,
+digits, punctuation and the two minimap arrows. It requires no game files.
+Action words, counters, fractions and separate key legends use 4× artwork.
+[Menu lettering](../../tools/linux/vulkan/hud-menu.h) includes the
+inventory headings, dungeon names, floor numbers and world map labels.
+The [ocarina keys](../../tools/linux/vulkan/hud-ocarina.h) use separate
+letter sprites for the five playing keys. The staff, clef, twelve song
+keys and instrument come from the game.
 
-The [soft filter](../../tools/linux/vulkan/hud-filter.h) scales all 112
-occupied cells of the player's Items sheet, including the bow, from
-42×42 to 168×168. It follows local edges in premultiplied colour and
-opacity and clamps samples to the cell. The B-button sword uses the
-same filter on a separate 26×27 rectangle of the Health sheet.
+Some controls contain both text and artwork in one sprite. The
+[atlas builder](../../tools/linux/vulkan/hud-atlas.h) replaces the old
+ink in a bounded part of the decoded sprite. It samples the surrounding
+background underneath the new lettering. Separate bounds preserve the
+arrow and ring around B on the BACK key. The 3× grid places every
+original texel centre on an output texel centre. A one-texel gutter
+retains linear sampling at the edges. The game's own vertex colours
+and backdrop opacity apply throughout.
 
-Each draw binds one [item page](../../tools/linux/vulkan/hud-items.h).
-The player filters missing cells on first use and uploads each with a
-one-pixel gutter. A small page holds eleven cells and the bordered source.
-If no page can fit a draw, the player allocates another page sized for
-that draw. Existing cells keep their coordinates until texture eviction.
-Eviction also invalidates the meshes that reference those coordinates.
+The four [name entry layouts](../../tools/linux/vulkan/hud-keyboard.h)
+use one quad per keyboard. Per-key bounds leave arrows, punctuation
+keys and currency symbols unchanged. The [file times](../../tools/linux/vulkan/hud-time.h)
+use a dynamic 256×256 IA4 texture. The player recognises each 8×16
+glyph in tiled order and preserves the slot layout. An unrecognised
+glyph leaves the entire texture unchanged.
+
+The [title matcher](../../tools/linux/vulkan/hud-title.h) recognises
+57 distinct English area labels (256×32 IA8) and ten boss introductions
+(256×64 IA8) in US Rev 1. The [host renderer](../../tools/linux/vulkan/hud-serif.h)
+draws the serif lettering from vector paths. Area labels use shared
+advances and pair spacing. Each [boss layout](../../tools/linux/vulkan/hud-boss-layout.h)
+gives the position and width of each letter in the name and subtitle.
+Ganon has one line. The renderer draws the dark outlines before filling
+the letters to preserve overlapping serifs and leaves a transparent margin.
+
+The host stores the 1024×128 and 1024×256 images as runs of equal
+intensity and alpha. On first use the player expands just the requested
+image into the texture upload buffer and caches it. The upper screen
+uses a four-vertex strip for title fades. The map also draws the same
+area name as two triangles on the parchment. The game controls position
+and fade. Unrecognised images keep their original art. See the
+[serif lettering replays](../experiments/12-vulkan.md#serif-lettering).
+
+On mixed sheets the player keeps the original image with an edge
+border. The [UV transform](../../tools/linux/vulkan/hud-atlas.h)
+selects the original image or one text cell for each expanded triangle.
+Mesh reuse requires the same atlas layout. The number and time pages
+use the original UVs.
+
+The player recognises [field and room minimaps](../../tools/linux/vulkan/hud-minimap.h)
+on the upper display. On first use the [map renderer](../../runtime/pica/replay/hud-map.h)
+traces the player's decoded texture. It follows cell boundaries for fills
+and centre lines for narrow strokes. Field maps use a single opacity.
+The field sheet selects a palette so that a light green road on one map
+can be a solid building on another. Where a fill meets a line, the
+renderer moves the fill edge under the stroke to avoid dark seams.
+On the Kokiri Forest map and both Lake Hylia maps, the texture fingerprint
+also selects a local correction. The renderer samples the original palette
+before replacing the tree outline, stepped house and pier with paths.
+On field map 17, the renderer samples the dark and light greens separately
+and fills the closed regions up to the traced outline.
+Room maps retain the translucent frame. Where a wall and its glow share
+an opacity, the green channel separates them. The renderer preserves
+short rectangular steps along straight walls. The player uploads the
+result at 512×512 and keeps the original UVs. The [red and yellow
+arrows](../../tools/linux/vulkan/hud-buttons.h) each occupy a separate
+64×64 cell on the action sheet. The game controls their position,
+rotation and opacity.
+See the [minimap comparisons](../experiments/12-vulkan.md#vector-minimaps).
+
+The player uses the original menu maps, floor plans, clouds, leather,
+selection frames, hearts, carrots and item icons. All 112 inventory
+icons use the game's 512×512 sheet directly. The player no longer
+preloads or filters HUD images from RomFS before the first frame.
+See the [text-only replay comparison](../experiments/12-vulkan.md#text-only-hud).
 
 The derived images share the GPU cache budget with ordinary textures.
 Only the source page needs a retained decoded copy for comparison. An

@@ -7,16 +7,27 @@ refer to the [measurement history](open-points-history.md).
 
 Unless stated otherwise, measurements in this section are from RG DS Plus.
 
-- **Check the display-resolution HUD beyond Hyrule Field.** The
-  [Plus measurements](experiments/12-vulkan.md#hud-at-display-resolution)
-  covered six USA Rev 1 texture sheets. The maintainer approved the
-  [soft item filter](experiments/12-vulkan.md#soft-item-filter) on the
-  Plus with player `fa3cdb92c256`. The lower world map and menu tabs
-  still use the original artwork. Measure first use, opening the inventory
-  and changing equipment on the Plus. Check other maps, languages
+- **Check the [HUD lettering](experiments/12-vulkan.md#text-only-hud)
+  and [vector minimaps](experiments/12-vulkan.md#vector-minimaps) on the Plus.**
+  Check the alignment of the red and yellow arrows both separately and
+  when they overlap. Check the translucent frame and first use on entry
+  into a dungeon. Measure audio and cache use across consecutive rooms.
+  Earlier runs used different art for buttons, maps
+  and status icons. Compare the original backgrounds with the new
+  lettering on both screens. Check the edges of the inventory labels,
+  BACK, VIEW and the ocarina buttons. Check the timestamps and all
+  four keyboards in name entry. Measure first use, memory and audio
+  when opening name entry, the ocarina and the dungeon map. Check
+  [serif area and boss titles](experiments/12-vulkan.md#serif-lettering)
+  during fades. Trigger Jump and Drop in play.
+  Opening Items from frame 2801 with the earlier filter gave 269 ms of
+  silence even without capture. Repeat that input on the Plus with
+  the [original item icons](experiments/12-vulkan.md#original-item-icons).
+  Measure texture uploads and pipeline creation on first use and
+  when changing equipment. Check other maps, languages
   and cache use across area transitions. Compare
-  long rides and cold starts without capture. Two separate screenshot
-  runs had audio gaps, one with each player.
+  long rides and cold starts without capture. Investigate the intermittent
+  audio gaps in the separate screenshot runs.
 - **Check other resolutions and longer routes on the Plus.** On 2026-12-28 the
   [warm Kokiri comparison](../tools/linux/vulkan/README.md#vulkan-only-presentation-on-the-plus)
   covered the first 6,000 frames at 2×. The Vulkan-only `Okarina.sh` matched
