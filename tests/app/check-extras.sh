@@ -1,6 +1,5 @@
 #!/bin/sh
-# Host test of the app's extras checks (app/jni/app.cpp, round 092, ROADMAP item 73; the input
-# script, round 094; the state, ROADMAP item 131): the names the intent gives (Main.java --es
+# Host test of the app's extras checks (app/jni/app.cpp). The names the intent gives (Main.java --es
 # image / romfs / save / input / state)
 # must be plain file names of the app's files directory. The device runs this code only inside
 # the app; here the very text of `plain_name` and of the check in the app's run function is cut
@@ -17,13 +16,14 @@ SRC=${APP_CPP:-app/jni/app.cpp}
 awk '/^bool plain_name\(/ {on=1} on {print} on && /^}/ {exit}' "$SRC" >"$OUT/plain_name.inc"
 # The check: from the colon search to the closing brace of the `if` that refuses.
 awk '/const char\* colon = strchr\(g_opt\.romfs/ {on=1} on {print} on && /^  }$/ {exit}' "$SRC" >"$OUT/check.inc"
-# The packaged RomFS check (ROADMAP item 138): from its comment to the closing brace of its `if`.
-awk '/ROADMAP item 138, the packaged RomFS/ {on=1} on {print} on && /^  }$/ {exit}' "$SRC" >"$OUT/apk.inc"
-for f in plain_name check apk; do
+# The packaged RomFS check: from its condition to the closing brace of its `if`.
+awk '/^  if \(g_opt\.apk_romfs\[0\] !=/ {on=1} on {print} on && /^  }$/ {exit}' "$SRC" >"$OUT/apk.inc"
+awk '/^void\* startup_failure\(/ {on=1} on {print} on && /^}/ {exit}' "$SRC" >"$OUT/startup_failure.inc"
+for f in plain_name check apk startup_failure; do
   [ -s "$OUT/$f.inc" ] || { echo "EXTRAS CHECK: FAIL cannot cut $f out of $SRC"; exit 1; }
 done
-grep -q 'return nullptr;' "$OUT/apk.inc" || { echo "EXTRAS CHECK: FAIL the cut apk check has no refusal"; exit 1; }
-grep -q 'return nullptr;' "$OUT/check.inc" || { echo "EXTRAS CHECK: FAIL the cut check has no refusal"; exit 1; }
+grep -q 'return startup_failure(' "$OUT/apk.inc" || { echo "EXTRAS CHECK: FAIL the cut apk check has no refusal"; exit 1; }
+grep -q 'return startup_failure(' "$OUT/check.inc" || { echo "EXTRAS CHECK: FAIL the cut check has no refusal"; exit 1; }
 
 cat >"$OUT/extras.cpp" <<'CPP'
 #include <cstdio>
@@ -35,6 +35,8 @@ struct Options {
 };
 #include "apk_romfs.h"
 #include "plain_name.inc"
+static char g_end_text[768];
+#include "startup_failure.inc"
 // The cut check returns nullptr to refuse; any other pointer means accepted.
 static void* accepts(const Options& g_opt) {
 #include "check.inc"
@@ -62,7 +64,7 @@ int main() {
       // save: never empty, never a path
       {"", "", "", false}, {"", "", ".", false}, {"", "", "..", false}, {"", "", "a/b", false},
       {"", "", "/abs", false}, {"", "", "../up", false},
-      // input (round 094): optional; when given, a plain name like the others
+      // input: optional; when given, a plain name like the others
       {"", "", "save", true, "walk.input"}, {"code.elf", "oot3d.cci:1:2", "run-1", true, "a..b"},
       {"", "", "save", false, "../walk.input"}, {"", "", "save", false, "/data/x"},
       {"", "", "save", false, "sub/walk.input"}, {"", "", "save", false, "."},

@@ -356,10 +356,34 @@ int main() {
   ts.set_abs(ABS_X, 0, 1023, 512);
   ts.set_abs(ABS_Y, 0, 767, 300);
   evdev::Caps none;
+  evdev::Caps home;
+  home.set_key(BTN_Z);
+  {
+    evdev::Reader partial;
+    const int lid = fake(partial, "lid", none, evdev::kLid);
+    const int touch = fake(partial, "touch", ts, evdev::kTouch);
+    check(!partial.quick_controls(), "lid and touch cannot answer Quick");
+    const int back = fake(partial, "home", home, evdev::kHome);
+    const int pad = fake(partial, "pad", joy, evdev::kJoypad);
+    check(!partial.quick_controls(), "a joypad without BTN_MODE cannot load Quick");
+    close(lid), close(touch), close(back), close(pad);
+  }
+  joy.set_key(BTN_MODE);
+  {
+    evdev::Reader loss;
+    const int pad = fake(loss, "pad", joy, evdev::kJoypad);
+    check(!loss.quick_controls(), "Quick needs an exit key");
+    const int back = fake(loss, "back", home, evdev::kHome);
+    check(loss.start() && loss.quick_controls(), "both Quick actions available");
+    close(back);
+    check(until([&] { return !loss.quick_controls(); }), "stop waiting when Home disappears");
+    loss.stop();
+    close(pad);
+  }
   const int j = fake(r, "joypad", joy, evdev::kJoypad);
   const int t = fake(r, "touch", ts, evdev::kTouch);
   const int l = fake(r, "lid", none, evdev::kLid);
-  const int h = fake(r, "home", none, evdev::kHome);
+  const int h = fake(r, "home", home, evdev::kHome);
   check(r.lid() == 0 && r.home_since() == 0, "lid open, no home key down at the start");
   check(r.start(), "the reader starts");
 
@@ -639,7 +663,9 @@ int main() {
   send(j, EV_ABS, ABS_X, 4096);
   syn(j);
   check(until([] { return sample().pad == 0x002 && sample().cpad != 0; }), "B and the stick held");
+  check(r.quick_controls(), "both Quick actions still available");
   close(j);
+  check(until([&] { return !r.quick_controls(); }), "stop waiting when the joypad disappears");
   check(until([] { return sample().pad == 0 && sample().cpad == 0; }) &&
             logged("evdev: joypad (joypad) gone (end of file)"),
         "the joypad gone: named, its button and stick released");

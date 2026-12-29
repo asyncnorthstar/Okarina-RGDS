@@ -48,6 +48,17 @@ int main() {
   check(o.frames == 0 && o.lever == -1 && o.native == -1 && o.place == 3 && o.flip == 2 &&
             strcmp(o.save, "save") == 0 && strcmp(o.language, "") == 0,
         "the player's defaults");
+  check(cli::exit_code(core::RunResult::Success, nullptr) == 0 &&
+            cli::exit_code(core::RunResult::Failure, nullptr) != 0 &&
+            cli::exit_code(core::RunResult::Success, "save interrupted") != 0,
+        "failure and save warning each fail the command");
+  check(o.interactive(), "the player can answer a Quick prompt");
+  for (const char* option : {"--frames", "--input", "--profile", "--measure"}) {
+    cli::Options replay;
+    check(parse({"--files", "/f", "--image", "c.elf", "--romfs", "r.bin:0:9", option, "1"},
+                &replay, err, sizeof err) == 0 && !replay.interactive(),
+          "unattended run cannot wait for input");
+  }
   char source[1024];
   core::Start a = cli::start(o, source, sizeof source);
   check(strcmp(a.apk_romfs, "/data/roms/oot.cci:3135488:470877168") == 0 && strcmp(a.romfs, "") == 0 &&

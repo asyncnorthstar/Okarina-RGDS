@@ -47,6 +47,26 @@
 
 namespace {
 kms::Device* g_device = nullptr;
+kms::Panel panels[2];
+
+// Only the render thread uses this board, between the old and new Vulkan
+// scan-out rings. The regular reader still handles Anbernic and held Home.
+bool quick_prompt(const char* reason) {
+  static message::Board prompt;
+  if (!reason) {
+    message::board_close(g_device, &prompt);
+    return true;
+  }
+  char error[256];
+  if (!message::board_open(g_device, panels, &prompt, error, sizeof error)) {
+    LOG("FAIL showing Quick recovery: %s", error);
+    return false;
+  }
+  message::board_draw(&prompt, panels, reason,
+                      "Press Anbernic to load Quick.\nHold Home for 1.5 seconds to exit.");
+  return true;
+}
+
 std::atomic<int> g_signal{0};
 void on_signal(int s) { g_signal.store(s); }
 }  // namespace
@@ -115,7 +135,6 @@ int main(int argc, char** argv) {
   const kms::Connector* conn = kms::connectors(g_device, &nconn);
   const uint32_t* crtc = kms::crtcs(g_device, &ncrtc);
   const char* const names[2] = {o.top, o.bottom};
-  kms::Panel panels[2];
   if (!kms::choose(conn, nconn, crtc, ncrtc, names, panels, err, sizeof err)) {
     LOG("FAIL %s", err);
     kms::device_close(g_device);
@@ -211,15 +230,25 @@ int main(int argc, char** argv) {
   const uint32_t panel_w[2] = {panels[0].width, panels[1].width},
                  panel_h[2] = {panels[0].height, panels[1].height};
   cli::screens(&a, o, panel_w, panel_h);
+  if (o.interactive() && reader.quick_controls()) a.quick_prompt = quick_prompt;
   const uint64_t id = core::start(a);
   if (id == 0) {
     kms::device_close(g_device);
     return 1;
   }
-  reader.start();
+  const bool reading = reader.start();
   const struct timespec tick = {0, 50000000};
   bool paused = false, by_home = false;
-  while (core::running(id) && g_signal.load() == 0) {
+  while (g_signal.load() == 0) {
+    const auto state = core::result(id);
+    if (state == core::RunResult::Quick) {
+      if (!reading || !reader.quick_controls()) {
+        LOG("FAIL Quick recovery needs both Anbernic and Home");
+        break;
+      }
+    } else if (state != core::RunResult::Running) {
+      break;
+    }
     // A key held for evdev::kHomeHoldNs ends the run; no event comes while it is held, so each
     // poll asks the clock (the reader's timestamp is CLOCK_MONOTONIC). Not while the lid is
     // closed: the run is paused and the reader cleared the hold.
@@ -251,20 +280,24 @@ int main(int argc, char** argv) {
   const char* end = core::ended(id);
   char line[800];
   snprintf(line, sizeof line, "%s", end != nullptr ? end : "");
-  const char* warning = core::stop(id);
+  core::RunResult result;
+  const char* warning = core::stop(id, &result);
 #ifdef PLAY_PREPARE
   // Cancellation can skip the final progress notification.
   message::board_close(g_device, &board);
 #endif
-  if (warning) {
+  const bool failed = result == core::RunResult::Failure;
+  const char* diagnostic = warning;
+  if (!diagnostic && failed && !by_home && !g_signal.load()) diagnostic = line;
+  if (o.interactive() && diagnostic && *diagnostic) {
     uint32_t mask = 0, key = 0;
     message::parse_keys("any", &mask);
-    if (message::show(g_device, panels, warning, "Press any button", mask, 10,
+    if (message::show(g_device, panels, diagnostic, "Press any button", mask, 10,
                       "/dev/input", &key, err, sizeof err) < 0)
-      LOG("FAIL showing save warning: %s", err);
+      LOG("FAIL showing end message: %s", err);
   }
   log_ring::flush();  // room for the closing line, whatever the run left in the ring
   if (line[0] != '\0') LOG("okarina-linux: %s", line);
   kms::device_close(g_device);
-  return warning ? 1 : 0;
+  return cli::exit_code(result, warning);
 }

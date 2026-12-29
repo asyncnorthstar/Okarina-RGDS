@@ -1,4 +1,4 @@
-// okarina-linux's input (ROADMAP item 147 slice 3, D63): the RG DS's controls under BananaOS read
+// okarina-linux input: the RG DS's controls under BananaOS read
 // from the kernel's evdev devices (`docs/reference/Linux input event codes - kernel.org.txt`,
 // `docs/reference/Linux evdev input - kernel.org.txt`) by one reader thread - okarina-linux's
 // input thread of app/jni/input.h - and handed to the app's portable input half
@@ -22,7 +22,7 @@
 
 namespace evdev {
 
-// Owner 2026-12-11 (ROADMAP item 147, round 308): the home key ends the run only when it is held;
+// Owner 2026-12-11: the home key ends the run only when it is held;
 // a short press does nothing, so a brush loses no unsaved progress. 1.5 s is the integrator's
 // choice for "held".
 constexpr int64_t kHomeHoldNs = 1500000000;
@@ -142,6 +142,8 @@ class Reader {
   bool start();
   void stop();
   int count() const { return n_; }
+  // Both actions on the recovery screen must still be available.
+  bool quick_controls() const { return menu_available_.load() && home_available_.load(); }
   // Every event of every device logged as it arrives (before start()).
   void set_verbose(bool on) {
     for (int i = 0; i < n_; ++i) dev_[i].map.verbose = on;
@@ -176,6 +178,7 @@ class Reader {
   int wake_[2] = {-1, -1};
   std::thread thread_;
   bool running_ = false;
+  std::atomic<bool> menu_available_{false}, home_available_{false};
   std::atomic<int> lid_{-1};
   std::atomic<int64_t> home_since_{0};
 };
