@@ -5,7 +5,7 @@
 #include <vector>
 
 namespace boss {
-void load_dialogue_font(dialogue::Font &font);
+shaderlist::RomFs open_game();
 
 struct Dialogue {
   dialogue::Font font;

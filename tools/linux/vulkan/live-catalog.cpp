@@ -3,7 +3,6 @@
 #include "native.h"
 #include "play-intensity.h"
 #include "shaderlist.h"
-#include "dialog-font.h"
 #include <algorithm>
 #include <array>
 #include <fcntl.h>
@@ -12,6 +11,27 @@
 #include <tuple>
 #include <unistd.h>
 #include <vector>
+
+namespace boss {
+shaderlist::RomFs open_game() {
+  const char *path = play_option("OKARINA_ROMFS");
+  TEST(path);
+  std::string spec(path);
+  auto take = [&]() {
+    size_t i = spec.rfind(':');
+    TEST(i != std::string::npos);
+    char *end;
+    uint64_t n = strtoull(spec.c_str()+i+1, &end, 0);
+    TEST(!*end);
+    spec.resize(i);
+    return n;
+  };
+  uint64_t size = take(), base = take();
+  int fd = open(spec.c_str(), O_RDONLY);
+  TEST(fd >= 0);
+  return {fd, base, size};
+}
+} // namespace boss
 
 namespace {
 using Fixed = std::array<int, 12>;
@@ -99,29 +119,10 @@ void observe(const shaderlist::Row &r, uint64_t hash, bool alpha, bool fog) {
   }
 }
 
-shaderlist::RomFs open_game() {
-  const char *path = play_option("OKARINA_ROMFS");
-  TEST(path);
-  std::string spec(path);
-  auto take = [&]() {
-    size_t i = spec.rfind(':');
-    TEST(i != std::string::npos);
-    char *end;
-    uint64_t n = strtoull(spec.c_str()+i+1, &end, 0);
-    TEST(!*end);
-    spec.resize(i);
-    return n;
-  };
-  uint64_t size = take(), base = take();
-  int fd = open(spec.c_str(), O_RDONLY);
-  TEST(fd >= 0);
-  return {fd, base, size};
-}
-
 void read_game(shaderlist::List &list) {
   const char *dir = play_option("XDG_CACHE_HOME");
   TEST(dir);
-  const auto fs = open_game();
+  const auto fs = boss::open_game();
   char error[256] = {};
   bool ok = list.make(fs, error, sizeof error);
   close(fs.fd);
@@ -147,20 +148,6 @@ void read_game(shaderlist::List &list) {
   }
 }
 } // namespace
-
-// The shader cache may skip build_catalog entirely on a warm start.
-namespace boss {
-void load_dialogue_font(dialogue::Font &font) {
-  const auto fs = open_game();
-  char error[256] = {};
-  bool ok = font.load(fs, error, sizeof error);
-  close(fs.fd);
-  if (!ok) {
-    VK_LOG("pica: STOP Vulkan dialogue font: %s\n", error);
-    exit(1);
-  }
-}
-} // namespace boss
 
 unsigned build_catalog(const BootRecipe **recipes, int allow_packed) {
   shaderlist::List list;

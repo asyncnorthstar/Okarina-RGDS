@@ -1083,11 +1083,14 @@ else
   fail=1
 fi
 
-if "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -O2 -Itools/linux/vulkan \
-    tests/tools/vulkan-items.cpp -o "$FIX/vulkan-items" && "$FIX/vulkan-items"; then
-  echo "ok:   Vulkan item cells, texture coordinates and soft filter"
+if "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror tools/linux/vulkan/hud-art.cpp \
+    -l:libcairo.so.2 -o "$FIX/hud-art" && "$FIX/hud-art" >"$FIX/hud-art.inc" &&
+    "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -Itools/linux/vulkan -I"$FIX" \
+    -Iruntime/pica -Iruntime/pica/replay tests/tools/vulkan-hud.cpp -o "$FIX/vulkan-hud" &&
+    "$FIX/vulkan-hud"; then
+  echo "ok:   Vulkan HUD lettering and original 3DS artwork"
 else
-  echo "FAIL: Vulkan item filter"
+  echo "FAIL: Vulkan HUD atlas"
   fail=1
 fi
 

@@ -91,9 +91,6 @@ int play_boot_shader(const char *vertex, const char *fragment, const uint32_t *w
 int play_shader(const char *vertex, const char *fragment);
 const uint32_t *play_spirv(int id, int index, int instanced, size_t *bytes);
 void play_upload(int id, const uint8_t *pixels, size_t size);
-#ifdef PLUS_HUD
-void play_upload_region(int id, const uint8_t *pixels, int x, int y, int w, int h, int create);
-#endif
 void play_material(int slot, State state, const int tex[3], const float bias[3]);
 void play_clear_textures(void);
 void restore_panel(int screen, int slot, const uint8_t *rgba);

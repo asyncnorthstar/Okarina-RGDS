@@ -159,7 +159,15 @@ static void play_game(ReplayBuffers *b) {
 #if defined(LIVE_CATALOG) && defined(PLAY_PREPARE)
   if (const char *romfs = play_option("OKARINA_ROMFS"); romfs && *romfs) {
     letters = std::make_unique<Dialogue>();
-    load_dialogue_font(letters->font);
+    // A warm shader cache can skip the material catalogue entirely.
+    const auto fs = open_game();
+    char error[256] = {};
+    bool ok = letters->font.load(fs, error, sizeof error);
+    close(fs.fd);
+    if (!ok) {
+      VK_LOG("pica: STOP Vulkan dialogue font: %s\n", error);
+      exit(1);
+    }
   }
 #endif
   play_callback(play_data);
@@ -236,13 +244,6 @@ int game_frame(Session *s, const uint8_t *record, uint32_t size, uint32_t k) {
     texture_pages.reset();
   }
   if (!scene.textures) {
-#ifdef PLUS_HUD
-    // The texture cache can turn over while the mesh cache stays live.
-    // Item coordinates depend on the order in which cells were uploaded.
-    for (unsigned i = 0; i < used; ++i)
-      if (table[i].layout == hud_art::Items) ++table[i].generation;
-    item_pages.clear();
-#endif
     // All four layout bindings must be valid even for an untextured draw.
     // The shader only declares and reads the actual PICA sampler units.
     static constexpr uint8_t black[4] = {};
