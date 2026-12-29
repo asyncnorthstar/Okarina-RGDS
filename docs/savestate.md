@@ -369,7 +369,9 @@ for its syncs holds the game for 4.3 to 6.4 s there, against 0.36 to 0.42 s with
   (RG DS, 2026-12-05). The guest then renames the old `<dir>` to `<dir>.old`,
   the new `<dir>.tmp` to `<dir>`, and removes `<dir>.old`. A kill between the two renames leaves
   `<dir>.old` alone, which the next save or load puts back (`guest: STATE <dir> put back from
-  ...`). A `<dir>.old` without the marker is never removed: the save is refused by name.
+  ...`). An interruption before the guest creates the `OOT3DSST` marker or after it removes
+  the marker can leave an empty work directory. The next save can remove an empty `<dir>.tmp`
+  or `<dir>.old` with `rmdir`. It refuses an unmarked nonempty directory and leaves its files intact.
   `OOT3D_STATE_NO_EXCHANGE=1` forces this way on the host (`tests/guest/state_fuse.sh`). A
   quicksave there held the game 1.78-1.88 s on the RG DS, against 1.09 s in private storage. Both
   were measured before the save went behind the game: in private storage the RG DS now stands for
