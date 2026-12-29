@@ -370,9 +370,13 @@ It assigns varying locations and three combined image samplers at bindings
 
 The vertex shader negates `z`. Vulkan then clips at the PICA limits
 `−w ≤ z ≤ 0` in guest coordinates. After division by `w`, the viewport
-maps depth from `offset` to `offset − scale`. Both values must be
-in the range [0, 1]. Either value can be larger. A change to either
-value requires a new viewport command.
+maps depth from `offset` to `offset − scale` in either direction.
+
+If either endpoint is outside [0, 1] or their difference loses precision,
+the viewport passes `−z/w` to the fragment shader. The shader applies the
+scale and offset before it limits the result to [0, 1] for D24.
+Fog uses the same depth. The USA title capture at frame 50 uses this
+path with a scale of −1 and an offset of −1/32768.
 
 Keep offline conversion and live misses on the same code path.
 

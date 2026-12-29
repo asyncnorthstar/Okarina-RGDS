@@ -109,5 +109,30 @@ int main() {
   put(g, 0x0E0, 0);
   go(g, p);
   CHECK(g.status().stop == pica::Stop::kNone && fogged(g, 0, 1) && fragments == 2);
+  // USA title capture, frame 50: scale -1, offset -2^-15, Less, writes
+  // and mode 5 fog. The offset moves the sample from LUT entry 64 to 63
+  // and below the stored half depth. Only entry 63 shows the quad.
+  quad(.5f, .5f);
+  put(g, 0x04C, 1);
+  put(g, 0x04D, 0xBF0000);
+  put(g, 0x04E, 0xB00000);
+  put(g, 0x107, 0x1F41);
+  put(g, 0x0E0, 5);
+  put(g, 0x0E1, 0);
+  put(g, 0x0E6, 0);
+  for (int i = 0; i < 128; ++i) put(g, 0x0E8, i == 63 ? 2047u << 13 : 0);
+  const uint32_t half = 0x800000;
+  memset(vram + 0x20000, 0, 1024);
+  for (int i = 0; i < 256; ++i) memcpy(vram + 0x30000 + 4 * i, &half, 4);
+  p.written(kColour, 1024);
+  p.written(0x18030000, 1024);
+  go(g, p);
+  constexpr float mapped = .5f - 1.f / 32768;
+  CHECK(g.status().stop == pica::Stop::kNone && fogged(g, mapped, mapped));
+  for (int i = 0; i < 256; ++i) {
+    uint32_t depth;
+    memcpy(&depth, vram + 0x30000 + 4 * i, 4);
+    CHECK(fabs(double(depth & 0xFFFFFF) - mapped * 16777215.0) <= 1);
+  }
   return pass("fog");
 }

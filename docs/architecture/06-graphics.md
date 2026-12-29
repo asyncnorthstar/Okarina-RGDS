@@ -326,7 +326,7 @@ the team's behaviour note. That note stays in the private working repository.
 | colour write mask | per channel | |
 | stencil, scissor, clip plane, early depth | disabled | any draw that turns one on |
 
-The renderer indexes the fog table with `gl_FragCoord.z` after the depth conversion.
+The renderer uses the mapped depth for the fog table and the depth test.
 The colour mask controls which channels change in the destination.
 
 ### Textures decoded on the CPU

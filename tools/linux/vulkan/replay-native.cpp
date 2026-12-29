@@ -404,7 +404,7 @@ struct FragmentKey {
   pica::TevStage stages[6];
   uint32_t shape;
   uint8_t lit, normquat[4], view[3];
-  uint8_t coordinates[3][2], colour[4], buffer[2], alpha, fog;
+  uint8_t coordinates[3][2], colour[4], buffer[2], alpha, fog, fragment_depth;
 };
 struct NativePair {
   FragmentKey key;
@@ -413,7 +413,8 @@ struct NativePair {
 
 static std::vector<NativePair> native_pairs;
 static uint32_t native_pair(uint32_t vertex, const pica::VshConfig &v,
-                            const pica::Combiner &c, uint32_t units, uint8_t alpha, int &id) {
+                            const pica::Combiner &c, uint32_t units, uint8_t alpha,
+                            bool fragment_depth, int &id) {
   auto &entries = native_pairs;
   static size_t last;
   FragmentKey key;
@@ -428,6 +429,7 @@ static uint32_t native_pair(uint32_t vertex, const pica::VshConfig &v,
   memcpy(key.buffer, c.buffer_input, sizeof key.buffer);
   key.alpha = alpha;
   key.fog = c.fog;
+  key.fragment_depth = fragment_depth;
   if (c.lit) {
     key.lit = 1;
     key.shape = c.lit_shape;
@@ -448,7 +450,8 @@ static uint32_t native_pair(uint32_t vertex, const pica::VshConfig &v,
   PLAY_START(sourceStart);
   char text[4096], *frag;
   if (units && !pica::texunit_glsl(c, v, units, text, sizeof text)) return 0x050;
-  const auto stop = pica::combiner_glsl(c, v, units ? text : nullptr, &frag, alpha);
+  const auto stop = pica::combiner_glsl(c, v, units ? text : nullptr, &frag, alpha,
+                                        pica::kCountNone, fragment_depth);
   if (stop != pica::kNumRegs) return stop;
   PLAY_END(SourceCost, sourceStart);
   id = match_sources(vertex_sources[vertex].source.c_str(), frag);
@@ -688,6 +691,7 @@ DrawResult draw(const pica::Gpu &gpu, const pica::Draw &d,
   if (vp[2] <= 0) return {0x041};
   if (vp[3] <= 0) return {0x043};
   if (auto stop = pipeline::depth_range_stop(d); stop != pica::kNumRegs) return {stop};
+  const pipeline::DepthRange range(d);
   drawTime.split(ConfigVS);
   auto at = [&](uint64_t addr, uint32_t bytes) -> const uint8_t * {
     if (addr >= pica::kVramPhysical &&
@@ -760,7 +764,7 @@ DrawResult draw(const pica::Gpu &gpu, const pica::Draw &d,
     }
   drawTime.split(Textures);
   if (!repeat) {
-    const auto stop = native_pair(vertex, v, c, units, f.alpha_func, state.id);
+    const auto stop = native_pair(vertex, v, c, units, f.alpha_func, range.fragment, state.id);
     if (stop != pica::kNumRegs) return {stop};
     if (reuse_state)
       state.remember(gpu);
@@ -867,8 +871,8 @@ DrawResult draw(const pica::Gpu &gpu, const pica::Draw &d,
     *material_hint = slot;
   int i = frame.draws++;
   memcpy(frame.viewport[i].rect, vp, sizeof vp);
-  frame.viewport[i].min_depth = d.depth_offset;
-  frame.viewport[i].max_depth = d.depth_offset - d.depth_scale;
+  frame.viewport[i].min_depth = range.min;
+  frame.viewport[i].max_depth = range.max;
   // Only a hit in the very same DrawState as the previous draw preserves
   // all fragment constants, texture biases and active fog data. A lit
   // material always misses. Recheck the live texture bindings at record time.
@@ -951,6 +955,7 @@ DrawResult draw(const pica::Gpu &gpu, const pica::Draw &d,
     key.add(c.constant);
     key.add(c.buffer_colour);
     key.add(bias);
+    if (range.fragment) key.add(z);
     key.add(squash);
     key.add(v.bools);
     key.add(ref);

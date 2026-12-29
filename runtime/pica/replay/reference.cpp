@@ -741,7 +741,9 @@ struct Renderer {
     char text[4096];
     *stop = 0x050;
     if (units && !pica::texunit_glsl(c, v, units, text, sizeof text)) return false;
-    *stop = pica::combiner_glsl(c, v, units ? text : nullptr, &source, f.alpha_func);
+    const pipeline::DepthRange range(d);
+    *stop = pica::combiner_glsl(c, v, units ? text : nullptr, &source, f.alpha_func,
+                                pica::kCountNone, range.fragment);
     if (*stop != pica::kNumRegs) return false;
     std::unique_ptr<char, decltype(&free)> fs(source, free);
     // Zero denotes the plain, non-instanced program in shader-usage.py.
@@ -762,7 +764,7 @@ struct Renderer {
     cmd.bindVertexBuffers(0, *ctx.current().geometry.buffer, DeviceSize(0));
     cmd.bindIndexBuffer(*ctx.current().geometry.buffer, bytes, IndexType::eUint16);
     Viewport vp(d.viewport_x, d.viewport_y, d.viewport_w, d.viewport_h,
-                d.depth_offset, d.depth_offset - d.depth_scale);
+                range.min, range.max);
     if (ctx.extent != Extent2D(fb.width, fb.height)) {
       // As in the player, round both endpoints so adjacent viewports meet.
       auto scale = [](int v, int n, int d) { return (v * n + (v < 0 ? -d : d) / 2) / d; };

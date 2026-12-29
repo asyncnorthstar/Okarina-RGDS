@@ -1,5 +1,6 @@
 // Device and headless implementations of the PICA renderer interface.
 #pragma once
+#include <cmath>
 #include "hud.h"
 #include "kept.h"
 #include "targets.h"
@@ -22,12 +23,25 @@ constexpr uint32_t renderer_levers(uint32_t lever, bool top_fills_panel) {
 }
 extern uint32_t levers;
 
-// z_ndc = -z/w. Vulkan interpolates between offset and offset - scale,
-// in either order. Neither renderer enables unrestricted depth ranges.
+// Vulkan clips at 0 <= -z <= w. Use its viewport transform only when
+// both endpoints fit and their difference preserves the requested scale.
+// Otherwise pass -z/w to the fragment shader through the identity viewport.
+struct DepthRange {
+  float min, max;
+  bool fragment;
+  explicit DepthRange(const pica::Draw& d)
+      : min(d.depth_offset), max(min - d.depth_scale),
+        fragment(min < 0 || min > 1 || max < 0 || max > 1 || min - max != d.depth_scale) {
+    if (fragment) {
+      min = 0;
+      max = 1;
+    }
+  }
+};
+
 inline uint32_t depth_range_stop(const pica::Draw& d) {
-  if (!(d.depth_offset >= 0 && d.depth_offset <= 1)) return 0x04E;
-  const float end = d.depth_offset - d.depth_scale;
-  if (!(end >= 0 && end <= 1)) return 0x04D;
+  if (!std::isfinite(d.depth_scale)) return 0x04D;
+  if (!std::isfinite(d.depth_offset)) return 0x04E;
   return pica::kNumRegs;
 }
 

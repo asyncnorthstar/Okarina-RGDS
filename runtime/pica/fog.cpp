@@ -45,8 +45,8 @@ uint32_t fog_config(const Gpu& g, Fog* f) {
 const char* fog_glsl() {
   return "uniform vec4 pica_fog_colour;\n"
          "uniform vec4 pica_fog_lut[64];\n"
-         "vec4 pica_fog(vec4 colour) {\n"
-         "  float d = pica_fog_colour.w != 0.0 ? 1.0 - gl_FragCoord.z : gl_FragCoord.z;\n"
+         "vec4 pica_fog(vec4 colour, float depth) {\n"
+         "  float d = pica_fog_colour.w != 0.0 ? 1.0 - depth : depth;\n"
          "  float x = clamp(d, 0.0, 1.0) * 128.0;\n"
          "  float i = min(floor(x), 127.0);\n"
          "  vec4 e = pica_fog_lut[int(i) / 2];\n"
