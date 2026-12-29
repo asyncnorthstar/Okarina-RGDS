@@ -4057,7 +4057,9 @@ void* run(void*) {
   if (g_opt.state[0] != '\0') snprintf(from, sizeof from, "%s/%s", g_opt.states, g_opt.state);
   // Keep the Vulkan device and compiled pipelines across loads. Only
   // per-guest bindings and the display clock belong to the old timeline.
+  [[maybe_unused]] bool entered_play = false;
   auto runs = [&] {
+    entered_play = true;
 #ifdef __ANDROID__
     boss::android_ready();
 #endif
@@ -4113,6 +4115,14 @@ void* run(void*) {
 #endif
   boss::configure_panels(g_opt.native, g_opt.screen_w, g_opt.screen_h);
   boss::with_game([](void* arg) { (*static_cast<decltype(runs)*>(arg))(); }, &runs);
+#ifndef __ANDROID__
+  // Cancellation during preparation skips the play callback and its END line.
+  if (!entered_play && g_quit && strcmp(g_quit_why.load(), kActivityEnded) == 0) {
+    g_success = true;
+    snprintf(g_end_text, sizeof g_end_text, "Vulkan preparation cancelled before guest start");
+    LOG("END ok: %s", g_end_text);
+  }
+#endif
   // The last frame stays on both screens until the activity ends.
   return nullptr;
 }
@@ -4134,9 +4144,7 @@ motion::Config motion_options(int gyro, int sens, int invert) {
   return c;
 }
 
-#ifdef __ANDROID__
 extern "C" int play_cancelled() { return g_quit.load(); }
-#endif
 
 void* run_thread(void*) {
   run(nullptr);

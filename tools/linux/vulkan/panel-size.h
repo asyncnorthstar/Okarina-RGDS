@@ -5,11 +5,11 @@ extern "C" {
 #endif
 #ifdef __ANDROID__
 const char *play_option(const char *name);
-int play_cancelled(void);
 #else
 #define play_option getenv
-#define play_cancelled() 0
 #endif
+// Only the player boot path calls into the app core.
+int play_cancelled(void);
 
 #ifdef PLUS_VULKAN
 typedef struct {

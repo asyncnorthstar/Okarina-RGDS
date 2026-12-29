@@ -1413,16 +1413,23 @@ int main(int argc, char **argv) {
   display.instance = instance;
   display.gpu = gpu;
 #endif
-  if (!play_cancelled()) replay_boss(&draws.out);
+  // A normal quit during play still saves learned shaders. A cancelled
+  // preparation has no guest and can leave uncompiled stages in memory.
+#ifdef PLAY_PREPARE
+  const int prepared = !play_cancelled();
+#else
+  const int prepared = 1;
+#endif
+  if (prepared) replay_boss(&draws.out);
 #ifdef PLUS_VULKAN
-  store_shaders();
+  if (prepared) store_shaders();
   end_resources();
   if (play_cache) {
     size_t bytes = 0;
     CHECK(vkGetPipelineCacheData(device, play_cache, &bytes, NULL));
     VK_LOG("Vulkan: pipeline cache size %zu bytes\n", bytes);
 #ifdef __ANDROID__
-    android_cache_save(device, play_cache);
+    if (prepared) android_cache_save(device, play_cache);
 #endif
     vkDestroyPipelineCache(device, play_cache, NULL);
     play_cache = VK_NULL_HANDLE;

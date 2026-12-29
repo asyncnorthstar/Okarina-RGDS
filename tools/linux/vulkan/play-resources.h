@@ -220,6 +220,7 @@ static void build_pipelines(BootQueue *queue, unsigned workers) {
 }
 
 static void prepare_boot(void) {
+  if (play_cancelled()) return;
   double start = now();
 #ifdef LIVE_CATALOG
   play_progress(0, 0, 1);
@@ -354,6 +355,7 @@ static void prepare_boot(void) {
   if (play_cancelled()) return;
   unsigned completed = queued ? work : total;
   play_progress(completed, completed, 0);
+  if (play_cancelled()) return;
   start_learning();
   store_shaders();
   VK_LOG("Vulkan: %d states prepared in %.2f ms\n", resources.count, now() - start);
