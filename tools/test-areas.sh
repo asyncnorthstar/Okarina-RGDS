@@ -39,6 +39,8 @@ while IFS= read -r p || [ -n "$p" ]; do
     tests/romtool/*|tests/elf-symtab.py) add romtool ;;
     runtime/pica/*|tools/linux/vulkan/play-glsl.h|tools/linux/vulkan/scene.h|\
     tools/linux/vulkan/panel-size.h) add pica guest app tools ;;  # shared by host replay and player
+    # The player is built by app and exercised by the PICA session and Vulkan tools tests.
+    tools/linux/vulkan/*) add pica app tools ;;
     # The Linux cross-build runs t_texture. The tools tests reuse the decoder and capture fixtures.
     tests/pica/pica_test.h) add pica app tools ;;
     tests/pica/t_texture.cpp) add pica app ;;
@@ -61,11 +63,8 @@ while IFS= read -r p || [ -n "$p" ]; do
     tests/capture-*.py) add guest guest64 ;;  # guest64 is built from the same sources, against the 32-bit guest
     runtime/shared/*) add boundary guest guest64 app pica tools ;;
     tests/boundary/*) add boundary guest ;;
-    # tests/pica/vulkan-session.cpp exercises the player's panel restore.
-    tools/linux/vulkan/panel-state.h|tools/linux/vulkan/native.h|tools/linux/vulkan/replay-native.h|\
-    tools/linux/vulkan/readback.h) add pica app tools ;;
     tools/linux/accept.sh|tools/linux/accept.py) add tools ;;
-    tools/linux/play.sh|tools/linux/vulkan/*|tests/tools/vulkan-offscreen.h|\
+    tools/linux/play.sh|tests/tools/vulkan-offscreen.h|\
     app/screen-check.py|app/jni/png_store.h|tools/pngread.py|tools/recording.sh|tools/perf-attribute.py) add app tools ;;
     app/jni/app.cpp|tests/app/t_app.cpp) add app guest ;;  # tests/guest/save_quit.sh uses t_app
     # Shared app sources and notices packaged by builder-apk/build.sh.
