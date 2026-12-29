@@ -22,6 +22,15 @@ constexpr uint32_t renderer_levers(uint32_t lever, bool top_fills_panel) {
 }
 extern uint32_t levers;
 
+// z_ndc = -z/w. Vulkan interpolates between offset and offset - scale,
+// in either order. Neither renderer enables unrestricted depth ranges.
+inline uint32_t depth_range_stop(const pica::Draw& d) {
+  if (!(d.depth_offset >= 0 && d.depth_offset <= 1)) return 0x04E;
+  const float end = d.depth_offset - d.depth_scale;
+  if (!(end >= 0 && end <= 1)) return 0x04D;
+  return pica::kNumRegs;
+}
+
 #ifdef BOSS_REPLAY
 // The Vulkan player owns both panels and all mesh and shader caches. PICA flush
 // and invalidate refer to the framebuffer cache. There is no staged write-back

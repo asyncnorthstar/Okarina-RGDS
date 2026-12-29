@@ -50,10 +50,10 @@ constexpr uint32_t vsh_stop(uint32_t word, uint32_t opcode) {
 const char* vsh_opcode_name(uint32_t opcode);
 
 // The program from the entry point as a Vulkan GLSL 450 template. play_glsl() adds
-// bindings, locations and the final clip depth conversion. Written to `*source` (malloc'd, the caller
+// bindings and locations. Written to `*source` (malloc'd, the caller
 // frees it; nullptr on a stop): input register vN at attribute location N, output k written to
-// `out vec4 pica_o<k>`, the position to gl_Position with the depth map of `uniform vec2
-// pica_depth` (scale, offset) and the 2D squash of `uniform vec2 pica_squash` (a - 1, b):
+// `out vec4 pica_o<k>`, the position to gl_Position with z negated for Vulkan clipping
+// and the 2D squash of `uniform vec2 pica_squash` (a - 1, b):
 // position x becomes a x + b w unless it is (0, 0), as it is when never set (replay/hud.h); the
 // float uniforms as `uniform vec4 c[96]`, the bool uniforms as `uniform int pica_b` (bit N for
 // bN). `*inputs` gets the input registers the program reads (bit N for vN). Returns kNumRegs, or

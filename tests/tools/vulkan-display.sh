@@ -41,7 +41,7 @@ for driver in "/usr/share/vulkan/icd.d/lvp_icd.$(uname -m).json" /usr/share/vulk
       runtime/pica/replay/replay.cpp runtime/pica/pica.cpp "$out/boss.o" \
       "${BUILD:-build}/libpica_vk.a" "${BUILD:-build}/libpica.a" \
       -Wl,--gc-sections -l:libvulkan.so.1 -o "$out/empty"
-    for mode in empty player diagnostic backend; do
+    for mode in empty player diagnostic backend depth; do
       (cd "$out" && VK_DRIVER_FILES="$driver" VK_ICD_FILENAMES="$driver" KEEP_COMMANDS=1 \
         SECOND_COMMAND=1 SUBMIT_FIRST=1 OVERLAP=1 DEFER_IDLE=1 REUSE_STATE=1 \
         ./empty "$mode" >"$mode.log")

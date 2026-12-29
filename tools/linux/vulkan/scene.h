@@ -96,7 +96,10 @@ typedef struct {
   int frame, draws, textures, bytes;
 #ifdef PLUS_VULKAN
   float blend[MaxDraws][4];
-  int32_t viewport[MaxDraws][4];
+  struct {
+    int32_t rect[4];
+    float min_depth, max_depth;
+  } viewport[MaxDraws];
   uint8_t same_fragment[MaxDraws];
 #endif
   Draw d[MaxDraws];

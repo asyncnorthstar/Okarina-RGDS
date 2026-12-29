@@ -138,7 +138,8 @@ static void draw_stop(void *arg) {
   const auto *mode = static_cast<const char *>(arg);
   const bool backend = !strcmp(mode, "backend");
   const bool diagnostic = !strcmp(mode, "diagnostic");
-  TEST(backend || diagnostic || !strcmp(mode, "player"));
+  const bool depth = !strcmp(mode, "depth");
+  TEST(backend || diagnostic || depth || !strcmp(mode, "player"));
   Session *s = session_open();
   TEST(s);
   if (!diagnostic) session_leave_out_draws(s);
@@ -150,17 +151,30 @@ static void draw_stop(void *arg) {
   auto record = first.record(0);
   TEST(!boss::game_frame(s, record.data(), record.size(), 0));
 
-  // The supported draws cover the outer quarters. The middle draw
-  // would fill the entire panel if the player ignored its scissor.
+  // Only the two supported draws in the outer quarters should be visible.
   Frame f;
   List l;
   l.w = draw_setup();
   l.uniform(20, -1.5f, 0);
   l.draw();
   l.uniform(20, 0, 0);
-  l.put(0x065, 1);
-  l.draw();
-  l.put(0x065, 0);
+  if (depth) {
+    l.put(0x04C, 1);
+    l.put(0x04D, f24(-1));
+    l.put(0x04E, f24(.25f));
+    l.draw();  // Unsupported viewport endpoint 1.25.
+    l.put(0x04D, f24(-.5f));
+    l.put(0x2C0, 0x80000000u | 20);
+    l.put(0x2C1, 0);
+    l.put(0x2C1, 0x3F400000);  // Add 0.75 to z, outside at 0.25.
+    l.put(0x2C1, 0);
+    l.put(0x2C1, 0);
+    l.draw();
+  } else {
+    l.put(0x065, 1);
+    l.draw();
+    l.put(0x065, 0);
+  }
   l.uniform(20, 1.5f, 0);
   l.draw();
   l.put(0x111, 1);
@@ -169,7 +183,8 @@ static void draw_stop(void *arg) {
   display_quad(f);
   record = f.record(1);
   const int rc = boss::game_frame(s, record.data(), record.size(), 1);
-  constexpr auto stop = "pica: STOP SCISSORTEST_MODE (0x065) frame 1";
+  const auto stop = depth ? "pica: STOP DEPTHMAP_SCALE (0x04D) frame 1"
+                          : "pica: STOP SCISSORTEST_MODE (0x065) frame 1";
   if (backend) {
     TEST(rc == 2 && !strcmp(session_line(s), "Vulkan: frame 1: vertex buffer exhausted"));
     TEST(!session_left_out_draws(s));

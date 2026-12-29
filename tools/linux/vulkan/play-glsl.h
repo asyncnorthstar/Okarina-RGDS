@@ -101,7 +101,7 @@ inline std::string play_glsl(const char *text, bool vertex) {
       continue;
     } else if (line.starts_with("in vec4 pica_o") || line.starts_with("out vec4 pica_o")) {
       body += "layout(location=" + line.substr(line.find("pica_o") + 6, 1) + ") ";
-    } else if (vertex && line.starts_with("void main()")) {
+    } else if (instanced && line.starts_with("void main()")) {
       line.replace(5, 4, "guest_main");
     }
     if (sampler && (line.starts_with("  return texture(") ||
@@ -121,12 +121,10 @@ inline std::string play_glsl(const char *text, bool vertex) {
     }
     body += line + "\n";
   }
-  if (vertex) {
-    body += "void main(){ ";
-    if (instanced)
-      body += "pica_record = gl_InstanceIndex == " + std::to_string(PlayInstances) +
+  if (instanced) {
+    body += "void main(){ pica_record = gl_InstanceIndex == " + std::to_string(PlayInstances) +
               " ? gl_VertexIndex / " + std::to_string(PlayGroupVertices) + " : gl_InstanceIndex; ";
-    body += "guest_main(); gl_Position.z = 0.5*(gl_Position.z+gl_Position.w); }\n";
+    body += "guest_main(); }\n";
   }
   return body;
 }

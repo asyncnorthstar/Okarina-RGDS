@@ -366,11 +366,15 @@ those distinctions. Never persist a process-local program number as identity.
 The shared [converter][converter] prepares GLSL 450 for SPIR-V compilation.
 Regenerate Vulkan snapshots when changing the generated source or bindings.
 It assigns varying locations and three combined image samplers at bindings
-0–2. Binding 3 is a dynamic std140 block shared by the stages. It maps clip
-depth with `z = 0.5 * (z + w)` once. Verify the input convention, reversed
-depth, viewport orientation, row order and uniform offsets on your own
-backend. A second depth conversion or row reversal can look correct in a
-simple scene. Keep offline conversion and live misses on the same code path.
+0–2. Binding 3 is a dynamic std140 block shared by the stages.
+
+The vertex shader negates `z`. Vulkan then clips at the PICA limits
+`−w ≤ z ≤ 0` in guest coordinates. After division by `w`, the viewport
+maps depth from `offset` to `offset − scale`. Both values must be
+in the range [0, 1]. Either value can be larger. A change to either
+value requires a new viewport command.
+
+Keep offline conversion and live misses on the same code path.
 
 ### Persistence and memory
 

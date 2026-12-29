@@ -1,6 +1,8 @@
 // Check indexed fetch, packed and fixed attributes, viewport edges, culling,
 // depth and colour masks from Vulkan readback, including the PICA stop order.
 #include "shader_draw.h"
+#include <math.h>
+#include <initializer_list>
 
 using namespace vt;
 
@@ -21,7 +23,7 @@ const uint32_t kSetup[][2] = {
     {0x203, 0x10}, {0x204, 0x0}, {0x205, 0x100C0000},
     {0x209, kFcram + 0x100 - kBase}, {0x20A, 0x21}, {0x20B, 0x20080000}, {0x2BB, 0x2130},
     {0x040, 2}, {0x041, 0x420000}, {0x043, 0x420000}, {0x068, 3 << 16 | 0x3FE},
-    {0x04C, 1}, {0x04D, 0xBF0000}, {0x04E, 0x3E0000}, {0x06D, 1}, {0x107, 0x1F41},
+    {0x04C, 1}, {0x04D, 0xBE0000}, {0x04E, 0x3E0000}, {0x06D, 1}, {0x107, 0x1F41},
     {0x232, 3}, {0x233, 0x3E}, {0x234, 0xC000}, {0x235, 0x3F0000}};
 const uint16_t kIndices[6] = {3, 5, 4, 6, 5, 3};
 
@@ -65,6 +67,52 @@ void pixels(uint32_t inside) {
       if (value != expected) printf("pixel %u,%u: %08x expected %08x\n", x, y, value, expected);
       CHECK(value == expected);
     }
+}
+
+// Keep depth writes on with the test off. Check coverage independently of
+// the stored D24 value, including the interpolated half of each clipped quad.
+void clipping(pipeline::Pipeline& p) {
+  constexpr float e = 1.f / 1024;
+  struct Span { float left, right; };
+  constexpr Span spans[] = {{.25f, .25f}, {e, e}, {-e, -e}, {0, 0}, {-e, e},
+                            {-1 - e, -1 - e}, {-1 + e, -1 + e}, {-1, -1}, {-1 - e, -1 + e},
+                            {-.25f, -.75f}};
+  struct Map { uint32_t scale, offset; float a, b; };
+  constexpr Map maps[] = {{0xBF0000, 0, -1, 0}, {0xBE0000, 0x3D0000, -.5f, .25f},
+                          {0x3E0000, 0x3E8000, .5f, .75f}, {0x3F0000, 0x3F0000, 1, 1}};
+  for (auto m : maps) for (auto [l, r] : spans) {
+    const float quad[4][3] = {{-1, -1, l}, {-1, 1, l}, {1, 1, r}, {1, -1, r}};
+    memcpy(vram + (kBase + 0x10 + 3 * 12 - pica::kVramPhysical), quad, sizeof quad);
+    memset(vram + 0x20000, 0, 1024);
+    memset(vram + 0x30000, 0xAA, 1024);
+    p.written(kColour, 1024);
+    p.written(0x18030000, 1024);
+    pica::Gpu g;
+    program(g, p);
+    put(g, 0x068, 0);
+    put(g, 0x107, 0x1F00);
+    put(g, 0x04C, 1);
+    put(g, 0x04D, m.scale);
+    put(g, 0x04E, m.offset);
+    go(g, p);
+    CHECK(g.status().stop == pica::Stop::kNone);
+    uint8_t rgba[1024];
+    read_pixels(vram, rgba);
+    for (unsigned y = 0; y < 16; ++y) for (unsigned x = 0; x < 16; ++x) {
+      const float z = l + (r - l) * (x + .5f) / 16;
+      const bool inside = z >= -1 && z <= 0;
+      uint32_t colour, depth;
+      memcpy(&colour, rgba + 4 * (16 * y + x), 4);
+      memcpy(&depth, vram + 0x30000 + 4 * pica::tiled_index(x, 15 - y, 16), 4);
+      if (colour != (inside ? 0x65513E20u : 0u))
+        printf("coverage at %u,%u z=%g scale=%g offset=%g colour=%08x\n", x, y, z, m.a, m.b, colour);
+      CHECK(colour == (inside ? 0x65513E20u : 0u));
+      if (inside) {
+        const double expected = (m.a * z + m.b) * 16777215.0;
+        CHECK(fabs(double(depth & 0xFFFFFF) - expected) <= 1);
+      } else CHECK(depth == 0xAAAAAAAA);
+    }
+  }
 }
 }  // namespace
 
@@ -114,6 +162,18 @@ int main() {
     CHECK((z >> 24) == t.depth);
     if (t.expected == 0x65513E20) CHECK((z & 0xFFFFFF) == 0x800000);
     else CHECK((z & 0xFFFFFF) == (t.depth ? 0xFFFFFF : 0));
+  }
+  clipping(p);
+  // A viewport outside [0,1] needs an extension we do not enable.
+  for (bool offset : {false, true}) {
+    pica::Gpu h;
+    program(h, p);
+    put(h, 0x04C, 1);
+    put(h, 0x04D, 0xBF0000);
+    put(h, 0x04E, offset ? 0xBF0000 : 0x3E0000);
+    draw(h);
+    CHECK(line_is(h.status(), offset ? "pica: STOP DEPTHMAP_OFFSET (0x04E) frame 0"
+                                     : "pica: STOP DEPTHMAP_SCALE (0x04D) frame 0"));
   }
   // An accepted draw prevents switching the target before a flush.
   {

@@ -447,9 +447,10 @@ static int draw_range(DrawContext *ctx, VkCommandBuffer c, int first, int end,
     (void)instanced;
     if (i == first || memcmp(scene.blend[i], scene.blend[i - 1], sizeof scene.blend[i]))
       vkCmdSetBlendConstants(c, scene.blend[i]);
-    const int32_t *vp = scene.viewport[i];
-    if (i == first || memcmp(vp, scene.viewport[i - 1], sizeof scene.viewport[i])) {
-      VkViewport viewport = {vp[0], vp[1], vp[2], vp[3], 0, 1};
+    const int32_t *vp = scene.viewport[i].rect;
+    if (i == first || memcmp(&scene.viewport[i], &scene.viewport[i - 1], sizeof scene.viewport[i])) {
+      VkViewport viewport = {vp[0], vp[1], vp[2], vp[3], scene.viewport[i].min_depth,
+                             scene.viewport[i].max_depth};
       vkCmdSetViewport(c, 0, 1, &viewport);
     }
     int n = use_instances(seq.materials[slot].state) ? instance_count(&ctx->out, i, end) : 1;
@@ -648,7 +649,7 @@ static void submit(int i) {
 // Bytes may change without changing the commands. In overlap mode the
 // CPU writes a different bank until the last submission completes.
 #ifdef PLUS_VULKAN
-typedef uint32_t CommandDraw[14];
+typedef uint32_t CommandDraw[16];
 #else
 typedef uint32_t CommandDraw[6];
 #endif
@@ -790,8 +791,8 @@ static int replay_commands(ReplayTimes *times, int first, int screen) {
     next[i][4] = d->index;
     next[i][5] = d->uniform;
 #ifdef PLUS_VULKAN
-    memcpy(next[i] + 10, scene.blend[i], sizeof scene.blend[i]);
-    memcpy(next[i] + 6, scene.viewport[i], sizeof scene.viewport[i]);
+    memcpy(next[i] + 12, scene.blend[i], sizeof scene.blend[i]);
+    memcpy(next[i] + 6, &scene.viewport[i], sizeof scene.viewport[i]);
 #endif
   }
   size_t bytes = count * sizeof *next;

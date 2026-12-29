@@ -691,7 +691,6 @@ uint32_t vsh_glsl(const Gpu& g, const VshConfig& v, char** source, uint32_t* inp
       "// The PICA200 vertex shader, translated by runtime/pica/vsh.cpp.\n"
       "uniform vec4 c[96];\n"
       "uniform int pica_b;\n"
-      "uniform vec2 pica_depth;\n"
       "uniform vec2 pica_squash;\n");
   for (uint32_t n = 0; n < 16; ++n)
     if (*inputs >> n & 1) put(t, "layout(location = %u) in vec4 v%u;\n", n, n);
@@ -736,10 +735,8 @@ uint32_t vsh_glsl(const Gpu& g, const VshConfig& v, char** source, uint32_t* inp
     put(t, "void f%u_%u();\n", w->fn_at[k], w->fn_num[k]);
   put(t, "void pica_end() {\n");
   for (uint32_t k = 0; k < v.outputs; ++k) put(t, "  pica_o%u = o[%u];\n", k, v.out_reg[k]);
-  // The depth map (GPUREG_DEPTHMAP_*, 3dbrew): depth = scale * z / w + offset, where the PICA
-  // keeps -w <= z <= 0 ("Z should be -1.0..+0.0 to pass near/far clipping", gbatek).
-  // Preserve the measured order of operations. play_glsl() maps the intermediate
-  // z to (z + w) / 2, giving Vulkan scale * p.z + offset * p.w before division.
+  // PICA clips at -w <= z <= 0 (GBATEK, near/far clipping). Negate z for
+  // Vulkan's 0 <= z <= w. The viewport applies DEPTHMAP after division.
   put(t, "  vec4 p = vec4(");
   for (uint32_t c = 0; c < 4; ++c)
     put(t, "%spica_o%u.%c", c ? ", " : "", v.position[c] / 4, kXyzw[v.position[c] % 4]);
@@ -751,8 +748,7 @@ uint32_t vsh_glsl(const Gpu& g, const VshConfig& v, char** source, uint32_t* inp
       ");\n"
       "  if (pica_squash != vec2(0.0))\n"
       "    p.x = (1.0 + pica_squash.x) * p.x + pica_squash.y * p.w;\n"
-      "  gl_Position = vec4(p.xy, 2.0 * pica_depth.x * p.z + (2.0 * pica_depth.y - 1.0) * p.w,"
-      " p.w);\n"
+      "  gl_Position = vec4(p.xy, -p.z, p.w);\n"
       "}\n"
       "void main() {\n"
       "  for (int i = 0; i < 16; ++i) {\n"
