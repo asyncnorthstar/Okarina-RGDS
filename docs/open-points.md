@@ -52,7 +52,33 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   automatic detection, skip, manual retry, offline start and an interrupted
   download. Verify the physical buttons, text layout and return to gameplay
   with the next release. The test used a simulated game launch.
-- **Check the remaining launcher controls.** The maintainer tested the
+- **Bring the launcher animation to 30 FPS on the Plus.** On 2026-12-29
+  the isolated Nachtlicht preview on BananaOS 0.8.1 showed the blue
+  wordmark and moving lights above the three menu actions on two
+  1024×768 panels. With the animated selection arrow, the upper
+  framebuffer changed 19.75 times/s during the countdown and 19.49
+  times/s during the pause message. With only the arrow moving on
+  the lower panel, the upper panel averaged 24.68 updates/s over 17 s.
+  The longest gap was 44.43 ms. Before the arrow, sampling the upper
+  framebuffer gave 19.46 updates/s
+  during the countdown and 19.40 while the pause message was visible.
+  Once the lower panel stopped changing, two samples of 15 and 17 seconds
+  gave 25.00 and 24.85 updates/s. The longest gap was 44.1 ms across
+  those two samples. The launcher used 98.6% of one core in the first.
+- **Check the physical launcher buttons and the smaller panels.** On the
+  Plus the countdown took 2.01 s with the input device open and 2.11 s
+  including display setup. On 2026-12-29 simulated gamepad input through
+  evdev moved the selection with Up and Down, including across both ends
+  of the list. Down paused automatic start. SELECT had no effect.
+  With the revised controls, B returned from Options with Play or
+  Uninstall selected. A on Back, now the last row, did the same.
+  The start screen stayed paused. B cancelled a simulated uninstall
+  prompt and returned to Options. B on the start screen returned to
+  the BananaOS shelf.
+  A recording showed the arrow moving 16 pixels horizontally on each
+  row. The preview did not start a game. Repeat on the RG DS
+  at 640×480 and check the wordmark and lights. Check language selection
+  and the uninstall prompt in Options. The maintainer tested the
   clean Install & Play flow on the Plus on 2026-12-25. On 2026-12-27 an
   isolated US installation on the Plus reached the first frame both after
   Install & Play and on automatic restart. SELECT paused automatic start,
@@ -120,6 +146,12 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
 
 ## Android
 
+- **Check the new launcher controls on RG DS and RG DDS.** The APK builds
+  and host tests cover selection, confirmation and B. On each device,
+  check the moving arrow, Up and Down, A and touch. Use B to go from
+  Storage to Options and then to the start screen. Check that Back is
+  last in Options and that both ways back keep automatic start paused.
+
 - **Android updates on RG DS and RG DDS.** Do a test with the next
   Android release from GitHub. On 2026-12-28, the RG DS did an
   automatic search and a manual search. After the download of v0.0.6,
@@ -167,7 +199,9 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   Interrupt a replacement and recheck the previous game on both volumes.
   With a spare ROM copy, verify keep, cancel and confirmed removal on both
   volumes, including a double tap and a file replaced during confirmation.
-  Check game selection by touch and buttons, import, the animation
+  Check Play, Options and Back by touch and buttons. Verify the three
+  touch rows after a pause and on return from Options. Check both panels
+  on RG DDS, where they have different widths. Check game selection, import, the animation
   on both panels, automatic start and recovery after a cancelled import.
   Verify the existing shared saves with the previous app fully closed.
   Check 60 FPS and motion aiming on first start, 2x in 4:3 on RG DS and 3x in

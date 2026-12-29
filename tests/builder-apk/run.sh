@@ -222,7 +222,7 @@ keytool -genkeypair -keystore "$BUILDER_KEYSTORE" -alias test -storepass:file "$
 keytool -exportcert -keystore "$BUILDER_KEYSTORE" -alias test -storepass:file "$S/password" -file "$S/cert.der"
 pin=$(sha256sum "$S/cert.der" | cut -d' ' -f1)
 cp -R builder-apk "$S/"
-ln -s "$PWD/app" "$PWD/romtool" "$PWD/LICENSE" "$PWD/licenses" "$PWD/tools" "$S/"
+ln -s "$PWD/app" "$PWD/romtool" "$PWD/LICENSE" "$PWD/licenses" "$PWD/site" "$PWD/tools" "$S/"
 sed -i "s/^RELEASE_SHA256=.*/RELEASE_SHA256=$pin/" "$S/builder-apk/build.sh"
 release_fixture() {
   sh "$S/builder-apk/build.sh" "$W/in/template.apk" "$(realpath -m "$1")"

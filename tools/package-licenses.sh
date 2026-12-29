@@ -13,6 +13,8 @@ mkdir -p "$out"
 cp LICENSE "$out/LICENSE"
 {
   cat licenses/Android.txt
+  printf '\n--- Launcher fonts ---\n'
+  cat site/fonts/OFL-cinzel.txt site/fonts/OFL-geist.txt
   printf '\n--- NDK sysroot ---\n'
   cat "$llvm/sysroot/NOTICE"
   printf '\n--- LLVM toolchain ---\n'

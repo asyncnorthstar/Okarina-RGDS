@@ -57,24 +57,45 @@ int show(kms::Device* device, const kms::Panel panels[2], const char* top, const
          uint32_t mask, int timeout_s, const char* input_dir, uint32_t* key, char* err,
          size_t err_size);
 
+// A confirms the selected row. B goes back from any row. Ordinary player
+// messages still wait for one of the keys in their mask.
+struct Selection {
+  static constexpr uint32_t kConfirm = 1u << 0, kBack = 1u << 1;  // A and B in evdev::pad_bit.
+  static constexpr uint32_t kKeys = kConfirm | kBack;
+  int count = 0, index = 0;
+  int64_t paused_at = -1;
+  bool move(const input_event& event, int64_t elapsed);
+};
+
+// The callback receives milliseconds since the start of the wait.
+int wait_for_key(uint32_t mask, int timeout_s, const char* input_dir, uint32_t* key,
+                 void (*redraw)(void*, int64_t) = nullptr, void* data = nullptr,
+                 Selection* selection = nullptr);
+
 // Text on the panels that the program changes while it works (including the first start's
 // progress), without waiting for a key: open() makes and shows a dumb buffer on each panel,
 // draw() redraws them, close() removes them (the panels go off, as after show()). Each text is
 // drawn whole into memory first and then copied into the scanned-out buffer, so a panel shows the
 // old text or the new one, never a cleared one between them.
+// The standalone renderer returns the panel area that changed.
+using Paint = text::Rect (*)(void*, const text::Canvas&, const char*, bool top, int64_t elapsed_ms);
 struct Board {
   kms::Dumb b[2];
   uint32_t* canvas[2] = {nullptr, nullptr};
   bool open = false;
   int64_t opened_ms = 0;
   text::Progress progress;
+  Paint paint = nullptr;
+  void* data = nullptr;
 };
 // False with `err` when the panels cannot be shown (nothing is left made).
 bool board_open(kms::Device* device, const kms::Panel panels[2], Board* board, char* err,
-                size_t err_size);
+                size_t err_size, Paint paint = nullptr, void* data = nullptr,
+                const char* top = "", const char* bottom = "");
 void board_animate(Board* board, const kms::Panel panels[2]);
 void board_finish(Board* board, const kms::Panel panels[2]);
-void board_draw(Board* board, const kms::Panel panels[2], const char* top, const char* bottom);
+void board_draw(Board* board, const kms::Panel panels[2], const char* top, const char* bottom,
+                int64_t elapsed_ms = 0);
 void board_close(kms::Device* device, Board* board);
 
 }  // namespace message

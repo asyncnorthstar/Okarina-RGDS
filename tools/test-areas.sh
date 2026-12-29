@@ -71,7 +71,9 @@ while IFS= read -r p || [ -n "$p" ]; do
     app/src/*/GameImport.java|app/src/*/SharedFolder.java|app/src/*/Look.java|app/src/*/Ui.java|\
     app/src/*/Settings*.java|app/ui/stone-light.jpg|builder-apk/app/*/BuilderScreen.java|\
     LICENSE|licenses/*|tools/package-licenses.sh|tests/app/check-licenses.py) add app builder-apk ;;
-    app/*|tests/app/*|tools/linux/*) add app ;;  # tools/linux: okarina-linux cross-build, checked in tests/app
+    site/fonts/OFL-*.txt) add app builder-apk tools ;;
+    site/fonts/*.woff2) add app tools ;;
+    app/*|tests/app/*|tools/linux/*|tools/launcher-fonts.*) add app ;;
     builder/oot3d_builder/rom.py) add romtool app builder builder-apk ;;  # the build hash tables must agree
     builder/*) add app builder builder-apk ;;  # tests/app signs the template with the Python builder
     tests/builder/*) add builder ;;

@@ -68,6 +68,23 @@ When you first start the game, Okarina prepares Vulkan shaders. This step can ad
 **Keep the handheld on until the game starts.**
 Subsequent starts use the shader cache.
 
+The Android and BananaOS instructions show the launcher controls for **v0.0.7**.
+
+**Development version only (after v0.0.7).** On Android and BananaOS, the new start screen shows the handheld model, installed Okarina version and game region.
+When Okarina prepares the shaders, the bottom screen shows the version and the handheld model.
+
+- In the launcher menus, use **Up** or **Down** on the D-pad to select a row.
+  The triangle points to the selected row. Press **A** to confirm. On Android, you can also tap the row.
+- The countdown starts with **Play** selected. Press **A** to start the game immediately.
+  Press **Up** or **Down** to pause the two-second countdown.
+- To open **Options** from **Play**, press **Down** and then **A**.
+  To change the launcher language, press **A** on **Language** in **Options**.
+- To go back to the previous menu, press **B** or select **Back** and press **A**.
+  **Back** is the last row in **Options**. When you go back from **Options**, automatic start stays paused.
+  On the start screen, **B** or **Back** closes the launcher.
+- To see the next file, press **A** on **Game**.
+  In the Android storage menu, press **A** on **Storage** to see the next location.
+
 ### Android
 
 #### Install the app
@@ -272,9 +289,11 @@ The updater saves the previous launcher as `Okarina.sh.bak` in the same folder.
 <summary>Uninstall Okarina on BananaOS</summary>
 
 1. Open **Okarina**.
-2. Before the game starts, press **Y** for **Uninstall**.
-3. Press **A** to confirm or **B** to cancel.
-4. When the launcher shows **Uninstalled**, delete `Okarina.sh` from the card to remove the shelf entry.
+2. Use the controls for your version.
+   - **v0.0.7** — Before the game starts, press **Y** for **Uninstall**. Press **A** to confirm or **B** to cancel.
+   - **Development version** — Open **Options**. Select **Uninstall** and press **A**.
+     The prompt starts on **Back**. To confirm, select **Uninstall** again and press **A**.
+3. When the launcher shows **Uninstalled**, delete `Okarina.sh` from the card to remove the shelf entry.
 
 Your saves stay in `/data/okarina`.
 
@@ -467,7 +486,8 @@ This project has no affiliation with Nintendo. Nintendo does not endorse it.
 | [Vulkan on Linux and Android](docs/architecture/12-vulkan.md) | Screen presentation, pipeline preparation and frame pacing |
 | [Development](docs/development.md) | Build and test procedures |
 
-To build the BananaOS package, install `libcairo.so.2` and the Nimbus Sans font on the build computer.
+To build the development version for either system, install Cairo, FreeType and HarfBuzz on the build computer.
+For the BananaOS package, also install the Nimbus Sans font.
 Refer to the [Linux package instructions](docs/toolchain.md#linux-bananaos) for the other tools and the build steps.
 
 ### Build the Android game APK with the CLI

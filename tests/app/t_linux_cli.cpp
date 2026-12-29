@@ -324,6 +324,46 @@ int main() {
           "the touchscreen and the lid answer nothing");
     e.type = EV_ABS;
     check(message::answer(evdev::kJoypad, e, a, ay) == 0, "only key events answer");
+
+    message::Selection menu{3};
+    e.type = EV_KEY;
+    for (int code : {BTN_EAST, BTN_SOUTH, BTN_SELECT, BTN_START, BTN_NORTH, BTN_WEST}) {
+      e.code = code;
+      check(!menu.move(e, 80) && menu.paused_at < 0 && menu.index == 0,
+            "face buttons and shortcuts do not move the cursor");
+    }
+    e.code = BTN_DPAD_UP;
+    check(menu.move(e, 150) && menu.index == 2 && menu.paused_at == 150,
+          "up wraps to Back and cancels automatic start");
+    for (int value : {0, 2}) {
+      e.value = value;
+      check(!menu.move(e, 250) && menu.index == 2, "ignore release and repeat");
+    }
+    e.code = BTN_DPAD_DOWN;
+    e.value = 1;
+    check(menu.move(e, 325) && menu.index == 0 && menu.paused_at == 150,
+          "down wraps to Play without resuming the countdown");
+    e.code = BTN_SOUTH;
+    check(message::answer(evdev::kJoypad, e, b, menu.kKeys) == menu.kBack &&
+              menu.kBack != menu.kConfirm && menu.index == 0 && menu.paused_at == 150,
+          "B goes back even when Play is selected and the countdown is paused");
+    for (int value : {0, 2}) {
+      e.value = value;
+      check(!message::answer(evdev::kJoypad, e, b, menu.kKeys),
+            "releasing or holding B cannot go back a second time");
+    }
+    e.value = 1;
+    e.code = BTN_EAST;
+    check(message::answer(evdev::kJoypad, e, a, menu.kKeys) == menu.kConfirm &&
+              !message::answer(evdev::kJoypad, e, y, menu.kKeys),
+          "A confirms the selection and other action shortcuts stay disabled");
+    e.type = EV_ABS;
+    e.code = ABS_HAT0Y;
+    check(menu.move(e, 400) && menu.index == 1, "hat down selects Options");
+    e.value = 0;
+    check(!menu.move(e, 480) && menu.index == 1, "hat neutral keeps the selection");
+    e.value = -1;
+    check(menu.move(e, 500) && menu.index == 0, "hat up selects Play");
   }
   // Mesa's shader cache (spike S44): default <files>/mesa-cache, created; a set environment wins;
   // an uncreatable directory is one line and no cache.

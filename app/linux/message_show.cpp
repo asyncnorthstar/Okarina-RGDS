@@ -22,11 +22,6 @@ namespace message {
 
 namespace {
 
-// Light text on a dark ground; the top's at 4x (38 columns, 14 lines on a 1024x768 panel with a
-// 48-pixel margin), the bottom's keys at 6x.
-constexpr uint32_t kFg = 0x00F0F0E8, kBg = 0x00182030, kKeysFg = 0x00F8D050;
-constexpr int kTopScale = 4, kBottomScale = 6, kMargin = 48;
-
 int64_t now_ms() {
   timespec t;
   clock_gettime(CLOCK_MONOTONIC, &t);
@@ -85,8 +80,7 @@ int show(kms::Device* device, const kms::Panel panels[2], const char* top, const
     }
     const text::Canvas c{b[i].px, int(panels[i].width), int(panels[i].height),
                          int(b[i].pitch / 4)};
-    if (i == 0) text::draw(c, top, kTopScale, kMargin, kFg, kBg);
-    else text::draw(c, bottom, kBottomScale, kMargin, kKeysFg, kBg);
+    text::draw_panel(c, i == 0 ? top : bottom, i == 0);
   }
   for (int i = 0; i < 2; ++i) {
     const int r = kms::dumb_show(device, panels[i], b[i]);
@@ -97,18 +91,31 @@ int show(kms::Device* device, const kms::Panel panels[2], const char* top, const
       return -1;
     }
   }
+  const int result = wait_for_key(mask, timeout_s, input_dir, key);
+  kms::dumb_destroy(device, &b[0]);
+  kms::dumb_destroy(device, &b[1]);
+  return result;
+}
+
+int wait_for_key(uint32_t mask, int timeout_s, const char* input_dir, uint32_t* key,
+                 void (*redraw)(void*, int64_t), void* data, Selection* selection) {
+  *key = 0;
   Input in;
   open_input(input_dir, &in);
   if (in.n == 0) LOG("message: no joypad or home key found under %s", input_dir);
-  const int64_t end = timeout_s > 0 ? now_ms() + int64_t(timeout_s) * 1000 : 0;
+  const int64_t start = now_ms();
+  int64_t limit = int64_t(timeout_s) * 1000;
+  // Keep the frame deadlines relative to the original countdown even if
+  // drawing a frame or processing an unrelated button took some time.
+  constexpr int fps = 30;
+  int64_t next = (1000 + fps - 1) / fps;
   int result = 0;
   while (result == 0) {
-    int wait = -1;
-    if (end != 0) {
-      const int64_t left = end - now_ms();
-      if (left <= 0) break;
-      wait = int(left);
-    }
+    const int64_t elapsed = now_ms() - start;
+    if (limit > 0 && elapsed >= limit) break;
+    int wait = limit > 0 ? int(limit - elapsed) : -1;
+    if (redraw && (wait < 0 || next < limit))
+      wait = next > elapsed ? int(next - elapsed) : 0;
     pollfd p[evdev::Reader::kMaxDevices];
     for (int i = 0; i < in.n; ++i) p[i] = pollfd{in.fd[i], POLLIN, 0};
     const int r = poll(p, nfds_t(in.n), wait);
@@ -118,6 +125,13 @@ int show(kms::Device* device, const kms::Panel panels[2], const char* top, const
       input_event e[16];
       const ssize_t got = read(in.fd[i], e, sizeof e);
       for (ssize_t k = 0; k < got / ssize_t(sizeof e[0]); ++k) {
+        if (selection && in.role[i] == evdev::kJoypad &&
+            selection->move(e[k], now_ms() - start)) {
+          // A move cancels automatic start, even if the player moves back to Play.
+          limit = 0;
+          next = 0;
+          continue;
+        }
         const uint32_t a = answer(in.role[i], e[k], evdev::pad_bit(e[k].code), mask);
         if (a != 0) {
           *key = a;
@@ -126,16 +140,24 @@ int show(kms::Device* device, const kms::Panel panels[2], const char* top, const
         }
       }
     }
+    if (redraw && !result) {
+      const int64_t age = now_ms() - start;
+      if (age >= next && (limit <= 0 || age < limit)) {
+        redraw(data, age);
+        const int64_t frame = age * fps / 1000 + 1;
+        next = (frame * 1000 + fps - 1) / fps;
+      }
+    }
   }
   for (int i = 0; i < in.n; ++i) close(in.fd[i]);
-  kms::dumb_destroy(device, &b[0]);
-  kms::dumb_destroy(device, &b[1]);
   return result;
 }
 
 bool board_open(kms::Device* device, const kms::Panel panels[2], Board* board, char* err,
-                size_t err_size) {
+                size_t err_size, Paint paint, void* data, const char* top, const char* bottom) {
   *board = Board{};
+  board->paint = paint;
+  board->data = data;
   for (int i = 0; i < 2; ++i) {
     board->canvas[i] =
         static_cast<uint32_t*>(malloc(size_t(panels[i].width) * panels[i].height * 4));
@@ -151,7 +173,7 @@ bool board_open(kms::Device* device, const kms::Panel panels[2], Board* board, c
   }
   board->open = true;
   board->opened_ms = now_ms();
-  board_draw(board, panels, "", "");
+  board_draw(board, panels, top, bottom);
   for (int i = 0; i < 2; ++i) {
     const int r = kms::dumb_show(device, panels[i], board->b[i]);
     if (r != 0) {
@@ -163,10 +185,10 @@ bool board_open(kms::Device* device, const kms::Panel panels[2], Board* board, c
   return true;
 }
 
-static void present(Board* board, int i, const text::Canvas& c) {
-  for (int y = 0; y < c.height; ++y)
-    memcpy(board->b[i].px + size_t(y) * (board->b[i].pitch / 4),
-           c.px + size_t(y) * c.stride, size_t(c.width) * 4);
+static void present(Board* board, int i, const text::Canvas& c, text::Rect area) {
+  for (int y = area.y; y < area.y + area.height; ++y)
+    memcpy(board->b[i].px + size_t(y) * (board->b[i].pitch / 4) + area.x,
+           c.px + size_t(y) * c.stride + area.x, size_t(area.width) * 4);
 }
 
 static void animate(Board* board, const kms::Panel panels[2], int finish_ms) {
@@ -176,9 +198,16 @@ static void animate(Board* board, const kms::Panel panels[2], int finish_ms) {
   const text::Canvas bottom{board->canvas[1], bw, bh, bw};
   const int64_t elapsed = now_ms() - board->opened_ms;
   text::sword(top, board->progress, elapsed, finish_ms);
-  text::splash(bottom, text::model(w, h, bw, bh), elapsed);
-  present(board, 0, top);
-  present(board, 1, bottom);
+  const char* model = text::model(w, h, bw, bh);
+  const char* version = getenv("OKARINA_VERSION");
+  char label[128];
+  if (version && *version) {
+    snprintf(label, sizeof label, "%s%s%s", model, *model ? "   /   " : "", version);
+    model = label;
+  }
+  text::splash(bottom, model, elapsed);
+  present(board, 0, top, {0, 0, w, h});
+  present(board, 1, bottom, {0, 0, bw, bh});
 }
 
 void board_animate(Board* board, const kms::Panel panels[2]) {
@@ -195,14 +224,19 @@ void board_finish(Board* board, const kms::Panel panels[2]) {
   }
 }
 
-void board_draw(Board* board, const kms::Panel panels[2], const char* top, const char* bottom) {
+void board_draw(Board* board, const kms::Panel panels[2], const char* top, const char* bottom,
+                int64_t elapsed_ms) {
   if (!board->open) return;
   for (int i = 0; i < 2; ++i) {
     const int w = int(panels[i].width), h = int(panels[i].height);
     const text::Canvas c{board->canvas[i], w, h, w};
-    if (i == 0) text::draw(c, top, kTopScale, kMargin, kFg, kBg);
-    else text::draw(c, bottom, kBottomScale, kMargin, kKeysFg, kBg);
-    present(board, i, c);
+    const char* label = i == 0 ? top : bottom;
+    text::Rect area{0, 0, w, h};
+    if (board->paint)
+      area = board->paint(board->data, c, label, i == 0, elapsed_ms);
+    else
+      text::draw_panel(c, label, i == 0);
+    present(board, i, c, area);
   }
 }
 

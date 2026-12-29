@@ -1,0 +1,32 @@
+// The standalone launcher's software panels. Android supplies a bitmap,
+// BananaOS supplies a staging buffer for its display.
+#pragma once
+
+#include "text.h"
+
+namespace launcher {
+constexpr int kPauseMs = 3000;
+
+struct Home {
+  const char* model;
+  const char* version;
+  const char* region;
+  int language;
+};
+
+// Hit testing uses the same physical pixel rows as the drawing code.
+struct Rows {
+  int y, height, left;
+};
+
+// Home is absent in the installer and the options menu. The countdown runs
+// while paused_ms is negative. The animation clock is independent of it.
+// Each line on the lower panel is an action. A negative selection shows
+// a passive hint instead. A progress value of 0..100 adds a progress bar.
+Rows draw(const text::Canvas& canvas, const char* label, bool top, const Home* home,
+          int64_t elapsed_ms, int paused_ms, int progress = -1, int selected = 0);
+// After the countdown fades, only the pointer needs a new frame.
+text::Rect animate_pointer(const text::Canvas& canvas, Rows rows, int selected, int64_t elapsed_ms);
+void guide(const text::Canvas& canvas, const char* heading, const char* copy,
+           const char* folder, const char* search, const char* note);
+}  // namespace launcher

@@ -7,6 +7,7 @@ import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.os.SystemClock;
+import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
@@ -20,37 +21,42 @@ final class Launcher {
     static native int[] displaySettings(String path, boolean dds);
     private static native int flashDuration();
     private static native String identify(String path);
-    private static native int paint(Bitmap target, boolean top, String label, String[] guide, int phase,
-                                    int done, int total, long elapsed, int finish);
+    private static native void paint(Bitmap target, boolean top, String label, String[] guide,
+                                     String[] home, int language, int paused, int percent, int cursor, int phase, int done,
+                                     int total, long elapsed, int finish, int[] rows);
 
     private final Main app;
     private final SharedPreferences prefs;
+    private final String installedVersion;
     private final Panel[] panels = new Panel[2];
     private final List<File> files = new ArrayList<>();
     private final List<String> regions = new ArrayList<>();
-    private final List<Integer> buttons = new ArrayList<>();
-    private int language, selected;
+    private final List<Runnable> items = new ArrayList<>();
+    private int language, selected, cursor;
     private String model, error = "", invalidName = "", actions = "";
     private boolean automatic, folderUnavailable, waitingForRom;
     private File importRoot;
-    private String[] guide;
+    private String[] guide, home;
     private SharedFolder.Volumes volumes;
     private String[] locations;
     private int locationIndex;
-    private boolean pauseAfterPicker;
-    private Runnable accept;
-    private GameStore.Original original;
+    private boolean pauseAfterPicker, reopenOptions;
+    private Runnable back;
     private Thread verification;
-    private boolean confirmingDelete, showingProgress;
-    // reset() ends the lifetime of every action, even when the next
-    // screen uses the same button or row.
-    private int heldKeys, touchedAction;
+    private int importPercent = -1;
+    // A gesture belongs to the row and screen where it began.
+    private int heldKey, touchedRow = -1, hat;
     private int phase = -1, done, total;
-    private long opened, finished = -1;
+    private long opened, pausedAt, finished = -1;
     private final Runnable play = this::automaticStart;
 
     Launcher(Main app) {
         this.app = app;
+        try {
+            installedVersion = "v" + app.getPackageManager().getPackageInfo(app.getPackageName(), 0).versionName;
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            throw new AssertionError(e);
+        }
         prefs = app.getSharedPreferences("launcher", Context.MODE_PRIVATE);
         int index = java.util.Arrays.asList("en", "de", "fr", "es", "it")
                 .indexOf(Locale.getDefault().getLanguage());
@@ -63,7 +69,9 @@ final class Launcher {
         final boolean top;
         Bitmap frame;
         String label = "";
-        int row;
+        // First row's Y, pitch and text X in bitmap pixels, then the
+        // selection whose pointer can move without repainting the panel.
+        final int[] rows = new int[4];
 
         Panel(Context context, boolean top) {
             super(context);
@@ -75,47 +83,57 @@ final class Launcher {
         @Override protected void onDraw(Canvas canvas) {
             if (frame == null || frame.getWidth() != getWidth() || frame.getHeight() != getHeight()) {
                 frame = Bitmap.createBitmap(getWidth(), getHeight(), Bitmap.Config.ARGB_8888);
+                rows[1] = 0;
                 // The two displays can have different densities. Coordinates
                 // for both drawing and touch are already in physical pixels.
                 frame.setDensity(Bitmap.DENSITY_NONE);
             }
             long now = SystemClock.uptimeMillis();
-            row = paint(frame, top, label, top ? guide : null, phase, done, total, now - opened,
-                        finished < 0 ? -1 : (int)(now - finished));
+            int paused = automatic ? -1 : (int) Math.min(Integer.MAX_VALUE, now - pausedAt);
+            int row = items.isEmpty() ? -1 : cursor;
+            paint(frame, top, label, top ? guide : null, home, language, paused, importPercent, row,
+                    phase, done, total, now - opened, finished < 0 ? -1 : (int)(now - finished), rows);
             canvas.drawBitmap(frame, 0, 0, null);
             if (phase >= 0) postInvalidateDelayed(40);
+            else if (!app.isFinishing() && (top ? home != null : row >= 0))
+                postInvalidateDelayed(Math.max(1, 33 - (SystemClock.uptimeMillis() - now)));
         }
 
         @Override public void onWindowFocusChanged(boolean focused) {
             super.onWindowFocusChanged(focused);
-            if (!focused) cancelGestures();
+            if (!focused) {
+                hat = 0;
+                cancelGestures();
+            }
         }
 
         @Override public boolean onTouchEvent(MotionEvent event) {
-            if (top || row <= 0 || phase >= 0) return true;
-            int y = (int) event.getY() - getHeight() / 16;
-            int index = y < 0 ? -1 : y / row;
-            // Pausing replaces SELECT with START on the same row.
-            int action = index >= 0 && index < buttons.size() ? buttons.get(index) : 0;
+            if (top || rows[1] <= 0 || phase >= 0) return true;
+            int y = (int) event.getY() - rows[0];
+            int index = y < 0 ? -1 : y / rows[1];
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
+                    cancelGestures();
                     pauseCountdown();
-                    touchedAction = action;
+                    if (index >= 0 && index < items.size()) {
+                        cursor = touchedRow = index;
+                        invalidate();
+                    }
                     break;
                 case MotionEvent.ACTION_UP:
-                    boolean matched = action != 0 && action == touchedAction;
-                    touchedAction = 0;
-                    if (matched) press(action);
+                    if (index >= 0 && index == touchedRow) activate(items.get(index));
+                    touchedRow = -1;
                     break;
                 case MotionEvent.ACTION_POINTER_DOWN:
                 case MotionEvent.ACTION_CANCEL:
-                    touchedAction = 0;
+                    touchedRow = -1;
                     break;
             }
             return true;
         }
 
         void show(String text) {
+            if (!label.equals(text)) rows[1] = 0; // Wait for this screen's layout before accepting a tap.
             label = text;
             setVisibility(VISIBLE);
             invalidate();
@@ -133,6 +151,7 @@ final class Launcher {
 
     void pause() {
         if (verification != null) verification.interrupt();
+        hat = 0;
         cancelGestures();
         pauseCountdown();
     }
@@ -140,16 +159,20 @@ final class Launcher {
     private void pauseCountdown() {
         if (automatic) {
             stopTimer();
-            menu();
+            update = null;
+            pausedAt = SystemClock.uptimeMillis();
+            panels[1].invalidate();
         }
     }
 
     private void cancelGestures() {
-        heldKeys = touchedAction = 0;
+        heldKey = 0;
+        touchedRow = -1;
     }
 
     void hide() {
         update = null;
+        hat = 0;
         reset();
         locations = null;
         volumes = null;
@@ -157,42 +180,63 @@ final class Launcher {
         for (Panel p : panels) {
             p.setVisibility(View.GONE);
             p.frame = null;
+            p.rows[1] = 0;
         }
         phase = -1;
         finished = -1;
     }
 
-    private void button(int bit, String caption) {
-        buttons.add(bit);
+    private void item(String caption, Runnable action) {
+        items.add(action);
         actions += (actions.isEmpty() ? "" : "\n") + caption;
+    }
+
+    private void backItem(Runnable action) {
+        back = action;
+        item(words("Back", "Zurück", "Retour", "Volver", "Indietro"), action);
+    }
+
+    private void scanPaused() {
+        pauseAfterPicker = true;
+        app.scanAgain();
+    }
+
+    // Keep the row selected so A can cycle through the available values.
+    private void cycle(String caption, Runnable change) {
+        int row = items.size();
+        item(caption, () -> {
+            change.run();
+            if (locations != null) locationMenu();
+            else menu();
+            cursor = row;
+        });
     }
 
     private void reset() {
         cancelGestures();
-        showingProgress = false;
-        guide = null;
-        original = null;
+        importPercent = -1;
+        guide = home = null;
         waitingForRom = false;
         actions = "";
-        buttons.clear();
-        accept = null;
+        items.clear();
+        back = null;
+        cursor = 0;
     }
 
     private void show(String message) {
-        panels[0].show("OKARINA   /   " + model + (guide == null ? "\n\n" + message : ""));
+        panels[0].show("OKARINA " + installedVersion + "   /   " + model + (guide == null ? "\n\n" + message : ""));
         panels[1].show(actions);
     }
 
     void storage(boolean dds, Runnable request) {
         model = dds ? "RG DDS" : "RG DS";
         reset();
-        button(Input.A, "A  " + words("Allow access", "Zugriff erlauben", "Autoriser", "Permitir", "Consenti"));
-        button(Input.B, "B  " + words("Back", "Zurueck", "Retour", "Volver", "Indietro"));
-        accept = request;
+        item(words("Allow access", "Zugriff erlauben", "Autoriser", "Permitir", "Consenti"), request);
+        backItem(app::finish);
         show("Okarina-RGDS/\n\n" + words(
                 "Allow All files access for your game and saves, then return to Okarina.",
-                "Erlaube den Zugriff auf alle Dateien fuer Spiel und Spielstaende. Kehre dann zu Okarina zurueck.",
-                "Autorisez l'acces a tous les fichiers pour le jeu et les sauvegardes, puis revenez ici.",
+                "Erlaube den Zugriff auf alle Dateien für Spiel und Spielstände. Kehre dann zu Okarina zurück.",
+                "Autorisez l'accès à tous les fichiers pour le jeu et les sauvegardes, puis revenez ici.",
                 "Permite el acceso a todos los archivos para el juego y las partidas. Vuelve a Okarina.",
                 "Consenti accesso a tutti i file per il gioco e i salvataggi, poi torna a Okarina."));
     }
@@ -219,8 +263,8 @@ final class Launcher {
         model = dds ? "RG DDS" : "RG DS";
         reset();
         search();
-        button(Input.Y, "Y  " + storageLabel());
-        button(Input.B, "B  " + words("Back", "Zurueck", "Retour", "Volver", "Indietro"));
+        item(storageLabel(), app::chooseStorage);
+        backItem(app::finish);
         show(locationName(volumeId()) + "\n\n" + reason);
     }
 
@@ -256,7 +300,7 @@ final class Launcher {
                     + " " + words("internal", "intern", "internes", "internos", "interni");
         }
         summary += "\n" + words("Install (excl. ROM)", "Installation (ohne ROM)",
-                "Installation (hors ROM)", "Instalacion (sin ROM)", "Installazione (senza ROM)")
+                "Installation (hors ROM)", "Instalación (sin ROM)", "Installazione (senza ROM)")
                 + "\n" + (onCard ? GameImport.CARD_BYTES / GameImport.MB + " MB SD + " : "")
                 + GameImport.internalBytes(onCard) / GameImport.MB + " MB "
                 + words("internal", "intern", "internes", "internos", "interni");
@@ -277,11 +321,11 @@ final class Launcher {
         String id = locations[locationIndex];
         String saved = volumeId();
         String card = locations.length == 1 ? null : locations[Math.max(1, locationIndex)];
-        String title = words("ROM, game data and saves", "ROM, Spieldaten und Spielstaende", "ROM, jeu et sauvegardes",
+        String title = words("ROM, game data and saves", "ROM, Spieldaten und Spielstände", "ROM, jeu et sauvegardes",
                 "ROM, juego y partidas", "ROM, gioco e salvataggi") + "\n"
                 + spaceSummary(id, card, card == null ? null : volumes.resolve(card), true);
         if (saved != null && !java.util.Arrays.asList(locations).contains(saved)) {
-            title = locationName(saved) + " " + words("unavailable", "nicht verfuegbar",
+            title = locationName(saved) + " " + words("unavailable", "nicht verfügbar",
                     "indisponible", "no disponible", "non disponibile") + "\n" + title;
         } else if (locations.length == 1) {
             title += "\n" + words("No writable SD card", "Keine beschreibbare SD-Karte",
@@ -292,16 +336,21 @@ final class Launcher {
                     "I file non vengono spostati.");
         }
         // Each action must fit a single row for touch hit testing.
-        button(Input.A, "A  " + words("Confirm", "Bestaetigen", "Confirmer", "Confirmar", "Conferma"));
-        if (locations.length > 1)
-            button(Input.R, "L/R  " + storageLabel());
-        button(Input.Y, "Y  " + words("Refresh", "Aktualisieren", "Actualiser", "Actualizar", "Aggiorna"));
-        languageAndExit();
-        accept = () -> {
+        item(words("Confirm", "Bestätigen", "Confirmer", "Confirmar", "Conferma"), () -> {
             prefs.edit().putString("volume", id).apply();
-            pauseAfterPicker = true;
-            app.scanAgain();
-        };
+            scanPaused();
+        });
+        if (locations.length > 1)
+            cycle(storageLabel(), () -> locationIndex = (locationIndex + 1) % locations.length);
+        item(words("Refresh", "Aktualisieren", "Actualiser", "Actualizar", "Aggiorna"), app::chooseStorage);
+        languageItem();
+        backItem(() -> {
+            if (java.util.Arrays.asList(locations).contains(saved)) {
+                // Recheck the volume before returning to its game list.
+                reopenOptions = !files.isEmpty() && files.get(0) == null;
+                scanPaused();
+            } else app.finish();
+        });
         show(title);
     }
 
@@ -309,9 +358,11 @@ final class Launcher {
         return words("Storage", "Speicherort", "Stockage", "Almacenamiento", "Memoria");
     }
 
-    private void languageAndExit() {
-        button(Input.X, "X  " + words("Language", "Sprache", "Langue", "Idioma", "Lingua"));
-        button(Input.B, "B  " + words("Back", "Zurueck", "Retour", "Volver", "Indietro"));
+    private void languageItem() {
+        cycle(words("Language", "Sprache", "Langue", "Idioma", "Lingua"), () -> {
+            language = (language + 1) % 5;
+            prefs.edit().putInt("language", language).apply();
+        });
     }
 
     boolean visible() {
@@ -324,7 +375,7 @@ final class Launcher {
         importRoot = folder.getParentFile();
         if (volumeId() == null)
             prefs.edit().putString("volume", SharedFolder.Volumes.INTERNAL).apply();
-        show(words("Checking game files", "Pruefe Spieldateien", "Verification des jeux",
+        show(words("Checking game files", "Prüfe Spieldateien", "Vérification des jeux",
                    "Verificando archivos", "Verifica file"));
         new Thread(() -> {
             List<File> found = new ArrayList<>();
@@ -362,7 +413,9 @@ final class Launcher {
                 error = last;
                 automatic = installed && !pauseAfterPicker && !folderUnavailable && app.isResumedForLauncher();
                 pauseAfterPicker = false;
-                menu();
+                if (installed && !folderUnavailable && !reopenOptions) showHome();
+                else menu();
+                reopenOptions = false;
                 if (automatic) {
                     panels[0].postDelayed(play, 2000);
                     update = new UpdateDialog(false);
@@ -379,37 +432,31 @@ final class Launcher {
                 card ? importRoot.getUsableSpace() : 0);
         guide = new String[] {
             words("Copy your decrypted ROM (.cci or .3ds) into the folder below. Use a file manager or transfer it from your PC over USB.",
-                    "Kopiere deine entschluesselte ROM (.cci oder .3ds) per USB oder mit dem Dateimanager in den folgenden Ordner.",
-                    "Copiez le fichier .cci ou .3ds dechiffre dans ce dossier par USB ou avec le gestionnaire de fichiers.",
+                    "Kopiere deine entschlüsselte ROM (.cci oder .3ds) per USB oder mit dem Dateimanager in den folgenden Ordner.",
+                    "Copiez le fichier .cci ou .3ds déchiffré dans ce dossier par USB ou avec le gestionnaire de fichiers.",
                     "Copia el archivo .cci o .3ds descifrado en esta carpeta por USB o con el gestor de archivos.",
                     "Copia il file .cci o .3ds decifrato in questa cartella tramite USB o con il gestore file."),
             storage + " / " + SharedFolder.NAME + "/",
-            words("When the copy is complete, return to Okarina. If your game is missing, press A to search again.",
-                    "Kehre nach dem Kopieren zu Okarina zurueck. Falls dein Spiel fehlt, druecke A, um erneut zu suchen.",
-                    "Une fois la copie terminee, revenez dans Okarina. Si le jeu manque, appuyez sur A pour le rechercher.",
-                    "Cuando termine la copia, vuelve a Okarina. Si no aparece el juego, pulsa A para buscarlo.",
-                    "Al termine della copia, torna a Okarina. Se il gioco non appare, premi A per cercarlo."),
-            enough ? words("Supported versions", "Unterstuetzte Versionen", "Versions compatibles",
+            words("After copying, return to Okarina. If your game is missing, select Search again.",
+                    "Kehre nach dem Kopieren zu Okarina zurück. Falls dein Spiel fehlt, wähle Erneut suchen.",
+                    "Après la copie, revenez dans Okarina. Si le jeu manque, choisissez Rechercher.",
+                    "Cuando termine la copia, vuelve a Okarina. Si no aparece el juego, elige Buscar.",
+                    "Al termine della copia, torna a Okarina. Se il gioco non appare, seleziona Cerca."),
+            enough ? words("Supported versions", "Unterstützte Versionen", "Versions compatibles",
                     "Versiones compatibles", "Versioni supportate") + "  USA / EUR / JPN"
-                : words("Low space. Press Y to check storage.", "Zu wenig Platz. Pruefe den Speicher mit Y.",
-                        "Espace insuffisant. Y pour le stockage.", "Falta espacio. Pulsa Y para revisar.",
-                        "Spazio insufficiente. Premi Y per verificare.")
+                : words("Low space. Check storage.", "Zu wenig Platz. Prüfe den Speicherort.",
+                        "Espace insuffisant. Vérifiez le stockage.", "Falta espacio. Revisa la memoria.",
+                        "Spazio insufficiente. Verifica la memoria.")
         };
     }
 
     private final class UpdateDialog {
         final boolean manual;
-        final String current;
         Release offer;
         boolean downloading, ready;
 
         UpdateDialog(boolean manual) {
             this.manual = manual;
-            try {
-                current = "v" + app.getPackageManager().getPackageInfo(app.getPackageName(), 0).versionName;
-            } catch (android.content.pm.PackageManager.NameNotFoundException e) {
-                throw new AssertionError(e);
-            }
         }
 
         boolean active() {
@@ -417,16 +464,16 @@ final class Launcher {
         }
 
         void check() {
-            if (manual) message("GitHub   /   " + current + "\n\n" + words("Checking for updates...",
-                    "Suche Updates...", "Verification...", "Buscando...", "Verifica..."));
+            if (manual) message("GitHub   /   " + words("Checking for updates...",
+                    "Suche Updates...", "Vérification...", "Buscando...", "Verifica..."));
             new Thread(() -> {
                 try {
-                    Release found = Updates.check(current);
+                    Release found = Updates.check(installedVersion);
                     app.runOnUiThread(() -> {
                         if (!active()) return;
                         if (found == null) {
-                            if (manual) message(current + "   /   " + words("Up to date", "Aktuell",
-                                    "A jour", "Al dia", "Aggiornato"));
+                            if (manual) message(words("Up to date", "Aktuell",
+                                    "À jour", "Al día", "Aggiornato"));
                         } else if (manual || !found.tag.equals(prefs.getString("skipUpdate", ""))) {
                             offer = found;
                             if (manual) prompt();
@@ -436,7 +483,7 @@ final class Launcher {
                     android.util.Log.w("Okarina", "Update check failed", e);
                     app.runOnUiThread(() -> {
                         if (active() && manual) message(words("Cannot check for updates.",
-                                "Suche fehlgeschlagen.", "Verification impossible.",
+                                "Suche fehlgeschlagen.", "Vérification impossible.",
                                 "No se pudo verificar.", "Verifica non riuscita."));
                     });
                 }
@@ -445,30 +492,31 @@ final class Launcher {
 
         void message(String text) {
             reset();
-            button(Input.B, "B  " + words("Back", "Zurueck", "Retour", "Volver", "Indietro"));
+            backItem(this::dismiss);
             show(text);
         }
 
         void prompt() {
             reset();
-            button(Input.A, "A  " + words("Update now", "Jetzt aktualisieren", "Mettre a jour", "Actualizar", "Aggiorna"));
-            button(Input.B, "B  " + words("Later", "Spaeter", "Plus tard", "Despues", "Dopo"));
-            button(Input.X, "X  " + words("Skip version", "Version auslassen", "Ignorer la version",
-                    "Saltar version", "Salta versione"));
-            show(words("Update available", "Update verfuegbar", "Mise a jour disponible",
-                    "Actualizacion disponible", "Aggiornamento disponibile") + "\n" + current + " -> "
+            // Only the explicit Later and Skip actions continue automatic start.
+            back = manual ? Launcher.this::menu : Launcher.this::showHome;
+            item(words("Update now", "Jetzt aktualisieren", "Mettre à jour", "Actualizar", "Aggiorna"), this::download);
+            item(words("Later", "Später", "Plus tard", "Después", "Dopo"), this::dismiss);
+            item(words("Skip version", "Version auslassen", "Ignorer la version",
+                    "Saltar versión", "Salta versione"), () -> {
+                prefs.edit().putString("skipUpdate", offer.tag).apply();
+                dismiss();
+            });
+            show(words("Update available", "Update verfügbar", "Mise à jour disponible",
+                    "Actualización disponible", "Aggiornamento disponibile") + "\n" + installedVersion + " -> "
                     + offer.tag + "   (" + ((offer.size + 999999) / 1000000) + " MB)\n\n" + offer.notes);
         }
 
-        void key(int bit) {
-            if (!buttons.contains(bit)) return;
-            if (bit == Input.B || bit == Input.X) {
-                if (bit == Input.X) prefs.edit().putString("skipUpdate", offer.tag).apply();
-                menu();
-                if (!manual && !downloading && app.isResumedForLauncher()) press(Input.A);
-            } else if (bit == Input.A) {
-                if (ready) install();
-                else download();
+        void dismiss() {
+            if (manual) menu();
+            else {
+                showHome();
+                if (!downloading && app.isResumedForLauncher()) app.launchChoice(null);
             }
         }
 
@@ -493,10 +541,10 @@ final class Launcher {
                     android.util.Log.w("Okarina", "Update rejected", e);
                     app.runOnUiThread(() -> {
                         if (active()) message(e instanceof SecurityException
-                                ? words("Different APK signature.", "Andere APK-Signatur.", "Signature APK differente.",
+                                ? words("Different APK signature.", "Andere APK-Signatur.", "Signature APK différente.",
                                         "Firma APK distinta.", "Firma APK diversa.")
-                                : words("Download or check failed.", "Download oder Pruefung fehlgeschlagen.",
-                                        "Echec du telechargement ou du controle.", "Error de descarga o verificacion.",
+                                : words("Download or check failed.", "Download oder Prüfung fehlgeschlagen.",
+                                        "Échec du téléchargement ou du contrôle.", "Error de descarga o verificación.",
                                         "Download o verifica non riusciti."));
                     });
                 }
@@ -505,10 +553,10 @@ final class Launcher {
 
         void installPrompt() {
             reset();
-            button(Input.A, "A  " + words("Install", "Installieren", "Installer", "Instalar", "Installa"));
-            button(Input.B, "B  " + words("Back", "Zurueck", "Retour", "Volver", "Indietro"));
+            item(words("Install", "Installieren", "Installer", "Instalar", "Installa"), this::install);
+            backItem(this::dismiss);
             show("Okarina.apk   " + offer.tag + "\n\n" + words("Allow installation from Okarina in Android.",
-                    "Installation durch Okarina in Android erlauben.", "Autorisez Okarina a installer des applis.",
+                    "Installation durch Okarina in Android erlauben.", "Autorisez Okarina à installer des applis.",
                     "Permite instalar desde Okarina en Android.", "Consenti installazioni da Okarina in Android."));
         }
 
@@ -522,10 +570,11 @@ final class Launcher {
                     return;
                 }
                 app.startActivity(UpdateProvider.install(app));
-                menu();
+                if (manual) menu();
+                else showHome();
             } catch (RuntimeException e) {
                 android.util.Log.w("Okarina", "Cannot start installer", e);
-                message(words("Cannot open installer.", "Installation nicht verfuegbar.",
+                message(words("Cannot open installer.", "Installation nicht verfügbar.",
                         "Installation impossible.", "No se puede instalar.", "Installazione non disponibile."));
             }
         }
@@ -545,8 +594,26 @@ final class Launcher {
         if (update != null && update.offer != null) update.prompt();
         else {
             update = null;
-            press(Input.A);
+            app.launchChoice(null);
         }
+    }
+
+    private String playLabel() {
+        return words("Play", "Spielen", "Jouer", "Jugar", "Gioca");
+    }
+
+    private void showHome() {
+        update = null;
+        if (home == null) opened = pausedAt = SystemClock.uptimeMillis();
+        reset();
+        // The installed game is always first. Leaving the ROM picker
+        // discards its selection, so Play can never start a replacement.
+        selected = 0;
+        home = new String[] {model, installedVersion, regions.get(0)};
+        item(playLabel(), () -> app.launchChoice(null));
+        item(words("Options", "Optionen", "Options", "Opciones", "Opzioni"), this::menu);
+        backItem(app::finish);
+        show("");
     }
 
     private void menu() {
@@ -558,8 +625,8 @@ final class Launcher {
             if (folderUnavailable) {
                 title = location + "\n\n" + words(
                         "Cannot open folder. Check file access.",
-                        "Ordner nicht verfuegbar. Pruefe den Dateizugriff.",
-                        "Dossier inaccessible. Verifiez les autorisations.",
+                        "Ordner nicht verfügbar. Prüfe den Dateizugriff.",
+                        "Dossier inaccessible. Vérifiez les autorisations.",
                         "Carpeta inaccesible. Revisa los permisos.",
                         "Cartella inaccessibile. Verifica i permessi.");
             } else if (error.isEmpty()) {
@@ -585,102 +652,82 @@ final class Launcher {
                         + "\n" + words("Keep a backup of your ROM.", "Bewahre eine Kopie der ROM auf.",
                                 "Gardez une copie de la ROM.", "Guarda una copia de la ROM.",
                                 "Conserva una copia della ROM.");
-            } else if (automatic) {
-                title += "\n\n" + words("Starting automatically...", "Automatischer Start...",
-                        "Demarrage automatique...", "Inicio automatico...", "Avvio automatico...");
             }
             title += "\n\n" + name;
-            button(Input.A, "A  " + (rom == null ? words("Play", "Spielen", "Jouer", "Jugar", "Gioca")
+            item(rom == null ? playLabel()
                     : words("Install & Play", "Installieren + Spielen", "Installer et jouer",
-                            "Instalar y jugar", "Installa e gioca")));
-            accept = () -> app.launchChoice(rom);
+                            "Instalar y jugar", "Installa e gioca"), () -> app.launchChoice(rom));
             if (files.size() > 1)
-                button(Input.R, "L/R  " + words("Game", "Spiel", "Jeu", "Juego", "Gioco")
-                        + "  " + (selected + 1) + "/" + files.size());
+                cycle(words("Game", "Spiel", "Jeu", "Juego", "Gioco")
+                        + "  " + (selected + 1) + "/" + files.size(), () -> selected = (selected + 1) % files.size());
         }
-        button(Input.Y, "Y  " + (guide == null ? storageLabel()
+        item(guide == null ? storageLabel()
                 : words("Change storage", "Speicherort wechseln", "Changer le stockage",
-                        "Cambiar memoria", "Cambia memoria")));
-        languageAndExit();
-        if (automatic) button(Input.SELECT, "SELECT  " + words("Pause", "Pause", "Pause", "Pausa", "Pausa"));
-        else button(Input.START, "START  " + words("Check for updates", "Updates suchen",
-                "Mises a jour", "Buscar actualizaciones", "Cerca aggiornamenti"));
+                        "Cambiar memoria", "Cambia memoria"), app::chooseStorage);
+        languageItem();
+        item(words("Check for updates", "Updates suchen",
+                "Mises à jour", "Buscar actualizaciones", "Cerca aggiornamenti"), () -> {
+            update = new UpdateDialog(true);
+            update.check();
+        });
+        boolean options = !folderUnavailable && !files.isEmpty() && files.get(0) == null;
+        backItem(options ? this::showHome : app::finish);
         show(title);
     }
 
     boolean waitingForRom() { return waitingForRom; }
 
     private void search() {
-        button(Input.A, "A  " + words("Search again", "Erneut suchen", "Rechercher", "Buscar", "Cerca"));
-        accept = app::scanAgain;
+        item(words("Search again", "Erneut suchen", "Rechercher", "Buscar", "Cerca"), app::scanAgain);
+    }
+
+    private void activate(Runnable action) {
+        cancelGestures();
+        action.run();
+    }
+
+    private void move(int direction) {
+        if (items.isEmpty()) return;
+        cancelGestures();
+        pauseCountdown();
+        cursor = Math.floorMod(cursor + direction, items.size());
+        panels[1].invalidate();
     }
 
     boolean key(KeyEvent event) {
         int bit = Input.bit(event.getKeyCode());
         if (bit == 0) return false;
         if (event.isCanceled()) {
-            heldKeys &= ~bit;
+            if (bit == heldKey) heldKey = 0;
         } else if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
-            // Check before pausing so a hidden START cannot open the updater.
-            // L/R share a row. B also keeps the original after installation.
-            boolean available = buttons.contains(bit) || (bit == Input.L && buttons.contains(Input.R))
-                    || (bit == Input.B && original != null);
-            pauseCountdown();
-            if (available && bit != Input.SELECT) heldKeys |= bit;
-        } else if (event.getAction() == KeyEvent.ACTION_UP && (heldKeys & bit) != 0) {
-            heldKeys &= ~bit;
-            press(bit);
+            if (bit == Input.UP || bit == Input.DOWN) {
+                move(bit == Input.UP ? -1 : 1);
+            } else if ((bit == Input.A && !items.isEmpty()) || (bit == Input.B && back != null)) {
+                pauseCountdown();
+                touchedRow = -1;
+                heldKey = bit;
+            }
+        } else if (event.getAction() == KeyEvent.ACTION_UP && bit == heldKey) {
+            activate(bit == Input.B ? back : items.get(cursor));
         }
         return true;
     }
 
-    private void press(int bit) {
-        stopTimer();
-        if (update != null) {
-            update.key(bit);
-            return;
+    // The RG DS sends the D-pad as joystick hat axes. A quick tap can
+    // arrive entirely in the history of one Android motion event.
+    boolean motion(MotionEvent event) {
+        if (!event.isFromSource(InputDevice.SOURCE_JOYSTICK) || event.getAction() != MotionEvent.ACTION_MOVE)
+            return false;
+        int n = event.getHistorySize();
+        for (int i = 0; i <= n; i++) {
+            float y = i == n ? event.getAxisValue(MotionEvent.AXIS_HAT_Y)
+                    : event.getHistoricalAxisValue(MotionEvent.AXIS_HAT_Y, i);
+            int next = Pad.hatBits(0, y);
+            if (next == hat) continue;
+            hat = next;
+            if (hat != 0) move(hat == Input.UP ? -1 : 1);
         }
-        if (bit == Input.START && buttons.contains(Input.START)) {
-            update = new UpdateDialog(true);
-            update.check();
-            return;
-        }
-        if (original != null) {
-            if (bit == Input.A || bit == Input.B) accept.run();
-            else if (bit == Input.X) afterInstall(original, !confirmingDelete);
-            else if (bit == Input.Y && confirmingDelete) {
-                verifyOriginal(original);
-            }
-            return;
-        }
-        if (bit == Input.Y && buttons.contains(Input.Y)) {
-            app.chooseStorage();
-            return;
-        }
-        if (locations != null && (bit == Input.L || bit == Input.R)) {
-            locationIndex = Math.floorMod(locationIndex + (bit == Input.L ? -1 : 1), locations.length);
-        } else if (bit == Input.L && buttons.contains(Input.R)) {
-            selected = (selected + files.size() - 1) % files.size();
-        } else if (!buttons.contains(bit)) {
-            return;
-        } else if (bit == Input.A) {
-            accept.run();
-            return;
-        } else if (bit == Input.B) {
-            if (locations != null && java.util.Arrays.asList(locations).contains(volumeId())) {
-                pauseAfterPicker = true;
-                app.scanAgain();
-            } else if (accept == null) app.cancelImport();
-            else app.finish();
-            return;
-        } else if (bit == Input.R) {
-            selected = (selected + 1) % files.size();
-        } else if (bit == Input.X) {
-            language = (language + 1) % 5;
-            prefs.edit().putInt("language", language).apply();
-        }
-        if (locations != null) locationMenu();
-        else menu();
+        return true;
     }
 
     void imported(File rom) {
@@ -689,28 +736,26 @@ final class Launcher {
 
     void afterInstall(GameStore.Original source, boolean confirm) {
         reset();
-        original = source;
-        confirmingDelete = confirm;
-        accept = () -> app.launchChoice(null);
-        button(Input.A, "A  " + words("Keep and play", "Behalten + Spielen", "Garder et jouer",
-                "Conservar y jugar", "Conserva e gioca"));
+        item(words("Keep and play", "Behalten + Spielen", "Garder et jouer",
+                "Conservar y jugar", "Conserva e gioca"), () -> app.launchChoice(null));
         String title;
         if (confirm) {
-            // A second tap on the same row backs out. Deleting takes a
-            // different button and a different touch target.
-            button(Input.X, "X  " + words("Back", "Zurueck", "Retour", "Volver", "Indietro"));
-            button(Input.Y, "Y  " + words("Delete and play", "Loeschen + Spielen",
-                    "Supprimer et jouer", "Borrar y jugar", "Elimina e gioca"));
+            // A second A press or a second tap on the same row backs out.
+            backItem(() -> afterInstall(source, false));
+            item(words("Delete and play", "Löschen + Spielen",
+                    "Supprimer et jouer", "Borrar y jugar", "Elimina e gioca"), () -> verifyOriginal(source));
+            cursor = 1;
             title = words("Permanently delete the original ROM?",
-                    "Original-ROM endgueltig loeschen?", "Supprimer la ROM definitivement ?",
-                    "Borrar la ROM para siempre ?", "Eliminare la ROM per sempre ?")
+                    "Original-ROM endgültig löschen?", "Supprimer la ROM définitivement ?",
+                    "¿Borrar la ROM para siempre?", "Eliminare la ROM per sempre?")
                     + "\n" + words("Keep a backup for reinstalling.", "Kopie zur Neuinstallation behalten.",
-                            "Gardez une copie pour reinstaller.", "Guarda una copia para reinstalar.",
+                            "Gardez une copie pour réinstaller.", "Guarda una copia para reinstalar.",
                             "Conserva una copia per reinstallare.");
         } else {
-            button(Input.X, "X  " + words("Delete ROM...", "ROM loeschen...", "Supprimer la ROM...",
-                    "Borrar ROM...", "Elimina ROM..."));
-            title = words("Game installed", "Spiel installiert", "Jeu installe", "Juego instalado",
+            back = this::scanPaused;
+            item(words("Delete ROM...", "ROM löschen...", "Supprimer la ROM...",
+                    "Borrar ROM...", "Elimina ROM..."), () -> afterInstall(source, true));
+            title = words("Game installed", "Spiel installiert", "Jeu installé", "Juego instalado",
                     "Gioco installato") + "\n" + words("Original ROM", "Original-ROM", "ROM originale",
                             "ROM original", "ROM originale");
         }
@@ -721,7 +766,7 @@ final class Launcher {
     private void verifyOriginal(GameStore.Original source) {
         reset();
         actions = words("Please wait", "Bitte warten", "Veuillez patienter", "Espera un momento", "Attendi");
-        show(words("Checking original ROM", "Pruefe Original-ROM", "Verification de la ROM originale",
+        show(words("Checking original ROM", "Prüfe Original-ROM", "Vérification de la ROM originale",
                 "Verificando ROM original", "Verifica ROM originale"));
         verification = new Thread(() -> {
             boolean removed = app.removeOriginal(source);
@@ -737,11 +782,11 @@ final class Launcher {
 
     private void removalFailed() {
         reset();
-        button(Input.A, "A  " + words("Continue", "Weiter", "Continuer", "Continuar", "Continua"));
-        accept = () -> app.launchChoice(null);
+        back = this::scanPaused;
+        item(words("Continue", "Weiter", "Continuer", "Continuar", "Continua"), () -> app.launchChoice(null));
         show(words("ROM not deleted. Check file and storage.",
-                "ROM nicht geloescht. Pruefe Datei und Speicher.",
-                "ROM non supprimee. Verifiez fichier et stockage.",
+                "ROM nicht gelöscht. Prüfe Datei und Speicher.",
+                "ROM non supprimée. Vérifiez fichier et stockage.",
                 "ROM no borrada. Revisa archivo y almacenamiento.",
                 "ROM non eliminata. Controlla file e memoria."));
     }
@@ -751,17 +796,17 @@ final class Launcher {
             case "foreign": return words("Another game", "Anderes Spiel", "Autre jeu", "Otro juego", "Altro gioco");
             case "revision": return words("Unsupported revision", "Unbekannte Spielversion",
                     "Version incompatible", "Version incompatible", "Versione non supportata");
-            case "encrypted": return words("Encrypted file", "Datei verschluesselt",
-                    "Fichier chiffre", "Archivo cifrado", "File cifrato");
-            case "stopped": return words("Cancelled", "Abgebrochen", "Annule", "Cancelado", "Annullato");
+            case "encrypted": return words("Encrypted file", "Datei verschlüsselt",
+                    "Fichier chiffré", "Archivo cifrado", "File cifrato");
+            case "stopped": return words("Cancelled", "Abgebrochen", "Annulé", "Cancelado", "Annullato");
             case "write": return words("Cannot save the game. Check available storage.",
-                    "Speichern fehlgeschlagen. Pruefe den freien Speicher.",
-                    "Ecriture impossible. Verifiez l'espace libre.",
+                    "Speichern fehlgeschlagen. Prüfe den freien Speicher.",
+                    "Écriture impossible. Vérifiez l'espace libre.",
                     "No se puede guardar. Comprueba el espacio libre.",
                     "Scrittura non riuscita. Controlla lo spazio libero.");
             default: return words("Check the game file and copy it again.",
-                    "Pruefe die Spieldatei und kopiere sie erneut.",
-                    "Verifiez le fichier et recopiez-le.", "Revisa el archivo y vuelve a copiarlo.",
+                    "Prüfe die Spieldatei und kopiere sie erneut.",
+                    "Vérifiez le fichier et recopiez-le.", "Revisa el archivo y vuelve a copiarlo.",
                     "Controlla il file e copialo di nuovo.");
         }
     }
@@ -769,12 +814,12 @@ final class Launcher {
     void refusal(String kind, File root) {
         reset();
         search();
-        button(Input.B, "B  " + words("Back", "Zurueck", "Retour", "Volver", "Indietro"));
         String message = issue(kind);
         if ("write".equals(kind)) {
             message += "\n\n" + selectedSpace(root);
-            button(Input.Y, "Y  " + storageLabel());
+            item(storageLabel(), app::chooseStorage);
         }
+        backItem(this::menu);
         show(message);
     }
 
@@ -787,32 +832,31 @@ final class Launcher {
             actions = words("Please wait", "Bitte warten", "Veuillez patienter",
                     "Espera un momento", "Attendi") + dots;
             show(words("Finishing installation", "Installation wird abgeschlossen",
-                    "Fin de l'installation", "Finalizando la instalacion", "Completamento installazione")
+                    "Fin de l'installation", "Finalizando la instalación", "Completamento installazione")
                     + dots + "\n\n" + locationName(volumeId()));
             return;
         }
         // Keep a pending Cancel gesture across percentage updates.
-        if (!showingProgress) {
+        if (importPercent < 0) {
             reset();
-            showingProgress = true;
-            button(Input.B, "B  " + words("Cancel", "Abbrechen", "Annuler", "Cancelar", "Annulla"));
+            back = app::cancelImport;
+            item(words("Cancel", "Abbrechen", "Annuler", "Cancelar", "Annulla"), back);
         }
-        int n = Math.min(20, percent / 5);
-        show(words("Checking game", "Pruefe Spiel", "Verification du jeu", "Verificando juego",
-                "Verifica gioco") + "\n\n[" + "####################".substring(0, n)
-                + "--------------------".substring(n) + "] " + percent + "%");
+        importPercent = percent;
+        show(words("Checking game", "Prüfe Spiel", "Vérification du jeu", "Verificando juego",
+                "Verifica gioco"));
     }
 
     void graphics(boolean dds, int stage, int current, int count) {
         if (phase < 0) {
             opened = SystemClock.uptimeMillis();
             reset();
+            panels[1].show((dds ? "RG DDS" : "RG DS") + "   /   " + installedVersion);
         }
         phase = stage;
         done = current;
         total = count;
         panels[0].show("");
-        panels[1].show(dds ? "RG DDS" : "RG DS");
     }
 
     void finishGraphics(Runnable next) {

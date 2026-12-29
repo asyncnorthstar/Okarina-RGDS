@@ -4,11 +4,18 @@ Set up on Fedora 45 on 2026-12-13. Versions are what the tool prints.
 
 ```bash
 sudo dnf install cmake ninja-build gcc-c++ make binutils podman qemu-user qemu-user-static-aarch64 \
-  java-25-openjdk-devel vulkan-loader-devel vulkan-headers mesa-vulkan-drivers glslang python3-cryptography zip tmux rsync
+  java-25-openjdk-devel vulkan-loader-devel vulkan-headers mesa-vulkan-drivers glslang python3-cryptography zip tmux rsync \
+  cairo freetype harfbuzz
 ```
 
 On Debian or Ubuntu, install `libvulkan-dev libvulkan1 mesa-vulkan-drivers glslang-tools`
 for the graphics tests. Run `sh tests/run.sh pica` after building. No window system is required.
+
+The host tests and both device builds use Cairo, FreeType with WOFF2 support and
+HarfBuzz. Install `libcairo2 libfreetype6 libharfbuzz0b` on Debian or Ubuntu.
+The host compiler (`HOSTCXX`, default `c++`) builds the launcher font generator.
+It reads Cinzel and Geist from `site/fonts` and embeds the resulting masks in
+the APK and BananaOS installer. The handheld does not need these font libraries.
 
 | Tool | Version or requirement | Needed by |
 | --- | --- | --- |

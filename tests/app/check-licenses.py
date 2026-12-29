@@ -7,7 +7,8 @@ import zipfile
 sdk = Path(os.environ.get("ANDROID_SDK", Path.home() / "Tools/android-sdk"))
 ndk = Path(os.environ.get("ANDROID_NDK", sdk / "ndk/27.2.12479018"))
 llvm = ndk / "toolchains/llvm/prebuilt/linux-x86_64"
-common = (Path("licenses/Android.txt"), llvm / "sysroot/NOTICE", llvm / "NOTICE")
+common = (Path("licenses/Android.txt"), llvm / "sysroot/NOTICE", llvm / "NOTICE",
+          Path("site/fonts/OFL-cinzel.txt"), Path("site/fonts/OFL-geist.txt"))
 gcc = (Path("licenses/Linux.txt"), Path("licenses/GCC-exception.txt"))
 for package in map(Path, sys.argv[1:]):
     linux = package.is_dir()

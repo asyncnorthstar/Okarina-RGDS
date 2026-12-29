@@ -30,9 +30,10 @@ compile() {
     $GAME_LDFLAGS -static-libstdc++ -static-libgcc -Wl,--no-undefined
 }
 # The standalone installer draws through DRM even before unpacking the loader.
-compile -Os -ffunction-sections -fdata-sections -Wl,--gc-sections -s \
-  -Iapp/jni -Iapp/linux -o "$bin/okarina-ui" app/linux/launcher_ui.cpp app/linux/message.cpp \
-  app/linux/message_show.cpp app/linux/text.cpp app/linux/kms.cpp app/linux/drm_ops.cpp \
+sh tools/launcher-fonts.sh "$bin"
+compile -O2 -ffunction-sections -fdata-sections -Wl,--gc-sections -s \
+  -Iapp/jni -Iapp/linux -I"$bin" -o "$bin/okarina-ui" app/linux/launcher_ui.cpp app/linux/message.cpp \
+  app/linux/message_show.cpp app/linux/text.cpp app/linux/launcher.cpp app/linux/kms.cpp app/linux/drm_ops.cpp \
   app/linux/evdev.cpp -ldrm
 compile -O2 -DROMTOOL_NO_MAIN -Iapp/linux -Iromtool/src -o "$bin/okarina-import" \
   app/linux/import_main.cpp app/linux/import_cache.cpp romtool/src/romtool.cpp -lpthread

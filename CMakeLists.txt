@@ -297,9 +297,20 @@ target_compile_options(app_t_linux_evdev_edges PRIVATE -Wall -Wextra -Werror -fn
 target_link_libraries(app_t_linux_evdev_edges PRIVATE pthread m)
 set_target_properties(app_t_linux_evdev_edges PROPERTIES OUTPUT_NAME t_linux_evdev_edges
                       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/app")
-# okarina-linux's text on a panel (tests/app/t_linux_text.cpp, item 167): the font, wrap, drawing.
-add_executable(app_t_linux_text tests/app/t_linux_text.cpp app/linux/text.cpp)
-target_include_directories(app_t_linux_text PRIVATE app/linux)
+# Use the same wordmark and text masks as the two device builds.
+add_custom_command(
+  OUTPUT "${CMAKE_BINARY_DIR}/launcher-fonts.inc"
+  COMMAND sh tools/launcher-fonts.sh "${CMAKE_BINARY_DIR}"
+  DEPENDS tools/launcher-fonts.sh tools/launcher-fonts.cpp tools/linux/vulkan/hud-cairo.h
+          site/fonts/cinzel-700-latin.woff2 site/fonts/geist-latin.woff2
+  WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+  VERBATIM)
+add_custom_target(launcher_fonts DEPENDS "${CMAKE_BINARY_DIR}/launcher-fonts.inc")
+
+# okarina-linux's text on a panel (tests/app/t_linux_text.cpp): the font, wrap, drawing.
+add_executable(app_t_linux_text tests/app/t_linux_text.cpp app/linux/text.cpp app/linux/launcher.cpp)
+add_dependencies(app_t_linux_text launcher_fonts)
+target_include_directories(app_t_linux_text PRIVATE app/linux "${CMAKE_BINARY_DIR}")
 target_compile_options(app_t_linux_text PRIVATE -Wall -Wextra -Werror -fno-exceptions -fno-rtti)
 set_target_properties(app_t_linux_text PROPERTIES OUTPUT_NAME t_linux_text
                       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/app")

@@ -92,12 +92,14 @@ mkdir -p "$SHADERC"
   libshaderc_combined
 sh tools/compile.sh "$BIN/clang" --target=aarch64-linux-android34 -O2 -g1 -fPIC \
   -Wall -Wextra -Werror -Wno-unused-function -I"$OUT" $VKFLAGS -c "$VK/boss-vk.c" -o "$OUT/vulkan.o"
+sh tools/launcher-fonts.sh build/android-launcher-fonts
 . tools/ndk-link.sh
 ndk_link "$BIN/aarch64-linux-android34-clang++" "$OUT/liboot3d.unstripped.so" \
   "-std=c++20 -O2 -fPIC -Wall -Wextra -Werror -g1 -fno-exceptions -fno-rtti
-   -I runtime/pica -I runtime/pica/replay -I romtool/src -DROMTOOL_NO_MAIN $MODE $VKFLAGS" \
+   -I runtime/pica -I runtime/pica/replay -I romtool/src -Ibuild/android-launcher-fonts
+   -DROMTOOL_NO_MAIN $MODE $VKFLAGS" \
   "-shared -Wl,--no-undefined -landroid -ljnigraphics -llog -laaudio -lvulkan -static-libstdc++" \
-  app/jni/launcher.cpp app/jni/vulkan_android.cpp "$VK/replay-native.cpp" "$VK/play-shader.cpp" "$VK/live-catalog.cpp" \
+  app/jni/launcher.cpp app/linux/launcher.cpp app/jni/vulkan_android.cpp "$VK/replay-native.cpp" "$VK/play-shader.cpp" "$VK/live-catalog.cpp" \
   app/jni/app.cpp app/jni/app_android.cpp app/jni/audio.cpp app/jni/input.cpp app/jni/input_core.cpp \
   app/jni/motion.cpp app/jni/motion_core.cpp app/jni/import.cpp romtool/src/romtool.cpp app/linux/text.cpp $PICA \
   "$OUT/vulkan.o" "$SHADERC/lib/c++_static/arm64-v8a/libshaderc.a"

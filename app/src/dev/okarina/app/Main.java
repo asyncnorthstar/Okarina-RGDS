@@ -1549,6 +1549,7 @@ public final class Main extends Activity {
 
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent e) {
+        if (launcher != null && launcher.visible()) return launcher.motion(e) || super.dispatchGenericMotionEvent(e);
         return Input.motion(e) || super.dispatchGenericMotionEvent(e);
     }
 

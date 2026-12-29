@@ -38,7 +38,8 @@ TPL_DIR=${BUILD:-build}/app-template
 TPL=$TPL_DIR/oot3d-template.apk
 stale=0
 [ -f "$TPL" ] || stale=1
-if [ "$stale" -eq 0 ] && [ -n "$(find LICENSE licenses tools/package-licenses.sh tools/linux/vulkan app runtime/pica runtime/guest runtime/hle runtime/shared tools/build-guest.sh tools/build-guest64.sh tools/ndk-link.sh builder/oot3d_builder/icon.py \
+if [ "$stale" -eq 0 ] && [ -n "$(find LICENSE licenses tools/package-licenses.sh site/fonts tools/launcher-fonts.* \
+      tools/linux/vulkan app runtime/pica runtime/guest runtime/hle runtime/shared tools/build-guest.sh tools/build-guest64.sh tools/ndk-link.sh builder/oot3d_builder/icon.py \
       -type f -newer "$TPL" -print -quit)" ]; then stale=1; fi
 if [ "$stale" -eq 1 ]; then
   sh app/build.sh --template "$TPL_DIR" >"$OUT/template-build.txt" 2>&1 ||
@@ -179,6 +180,6 @@ assert data % 4 == 0, "romfs.bin's data starts at %d, not 4-byte aligned" % data
 print("romfs.bin STORED at data offset %d, %d bytes" % (data, i.file_size))
 PY
 "$BT/zipalign" -c -p 4 "$G/game.apk" || fail "the hand-built APK is not zipaligned"
-python3 -I tests/app/check-licenses.py "$TPL" "$OUT/shell.apk" "$G/game.apk" || fail "license bundle"
+python3 -I tests/app/check-licenses.py "$APK" "$TPL" "$OUT/shell.apk" "$G/game.apk" || fail "license bundle"
 if grep -q ' assets/game/' "$OUT/template.list"; then fail "the template carries game data"; fi
 echo "TEMPLATE CHECK: PASS"

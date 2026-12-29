@@ -599,6 +599,30 @@ superblocks, files and hash tree of the player's decrypted dump. It refuses an
 encrypted dump by name. The importer decompresses `.code` and writes `code.elf`
 (see [The 3DS](02-3ds-hardware.md)). APK signing is separate.
 
+### Launcher screens
+
+The [software renderer](../../app/linux/launcher.cpp) draws both screens
+on Android and BananaOS. The host build converts the website's Cinzel
+wordmark and Geist letters into alpha masks. The installer can draw them
+before it unpacks the game or starts Vulkan. The upper screen uses the
+flight paths from the website to light the wordmark. The lower screen
+shows Play, Options and Back. Android uses the same row positions for
+touch input and text.
+
+A triangle on the left side of the selected row points to the text.
+It moves in the same direction.
+D-pad Up and Down move the selection between rows. Up on the top row
+selects the bottom row. Down on the bottom row selects the top row.
+A confirms the selection. On Android, you can also tap the row.
+
+To go back to the previous menu, press B or select **Back** and press A.
+On the start screen, B or **Back** closes the launcher.
+
+The start screen opens with **Play** selected. Up or Down pauses
+automatic start. **Back** is the last row in **Options**.
+When you go back from **Options**, automatic start stays paused.
+On Android, this also cancels the selection of a replacement ROM.
+
 ### BananaOS installation
 
 Both the dump and `Okarina.sh` stay in `BANANA/roms/3ds` on the card.
@@ -608,7 +632,8 @@ overhead and caches.
 
 1. The shelf script checks for a complete installation of its version under
    `/data/okarina`. If necessary it checks and unpacks its payload in a staging
-   directory. It identifies game candidates by header. L and R select a file.
+   directory. It identifies game candidates by header. A on **Game**
+   selects the next file.
 2. On **Install & Play**, [`okarina-import prepare`](../../app/linux/import_cache.cpp) checks the dump and creates
    `/data/okarina/<build>/code.elf`. It can reuse this import when the dump's
    size and modification time and the ELF's size and digest match the stamp.
@@ -619,11 +644,13 @@ overhead and caches.
    launcher. The game reads RomFS from the dump as needed.
 
 The script remembers the selected filename in `launcher-game`. For a complete
-installation with that game present the countdown lasts two seconds. A starts
-immediately, SELECT pauses the countdown, X changes the launcher language and
-B returns to the shelf. The uninstall option removes the installed program
-and launcher preferences. The build directories and saves remain. Removing
-the shelf entry also requires deleting `Okarina.sh`.
+installation with that game present the countdown lasts two seconds.
+**Play** starts the game immediately. **Back** on the start screen goes
+to the shelf. In **Options**, **Language** changes the launcher language.
+The **Uninstall** prompt starts on **Back**. To remove the installed
+program and launcher preferences, select **Uninstall** again and press A.
+The build directories and saves remain. Removing the shelf entry also
+requires deleting `Okarina.sh`.
 
 ### BananaOS launcher updates
 
@@ -633,7 +660,8 @@ manual update, replace the shelf script and confirm **Replace version**.
 The [development updater](../../tools/linux/banana/update.py) checks for
 releases in the background during automatic start. Only a complete result
 at the end of the countdown can interrupt play. Initial setup and developer
-launches skip the check. SELECT then START checks in the foreground.
+launches skip the check. **Check for updates** in **Options** starts
+the check in the foreground.
 
 It compares numeric release tags, including published pre-releases with a
 Linux package. It gets the size and SHA-256 digest from the release API
@@ -654,9 +682,10 @@ The [Activity](../../app/src/dev/okarina/app/Main.java) requests storage
 access and resolves the shared folder name before the launcher scans
 `Okarina-RGDS`. From API level 30, the [volume picker](../../app/src/dev/okarina/app/Volume.java)
 can also select a mounted, writable removable volume. It stores only the
-volume ID. If the volume is missing, the app returns to the picker before
-creating any directories. Changing volumes leaves each volume's saves in
-place.
+volume ID. In the picker, A on **Storage** selects the next volume.
+**Confirm** saves the selection. If the volume is missing, the app returns
+to the picker before creating any directories. Changing volumes leaves
+each volume's saves in place.
 
 While waiting for a ROM, the launcher scans again on resume. **Search again**
 starts a scan when a USB transfer leaves the app in the foreground.
@@ -686,8 +715,9 @@ Before native import, the import thread records the file identity, size,
 modification time and SHA-256 digest in memory. It reads the whole source
 because the native checks cover only selected regions. Only a successful
 publication offers removal.
-A keeps the ROM. X opens a confirmation and Y permanently removes the file.
-The confirmation uses a different touch row. Before deletion the app checks
+**Keep and play** keeps the ROM. **Delete ROM...** opens a prompt.
+The prompt selects **Back** on the same row as **Delete ROM...**.
+**Delete and play** deletes the source ROM. Before deletion the app checks
 storage access, the selected volume, the installed game stamp and the original
 file attributes again. A worker reads the whole source again and compares
 the digest, then rechecks the file identity, size and modification time.

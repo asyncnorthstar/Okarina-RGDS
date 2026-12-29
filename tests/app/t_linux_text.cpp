@@ -8,6 +8,7 @@
 
 #include <initializer_list>
 
+#include "launcher.h"
 #include "text.h"
 
 namespace {
@@ -98,9 +99,108 @@ int main() {
   check(!*text::model(640, 480, 1024, 768) && !*text::model(800, 600, 800, 600),
         "unknown or mixed modes do not invent a model");
   static uint32_t first[1201 * 768], second[1201 * 768];
+  // The Android upper screen can be wider than its touch panel.
+  for (int w : {640, 1024, 1200}) {
+    const int h = w == 1200 ? 720 : w * 3 / 4, pitch = w + 1;
+    const int bw = w == 1200 ? 960 : w;
+    const text::Canvas top{first, w, h, pitch}, other{second, w, h, pitch};
+    launcher::Home info{w == 1200 ? "RG DDS" : text::model(w, h, w, h), "v0.0.7", "USA", 1};
+    const size_t bytes = size_t(pitch) * h * sizeof(*first);
+    memset(first, 0, bytes);
+    memset(second, 0, bytes);
+    launcher::draw(top, "", true, &info, 0, -1);
+    launcher::draw(other, "", true, &info, 2800, 1000);
+    const size_t header = size_t(pitch) * (h / 7) * sizeof(*first);
+    check(!memcmp(first, second, header), "model and version stay still");
+    check(memcmp(first, second, bytes), "the lights move after automatic start is paused");
+    int blue = 0, glow = 0;
+    for (int y0 = h / 3; y0 < h * 3 / 5; ++y0) {
+      for (int x0 = 0; x0 < w; ++x0) {
+        uint32_t p = second[y0 * pitch + x0];
+        int r = p >> 16, green = (p >> 8) & 255, b = p & 255;
+        if (b > 140 && b > r + 30 && b > green) ++blue;
+        if (green > 165 && green > b + 40 && r > 110) ++glow;
+      }
+    }
+    check(blue > w * h / 50, "the wordmark has a filled steel-blue face");
+    check(glow > 0, "yellow-green fireflies are visible around the letters");
+    info.version = "v0.0.8";
+    info.region = "JPN";
+    launcher::draw(other, "", true, &info, 0, -1);
+    check(memcmp(first, second, header), "the installed version is dynamic");
+    const int footer = (h * 4 / 5) * pitch;
+    check(memcmp(first + footer, second + footer, bytes - footer * sizeof(*first)),
+          "the selected game region is dynamic");
+    launcher::guide(other, "OKARINA v0.0.7", "Copy your game.", "SD / Okarina-RGDS/",
+                    "Return to Okarina.", "USA / EUR / JPN");
+    launcher::draw(other, "Checking game", true, nullptr, 0, -1, 50);
+    const auto* bar = second + (420 * h / 768) * pitch;
+    check(bar[w / 3] == 0x8db5d7 && bar[w * 2 / 3] == 0x33465a,
+          "the import percentage fills the progress bar from the left");
+    for (int j = 0; j < h; ++j)
+      check(!first[j * pitch + w] && !second[j * pitch + w], "upper panel stride");
+
+    const text::Canvas a{first, bw, h, pitch}, b{second, bw, h, pitch};
+    const char* actions = "Spielen\nOptionen\nZurück";
+    memset(first, 0, bytes);
+    memset(second, 0, bytes);
+    const auto rows = launcher::draw(a, actions, false, &info, 0, -1);
+    launcher::draw(b, actions, false, &info, 1200, -1);
+    check(rows.height > 0 && rows.y > 0 && rows.y + 3 * rows.height < h * 4 / 5,
+          "all three hit targets fit above the countdown");
+    for (int i = 0; i < 3; ++i) {
+      int white = 0;
+      for (int j = rows.y + i * rows.height; j < rows.y + (i + 1) * rows.height; ++j)
+        for (int col = rows.left; col < bw; ++col)
+          white += (first[j * pitch + col] >> 16) > 140;
+      check(white > 0, "a visible action label inside each hit target");
+    }
+    check(!memcmp(first, second, footer * sizeof(*first)) && memcmp(first, second, bytes),
+          "the countdown changes independently of the selection");
+    launcher::draw(a, actions, false, &info, 1200, 0);
+    check(!memcmp(first, second, bytes), "the pause transition starts at the last countdown frame");
+    launcher::draw(b, actions, false, &info, 2400, 1200);
+    check(memcmp(first, second, bytes), "the pause message replaces the countdown");
+    launcher::draw(a, actions, false, &info, 4800, 3600);
+    launcher::draw(b, actions, false, &info, 5400, 4200);
+    auto tip = [&](const uint32_t* pixels, int row, int dy = 0) {
+      const auto* line = pixels + (rows.y + row * rows.height + rows.height / 2 + dy) * pitch;
+      for (int col = rows.left - 1; col >= 0; --col)
+        if ((line[col] >> 16) > 150) return col;
+      return -1;
+    };
+    check(tip(first, 0) > 0 && tip(first, 0) < tip(second, 0) &&
+              tip(first, 0, h / 80) < tip(first, 0) && tip(first, 0, -h / 80) < tip(first, 0),
+          "the triangle points right and moves toward the first label");
+    const auto area = launcher::animate_pointer(a, rows, 0, 5400);
+    check(area.width < bw / 8 && area.height < rows.height && !memcmp(first, second, bytes),
+          "a partial redraw matches the full frame without a cursor trail");
+    launcher::draw(b, "Spielen\nOptionen\nZur?ck", false, &info, 5400, 4200);
+    check(memcmp(first, second, bytes), "the umlaut is a separate glyph");
+    for (int row = 1; row < 3; ++row) {
+      const auto moved = launcher::draw(b, actions, false, &info, 5400, 4200, -1, row);
+      check(moved.left == rows.left && tip(second, 0) == -1 && tip(second, row) == tip(first, 0),
+            "the pointer follows the selected row without moving the label column");
+    }
+    const auto more = launcher::draw(b, "Play\nGame\nLanguage\nStorage\nCheck for updates\nBack",
+                                     false, nullptr, 0, -1, -1, 5);
+    check(more.y >= 0 && more.height < rows.height && more.y + 6 * more.height <= h,
+          "the options menu has its own touch layout");
+    const auto keep = launcher::draw(a, "Keep and play\nDelete ROM...", false, nullptr, 0, -1);
+    const auto confirm = launcher::draw(b, "Keep and play\nBack\nDelete and play",
+                                        false, nullptr, 0, -1, -1, 1);
+    check(keep.y == confirm.y && keep.height == confirm.height,
+          "a second tap on Delete ROM hits Back when the confirmation adds a third row");
+    for (int j = 0; j < h; ++j)
+      check(!first[j * pitch + bw] && !second[j * pitch + bw], "lower panel stride");
+  }
   for (int w : {640, 960, 1024}) {
     const int h = w * 3 / 4, pitch = w + 1;
     const char* name = w == 960 ? "RG DDS" : text::model(w, h, w, h);
+    const char* header = "OKARINA v0.0.10   /   BananaOS";
+    const int row = text::draw_panel({first, w, h, pitch}, header, true);
+    check(row > 0 && int(strlen(header)) * text::kCellW * (row / text::kCellH) <= w - 2 * (h / 16),
+          "the launcher version and platform fit on one line");
     memset(first, 0, sizeof first);
     memset(second, 0, sizeof second);
     text::splash({first, w, h, pitch}, name, 0);

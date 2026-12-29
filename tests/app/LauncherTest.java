@@ -1,5 +1,6 @@
 package dev.okarina.app;
 
+import android.os.SystemClock;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
@@ -10,6 +11,7 @@ import static android.view.KeyEvent.*;
 
 final class Input {
     static final int A = 1, B = 2, SELECT = 4, START = 8, L = 512, R = 256, X = 1024, Y = 2048;
+    static final int UP = Pad.UP, DOWN = Pad.DOWN;
     static int bit(int key) { return key; }
 }
 
@@ -40,16 +42,20 @@ final class Main extends android.content.Context {
     void startActivityForResult(android.content.Intent intent, int request) { throw new AssertionError(); }
     void startActivity(android.content.Intent intent) { throw new AssertionError(); }
     final Thread uiThread = Thread.currentThread();
-    int launches, cancellations;
-    void launchChoice(File file) { launches++; }
+    int launches, cancellations, exits, storage;
+    void launchChoice(File file) {
+        assert file == null : "unexpected replacement";
+        launches++;
+    }
     boolean removeOriginal(GameStore.Original source) {
         assert Thread.currentThread() != uiThread : "ROM verification blocked the UI";
         return source.deleteIfUnchanged();
     }
-    File getFilesDir() { throw new AssertionError(); }
-    void scanAgain() { throw new AssertionError(); }
-    void chooseStorage() { throw new AssertionError(); }
-    void finish() { throw new AssertionError(); }
+    File getFilesDir() { return new File("."); }
+    Runnable rescan = () -> { throw new AssertionError("unexpected rescan"); };
+    void scanAgain() { rescan.run(); }
+    void chooseStorage() { storage++; }
+    void finish() { exits++; }
     void cancelImport() { cancellations++; }
     boolean isDestroyed() { return false; }
     boolean isFinishing() { return false; }
@@ -59,37 +65,86 @@ final class Main extends android.content.Context {
 public final class LauncherTest {
     private final Main app = new Main();
     private final Launcher launcher = new Launcher(app);
-    private final View bottom;
+    private final View top, bottom;
+    private final int[] rows;
 
     LauncherTest() throws Exception {
-        launcher.panel(app, 0);
+        top = launcher.panel(app, 0);
         bottom = launcher.panel(app, 1);
-        // Supply the row height normally returned by native paint().
-        var row = bottom.getClass().getDeclaredField("row");
-        row.setAccessible(true);
-        row.setInt(bottom, 100);
+        var field = bottom.getClass().getDeclaredField("rows");
+        field.setAccessible(true);
+        rows = (int[])field.get(bottom);
+    }
+
+    private String label(View panel) throws ReflectiveOperationException {
+        var field = panel.getClass().getDeclaredField("label");
+        field.setAccessible(true);
+        return (String) field.get(panel);
     }
 
     private void key(int action, int bit) {
         if (!launcher.key(new KeyEvent(action, bit, 0, false))) throw new AssertionError(bit);
     }
 
+    private void press(int bit) {
+        key(ACTION_DOWN, bit);
+        key(ACTION_UP, bit);
+    }
+
     private void warning() {
-        key(ACTION_DOWN, Input.X);
-        key(ACTION_UP, Input.X);
+        press(Input.DOWN);
+        press(Input.A);
+    }
+
+    private void hats(float... values) {
+        assert launcher.motion(new MotionEvent(values));
+    }
+
+    private int cursor() throws ReflectiveOperationException {
+        return (int) field("cursor");
+    }
+
+    private void touch(int action, int y) {
+        // Simulate the layout returned by paint(). Its origin differs
+        // from the old text margin and its rows start at 140, 220, 300.
+        rows[0] = 140;
+        rows[1] = 80;
+        bottom.onTouchEvent(new MotionEvent(action, y));
+    }
+
+    private void tap(int y) {
+        touch(MotionEvent.ACTION_DOWN, y);
+        touch(MotionEvent.ACTION_UP, y);
     }
 
     private void touch(int action) {
-        bottom.onTouchEvent(new MotionEvent(action, 300)); // third row
+        touch(action, 300);
     }
 
     private void run(File file) throws Exception {
         Files.write(file.toPath(), new byte[]{1});
         launcher.afterInstall(GameStore.Original.capture(file), false);
-        key(ACTION_DOWN, Input.Y);
         warning();
-        key(ACTION_UP, Input.Y);
-        assert file.exists() : "held Y crossed the warning";
+        assert cursor() == 1 && label(bottom).equals("Keep and play\nBack\nDelete and play");
+        press(Input.A);
+        assert file.exists() && app.launches == 0 && label(bottom).endsWith("Delete ROM...")
+                : "second A must cancel deletion";
+        tap(220);
+        tap(220);
+        assert file.exists() && app.launches == 0 && label(bottom).endsWith("Delete ROM...")
+                : "repeat tap must cancel deletion";
+
+        warning();
+        press(Input.DOWN);
+        press(Input.B);
+        assert file.exists() && app.launches == 0 && label(bottom).endsWith("Delete ROM...")
+                : "B must cancel even with deletion selected";
+
+        key(ACTION_DOWN, Input.A);
+        tap(220);
+        key(ACTION_UP, Input.A);
+        assert file.exists() && app.launches == 0 && label(bottom).endsWith("Delete and play")
+                : "held A crossed the warning";
 
         launcher.afterInstall(GameStore.Original.capture(file), false);
         touch(MotionEvent.ACTION_DOWN);
@@ -97,12 +152,14 @@ public final class LauncherTest {
         touch(MotionEvent.ACTION_UP);
         assert file.exists() : "old touch crossed the warning";
 
-        launcher.key(new KeyEvent(ACTION_DOWN, Input.Y, 1, false));
-        key(ACTION_UP, Input.Y);
+        press(Input.DOWN);
+        assert cursor() == 2;
+        launcher.key(new KeyEvent(ACTION_DOWN, Input.A, 1, false));
+        key(ACTION_UP, Input.A);
         assert file.exists() : "repeat armed deletion";
-        key(ACTION_DOWN, Input.Y);
-        launcher.key(new KeyEvent(ACTION_UP, Input.Y, 0, true));
-        key(ACTION_UP, Input.Y);
+        key(ACTION_DOWN, Input.A);
+        launcher.key(new KeyEvent(ACTION_UP, Input.A, 0, true));
+        key(ACTION_UP, Input.A);
         touch(MotionEvent.ACTION_DOWN);
         touch(MotionEvent.ACTION_CANCEL);
         touch(MotionEvent.ACTION_UP);
@@ -111,38 +168,43 @@ public final class LauncherTest {
         touch(MotionEvent.ACTION_DOWN);
         touch(MotionEvent.ACTION_POINTER_DOWN);
         touch(MotionEvent.ACTION_UP);
-        bottom.onTouchEvent(new MotionEvent(MotionEvent.ACTION_DOWN, 200));
+        touch(MotionEvent.ACTION_DOWN, 220);
         touch(MotionEvent.ACTION_UP);
         assert file.exists() : "second finger or changed row";
 
-        key(ACTION_DOWN, Input.Y);
-        touch(MotionEvent.ACTION_DOWN);
+        key(ACTION_DOWN, Input.A);
+        press(Input.DOWN);
+        key(ACTION_UP, Input.A);
+        assert file.exists() && app.launches == 0 && cursor() == 2 : "A moved to another action";
+        key(ACTION_DOWN, Input.A);
         bottom.onWindowFocusChanged(false);
         bottom.onWindowFocusChanged(true);
-        key(ACTION_UP, Input.Y);
+        key(ACTION_UP, Input.A);
+        touch(MotionEvent.ACTION_DOWN);
+        top.onWindowFocusChanged(false);
+        top.onWindowFocusChanged(true);
         touch(MotionEvent.ACTION_UP);
         assert file.exists() && app.launches == 0 : "focus loss";
 
-        key(ACTION_DOWN, Input.Y);
+        key(ACTION_DOWN, Input.A);
         touch(MotionEvent.ACTION_DOWN);
-        warning(); // Back, then reopen the same warning.
+        tap(220); // Back, then reopen the same warning.
         warning();
-        key(ACTION_UP, Input.Y);
+        key(ACTION_UP, Input.A);
         touch(MotionEvent.ACTION_UP);
-        assert file.exists() : "previous warning";
+        assert file.exists() && label(bottom).endsWith("Delete and play") : "previous warning";
 
-        key(ACTION_DOWN, Input.Y);
+        press(Input.DOWN);
+        key(ACTION_DOWN, Input.A);
         launcher.pause();
-        key(ACTION_UP, Input.Y);
+        key(ACTION_UP, Input.A);
         assert file.exists() : "paused launcher";
 
-        key(ACTION_DOWN, Input.Y);
-        key(ACTION_UP, Input.Y);
-        key(ACTION_DOWN, Input.A);
-        key(ACTION_UP, Input.A);
+        press(Input.A);
+        press(Input.A);
         assert app.launches == 0 : "launched before verification completed";
         app.nextCallback();
-        assert !file.exists() && app.launches == 1 : "fresh Y";
+        assert !file.exists() && app.launches == 1 : "fresh A";
         Files.write(file.toPath(), new byte[]{2});
         launcher.afterInstall(GameStore.Original.capture(file), false);
         warning();
@@ -157,8 +219,8 @@ public final class LauncherTest {
         var stamp = Files.getLastModifiedTime(file.toPath());
         Files.write(file.toPath(), new byte[]{4});
         Files.setLastModifiedTime(file.toPath(), stamp);
-        key(ACTION_DOWN, Input.Y);
-        key(ACTION_UP, Input.Y);
+        press(Input.DOWN);
+        press(Input.A);
         app.nextCallback();
         assert file.exists() && app.launches == 2 : "changed original";
         key(ACTION_DOWN, Input.A);
@@ -166,54 +228,245 @@ public final class LauncherTest {
         assert app.launches == 3 : "continue after failed verification";
 
         launcher.progress(1);
-        key(ACTION_DOWN, Input.B);
+        assert label(bottom).equals("Cancel");
+        key(ACTION_DOWN, Input.A);
         launcher.progress(2);
-        key(ACTION_UP, Input.B);
+        key(ACTION_UP, Input.A);
         assert app.cancellations == 1 : "percentage update lost Cancel";
+        press(Input.B);
+        assert app.cancellations == 2 : "B must cancel the pending import";
+    }
+
+    private Object field(String name) throws ReflectiveOperationException {
+        var field = Launcher.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(launcher);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void home(File folder) throws Exception {
+        launcher.open(folder, false, false);
+        app.nextCallback();
+        assert field("home") == null && launcher.waitingForRom() && top.timer == null;
+        assert label(bottom).startsWith("Search again") : "new installation bypassed the guide";
+        launcher.open(folder, true, false);
+        app.nextCallback();
+        String controls = "Play\nOptions\nBack";
+        assert label(bottom).equals(controls) && top.timer != null && cursor() == 0;
+        String[] home = (String[])field("home");
+        assert home[0].equals("RG DS") && home[1].equals("v0.0.1");
+        Runnable start = top.timer;
+        for (int bit : new int[]{Input.SELECT, Input.START, Input.X, Input.Y, Input.L, Input.R})
+            press(bit);
+        assert cursor() == 0 && label(bottom).equals(controls) && top.timer == start
+                && app.storage == 0 && app.exits == 0 && app.launches == 0 : "legacy shortcut";
+        key(ACTION_DOWN, Input.DOWN);
+        assert top.timer == null && cursor() == 1 && field("home") != null : "pause on navigation";
+        app.nextCallback(); // stale automatic update check
+        key(ACTION_UP, Input.DOWN);
+        launcher.key(new KeyEvent(ACTION_DOWN, Input.DOWN, 1, false));
+        start.run(); // even a late callback must not offer an update
+        assert cursor() == 1 && label(bottom).equals(controls);
+        press(Input.A);
+        assert field("home") == null && label(bottom).equals("Play\nStorage\nLanguage\nCheck for updates\nBack");
+        assert rows[1] == 0 : "old layout still active before the first draw";
+        SystemClock.now = 7000;
+        press(Input.UP);
+        assert cursor() == 4;
+        press(Input.A);
+        assert label(bottom).equals(controls) && top.timer == null && app.exits == 0;
+        assert (long)field("pausedAt") == SystemClock.now : "paused hint started before returning";
+        tap(139);
+        tap(380);
+        assert app.exits == 0 && app.launches == 0 && label(bottom).equals(controls);
+        touch(MotionEvent.ACTION_DOWN, 220);
+        touch(MotionEvent.ACTION_UP, 219);
+        assert app.launches == 0 && label(bottom).equals(controls) : "moved tap selected an action";
+
+        // Add a second choice without calling the native ROM identifier.
+        ((java.util.List<File>)field("files")).add(new File(folder, "other.3ds"));
+        ((java.util.List<String>)field("regions")).add("EUR");
+        tap(220);
+        press(Input.DOWN);
+        press(Input.A);
+        assert label(bottom).startsWith("Install & Play") && label(top).contains("other.3ds");
+        assert cursor() == 1 && label(bottom).contains("2/2");
+        press(Input.A);
+        assert cursor() == 1 && label(bottom).contains("1/2");
+        press(Input.A);
+        tap(540); // Back
+        tap(140);
+        assert app.launches == 1 && app.exits == 0 : "Back failed to restore the installed game";
+        tap(220);
+        tap(380); // Language
+        assert label(bottom).contains("Sprache") && cursor() == 3;
+        press(Input.UP);
+        press(Input.A);
+        assert app.storage == 1;
+        assert label(bottom).endsWith("Updates suchen\nZurück");
+        press(Input.B);
+        assert label(bottom).equals("Spielen\nOptionen\nZurück");
+        tap(300);
+        assert app.exits == 1 : "home Back did not exit";
+        launcher.hide();
+        assert field("home") == null && top.timer == null;
+    }
+
+    private void joystick(File folder) throws Exception {
+        launcher.open(folder, true, false);
+        app.nextCallback();
+        app.nextCallback();
+        assert !launcher.motion(new MotionEvent(MotionEvent.ACTION_MOVE, 0));
+        hats(0, .4f);
+        assert top.timer != null && cursor() == 0;
+        hats(-1, -1, 0);
+        assert top.timer == null && cursor() == 2 : "batched Up must pause and wrap";
+        hats(1, 1);
+        hats(1);
+        assert cursor() == 0 : "held hat repeated";
+        hats(0, 1, 0);
+        assert cursor() == 1;
+        press(Input.A);
+        assert label(bottom).endsWith("Check for updates\nBack");
+        hats(-1);
+        bottom.onWindowFocusChanged(false);
+        bottom.onWindowFocusChanged(true);
+        hats(-1, 0);
+        assert cursor() == 3;
+        press(Input.B);
+        assert top.timer == null && label(bottom).equals("Play\nOptions\nBack");
+        press(Input.UP);
+        press(Input.A);
+        assert app.exits == 1;
+    }
+
+    private void back(File folder) throws Exception {
+        launcher.open(folder, true, false);
+        app.nextCallback();
+        app.nextCallback();
+        press(Input.DOWN);
+        press(Input.A);
+        key(ACTION_DOWN, Input.B);
+        top.onWindowFocusChanged(false);
+        top.onWindowFocusChanged(true);
+        key(ACTION_UP, Input.B);
+        assert label(bottom).endsWith("Check for updates\nBack") : "lost focus must cancel B";
+        key(ACTION_DOWN, Input.A);
+        press(Input.B);
+        key(ACTION_UP, Input.A);
+        assert app.exits == 0 && app.launches == 0 && top.timer == null;
+        assert label(bottom).equals("Play\nOptions\nBack") : "B must leave options";
+        press(Input.B);
+        assert app.exits == 1 : "B on the home screen must exit";
+    }
+
+    private void storage(File folder) throws Exception {
+        SharedFolder.Volumes volumes = new SharedFolder.Volumes(folder);
+        volumes.addCard("sd", new File(folder, "SD"));
+        launcher.open(folder, true, false);
+        app.nextCallback();
+        app.nextCallback();
+        tap(220); // Options
+        tap(220); // Storage
+        assert app.storage == 1;
+        launcher.locations(volumes, true);
+        assert label(bottom).equals("Confirm\nStorage\nRefresh\nLanguage\nBack");
+        press(Input.DOWN);
+        press(Input.A);
+        assert label(top).contains("> SD card sd") && cursor() == 1;
+        press(Input.A);
+        assert label(top).contains("> Internal storage") && cursor() == 1;
+        press(Input.DOWN);
+        press(Input.A);
+        assert app.storage == 2 : "Refresh must rescan storage";
+        app.rescan = () -> {
+            launcher.hide();
+            launcher.open(folder, true, false);
+        };
+        press(Input.B);
+        app.nextCallback();
+        assert top.timer == null && label(bottom).endsWith("Check for updates\nBack")
+                : "B from storage must return to Options";
+        press(Input.B);
+        assert top.timer == null && label(bottom).equals("Play\nOptions\nBack");
     }
 
     private void updates(File folder) throws Exception {
         launcher.open(folder, true, false);
         app.nextCallback(); // scan
+        assert label(top).startsWith("OKARINA v0.0.1   /   RG DS\n") : "installed APK during countdown";
         app.nextCallback(); // automatic check
-        bottom.onTouchEvent(new MotionEvent(MotionEvent.ACTION_DOWN, 500)); // SELECT becomes START
-        bottom.onTouchEvent(new MotionEvent(MotionEvent.ACTION_UP, 500));
+        tap(220); // Options
+        assert label(bottom).endsWith("Check for updates\nBack") && top.timer == null;
+        assert label(top).startsWith("OKARINA v0.0.1   /   RG DS\n") : "installed APK after pause";
         key(ACTION_DOWN, Input.A);
         key(ACTION_UP, Input.A);
         assert app.launches == 1 : "pause tap opened the updater";
 
-        launcher.open(folder, true, false);
+        launcher.open(folder, true, true);
         app.nextCallback();
         app.nextCallback();
-        key(ACTION_DOWN, Input.START); // not visible until the countdown pauses
+        key(ACTION_DOWN, Input.START); // not visible on the home screen
         key(ACTION_UP, Input.START);
         key(ACTION_DOWN, Input.A);
         key(ACTION_UP, Input.A);
         assert app.launches == 2 : "hidden START opened the updater";
 
-        key(ACTION_DOWN, Input.A);
-        bottom.onTouchEvent(new MotionEvent(MotionEvent.ACTION_DOWN, 100));
-        key(ACTION_DOWN, Input.START);
-        key(ACTION_UP, Input.START);
-        key(ACTION_DOWN, Input.B); // Back during the check must not become Later
+        press(Input.DOWN);
+        press(Input.A); // Options
+        press(Input.UP);
+        press(Input.UP);
+        press(Input.A); // Check for updates
+        assert label(bottom).equals("Back");
+        key(ACTION_DOWN, Input.A); // Back during the check must not become Update now
         app.nextCallback(); // manual offer
-        key(ACTION_UP, Input.B);
+        assert label(top).startsWith("OKARINA v0.0.1   /   RG DDS\n") && label(top).contains("v0.0.1 -> v0.0.2")
+                : "the offered update must not replace the installed version";
         key(ACTION_UP, Input.A);
-        bottom.onTouchEvent(new MotionEvent(MotionEvent.ACTION_UP, 100));
-        assert app.launches == 2 : "old input crossed the offer";
+        assert app.launches == 2 && label(bottom).equals("Update now\nLater\nSkip version")
+                : "old input crossed the offer";
 
         key(ACTION_DOWN, Input.A);
-        key(ACTION_DOWN, Input.B);
-        key(ACTION_UP, Input.B); // Later
+        tap(220); // Later
         key(ACTION_UP, Input.A);
         assert app.launches == 2 : "held Update now became Play";
         key(ACTION_DOWN, Input.A);
         key(ACTION_UP, Input.A);
         assert app.launches == 3 : "fresh Play after Later";
+        press(Input.UP);
+        press(Input.UP);
+        press(Input.A);
+        app.nextCallback();
+        assert label(bottom).startsWith("Update now");
+        press(Input.B);
+        assert label(bottom).endsWith("Check for updates\nBack") && app.launches == 3
+                : "B must return to Options after a manual update check";
+        launcher.open(folder, true, true);
+        app.nextCallback();
+        app.nextCallback();
+        top.timer.run();
+        press(Input.B);
+        assert label(bottom).equals("Play\nOptions\nBack") && app.launches == 3 && top.timer == null
+                : "B must pause an automatic update offer without launching";
+        launcher.open(folder, true, true);
+        app.nextCallback();
+        app.nextCallback();
+        top.timer.run();
+        assert field("home") == null && label(top).contains("v0.0.1 -> v0.0.2");
+        press(Input.DOWN);
+        press(Input.A);
+        assert app.launches == 4 : "Later did not continue automatic start";
+        launcher.graphics(true, 0, 0, 0);
+        assert label(bottom).equals("RG DDS   /   v0.0.1") : "installed APK during graphics preparation";
     }
 
     public static void main(String[] args) throws Exception {
+        java.util.Locale.setDefault(java.util.Locale.ENGLISH);
         new LauncherTest().run(File.createTempFile("source", ".cci", new File(args[0])));
+        new LauncherTest().home(new File(args[0], "empty"));
+        new LauncherTest().joystick(new File(args[0], "empty"));
+        new LauncherTest().back(new File(args[0], "empty"));
+        new LauncherTest().storage(new File(args[0], "empty"));
         new LauncherTest().updates(new File(args[0], "empty"));
         System.out.println("PASS launcher gestures");
     }

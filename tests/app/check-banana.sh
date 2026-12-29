@@ -245,9 +245,28 @@ cat >"$W/ui" <<'UI'
 #!/bin/sh
 echo "$*" >>"$W/said"
 if [ "$1" = progress ]; then cat >>"$W/said"; exit 0; fi
-key=$(head -n 1 "$W/keys")
-sed -i '1d' "$W/keys"
-echo "${key:-b}"
+if [ -n "$OKARINA_REGION" ]; then
+  printf '%s %s %s %s %s\n%s\n' "$OKARINA_VERSION" "$OKARINA_REGION" "$OKARINA_LANGUAGE" "$4" "$1" "$3" >>"$W/home"
+fi
+# The first action is the default unless the launcher keeps the focus.
+focus=${OKARINA_FOCUS:-${1%%,*}}
+printf '%s %s\n%s\n' "$1" "$focus" "$3" >>"$W/menus"
+[ "$(printf '%s\n' "$1" | tr ',' '\n' | wc -l)" = "$(printf '%s\n' "$3" | wc -l)" ] || exit 1
+case ",$1," in *",$focus,"*) ;; *) exit 1 ;; esac
+choice=$(head -n 1 "$W/choices")
+sed -i '1d' "$W/choices"
+case $choice in
+  '') exit 1 ;;
+  confirm) echo "$focus" ;;
+  back) echo back ;;
+  home) echo home ;;
+  none)
+    [ "$4" = auto ] || exit 1
+    # Allow the local update fixture the same two seconds as the real menu.
+    if [ -f "$W/asset" ]; then sleep 2; fi
+    echo none ;;
+  *) case ",$1," in *",$choice,"*) echo "$choice" ;; *) exit 1 ;; esac ;;
+esac
 UI
 chmod +x "$W/ui"
 # Never contact GitHub during a synthetic start.
@@ -256,7 +275,9 @@ chmod +x "$W/bin/curl"
 start() {
   cp "$1" "$W/Okarina.sh"
   : >"$W/said"
-  printf '%s\n' "${STUB_KEY:-b}" | tr ' ' '\n' >"$W/keys"
+  : >"$W/home"
+  : >"$W/menus"
+  printf '%s\n' "${STUB_ACTIONS:-back}" | tr ' ' '\n' >"$W/choices"
   (cd / && W="$W" OKARINA_DIR="$O" OKARINA_CONF="$WC" OKARINA_UI="$W/ui" PATH="$W/bin:$PATH" bash "$W/Okarina.sh" ${2:+"$2"} >"$W/out" 2>&1)
 }
 is() {
@@ -278,7 +299,7 @@ with tarfile.open(fileobj=io.BytesIO(data[skip:]), mode='r:gz') as old, tarfile.
         if m.name == 'okarina-import':
             content = imp.read_bytes()
         if m.name == 'okarina-linux':
-            content = b'#!/bin/sh\nprintf "%s\\n" "$@" >"$W/played"\n'
+            content = b'#!/bin/sh\nprintf "%s\\n" "$OKARINA_VERSION" "$@" >"$W/played"\n'
         m.size = len(content)
         new.addfile(m, io.BytesIO(content))
 payload = out.getvalue()
@@ -385,45 +406,81 @@ card_prepare >"$T/result" 2>"$T/log"; rc=$?
 [ "$rc" = 1 ] && [ ! -s "$T/result" ] && grep -q 'the dump is damaged' "$T/log" &&
   ok "matching card metadata cannot hide damage" || no "card damage: rc $rc $(cat "$T/log")"
 cp "$T/exefs.cci" "$W/damaged.cci"
-STUB_KEY=a start "$T/host.sh"; rc=$?
+STUB_ACTIONS='play back' start "$T/host.sh"; rc=$?
 [ "$rc" = 1 ] && grep -q 'Damaged or incomplete' "$W/said" && [ ! -e "$O/VERSION" ] && [ ! -e "$W/played" ] &&
   ok "header alone cannot publish an installation after full verification fails" || no "full verification: $(cat "$W/said")"
 rm "$W/damaged.cci"
 cp "$ROM" "$W/Zelda.3DS"
-STUB_KEY='x b' start "$T/host.sh" && grep -q 'Installieren' "$W/said" && [ ! -e "$O/VERSION" ] &&
-  ok "X changes language and B cancels" || no "language/cancel: $(cat "$W/said")"
-cp "$ROM" "$W/another.cci"
-STUB_KEY='r a' start "$T/host.sh" && grep -q 'Pruefe Spiel' "$W/said" && grep -q '100 %' "$W/said" &&
+STUB_ACTIONS='language back' start "$T/host.sh" && grep -q 'Installieren' "$W/said" &&
+  grep -qx 'play,language,back language' "$W/menus" && [ ! -e "$O/VERSION" ] &&
+  ok "Language changes the text and keeps focus until Back" || no "language/cancel: $(cat "$W/menus")"
+cp "$T/Europe.3ds" "$W/another.cci"
+STUB_ACTIONS='game play' start "$T/host.sh" && grep -q 'Prüfe Spiel' "$W/said" && grep -q '100 %' "$W/said" &&
+  grep -qx 'play,game,language,back game' "$W/menus" &&
+  [ ! -s "$W/home" ] &&
   grep -q 'Zelda.3DS:' "$W/played" && [ -f "$O/VERSION" ] && [ ! -e "$O/.okarina-part" ] &&
+  [ "$(head -n 1 "$W/played")" = "${VA%% *}" ] &&
   [ ! -e "$O/Install Okarina.sh" ] && cmp -s "$WC" "$T/conf0" && keep | cmp -s - "$T/keep0" &&
   ok "pick a game, check it and play without a shelf change" || no "direct launch: $(cat "$W/out" "$W/said")"
 rm -f "$W/played"
-STUB_KEY=none start "$T/host.sh" && grep -q 'Zelda.3DS:' "$W/played" && grep -q 'reused' "$W/said" &&
+STUB_ACTIONS=none start "$T/host.sh" && grep -q 'Zelda.3DS:' "$W/played" && grep -q 'reused' "$W/said" &&
+  grep -Fq "${VA%% *}" "$W/said" && ! grep -Fq "$VA" "$W/said" &&
   ok "warm launch remembers the selection and starts on timeout" || no "warm launch: $(cat "$W/out" "$W/said")"
+home() {
+  printf '%s %s 1 %s play,options,back\nSpielen\nOptionen\nZurück\n' "${VA%% *}" "$1" "$2"
+}
+home USA auto | cmp -s - "$W/home" &&
+  ok "only Play, Options and Back appear during automatic start" || no "home: $(cat "$W/home")"
 rm -f "$W/played"
-STUB_KEY='select none' start "$T/host.sh" && [ ! -e "$W/played" ] && grep -q 'SELECT' "$W/said" &&
-  ok "SELECT stops automatic launch" || no "pause automatic launch"
-STUB_KEY='select start a b' start "$T/host.sh" && grep -q 'Suche fehlgeschlagen' "$W/said" &&
-  ok "manual check reports offline" || no "offline manual check"
+STUB_ACTIONS='options home' start "$T/host.sh" && [ ! -e "$W/played" ] &&
+  [ "$(grep -Fc "${VA%% *}" "$W/said")" = 2 ] &&
+  tail -n 7 "$W/menus" >"$W/options" &&
+  printf 'play,game,language,uninstall,updates,back play\nSpielen\nSpiel  2/2\nSprache\nDeinstallieren\nUpdates suchen\nZurück\n' |
+    cmp -s - "$W/options" &&
+  ok "Options places Back last when switching games is available" || no "options: $(cat "$W/menus")"
+mv "$W/another.cci" "$T/another.cci"
+STUB_ACTIONS='options uninstall back back back' start "$T/host.sh" &&
+  grep -qx 'play,language,uninstall,updates,back play' "$W/menus" &&
+  grep -qx 'play,language,uninstall,updates,back uninstall' "$W/menus" &&
+  [ -f "$O/VERSION" ] && [ ! -e "$W/played" ] && { home USA auto; home USA wait; } | cmp -s - "$W/home" &&
+  ok "Back is last with one game and B cancels uninstall before leaving Options" || no "options: $(cat "$W/menus")"
+mv "$T/another.cci" "$W/another.cci"
+STUB_ACTIONS='options back home' start "$T/host.sh" && [ ! -e "$W/played" ] &&
+  { home USA auto; home USA wait; } | cmp -s - "$W/home" &&
+  ok "Back returns to home without restarting the countdown" || no "paused home: $(cat "$W/home")"
+STUB_ACTIONS='options game back back' start "$T/host.sh" && [ ! -e "$W/played" ] &&
+  { home USA auto; home EUR wait; } | cmp -s - "$W/home" &&
+  ok "a game chosen in options sets the paused home's region" || no "home region: $(cat "$W/home")"
+STUB_ACTIONS='options game back play' start "$T/host.sh" && grep -q 'another.cci:' "$W/played" &&
+  STUB_ACTIONS='options game play' start "$T/host.sh" && grep -q 'Zelda.3DS:' "$W/played" &&
+  ok "Play uses the selection from either screen" || no "Play after game selection"
+rm -f "$W/played"
+STUB_ACTIONS='options updates back back back' start "$T/host.sh" && grep -q 'Suche fehlgeschlagen' "$W/said" &&
+  grep -qx 'play,game,language,uninstall,updates,back updates' "$W/menus" &&
+  { home USA auto; home USA wait; } | cmp -s - "$W/home" &&
+  ok "Back closes the offline message and then Options" || no "offline manual check"
 printf '%s\n' "$W/another.cci" >"$O/launch-once"
 start "$T/host.sh" && grep -q 'another.cci:' "$W/played" && [ ! -s "$W/said" ] && [ ! -e "$O/launch-once" ] &&
   ok "play.sh launches its selected file once without prompting" || no "developer launch"
 mv "$W/Zelda.3DS" "$W/renamed.3DS"
-STUB_KEY='r a' start "$T/host.sh" && grep -q 'renamed.3DS:' "$W/played" &&
+STUB_ACTIONS='game play' start "$T/host.sh" && grep -q 'renamed.3DS:' "$W/played" &&
   ok "a moved game can be selected again" || no "renamed dump"
-for key in b home none; do
-  STUB_KEY="y $key" start "$T/host.sh" && [ -f "$O/VERSION" ] || no "uninstall cancelled by $key"
-done
+STUB_ACTIONS='options uninstall confirm back back' start "$T/host.sh" &&
+  grep -qx 'back,uninstall back' "$W/menus" && grep -q 'Okarina deinstallieren?' "$W/said" &&
+  [ "$(grep -cx 'Deinstallieren' "$W/menus")" = 3 ] && [ -f "$O/VERSION" ] &&
+  ok "a second A cancels uninstall and returns to Options" || no "uninstall default: $(cat "$W/menus")"
+STUB_ACTIONS='options uninstall home' start "$T/host.sh" && [ -f "$O/VERSION" ] ||
+  no "home cancels uninstall"
 sh "$O/install.sh" "$WC" >/dev/null
 if [ "$(id -u)" != 0 ]; then
   chmod 555 "$W/banana"
-  STUB_KEY='y a' start "$T/host.sh"; rc=$?
+  STUB_ACTIONS='options uninstall uninstall back' start "$T/host.sh"; rc=$?
   chmod 755 "$W/banana"
   [ "$rc" = 1 ] && [ -f "$O/pick.sh" ] && [ -f "$O/VERSION" ] &&
     ok "failed legacy cleanup preserves installed programs" || no "legacy cleanup failure"
 fi
-STUB_KEY='y a' start "$T/host.sh" && [ ! -e "$O/VERSION" ] && ! grep -q pick "$WC" &&
-  keep | cmp -s - "$T/keep0" && ok "only Y then A uninstalls, saves and caches stay" || no "confirm uninstall"
+STUB_ACTIONS='options uninstall uninstall back' start "$T/host.sh" && [ ! -e "$O/VERSION" ] && ! grep -q pick "$WC" &&
+  keep | cmp -s - "$T/keep0" && ok "uninstall from options keeps saves and caches" || no "confirm uninstall"
 cp "$T/conf0" "$WC"
 start "$T/A.sh" --install-only && is relA "$VA" && cmp -s "$WC" "$T/conf0" && [ ! -s "$W/said" ] &&
   ok "headless deployment uses no panels or shelf edits" || no "first deployment"
@@ -642,7 +699,7 @@ fixture_builds "$ROM"
 # uninstall preserves the saves, caches and logs present after both launches.
 keep >"$T/before-linux-uninstall"
 sh "$O/install.sh" "$WC" >/dev/null
-STUB_KEY='y a' start "$T/linux/Okarina.sh"
+STUB_ACTIONS='options uninstall uninstall back' start "$T/linux/Okarina.sh"
 [ ! -e "$O/vulkan" ] && [ ! -e "$WC.okarina-state" ] && ! grep -q pick "$WC" && keep | cmp -s - "$T/before-linux-uninstall" &&
   ok "uninstall removes Vulkan and keeps saves" || no "Linux uninstall"
 # Exercise the exact embedded helper with local API responses and a synthetic shelf.
@@ -671,23 +728,44 @@ case "$url" in
 esac
 CURL
 start "$T/local/Okarina.sh" --install-only || no "install update fixture"
-STUB_KEY='start x b' start "$T/local/Okarina.sh" && grep -q 'Release note' "$W/said" &&
+start "$T/newer/Okarina.sh" && grep -Fq 'OKARINA v0.0.9   /   BananaOS' "$W/said" &&
+  ok "a replacement script shows the installed version before confirmation" || no "version before replacement"
+STUB_ACTIONS='updates back back' start "$T/local/Okarina.sh" &&
+  grep -qx 'language,options,updates,back updates' "$W/menus" && [ ! -e "$O/launcher-skip" ] &&
+  ok "B dismisses a manual offer and returns to the picker" || no "manual offer: $(cat "$W/menus")"
+# Simulate an installed game. The automatic offer distinguishes B from choosing Later with A.
+cp "$IMP" "$O/okarina-import"
+cp "$ROM" "$W/update.cci"
+echo update.cci >"$O/launcher-game"
+printf 'touch "$W/played"\n' >"$O/run.sh"
+rm -f "$W/played"
+STUB_ACTIONS='none back back' start "$T/local/Okarina.sh" &&
+  grep -q '^update,later,skip ' "$W/menus" && grep -q ' wait play,options,back$' "$W/home" &&
+  [ ! -e "$W/played" ] && [ ! -e "$O/launcher-skip" ] &&
+  ok "B closes an automatic offer and leaves the start screen paused" || no "automatic offer: $(cat "$W/menus")"
+STUB_ACTIONS='none later' start "$T/local/Okarina.sh" &&
+  grep -q '^update,later,skip ' "$W/menus" && [ -f "$W/played" ] &&
+  ok "Later continues with automatic play" || no "later: $(cat "$W/menus")"
+rm -f "$W/update.cci" "$O/launcher-game"
+cp tools/linux/banana/run.sh "$O/run.sh"
+STUB_ACTIONS='updates skip back' start "$T/local/Okarina.sh" && grep -q 'Release note' "$W/said" &&
   grep -qx 'v0.0.10' "$O/launcher-skip" && ok "skip a newer numeric pre-release" || no "skip: $(cat "$W/said")"
 cp "$W/asset" "$W/download"
 printf Z | dd of="$W/download" conv=notrunc 2>/dev/null
-STUB_KEY='start a a b' start "$T/local/Okarina.sh" && grep -q 'Download failed' "$W/said" &&
+STUB_ACTIONS='updates update back back' start "$T/local/Okarina.sh" && grep -q 'Download failed' "$W/said" &&
   cmp -s "$W/Okarina.sh" "$T/local/Okarina.sh" && [ ! -e "$W/Okarina.sh.bak" ] &&
   ok "wrong digest leaves shelf intact" || no "digest: $(cat "$W/said")"
 head -c -100 "$T/newer/Okarina.sh" >"$W/asset"
 cp "$W/asset" "$W/download"
-STUB_KEY='start a a' start "$T/local/Okarina.sh"; rc=$?
+STUB_ACTIONS='updates update back' start "$T/local/Okarina.sh"; rc=$?
 [ "$rc" = 1 ] && grep -q 'Update failed' "$W/said" &&
   cmp -s "$W/Okarina.sh" "$T/local/Okarina.sh" && grep -q '^v0.0.9 ' "$O/VERSION" &&
   ok "installation failure restores the old launcher" || no "restore: $(cat "$W/out" "$W/said")"
 cp "$T/newer/Okarina.sh" "$W/asset"
 cp "$W/asset" "$W/download"
-STUB_KEY='start a b' start "$T/local/Okarina.sh" && cmp -s "$W/Okarina.sh" "$W/asset" &&
+STUB_ACTIONS='updates update back' start "$T/local/Okarina.sh" && cmp -s "$W/Okarina.sh" "$W/asset" &&
   cmp -s "$W/Okarina.sh.bak" "$T/local/Okarina.sh" && grep -q '^v0.0.10 ' "$O/VERSION" &&
+  grep -Fq 'OKARINA v0.0.10   /   BananaOS' "$W/said" &&
   keep | cmp -s - "$T/before-linux-uninstall" &&
   ok "manual update overrides skip, backs up and restarts" || no "update: $(cat "$W/out" "$W/said")"
 verdict=1
