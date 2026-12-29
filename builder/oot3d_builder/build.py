@@ -11,6 +11,7 @@ and signed; a running romtool step (verif, elf) is not interrupted, so a cancel 
 from __future__ import annotations
 
 import os
+import stat
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -61,8 +62,39 @@ def build(rom_path: Path, out: Path, template: Path, romtool: Path, settings: Se
     apk.check_template(template).close()
     log(f"checking {rom_path.name}")
     step(0.0)
-    info = rom.verify(rom_path, romtool)
+    # romtool runs in separate processes. Give every reader the same private
+    # snapshot, and keep the original open through the last publication check.
+    with rom_path.open("rb") as source, tempfile.TemporaryDirectory(prefix="oot3d-builder-") as work:
+        snapshot = Path(work) / "dump.cci"
+        before = os.fstat(source.fileno())
+        if not stat.S_ISREG(before.st_mode):
+            raise rom.RomError("the ROM must be a regular file")
+        with snapshot.open("wb") as copy:
+            left = before.st_size
+            while left:
+                chunk = source.read(min(left, 1 << 20))
+                if not chunk:
+                    raise rom.RomError("the ROM changed while copying", "verif")
+                copy.write(chunk)
+                left -= len(chunk)
+
+        def unchanged() -> None:
+            current = rom_path.stat()
+            if (not os.path.samestat(before, current) or before.st_size != current.st_size
+                    or before.st_mtime_ns != current.st_mtime_ns or before.st_ctime_ns != current.st_ctime_ns):
+                raise rom.RomError("the ROM changed during the build", "verif")
+
+        unchanged()
+        info = rom.verify(snapshot, romtool)
+        return _assemble(info, out, template, romtool, props, key_dir, log, step, unchanged)
+
+
+def _assemble(info: rom.RomInfo, out: Path, template: Path, romtool: Path, props: bytes,
+              key_dir: Path | None, log: Callable[[str], None], step: Callable[[float], None],
+              unchanged: Callable[[], None]) -> Result:
+    rom_path = info.path
     step(P_CHECKED)
+    unchanged()
     # The launcher icon is the dump's own (its Home Menu icon); without one the template's
     # placeholder stays.
     icon_png = None
@@ -85,6 +117,7 @@ def build(rom_path: Path, out: Path, template: Path, romtool: Path, settings: Se
         with tempfile.TemporaryDirectory(prefix="oot3d-builder-") as work:
             elf = rom.extract_elf(rom_path, romtool, Path(work))
             step(P_EXTRACTED)
+            unchanged()
             copied = 0
 
             def on_copy(n: int) -> None:
@@ -110,6 +143,7 @@ def build(rom_path: Path, out: Path, template: Path, romtool: Path, settings: Se
                 os.fsync(f.fileno())
         os.chmod(tmp, 0o644)
         step(1.0)  # the last point a cancel stops the build: after it the APK is in place
+        unchanged()
         _check_key_output(out, key_file)
         os.replace(tmp, out)
     except BaseException:

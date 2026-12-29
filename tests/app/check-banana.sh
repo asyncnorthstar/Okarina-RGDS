@@ -35,7 +35,7 @@ case "$rc $out" in "0 "[0-9a-f]*" USA") [ ${#out} -eq 68 ] && ok "okarina-import
 out=$("$IMP" id "$T/other.3ds" 2>"$T/err"); rc=$?
 [ "$rc" = 1 ] && [ -z "$out" ] && [ "$(wc -l <"$T/err")" = 1 ] && grep -q "^okarina: .*other.3ds: not Ocarina of Time 3D" "$T/err" \
   && ok "id refuses a foreign dump in one line, exit 1" || no "id on a foreign dump: rc $rc '$out' $(cat "$T/err")"
-# prepare: imported, then reused; a new mtime or a missing stamp imports again; a refusal leaves no stamp.
+# prepare: imported, then reused; a new mtime or a missing stamp imports again; a refusal preserves a working cache.
 mkdir -p "$T/root"
 "$IMP" prepare "$ROM" "$T/root" >"$T/p1" 2>"$T/e1"; r1=$?
 dir=$(sed -n 's/^dir=//p' "$T/p1"); romfs=$(sed -n 's/^romfs=//p' "$T/p1")
@@ -327,7 +327,9 @@ prime_source
   no "hard link: $(cat "$T/log")"
 prime_source
 reject_damage "$T/exefs.cci" "warm cache refuses another dump with matching size and mtime"
-prime_source
+"$IMP" prepare "$T/source.cci" "$T/source-cache" >/dev/null 2>"$T/log" &&
+  grep -q '^import: reused' "$T/log" && ok "a refused dump preserves the previous cache" ||
+  no "previous cache: $(cat "$T/log")"
 cp -p "$T/exefs.cci" "$T/replacement.cci" && mv "$T/replacement.cci" "$T/source.cci" || no "replace dump"
 reject_damage "$T/source.cci" "warm cache refuses a replacement at the same path"
 # Simulate a card whose change time follows mtime. A restored mtime
@@ -335,6 +337,10 @@ reject_damage "$T/source.cci" "warm cache refuses a replacement at the same path
 cc -shared -fPIC -x c -o "$T/card.so" - <<'CARD' || no "build card fixture"
 #include <fcntl.h>
 #include <linux/magic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
 #include <sys/stat.h>
 #include <sys/vfs.h>
 int statfs(const char *path, struct statfs *fs) {
@@ -342,6 +348,10 @@ int statfs(const char *path, struct statfs *fs) {
   return 0;
 }
 int stat(const char *path, struct stat *st) {
+  // Replace the selected path after the ELF has been staged.
+  const char *selected = getenv("TEST_SELECTED");
+  if (selected && !strcmp(path, selected) && access(getenv("TEST_STAGED"), F_OK) == 0)
+    rename(getenv("TEST_OTHER"), selected);
   int rc = fstatat(AT_FDCWD, path, st, 0);
   if (!rc) st->st_ctim = st->st_mtim;
   return rc;
@@ -355,6 +365,16 @@ card_prepare >"$T/card-first" 2>"$T/log" && grep -q '^import: imported' "$T/log"
   no "first card import: $(cat "$T/log")"
 card_dir=$(sed -n 's/^dir=//p' "$T/card-first")
 case "$card_dir" in "$T/source-cache/"?*) ;; *) no "unexpected card directory"; exit 1 ;; esac
+cp "$card_dir/rom.txt" "$T/old-stamp"
+cp "$card_dir/code.elf" "$T/old-elf"
+cp "$ROM" "$T/selected.cci"
+cp "$T/exefs.cci" "$T/switch.cci"
+TEST_SELECTED="$T/selected.cci" TEST_OTHER="$T/switch.cci" TEST_STAGED="$card_dir/import.part/code.elf" \
+  LD_PRELOAD="$T/card.so" "$IMP" prepare "$T/selected.cci" "$T/source-cache" >"$T/result" 2>"$T/log"; rc=$?
+[ "$rc" = 1 ] && [ ! -e "$T/switch.cci" ] && grep -q 'dump changed' "$T/log" &&
+  cmp -s "$card_dir/rom.txt" "$T/old-stamp" && cmp -s "$card_dir/code.elf" "$T/old-elf" &&
+  [ ! -e "$card_dir/import.part" ] && [ ! -e "$card_dir/rom.txt.part" ] &&
+  ok "a path swap before publication preserves the Linux cache" || no "source swap: $(cat "$T/log")"
 ln "$card_dir/code.elf" "$T/original.elf" || no "link original ELF"
 sed -i 's/^romfs .*/romfs 0 1/' "$card_dir/rom.txt"
 card_prepare >"$T/card-next" 2>"$T/log" && cmp -s "$T/card-first" "$T/card-next" &&

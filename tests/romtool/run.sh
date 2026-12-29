@@ -530,7 +530,7 @@ case "$LAST_OUT" in
   *) echo "FAIL: t_romcore: $LAST_OUT"; fail=1 ;;
 esac
 
-# romtool import: the same import from the command line; a refusal leaves no file.
+# romtool import: the same import from the command line; a refusal preserves the last good import.
 rm -rf "$FIX/rc/imp-cli"
 expect 0 "import writes romfs.bin and code.elf" "$ROMTOOL" import "$FIX/rc/aqee.cci" --out "$FIX/rc/imp-cli"
 if [ "$LAST_OUT" = "IMPORT: ok $(( ${range##*:} )) USA" ] && cmp -s "$FIX/rc/imp-cli/code.elf" "$FIX/rc/elf-cli/code.elf"; then
@@ -542,8 +542,9 @@ expect 0 "import names the EUR region" "$ROMTOOL" import "$FIX/rc/aqep.cci" --ou
 [ "$LAST_OUT" = "IMPORT: ok $(( ${range##*:} )) EUR" ] && echo "ok:   import prints EUR for CTR-P-AQEP" || { echo "FAIL: import printed \"$LAST_OUT\""; fail=1; }
 expect 0 "import names the JPN region" "$ROMTOOL" import "$FIX/rc/aqej.cci" --out "$FIX/rc/imp-jpn"
 [ "$LAST_OUT" = "IMPORT: ok $(( ${range##*:} )) JPN" ] && echo "ok:   import prints JPN for CTR-P-AQEJ" || { echo "FAIL: import printed \"$LAST_OUT\""; fail=1; }
+cp -r "$FIX/rc/imp-cli" "$FIX/rc/previous"
 expect 1 "import refuses a changed RomFS block" "$ROMTOOL" import "$FIX/rc/badmerkle.cci" --out "$FIX/rc/imp-cli"
-if [ -z "$(ls -A "$FIX/rc/imp-cli")" ]; then echo "ok:   the refused import left the directory empty"
-else echo "FAIL: a refused import left $(ls "$FIX/rc/imp-cli")"; fail=1; fi
+if diff -r "$FIX/rc/previous" "$FIX/rc/imp-cli"; then echo "ok:   the refused import kept the earlier files"
+else echo "FAIL: a refused import changed the earlier files"; fail=1; fi
 
 area_done romtool

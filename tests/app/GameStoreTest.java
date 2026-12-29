@@ -72,6 +72,14 @@ public final class GameStoreTest {
         Path replacement = Files.writeString(root.resolve("new.3ds"), "original");
         Files.setLastModifiedTime(replacement, Files.getLastModifiedTime(rom));
         Files.move(replacement, rom, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        Files.createDirectory(staged);
+        Path rejected = sd.prepareData().toPath().resolve("romfs.bin");
+        Files.writeString(rejected, "staged");
+        Files.writeString(staged.resolve("code.elf"), "pending");
+        Files.writeString(staged.resolve("stamp"), "pending");
+        if (sd.publish(source) || Files.exists(rejected) || Files.exists(staged.resolve("code.elf"))
+                || Files.exists(staged.resolve("stamp")) || !Files.readString(data).equals("two"))
+            throw new AssertionError("a replacement before publication changed the installed game");
         if (source.deleteIfUnchanged() || !Files.readString(rom).equals("original"))
             throw new AssertionError("removed another file with the same size and timestamp");
         source = GameStore.Original.capture(rom.toFile());

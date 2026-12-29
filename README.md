@@ -486,6 +486,8 @@ Run the commands from the repository root.
    ```
 
 3. Replace `game.cci` with the path to your game file.
+   In the development version, the CLI makes a temporary copy of your game file.
+   Make sure that the temporary directory has sufficient disk space for this copy.
    The CLI validates the file before it builds the APK.
 
    ```bash

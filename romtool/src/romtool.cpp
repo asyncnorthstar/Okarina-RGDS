@@ -35,6 +35,7 @@
 #include <unistd.h>
 
 #include "romcore.h"
+#include "romsource.h"
 #include "sha256.h"
 
 namespace fs = std::filesystem;
@@ -424,8 +425,13 @@ struct ChainResult {
 // hash tree did not confirm. A failed write is kept in `error` (errno's words).
 struct Level3Sink {
   int fd = -1;
+  Sha256* hash = nullptr;
   std::string error;
   bool write(const uint8_t* p, size_t n) {
+    if (hash) {
+      hash->update(p, n);
+      return true;
+    }
     while (n > 0) {
       const ssize_t w = ::write(fd, p, n);
       if (w < 0 && errno == EINTR) continue;
@@ -1810,7 +1816,8 @@ struct ElfBuilt {
 // nothing but load()'s report lines, and those only when !quiet: the CLI's elf prints from `b`,
 // the import (romcore::write_code_elf) prints nothing.
 bool build_elf(const char* path, const fs::path& out, uint32_t base, bool quiet, ElfBuilt& b,
-               std::string& err, const char* name = "code.elf") {
+               std::string& err, const char* name = "code.elf",
+               const std::string* expected_build = nullptr) {
   std::FILE* f = nullptr;
   Loaded l;
   Report r;
@@ -1826,6 +1833,11 @@ bool build_elf(const char* path, const fs::path& out, uint32_t base, bool quiet,
   bool compressed = false;
   if (!load_code_image(f, l, &buf, &stored_buf, &compressed, &err)) {
     std::fclose(f);
+    return false;
+  }
+  if (expected_build && sha256_hex(stored_buf.data(), stored_buf.size()) != *expected_build) {
+    std::fclose(f);
+    err = ".code changed after verification";
     return false;
   }
   b.was_compressed = compressed;  // only for an image that decoded
@@ -2219,10 +2231,10 @@ romcore::Check import_rom(const char* path, const char* out_dir, romcore::Progre
   const fs::path dir(out_dir), data(data_dir ? data_dir : out_dir);
   const fs::path romfs = data / "romfs.bin", romfs_part = data / "romfs.bin.part";
   const fs::path elf = dir / "code.elf", elf_part = dir / "code.elf.part";
-  // Nothing of an earlier import survives, whole or half: the caller's stamp is gone with it.
+  // Only the staging files belong to this attempt.
   const auto clear = [&] {
     std::error_code ec;
-    for (const fs::path& p : {romfs, romfs_part, elf, elf_part}) fs::remove(p, ec);
+    for (const fs::path& p : {romfs_part, elf_part}) fs::remove(p, ec);
   };
   const auto refuse = [&](Kind k, const std::string& why) {
     clear();
@@ -2232,10 +2244,12 @@ romcore::Check import_rom(const char* path, const char* out_dir, romcore::Progre
     return c;
   };
   clear();
+  romcore::PinnedRom source(path);
+  if (source.version.empty()) return refuse(Kind::unreadable, "cannot open the ROM");
   Level3Sink sink;
   sink.fd = ::open(romfs_part.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
   if (sink.fd < 0) return refuse(Kind::write, "romfs.bin.part: " + std::string(std::strerror(errno)));
-  romcore::Check c = check_rom(path, fn, ctx, &sink);
+  romcore::Check c = check_rom(source.path.c_str(), fn, ctx, &sink);
   const bool synced = c.kind == Kind::ok && ::fsync(sink.fd) == 0;
   std::string sync_error = synced ? "" : std::strerror(errno);
   const bool closed = ::close(sink.fd) == 0;
@@ -2249,15 +2263,13 @@ romcore::Check import_rom(const char* path, const char* out_dir, romcore::Progre
   ElfBuilt b;
   std::string err;
   // 0x00100000: the 3DS's code address, `romtool elf`'s default --base.
-  if (!build_elf(path, dir, 0x00100000, true, b, err, "code.elf.part"))
+  if (source.changed()) return refuse(Kind::verif, "ROM changed during verification");
+  if (!build_elf(source.path.c_str(), dir, 0x00100000, true, b, err, "code.elf.part", &c.build))
     return refuse(b.write_failed ? Kind::write : Kind::verif, "code.elf: " + err);
   if (!sync_path(elf_part, O_RDONLY, &err)) return refuse(Kind::write, err);
-  std::error_code ec;
-  fs::rename(elf_part, elf, ec);
-  if (!ec) fs::rename(romfs_part, romfs, ec);
-  if (ec) return refuse(Kind::write, "rename: " + ec.message());
-  if (!sync_path(dir, O_RDONLY | O_DIRECTORY, &err)) return refuse(Kind::write, err);
-  if (data != dir && !sync_path(data, O_RDONLY | O_DIRECTORY, &err)) return refuse(Kind::write, err);
+  if (source.changed()) return refuse(Kind::verif, "ROM changed during import");
+  if (!romcore::publish_import(elf_part, elf, romfs_part, romfs, err))
+    return refuse(Kind::write, err);
   c.romfs_offset = 0;  // the range is now the whole of romfs.bin
   return c;
 }
@@ -2342,6 +2354,61 @@ int cmd_selftest() {
 
 namespace romcore {
 
+bool publish_import(const fs::path& elf_part, const fs::path& elf, const fs::path& other_part,
+                    const fs::path& other, std::string& err) {
+  err.clear();
+  const auto dir = elf.parent_path(), data = other.parent_path();
+  // The two destinations can live on different volumes. Keep any earlier
+  // files on their own volumes until both renames and directory syncs succeed.
+  struct Target {
+    fs::path part, final, backup;
+    bool installed = false;
+  };
+  Target targets[] = {{elf_part, elf, {}}, {other_part, other, {}}};
+  for (auto& t : targets) {
+    std::error_code ec;
+    const auto status = fs::symlink_status(t.final, ec);
+    if (fs::is_regular_file(status)) {
+      auto pattern = (t.final.parent_path() / ".previous-XXXXXX").string();
+      if (!mkdtemp(pattern.data())) {
+        err = std::strerror(errno);
+        break;
+      }
+      const auto backup = fs::path(pattern) / t.final.filename();
+      fs::rename(t.final, backup, ec);
+      if (ec) {
+        ::rmdir(pattern.c_str());
+        err = "backup: " + ec.message();
+        break;
+      }
+      t.backup = backup;
+    } else if (status.type() != fs::file_type::not_found) {
+      err = "cannot replace " + t.final.string();
+      break;
+    }
+    fs::rename(t.part, t.final, ec);
+    if (ec) {
+      err = "rename: " + ec.message();
+      break;
+    }
+    t.installed = true;
+  }
+  if (err.empty()) sync_path(dir, O_RDONLY | O_DIRECTORY, &err);
+  if (err.empty() && data != dir) sync_path(data, O_RDONLY | O_DIRECTORY, &err);
+  for (const auto& t : targets) {
+    std::error_code ec;
+    if (!err.empty()) {
+      if (!t.backup.empty()) fs::rename(t.backup, t.final, ec);
+      else if (t.installed) fs::remove(t.final, ec);
+      if (ec) err += "; cannot restore " + t.final.string() + ": " + ec.message();
+    } else if (!t.backup.empty()) {
+      fs::remove(t.backup, ec);
+    }
+    if (!t.backup.empty() && !ec) fs::remove(t.backup.parent_path(), ec);
+  }
+  return err.empty();
+}
+
 const char* kind_name(Kind k) {
   switch (k) {
     case Kind::ok: return "ok";
@@ -2359,8 +2426,17 @@ const char* kind_name(Kind k) {
   return "?";
 }
 
-Check check(const char* path, ProgressFn progress, void* ctx) {
-  return check_rom(path, progress, ctx);
+Check check(const char* path, ProgressFn progress, void* ctx, uint8_t* romfs_digest) {
+  if (!romfs_digest) return check_rom(path, progress, ctx);
+  Sha256 hash;
+  Level3Sink sink;
+  sink.hash = &hash;
+  Check c = check_rom(path, progress, ctx, &sink);
+  if (c.kind == Kind::ok) {
+    const auto digest = hash.digest();
+    std::copy(digest.begin(), digest.end(), romfs_digest);
+  }
+  return c;
 }
 
 Check identify(const char* path) {
@@ -2382,11 +2458,12 @@ Check import_romfs(const char* rom, const char* out_dir, ProgressFn progress, vo
   return import_rom(rom, out_dir, progress, ctx, data_dir);
 }
 
-bool write_code_elf(const char* path, const char* out_dir, std::string* err) {
+bool write_code_elf(const char* path, const char* out_dir, std::string* err,
+                    const std::string* expected_build) {
   ElfBuilt b;
   std::string e;
   // 0x00100000: the 3DS's code address, `romtool elf`'s default --base.
-  if (build_elf(path, out_dir, 0x00100000, true, b, e)) return true;
+  if (build_elf(path, out_dir, 0x00100000, true, b, e, "code.elf", expected_build)) return true;
   if (err) *err = e;
   return false;
 }

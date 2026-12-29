@@ -7,6 +7,10 @@ package dev.okarina.builder;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.security.DigestInputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.nio.file.Files;
 
 public final class Dump {
@@ -20,7 +24,10 @@ public final class Dump {
 
     private Dump() {}
 
-    static native String prepare(String rom, String work, long id);
+    private static native String prepare(String rom, String work, long id, byte[] digest,
+                                         byte[][] icon, int iconMax);
+
+    private static native String version(String rom);
 
     static native byte[] exefsFile(String rom, String name, int max);
 
@@ -65,10 +72,47 @@ public final class Dump {
         public final Result result;
         public final byte[] elf, iconPng;
 
-        Prepared(Result result, byte[] elf, byte[] iconPng) {
+        private final String before;
+        private final byte[] digest;
+
+        private Prepared(Result result, byte[] elf, byte[] iconPng, String before, byte[] digest) {
+            this.before = before;
+            this.digest = digest;
             this.result = result;
             this.elf = elf;
             this.iconPng = iconPng;
+        }
+
+        void unchanged(String rom) throws ApkException {
+            if (before.isEmpty() || !before.equals(version(rom)))
+                throw new ApkException("the dump changed during the build, try again");
+        }
+
+        // Check the bytes actually consumed in both passes against the verified
+        // level-3 stream, including on storage with coarse file timestamps.
+        GameApk.Source romfs(String rom) {
+            final GameApk.FileRange range = new GameApk.FileRange(rom, result.romfsOffset, result.romfsSize);
+            return new GameApk.Source() {
+                @Override public long size() { return range.size(); }
+
+                @Override public InputStream open() throws IOException {
+                    unchanged(rom);
+                    final MessageDigest hash;
+                    try {
+                        hash = MessageDigest.getInstance("SHA-256");
+                    } catch (NoSuchAlgorithmException e) {
+                        throw new IOException(e);
+                    }
+                    return new DigestInputStream(range.open(), hash) {
+                        @Override public void close() throws IOException {
+                            super.close();
+                            unchanged(rom);
+                            if (!MessageDigest.isEqual(Prepared.this.digest, hash.digest()))
+                                throw new ApkException("the RomFS differs from the verified dump");
+                        }
+                    };
+                }
+            };
         }
     }
 
@@ -76,10 +120,13 @@ public final class Dump {
      * Checks rom and makes code.elf in work (a directory of the builder's own; made if missing)
      * and the icon. id numbers this check for stop(); larger than every earlier one.
      */
-    public static Prepared prepare(String rom, File work, long id) throws IOException {
+    public static synchronized Prepared prepare(String rom, File work, long id) throws IOException {
         if (!work.isDirectory() && !work.mkdirs()) throw new IOException("cannot make " + work);
-        final Result r = Result.parse(prepare(rom, work.getPath(), id));
-        if (!r.ok()) return new Prepared(r, null, null);
+        final String before = version(rom);
+        final byte[] digest = new byte[32];
+        final byte[][] icon = new byte[1][];
+        final Result r = Result.parse(prepare(rom, work.getPath(), id, digest, icon, ICON_MAX));
+        if (!r.ok()) return new Prepared(r, null, null, before, null);
         final File elf = new File(work, "code.elf");
         final byte[] code;
         try {
@@ -88,14 +135,16 @@ public final class Dump {
             Files.deleteIfExists(elf.toPath());
         }
         // A dump without an icon keeps the template's placeholder, as the PC builder does.
-        return new Prepared(r, code, Icon.png(exefsFile(rom, "icon", ICON_MAX)));
+        final Prepared prepared = new Prepared(r, code, Icon.png(icon[0]), before, digest);
+        prepared.unchanged(rom);
+        return prepared;
     }
 
     /** The game APK from a prepared dump: its RomFS range read in place from rom. */
     public static GameApk plan(byte[] template, String game, byte[] settings, String rom, Prepared p, V2Signer signer)
             throws IOException {
         if (!p.result.ok()) throw new ApkException("the dump was refused: " + p.result.kind);
-        final GameApk.Source romfs = new GameApk.FileRange(rom, p.result.romfsOffset, p.result.romfsSize);
+        final GameApk.Source romfs = p.romfs(rom);
         return GameApk.plan(template, game, settings, p.elf, romfs, GameApk.crc32(romfs), p.iconPng, signer);
     }
 }

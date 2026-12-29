@@ -21,10 +21,12 @@ final class GameStore {
         final File file;
         private final BasicFileAttributes before;
         private final byte[] fingerprint;
+        private final FileTime changed;
 
         private Original(File file, BasicFileAttributes before) throws IOException {
             this.file = file;
             this.before = before;
+            changed = changeTime(file);
             fingerprint = digest();
         }
 
@@ -35,9 +37,8 @@ final class GameStore {
                 BasicFileAttributes attrs = Files.readAttributes(file.toPath(),
                         BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
                 if (attrs.isRegularFile() && attrs.fileKey() != null) {
-                    FileTime start = changeTime(file);
                     Original source = new Original(file, attrs);
-                    if (source.matches(start)) return source;
+                    if (source.unchanged()) return source;
                 }
             } catch (IOException | SecurityException | UnsupportedOperationException ignored) {
                 // Import can still proceed without offering deletion.
@@ -54,6 +55,14 @@ final class GameStore {
                 return (FileTime) Files.getAttribute(file.toPath(), "unix:ctime", LinkOption.NOFOLLOW_LINKS);
             } catch (UnsupportedOperationException | IllegalArgumentException unsupported) {
                 return null;
+            }
+        }
+
+        boolean unchanged() {
+            try {
+                return matches(changed);
+            } catch (IOException | SecurityException | UnsupportedOperationException e) {
+                return false;
             }
         }
 
@@ -170,6 +179,20 @@ final class GameStore {
                 new File(previous, file).delete();
             if (!previous.delete()) throw new IOException("Cannot clean up " + previous);
         }
+    }
+
+    // The worker has finished but the UI thread may have been queued while
+    // the player changed the selection. Only discard the inactive files.
+    boolean publish(Original source) throws IOException {
+        if (source != null && !source.unchanged()) {
+            if (card != null)
+                Files.deleteIfExists(new File(slot(activeSlot() == 0 ? 1 : 0), "romfs.bin").toPath());
+            for (String file : new String[] {"stamp", "code.elf", "romfs.bin"})
+                Files.deleteIfExists(new File(staging, file).toPath());
+            return false;
+        }
+        publish();
+        return true;
     }
 
     void publish() throws IOException {

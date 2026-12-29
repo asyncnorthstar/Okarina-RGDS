@@ -976,8 +976,7 @@ public final class Main extends Activity {
             importFinished(rom, "write\n0\ncannot make " + dir);
             return;
         }
-        // Without its stamp nothing here counts; a killed import's leftovers must not count
-        // against the free space either (import_romfs would delete them anyway).
+        // Clear an unfinished import before checking the free space.
         for (String n : new String[] {"romfs.bin", "romfs.bin.part", "code.elf", "code.elf.part"}) {
             new File(dir, n).delete();
         }
@@ -1030,7 +1029,10 @@ public final class Main extends Activity {
         if (r[0].equals("ok")) {
             try {
                 writeStamp(launcher == null ? gameDir() : store.staging, r[1]);
-                if (launcher != null) store.publish();
+                if (launcher != null && !store.publish(source)) {
+                    r[0] = "verif";
+                    r[2] = "ROM changed before installation";
+                }
             } catch (IOException x) {
                 Log.e(TAG, "import: the stamp cannot be written: " + x.getMessage());
                 r[0] = "write";

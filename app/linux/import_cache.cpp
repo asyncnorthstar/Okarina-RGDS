@@ -12,6 +12,7 @@
 #include <sys/vfs.h>
 #include <unistd.h>
 
+#include "romsource.h"
 #include "sha256.h"
 
 namespace import_cache {
@@ -134,14 +135,14 @@ bool sync_fd_path(const std::string& path, int flags) {
 
 // The stamp's fields; false when it is missing, of another version or malformed.
 bool matches(const std::string& path, const Source& dump, const std::string& elf,
-             uint64_t* off, uint64_t* size) {
+             uint64_t* off, uint64_t* size, bool* same_source) {
   FILE* f = fopen(path.c_str(), "re");
   if (f == nullptr) return false;
   std::string header(dump.stamp.size(), '\0');
   char expected[65] = "";
   unsigned long long o = 0, n = 0, bytes = 0;
-  const bool ok = fread(header.data(), 1, header.size(), f) == header.size() &&
-                  header == dump.stamp &&
+  *same_source = fread(header.data(), 1, header.size(), f) == header.size() && header == dump.stamp;
+  const bool ok = *same_source &&
                   fscanf(f, "romfs %llu %llu\nelf %llu %64[0-9a-f]", &o, &n, &bytes, expected) == 4 &&
                   n > 0 && bytes > 0 && strlen(expected) == 64 && fgetc(f) == '\n';
   fclose(f);
@@ -187,20 +188,29 @@ Result prepare(const char* rom_in, const char* root, romcore::ProgressFn progres
     r.why = "the dump's path holds a ':'; rename the file or its folder";
     return r;
   }
+  romcore::PinnedRom source(rom.c_str());
   Source before;
-  if (!source_of(rom, &before)) {
+  if (source.version.empty() || !source_of(rom, &before)) {
     r.why = "the file cannot be read (not a regular file)";
     return r;
   }
-  Result id = identify(rom.c_str());
+  const auto changed = [&] {
+    if (!source.changed() && source.version == romcore::source_version(rom_in)) return false;
+    r.why = "the dump changed while it was imported; start it again";
+    return true;
+  };
+  if (changed()) return r;
+  Result id = identify(source.path.c_str());
   if (!id.ok) return id;
   r.build = id.build;
   r.region = id.region;
   r.dir = std::string(root) + "/" + r.build;
   const std::string stamp = r.dir + "/rom.txt", elf = r.dir + "/code.elf";
   uint64_t off = 0, size = 0;
-  const bool hit = matches(stamp, before, elf, &off, &size);
+  bool same_source = false;
+  const bool hit = matches(stamp, before, elf, &off, &size, &same_source);
   if (hit && before.has_identity && reliable_metadata(rom)) {
+    if (changed()) return r;
     r.ok = r.reused = true;
     r.romfs = spec(rom, off, size);
     return r;
@@ -210,17 +220,18 @@ Result prepare(const char* rom_in, const char* root, romcore::ProgressFn progres
       r.why = "the import could not be written (" + r.dir + ": " + strerror(errno) + ")";
       return r;
     }
-    // From here the cache is not complete until the new stamp is renamed in.
-    if (unlink(stamp.c_str()) != 0 && errno != ENOENT) {
+    // Discard a broken cache marker, but preserve a working import of another source.
+    if (same_source && unlink(stamp.c_str()) != 0 && errno != ENOENT) {
       r.why = "the import could not be written (" + stamp + ": " + strerror(errno) + ")";
       return r;
     }
   }
-  const romcore::Check c = romcore::check(rom.c_str(), progress, ctx);
+  const romcore::Check c = romcore::check(source.path.c_str(), progress, ctx);
   if (c.kind != romcore::Kind::ok) {
     r.why = words(c);
     return r;
   }
+  if (changed()) return r;
   if (c.build != r.build) {  // the file was replaced between the two reads
     r.why = "the dump changed while it was imported; start it again";
     return r;
@@ -228,11 +239,6 @@ Result prepare(const char* rom_in, const char* root, romcore::ProgressFn progres
   // With weak metadata only the ELF can be reused. The checked dump
   // supplies the RomFS range even if the cached range looked valid.
   if (hit) {
-    Source after;
-    if (!source_of(rom, &after) || after.stamp != before.stamp) {
-      r.why = "the dump changed while it was imported; start it again";
-      return r;
-    }
     r.ok = r.reused = true;
     r.romfs = spec(rom, c.romfs_offset, c.romfs_size);
     return r;
@@ -247,20 +253,13 @@ Result prepare(const char* rom_in, const char* root, romcore::ProgressFn progres
     r.why = "the import could not be written (" + part + ": " + strerror(errno) + ")";
     return r;
   }
-  if (!romcore::write_code_elf(rom.c_str(), part.c_str(), &err) ||
+  if (!romcore::write_code_elf(source.path.c_str(), part.c_str(), &err, &c.build) ||
       !sync_fd_path(part + "/code.elf", O_RDONLY) ||
-      !elf_digest(part + "/code.elf", &length, &digest) ||
-      rename((part + "/code.elf").c_str(), elf.c_str()) != 0) {
+      !elf_digest(part + "/code.elf", &length, &digest)) {
     if (err.empty()) err = strerror(errno);
     unlink((part + "/code.elf").c_str());
     rmdir(part.c_str());
     r.why = "the import could not be written (code.elf: " + err + ")";
-    return r;
-  }
-  rmdir(part.c_str());
-  Source after;
-  if (!source_of(rom, &after) || after.stamp != before.stamp) {
-    r.why = "the dump changed while it was imported; start it again";
     return r;
   }
   const std::string stamp_part = stamp + ".part";
@@ -274,13 +273,16 @@ Result prepare(const char* rom_in, const char* root, romcore::ProgressFn progres
     wrote = fflush(f) == 0 && fsync(fileno(f)) == 0 && wrote;
     wrote = fclose(f) == 0 && wrote;
   }
-  if (!wrote || rename(stamp_part.c_str(), stamp.c_str()) != 0) {
-    const std::string e = strerror(errno);
-    unlink(stamp_part.c_str());
-    r.why = "the import could not be written (rom.txt: " + e + ")";
-    return r;
+  if (!wrote) {
+    r.why = "the import could not be written (rom.txt: " + std::string(strerror(errno)) + ")";
+  } else if (!changed() &&
+             !romcore::publish_import(part + "/code.elf", elf, stamp_part, stamp, err)) {
+    r.why = "the import could not be written (" + err + ")";
   }
-  sync_fd_path(r.dir, O_RDONLY | O_DIRECTORY);
+  unlink(stamp_part.c_str());
+  unlink((part + "/code.elf").c_str());
+  rmdir(part.c_str());
+  if (!r.why.empty()) return r;
   r.ok = true;
   r.romfs = spec(rom, c.romfs_offset, c.romfs_size);
   return r;

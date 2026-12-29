@@ -1,4 +1,4 @@
-// The builder's own reading of the player's dump (ROADMAP item 155 step 4, D58): the check, the
+// The builder's own reading of the player's dump: the check, the
 // RomFS's range, code.elf and the ExeFS icon, made on the device by romtool's core
 // (romtool/src/romcore.h, compiled in with -DROMTOOL_NO_MAIN as the app's import does,
 // app/jni/import.cpp). Java side: builder-apk/src/dev/okarina/builder/Dump.java. The same
@@ -15,6 +15,7 @@
 #include <string>
 
 #include "romcore.h"
+#include "romsource.h"
 
 namespace {
 
@@ -48,6 +49,16 @@ std::string utf(JNIEnv* env, jstring s) {
   return out;
 }
 
+jbyteArray exefs_file(JNIEnv* env, const char* path, const char* name, jint max) {
+  std::string data, err;
+  if (max <= 0 || !romcore::read_exefs_file(path, name, uint32_t(max), &data, &err))
+    return nullptr;
+  jbyteArray a = env->NewByteArray(jsize(data.size()));
+  if (a)
+    env->SetByteArrayRegion(a, 0, jsize(data.size()), reinterpret_cast<const jbyte*>(data.data()));
+  return a;
+}
+
 }  // namespace
 
 // "<kind>\n<romfs offset>\n<romfs size>\n<detail>": romcore::check's verdict on the dump (kind
@@ -55,7 +66,8 @@ std::string utf(JNIEnv* env, jstring s) {
 // <work>/code.elf is romtool elf's file. Any earlier <work>/code.elf is removed first, so a
 // refusal never leaves one behind for a later build to take. work must exist.
 extern "C" JNIEXPORT jstring JNICALL Java_dev_okarina_builder_Dump_prepare(
-    JNIEnv* env, jclass, jstring rom, jstring work, jlong id) {
+    JNIEnv* env, jclass, jstring rom, jstring work, jlong id, jbyteArray digest,
+    jobjectArray icon, jint icon_max) {
   const std::string r = utf(env, rom), w = utf(env, work);
   std::string result;
   {
@@ -66,18 +78,29 @@ extern "C" JNIEXPORT jstring JNICALL Java_dev_okarina_builder_Dump_prepare(
     std::error_code ec;
     std::filesystem::remove(std::filesystem::path(w) / "code.elf", ec);
     romcore::Check c;
+    romcore::PinnedRom source(r.c_str());
+    uint8_t hash[32]{};
     if (ctx.id <= g_stop.load()) {
       c.kind = romcore::Kind::stopped;
       c.detail = "stopped before it began";
     } else {
-      c = romcore::check(r.c_str(), on_progress, &ctx);
+      c = romcore::check(source.path.c_str(), on_progress, &ctx, hash);
     }
     std::string kind = romcore::kind_name(c.kind);
     if (c.kind == romcore::Kind::ok) {
       std::string err;
-      if (!romcore::write_code_elf(r.c_str(), w.c_str(), &err)) {
+      if (!romcore::write_code_elf(source.path.c_str(), w.c_str(), &err, &c.build)) {
         kind = "elf";
         c.detail = err;
+      } else {
+        env->SetByteArrayRegion(digest, 0, sizeof hash, reinterpret_cast<const jbyte*>(hash));
+        env->SetObjectArrayElement(icon, 0, exefs_file(env, source.path.c_str(), "icon", icon_max));
+        if (source.changed()) {
+          kind = "verif";
+          c.detail = "the dump changed during verification";
+        }
+      }
+      if (kind != "ok") {
         std::filesystem::remove(std::filesystem::path(w) / "code.elf", ec);
       }
     }
@@ -91,13 +114,12 @@ extern "C" JNIEXPORT jstring JNICALL Java_dev_okarina_builder_Dump_prepare(
 extern "C" JNIEXPORT jbyteArray JNICALL Java_dev_okarina_builder_Dump_exefsFile(
     JNIEnv* env, jclass, jstring rom, jstring name, jint max) {
   const std::string r = utf(env, rom), n = utf(env, name);
-  std::string data, err;
-  if (max <= 0 || !romcore::read_exefs_file(r.c_str(), n.c_str(), uint32_t(max), &data, &err))
-    return nullptr;
-  jbyteArray a = env->NewByteArray(jsize(data.size()));
-  if (a)
-    env->SetByteArrayRegion(a, 0, jsize(data.size()), reinterpret_cast<const jbyte*>(data.data()));
-  return a;
+  return exefs_file(env, r.c_str(), n.c_str(), max);
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_dev_okarina_builder_Dump_version(
+    JNIEnv* env, jclass, jstring rom) {
+  return env->NewStringUTF(romcore::source_version(utf(env, rom).c_str()).c_str());
 }
 
 // The running prepare's bytes hashed so far, and of how many (0 before its tree is read).
