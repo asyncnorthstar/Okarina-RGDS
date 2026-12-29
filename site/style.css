@@ -141,10 +141,10 @@ cite { font-style: normal; color: var(--text); }
 .guide strong { color: var(--text); }
 .guide kbd { border: 1px solid #ffffff40; background: #ffffff0f; border-radius: 5px; padding: 1px 5px; font: 600 .88em var(--sans); color: var(--text); }
 .steps { list-style: none; counter-reset: step; margin-top: 24px; }
-.steps li { counter-increment: step; display: grid; grid-template-columns: 36px minmax(0, 1fr) minmax(325px, 40%); gap: 18px; padding: 28px 0; border-top: 1px solid #ffffff24; }
+.steps > li { counter-increment: step; display: grid; grid-template-columns: 36px minmax(0, 1fr) minmax(325px, 40%); gap: 18px; padding: 28px 0; border-top: 1px solid #ffffff24; }
 .original { display: grid; grid-template-columns: minmax(0, 1fr) minmax(325px, 40%); gap: 18px; margin: 20px 0; }
 .guide details + details { margin-top: 20px; }
-.steps li::before { content: counter(step); font-weight: 600; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: #ffffff12; border: 1px solid #ffffff38; }
+.steps > li::before { content: counter(step); font-weight: 600; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: #ffffff12; border: 1px solid #ffffff38; }
 .folder, .screens { width: 100%; max-width: 420px; justify-self: end; align-self: center; }
 .folder { font: 500 clamp(14px, 2vw, 16px)/1.65 var(--mono); color: #c8c8c8; padding: 16px 18px; border-radius: 10px; background: #ffffff09; border: 1px solid #ffffff26; }
 .screens { display: grid; gap: 12px; }
@@ -167,9 +167,11 @@ cite { font-style: normal; color: var(--text); }
 .guide details { border-top: 1px solid #ffffff24; padding-top: 20px; }
 .guide summary { font-weight: 600; cursor: pointer; }
 .guide details p { margin-top: 12px; }
+.guide ul, .guide details ol { margin: 10px 0; padding-left: 1.5em; color: #c8c8c8; font-size: 16px; max-width: 46rem; }
+.guide ul li + li, .guide details li + li { margin-top: 6px; }
 @media (max-width: 840px) {
-  .steps li { grid-template-columns: 30px minmax(0, 1fr); gap: 14px; padding: 22px 0; }
-  .steps li::before { width: 30px; height: 30px; }
+  .steps > li { grid-template-columns: 30px minmax(0, 1fr); gap: 14px; padding: 22px 0; }
+  .steps > li::before { width: 30px; height: 30px; }
   .original { display: block; }
   .original .screens { margin-top: 16px; }
   .screens, .folder { grid-column: 2; justify-self: start; }
@@ -180,7 +182,7 @@ cite { font-style: normal; color: var(--text); }
   .platforms { width: 100%; }
   .platforms a { flex: auto; text-align: center; padding-inline: 5px; font-size: 14px; }
   .guide h4 { font-size: 17px; }
-  .guide p { font-size: 15px; overflow-wrap: anywhere; }
+  .guide p, .guide ul, .guide details ol { font-size: 15px; overflow-wrap: anywhere; }
 }
 
 /* Original, uncropped handheld displays. */

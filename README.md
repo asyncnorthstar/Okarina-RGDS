@@ -15,7 +15,7 @@ Okarina RGDS is a native port of *The Legend of Zelda: Ocarina of Time 3D* for A
 
 ## Status
 
-[v0.0.6 pre-release](https://github.com/asyncnorthstar/Okarina-RGDS/releases/tag/v0.0.6) | [Installation guide with screenshots](https://asyncnorthstar.github.io/Okarina-RGDS/)
+[v0.0.7 pre-release](https://github.com/asyncnorthstar/Okarina-RGDS/releases/tag/v0.0.7) | [Installation guide with screenshots](https://asyncnorthstar.github.io/Okarina-RGDS/)
 
 You can play the game with graphics, sound and in-game saves on all three models.
 Tests do not include a full playthrough. Some areas and graphics effects have no test results.
@@ -32,10 +32,17 @@ The port runs without a 3DS emulator.
 
 | Operating system | Download | Handheld | Default frame rate and resolution |
 | --- | --- | --- | --- |
-| [Android](#android) | [Okarina.apk](https://github.com/asyncnorthstar/Okarina-RGDS/releases/download/v0.0.6/Okarina.apk) | RG DS, RG DDS | 60 FPS. RG DS at 2×, RG DDS at 3× |
-| [Linux (BananaOS)](#linux-bananaos) | [Okarina.sh](https://github.com/asyncnorthstar/Okarina-RGDS/releases/download/v0.0.6/Okarina.sh) | RG DS, RG DS Plus | 60 FPS at 2× |
+| [Android](#android) | [Okarina.apk](https://github.com/asyncnorthstar/Okarina-RGDS/releases/download/v0.0.7/Okarina.apk) | RG DS, RG DDS | 60 FPS. RG DS at 2×, RG DDS at 3× |
+| [Linux (BananaOS)](#linux-bananaos) | [Okarina.sh](https://github.com/asyncnorthstar/Okarina-RGDS/releases/download/v0.0.7/Okarina.sh) | RG DS, RG DS Plus | 60 FPS at 2× |
 
-### Update from v0.0.5
+### Update from v0.0.6
+
+**Before you update**, make sure that you can load your [save states](#save-states) at the selected resolution.
+In v0.0.6, use **Top screen size** to change the resolution if necessary.
+Start the game again after a change.
+Okarina keeps your resolution and aspect ratio. You cannot change them in the v0.0.7 menu.
+
+Download v0.0.7 for your operating system. After this update, Okarina searches GitHub for new versions during automatic start.
 
 - On **Android**, install the new `Okarina.apk` as an update to the app.
 - On **BananaOS**, [replace only `Okarina.sh`](#update-on-bananaos). Keep the game file on the card.
@@ -65,7 +72,7 @@ Subsequent starts use the shader cache.
 
 #### Install the app
 
-1. Download [Okarina.apk](https://github.com/asyncnorthstar/Okarina-RGDS/releases/download/v0.0.6/Okarina.apk) on the handheld.
+1. Download [Okarina.apk](https://github.com/asyncnorthstar/Okarina-RGDS/releases/download/v0.0.7/Okarina.apk) on the handheld.
 2. Open `Okarina.apk`. If Android shows a prompt, give the app that opened the APK permission to install it.
 3. Confirm the installation.
 4. Open **Okarina**.
@@ -130,7 +137,7 @@ Open **Okarina**. To pause the automatic start, press **SELECT** during the two-
 To change the launcher language, press **X** in the launcher.
 
 <details>
-<summary>Android updates in the development version</summary>
+<summary>Online updates on Android</summary>
 
 During automatic start, Okarina searches GitHub for releases and pre-releases.
 
@@ -170,7 +177,7 @@ The executable, settings and graphics caches stay in internal storage.
 
 ### Linux (BananaOS)
 
-1. On a computer, download [Okarina.sh](https://github.com/asyncnorthstar/Okarina-RGDS/releases/download/v0.0.6/Okarina.sh).
+1. On a computer, download [Okarina.sh](https://github.com/asyncnorthstar/Okarina-RGDS/releases/download/v0.0.7/Okarina.sh).
 2. Copy `Okarina.sh` and your game file to `BANANA/roms/3ds` on the card.
    Keep **256 MiB** available for installation and the initial caches.
    **Keep the two files on the card** for subsequent starts.
@@ -225,7 +232,7 @@ Then hold **Home** for **1.5 seconds**.
 
 #### Update on BananaOS
 
-The v0.0.6 launcher uses manual updates. Updates keep your saves in `/data/okarina`.
+Manual and online updates keep your saves in `/data/okarina`.
 
 1. Replace only `Okarina.sh` in `BANANA/roms/3ds`.
 2. Open **Okarina**.
@@ -233,9 +240,8 @@ The v0.0.6 launcher uses manual updates. Updates keep your saves in `/data/okari
 4. Press **A** to install the update.
 
 <details>
-<summary>Online updates in the development version</summary>
+<summary>Online updates on BananaOS</summary>
 
-The online updater is not in v0.0.6.
 During automatic start, the updater searches GitHub for new releases and pre-releases.
 If Wi-Fi is slow or not available, the game does not wait for the result.
 
@@ -381,7 +387,7 @@ Press the **Anbernic key** during play to open the in-game menu.
 
 | Setting | Function |
 | --- | --- |
-| **Frames per Second** (**Pictures a second** in v0.0.6) | Select 30 or 60 FPS for the top screen. |
+| **Frames per Second** | Select 30 or 60 FPS for the top screen. |
 | **Frame counter** | Show or hide the frame rate. |
 
 The game updates 30 times a second in all three regions.
@@ -393,11 +399,7 @@ Android and BananaOS use Vulkan at all resolutions.
 The default view fills the top screen.
 The RG DS and RG DS Plus use a 4:3 view. The RG DDS uses the 5:3 aspect ratio of the Nintendo 3DS.
 
-In v0.0.6, select **Top screen size**. Press the left or right D-pad button to change the resolution.
-On the RG DS with Android, you can also select 4:3 or 5:3.
-Start the game again to use the new setting.
-
-The development version keeps your saved resolution and aspect ratio.
+After an update, Okarina keeps your saved resolution and aspect ratio.
 You cannot change them in the in-game menu.
 
 ### Game language

@@ -65,9 +65,18 @@ for platform, parts in screens.items():
           and all((out / path).is_file() and f'href="{path}"' in page for path in paths),
           f"site-render: {platform} screenshots appear in order and open at full size")
     check(all(f"site/{path}" in readme for path in paths), f"README: {platform} screenshots")
-check(all(word in page for word in ("Choose where to keep your game", "Search again",
+check(all(word in page for word in ("Select a storage location", "Search again",
                                    "Finishing installation", "Keep and play", "Delete and play")),
       "site-render: Android storage, import and original file choices")
+android = page.partition('id="install-android"')[2].partition('</section>')[0]
+linux = page.partition('id="install-linux"')[2].partition('id="install-android"')[0]
+check(all("searches GitHub" in guide and "<kbd>SELECT</kbd> and then <kbd>START</kbd>" in guide
+          and "Skip version" in guide for guide in (linux, android))
+      and "Okarina.sh.bak" in linux and "Allow from this source" in android,
+      "site-render: both guides cover online updates and platform-specific steps")
+check(0 <= android.find("Keep a backup") < android.find("permanently deletes")
+      < android.find("<kbd>Y</kbd> for <strong>Delete and play</strong>"),
+      "site-render: the backup and deletion warning precede the confirmation step")
 check(page.count('class="release"') == 2 and "Second &lt;one&gt;." in page and "20 December 2026" in page,
       "site-render: the changelog lists both releases, newest first, notes escaped")
 check((out / "style.css").exists() and (out / "fonts").is_dir(), "site-render: the stylesheet and fonts are copied")
@@ -83,9 +92,9 @@ check('href="https://github.com/someone/okarina-rgds/releases/tag/v0.2.0"' in pa
 check(page.count("USA, EUR or JPN") == 2 and "Rev 1" not in page
       and "The US version adds a mode." in page and "First launch of the US version." in page,
       "site-render: requirements, FAQ and older release notes omit the cartridge revision")
-check("Interpolation works in all three regions." in page
+check("Okarina uses interpolation in all three regions." in page
       and "2× the 3DS resolution" in page and "and 3× on RG&nbsp;DDS" in page
-      and "defaults to 60 FPS" in page,
+      and "default frame rate for the top screen is 60 FPS" in page,
       "site-render: launcher graphics options")
 check("Install Okarina.apk" in page and "All files access" in page and "Install &amp; Play" in page
       and "builder" not in page.lower() and "#upgrade" not in page,
