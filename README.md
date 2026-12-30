@@ -71,7 +71,10 @@ Subsequent starts are usually faster because Okarina uses the shader cache.
 
 The Android and BananaOS instructions show the launcher controls for **v0.0.7**.
 
-**Development version only (after v0.0.7).** On Android and BananaOS, the new start screen shows the handheld model, installed Okarina version and game region.
+**Development version only (after v0.0.7).**
+On Android and BananaOS, the start screen shows the handheld model, installed Okarina version and game region.
+The storage location is **SD card** on BananaOS and **Internal storage** or **SD card** on Android.
+If an in-game save is available, **Last save** shows the local date and time (`YYYY-MM-DD HH:MM`).
 When Okarina prepares the shaders, the bottom screen shows the version and the handheld model.
 
 At the first start, the launcher shows five steps on BananaOS and four on Android.
@@ -81,10 +84,15 @@ During installation, the dots show that Okarina continues to write files.
 
 - In the launcher menus, use **Up** or **Down** on the D-pad to select a row.
   The triangle points to the selected row. Press **A** to confirm. On Android, you can also tap the row.
-- The countdown starts with **Play** selected. Press **A** to start the game immediately.
-  Press **Up** or **Down** to pause the two-second countdown.
+- To start the game immediately, press **A** on **Play**. A network connection is not necessary.
+  To pause the two-second countdown and keep **Play** selected, press **SELECT**.
+  **Up** or **Down** also pauses the countdown and changes the selection.
 - To open **Options** from **Play**, press **Down** and then **A**.
   To change the launcher language, press **A** on **Language** in **Options**.
+- In **Options**, press **A** on **Automatic start** to change the setting.
+  The initial setting is **On**. Okarina keeps your selection.
+  With **Off**, the launcher opens without the countdown or the automatic update check.
+  If you select **On** again, the countdown starts the next time you open Okarina.
 - To go back to the previous menu, press **B** or select **Back** and press **A**.
   **Back** is the last row in **Options**. When you go back from **Options**, automatic start stays paused.
   On the start screen, **B** or **Back** closes the launcher.

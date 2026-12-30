@@ -127,7 +127,7 @@ int wait_for_key(uint32_t mask, int timeout_s, const char* input_dir, uint32_t* 
       for (ssize_t k = 0; k < got / ssize_t(sizeof e[0]); ++k) {
         if (selection && in.role[i] == evdev::kJoypad &&
             selection->move(e[k], now_ms() - start)) {
-          // A move cancels automatic start, even if the player moves back to Play.
+          // SELECT and cursor movement both cancel automatic start, even on Play.
           limit = 0;
           next = 0;
           continue;

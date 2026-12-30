@@ -489,7 +489,7 @@ public final class LauncherTest {
         String[] home = (String[])field("home");
         assert home[0].equals("RG DS") && home[1].equals("v0.0.1");
         Runnable start = top.timer;
-        for (int bit : new int[]{Input.SELECT, Input.START, Input.X, Input.Y, Input.L, Input.R})
+        for (int bit : new int[]{Input.START, Input.X, Input.Y, Input.L, Input.R})
             press(bit);
         assert cursor() == 0 && label(bottom).equals(controls) && top.timer == start
                 && app.storage == 0 && app.exits == 0 && app.launches == 0 : "legacy shortcut";
@@ -501,11 +501,11 @@ public final class LauncherTest {
         start.run(); // even a late callback must not offer an update
         assert cursor() == 1 && label(bottom).equals(controls);
         press(Input.A);
-        assert field("home") == null && label(bottom).equals("Play\nChoose ROM\nStorage\nLanguage\nCheck for updates\nBack");
+        assert field("home") == null && label(bottom).equals("Play\nChoose ROM\nStorage\nLanguage\nAutomatic start  On\nCheck for updates\nBack");
         assert rows[1] == 0 : "old layout still active before the first draw";
         SystemClock.now = 7000;
         press(Input.UP);
-        assert cursor() == 5;
+        assert cursor() == 6;
         press(Input.A);
         assert label(bottom).equals(controls) && top.timer == null && app.exits == 0;
         assert (long)field("pausedAt") == SystemClock.now : "paused hint started before returning";
@@ -525,7 +525,7 @@ public final class LauncherTest {
         press(Input.A);
         assert cursor() == 1 && label(bottom).contains("1/2");
         press(Input.A);
-        tap(620); // Back
+        tap(700); // Back
         tap(140);
         assert app.launches == 1 && app.exits == 0 : "Back failed to restore the installed game";
         tap(220);
@@ -541,6 +541,62 @@ public final class LauncherTest {
         assert app.exits == 1 : "home Back did not exit";
         launcher.hide();
         assert field("home") == null && top.timer == null;
+    }
+
+    private void startPreferences(File folder) throws Exception {
+        File data = new File(folder, "saves/savedata");
+        assert data.mkdirs();
+        File slot = new File(data, "save00.bin");
+        File newer = new File(data, "save03.bin");
+        File system = new File(data, "system.dat");
+        for (File file : new File[] {slot, newer, system})
+            java.nio.file.Files.write(file.toPath(), new byte[] {1});
+        assert slot.setLastModified(1000000000000L);
+        assert newer.setLastModified(1700000000000L);
+        assert new File(data, "save02.bin").createNewFile(); // empty
+        java.nio.file.Files.createSymbolicLink(new File(data, "save01.bin").toPath(), system.toPath());
+        GameStore store = new GameStore(folder);
+        launcher.open(folder, store, false);
+        app.nextCallback();
+        String[] home = (String[])field("home");
+        String expected = java.time.Instant.ofEpochMilli(newer.lastModified())
+                .atZone(java.time.ZoneId.systemDefault()).format(
+                        java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", java.util.Locale.ROOT));
+        assert home[3].equals(expected) && !(boolean)field("card") : "wrong save or volume";
+        Runnable start = top.timer;
+        assert start != null;
+        press(Input.SELECT);
+        assert top.timer == null && cursor() == 0 && app.launches == 0 : "SELECT must pause in place";
+        app.nextCallback();
+        start.run();
+        assert app.launches == 0 && field("update") == null : "late automatic work after SELECT";
+        tap(220); // Options
+        tap(460); // Automatic start
+        assert cursor() == 4 && label(bottom).contains("Automatic start  Off");
+        var prefs = (android.content.SharedPreferences)field("prefs");
+        assert !prefs.getBoolean("autostart", true);
+        press(Input.B);
+        assert top.timer == null && cursor() == 0;
+        launcher.hide();
+        prefs.edit().putString("volume", "card-id").apply();
+        File other = new File(folder, "card");
+        assert other.mkdir();
+        launcher.open(other, new GameStore(other), true);
+        app.nextCallback();
+        assert top.timer == null && field("update") == null : "disabled startup still checks for updates";
+        assert ((String[])field("home"))[3].isEmpty() && (boolean)field("card") : "stale save from internal storage";
+        press(Input.A);
+        assert app.launches == 1 : "disabled automatic start blocked Play";
+        tap(220);
+        tap(460);
+        assert prefs.getBoolean("autostart", false);
+        press(Input.B);
+        assert top.timer == null : "returning from Options must stay paused";
+        launcher.hide();
+        launcher.open(other, new GameStore(other), true);
+        app.nextCallback();
+        assert top.timer != null : "automatic start should resume on the next launch";
+        app.nextCallback();
     }
 
     private void joystick(File folder) throws Exception {
@@ -563,7 +619,7 @@ public final class LauncherTest {
         bottom.onWindowFocusChanged(false);
         bottom.onWindowFocusChanged(true);
         hats(-1, 0);
-        assert cursor() == 4;
+        assert cursor() == 5;
         press(Input.B);
         assert top.timer == null && label(bottom).equals("Play\nOptions\nBack");
         press(Input.UP);
@@ -703,6 +759,7 @@ public final class LauncherTest {
         new LauncherTest().replacement(new File(args[0], "empty"), false);
         new LauncherTest().replacement(new File(args[0], "empty"), true);
         new LauncherTest().home(new File(args[0], "empty"));
+        new LauncherTest().startPreferences(new File(args[0], "volume-test"));
         new LauncherTest().joystick(new File(args[0], "empty"));
         new LauncherTest().back(new File(args[0], "empty"));
         new LauncherTest().storage(new File(args[0], "empty"));

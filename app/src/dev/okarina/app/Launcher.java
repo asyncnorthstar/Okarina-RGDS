@@ -13,6 +13,13 @@ import android.view.MotionEvent;
 import android.view.View;
 
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -22,7 +29,8 @@ final class Launcher {
     private static native int flashDuration();
     private static native String identify(String path);
     private static native void paint(Bitmap target, boolean top, String label, String[] guide,
-                                     String[] home, int language, int paused, int percent, int cursor, int phase, int done,
+                                     String[] home, int language, boolean card, boolean autostart,
+                                     int paused, int percent, int cursor, int phase, int done,
                                      int total, long elapsed, int finish, int[] rows);
 
     private final Main app;
@@ -36,6 +44,8 @@ final class Launcher {
     private int language, selected, cursor;
     private String model, error = "", invalidName = "", actions = "";
     private boolean automatic, folderUnavailable, waitingForRom;
+    private boolean card, autostart;
+    private String lastSave = "";
     private File importRoot;
     private String[] guide, home;
     private SharedFolder.Volumes volumes;
@@ -61,6 +71,7 @@ final class Launcher {
             throw new AssertionError(e);
         }
         prefs = app.getSharedPreferences("launcher", Context.MODE_PRIVATE);
+        autostart = prefs.getBoolean("autostart", true);
         int index = java.util.Arrays.asList("en", "de", "fr", "es", "it")
                 .indexOf(Locale.getDefault().getLanguage());
         language = prefs.getInt("language", Math.max(0, index));
@@ -99,8 +110,9 @@ final class Launcher {
             // Opening a document and syncing the installation have no byte counter.
             boolean waiting = top && (checkingGame || installing) && importPercent < 0;
             String text = waiting ? label + "...".substring(0, 1 + (int)(now / 400 % 3)) : label;
-            paint(frame, top, text, top ? guide : null, home, language, paused, importPercent, row,
-                    phase, done, total, now - opened, finished < 0 ? -1 : (int)(now - finished), rows);
+            paint(frame, top, text, top ? guide : null, home, language, card, autostart, paused,
+                    importPercent, row, phase, done, total, now - opened,
+                    finished < 0 ? -1 : (int)(now - finished), rows);
             canvas.drawBitmap(frame, 0, 0, null);
             if (phase >= 0) postInvalidateDelayed(40);
             else if (waiting) postInvalidateDelayed(400);
@@ -381,12 +393,41 @@ final class Launcher {
         return panels[0] != null && panels[0].getVisibility() == View.VISIBLE;
     }
 
+    // Read only slot metadata on the scan worker. System files and state
+    // snapshots can be newer than the last in-game save.
+    private static String lastSave(File folder) {
+        File saves = new File(folder, "saves");
+        File data = new File(saves, "savedata");
+        long latest = 0;
+        try {
+            if (Files.isSymbolicLink(saves.toPath()) || Files.isSymbolicLink(data.toPath())) return "";
+            String[] names = data.list();
+            if (names == null) return "";
+            for (String name : names) {
+                if (!name.matches("save[0-9]{2}\\.bin")) continue;
+                try {
+                    BasicFileAttributes file = Files.readAttributes(new File(data, name).toPath(),
+                            BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                    if (file.isRegularFile() && file.size() > 0)
+                        latest = Math.max(latest, file.lastModifiedTime().toMillis());
+                } catch (IOException ignored) {
+                    // A disappearing slot must not hide another slot's timestamp.
+                }
+            }
+        } catch (SecurityException unavailable) {
+            return "";
+        }
+        return latest == 0 ? "" : DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ROOT)
+                .withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(latest));
+    }
+
     void open(File folder, GameStore current, boolean dds) {
         model = dds ? "RG DDS" : "RG DS";
         reset();
         importRoot = folder.getParentFile();
         if (volumeId() == null)
             prefs.edit().putString("volume", SharedFolder.Volumes.INTERNAL).apply();
+        card = !SharedFolder.Volumes.INTERNAL.equals(volumeId());
         show(words("Checking game files", "Prüfe Spieldateien", "Vérification des jeux",
                    "Verificando archivos", "Verifica file"));
         new Thread(() -> {
@@ -415,6 +456,7 @@ final class Launcher {
                 }
             }
             final String last = refusal, fileName = invalid;
+            final String saved = title == null ? "" : lastSave(folder);
             app.runOnUiThread(() -> {
                 if (app.isDestroyed() || app.isFinishing()) return;
                 files.clear();
@@ -422,11 +464,13 @@ final class Launcher {
                 files.addAll(found);
                 regions.addAll(ids);
                 installed = title;
+                lastSave = saved;
                 selected = 0;
                 folderUnavailable = names == null;
                 invalidName = fileName;
                 error = last;
-                automatic = installed != null && !pauseAfterPicker && !folderUnavailable && app.isResumedForLauncher();
+                automatic = autostart && installed != null && !pauseAfterPicker && !folderUnavailable
+                        && app.isResumedForLauncher();
                 pauseAfterPicker = false;
                 if (pendingDocument != null) {
                     Runnable result = pendingDocument;
@@ -630,7 +674,7 @@ final class Launcher {
         // The installed game is always first. Leaving the ROM picker
         // discards its selection, so Play can never start a replacement.
         selected = 0;
-        home = new String[] {model, installedVersion, regions.get(0)};
+        home = new String[] {model, installedVersion, regions.get(0), lastSave};
         item(playLabel(), () -> app.launchChoice(null));
         item(words("Options", "Optionen", "Options", "Opciones", "Opzioni"), this::menu);
         backItem(app::finish);
@@ -686,12 +730,22 @@ final class Launcher {
                 : words("Change storage", "Speicherort wechseln", "Changer le stockage",
                         "Cambiar memoria", "Cambia memoria"), app::chooseStorage);
         languageItem();
+        boolean options = !folderUnavailable && installed != null;
+        if (options) {
+            String titleAuto = words("Automatic start", "Autostart", "Démarrage auto",
+                    "Inicio automático", "Avvio automatico");
+            String value = autostart ? words("On", "Ein", "Oui", "Sí", "Sì")
+                    : words("Off", "Aus", "Non", "No", "No");
+            cycle(titleAuto + "  " + value, () -> {
+                autostart = !autostart;
+                prefs.edit().putBoolean("autostart", autostart).apply();
+            });
+        }
         item(words("Check for updates", "Updates suchen",
                 "Mises à jour", "Buscar actualizaciones", "Cerca aggiornamenti"), () -> {
             update = new UpdateDialog(true);
             update.check();
         });
-        boolean options = !folderUnavailable && installed != null;
         backItem(options ? this::showHome : app::finish);
         show(title);
     }
@@ -809,7 +863,9 @@ final class Launcher {
         if (event.isCanceled()) {
             if (bit == heldKey) heldKey = 0;
         } else if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
-            if (bit == Input.UP || bit == Input.DOWN) {
+            if (bit == Input.SELECT && automatic) {
+                pauseCountdown();
+            } else if (bit == Input.UP || bit == Input.DOWN) {
                 move(bit == Input.UP ? -1 : 1);
             } else if ((bit == Input.A && !items.isEmpty()) || (bit == Input.B && back != null)) {
                 pauseCountdown();

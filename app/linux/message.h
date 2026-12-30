@@ -57,6 +57,7 @@ int show(kms::Device* device, const kms::Panel panels[2], const char* top, const
          uint32_t mask, int timeout_s, const char* input_dir, uint32_t* key, char* err,
          size_t err_size);
 
+// Up/Down move the cursor and pause automatic start. SELECT only pauses.
 // A confirms the selected row. B goes back from any row. Ordinary player
 // messages still wait for one of the keys in their mask.
 struct Selection {

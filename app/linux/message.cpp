@@ -67,6 +67,10 @@ uint32_t answer(int role, const struct input_event& e, uint32_t pad, uint32_t ma
 bool Selection::move(const input_event& event, int64_t elapsed) {
   int step = 0;
   if (event.type == EV_KEY && event.value == 1) {
+    if (event.code == BTN_SELECT && count && paused_at < 0) {
+      paused_at = elapsed;
+      return true;
+    }
     if (event.code == BTN_DPAD_UP) step = -1;
     if (event.code == BTN_DPAD_DOWN) step = 1;
   } else if (event.type == EV_ABS && event.code == ABS_HAT0Y) {

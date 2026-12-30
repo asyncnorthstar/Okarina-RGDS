@@ -37,6 +37,20 @@ int label_lines(const text::Canvas& c, int begin, int end) {
   }
   return lines;
 }
+
+// Measure a launcher label against the dark gradient in a band of the design grid.
+int label_width(const text::Canvas& c, int begin, int end) {
+  int left = c.width, right = 0;
+  for (int y = begin * c.height / 768; y < end * c.height / 768; ++y) {
+    for (int x = 0; x < c.width; ++x) {
+      if ((c.px[y * c.stride + x] >> 16) < 100) continue;
+      if (x < left) left = x;
+      if (x >= right) right = x + 1;
+    }
+  }
+  check(left >= c.width / 28 && right <= c.width - c.width / 28, "launcher text fits both margins");
+  return right ? right - left : 0;
+}
 }  // namespace
 
 int main() {
@@ -148,6 +162,26 @@ int main() {
     const int footer = (h * 4 / 5) * pitch;
     check(memcmp(first + footer, second + footer, bytes - footer * sizeof(*first)),
           "the selected game region is dynamic");
+    for (int language = 0; language < 5; ++language) {
+      launcher::Home status{info.model, info.version, "USA", language, false, "2026-12-30 09:41"};
+      launcher::draw(top, "", true, &status, 0, -1);
+      status.card = true;
+      launcher::draw(other, "", true, &status, 0, -1);
+      const int stamp = (h * 675 / 768) * pitch;
+      check(label_width(top, 620, 675) && label_width(other, 620, 675) && label_width(top, 675, 768),
+            "region and storage fit above the save time");
+      check(memcmp(first + footer, second + footer, (stamp - footer) * sizeof(*first)) &&
+                !memcmp(first + stamp, second + stamp, bytes - stamp * sizeof(*first)),
+            "the storage label changes independently of the save time");
+      status.last_save = "2026-12-30 09:42";
+      launcher::draw(top, "", true, &status, 0, -1);
+      check(memcmp(first + stamp, second + stamp, bytes - stamp * sizeof(*first)),
+            "the in-game save time is dynamic");
+      status.last_save = "";
+      launcher::draw(other, "", true, &status, 0, -1);
+      check(!label_width(other, 620, 675) && label_width(other, 675, 768),
+            "a game without a save has only one status line");
+    }
     launcher::guide(other, "OKARINA v0.0.7", "Copy your game.", "SD / Okarina-RGDS/",
                     "Return to Okarina.", "USA / EUR / JPN");
     launcher::draw(other, "Checking game", true, nullptr, 0, -1, 50);
@@ -178,6 +212,19 @@ int main() {
     check(!memcmp(first, second, bytes), "the pause transition starts at the last countdown frame");
     launcher::draw(b, actions, false, &info, 2400, 1200);
     check(memcmp(first, second, bytes), "the pause message replaces the countdown");
+    for (int language = 0; language < 5; ++language) {
+      auto status = info;
+      status.language = language;
+      launcher::draw(a, actions, false, &status, 1200, -1);
+      launcher::draw(b, actions, false, &status, 1200, 800);
+      check(label_width(a, 635, 682) > label_width(b, 635, 682) && label_width(b, 635, 682),
+            "the SELECT hint and countdown give way to the pause message");
+      status.autostart = false;
+      launcher::draw(a, actions, false, &status, 1200, -1);
+      launcher::draw(b, actions, false, &status, 1200, 800);
+      check(!memcmp(first, second, bytes) && !label_width(a, 600, 682) && label_width(a, 682, 768),
+            "disabling automatic start keeps the buttons without a countdown or pause message");
+    }
     launcher::draw(a, actions, false, &info, 4800, 3600);
     launcher::draw(b, actions, false, &info, 5400, 4200);
     auto tip = [&](const uint32_t* pixels, int row, int dy = 0) {
@@ -199,10 +246,19 @@ int main() {
       check(moved.left == rows.left && tip(second, 0) == -1 && tip(second, row) == tip(first, 0),
             "the pointer follows the selected row without moving the label column");
     }
-    const auto more = launcher::draw(b, "Play\nGame\nLanguage\nStorage\nCheck for updates\nBack",
-                                     false, nullptr, 0, -1, -1, 5);
-    check(more.y >= 0 && more.height < rows.height && more.y + 6 * more.height <= h,
-          "the options menu has its own touch layout");
+    const char* options = "Spielen\nSpiel  3/7\nROM auswählen\nSpeicherort\nSprache\nAutostart  Aus\n"
+                          "Installation prüfen\nUpdates suchen\nZurück";
+    for (int count : {8, 9}) {
+      const auto more = launcher::draw(b, count == 9 ? options : strchr(options, '\n') + 1,
+                                       false, nullptr, 0, -1, -1, count - 1);
+      check(more.y > 0 && more.height < rows.height && more.y + count * more.height < h,
+            "all option rows fit on the touch panel");
+      for (int i = 0; i < count; ++i) {
+        const int y = more.y + i * more.height;
+        check(label_width(b, y * 768 / h, (y + more.height) * 768 / h) > 0,
+              "each option has a visible label inside its touch row");
+      }
+    }
     const auto keep = launcher::draw(a, "Keep and play\nDelete ROM...", false, nullptr, 0, -1);
     const auto confirm = launcher::draw(b, "Keep and play\nBack\nDelete and play",
                                         false, nullptr, 0, -1, -1, 1);

@@ -247,6 +247,7 @@ echo "$*" >>"$W/said"
 if [ "$1" = progress ]; then cat >>"$W/said"; exit 0; fi
 if [ -n "$OKARINA_REGION" ]; then
   printf '%s %s %s %s %s\n%s\n' "$OKARINA_VERSION" "$OKARINA_REGION" "$OKARINA_LANGUAGE" "$4" "$1" "$3" >>"$W/home"
+  printf '%s %s [%s]\n' "$OKARINA_AUTOSTART" "$4" "$OKARINA_LAST_SAVE" >>"$W/details"
 fi
 # The first action is the default unless the launcher keeps the focus.
 focus=${OKARINA_FOCUS:-${1%%,*}}
@@ -276,6 +277,7 @@ start() {
   cp "$1" "$W/Okarina.sh"
   : >"$W/said"
   : >"$W/home"
+  : >"$W/details"
   : >"$W/menus"
   printf '%s\n' "${STUB_ACTIONS:-back}" | tr ' ' '\n' >"$W/choices"
   (cd / && W="$W" OKARINA_DIR="$O" OKARINA_CONF="$WC" OKARINA_UI="$W/ui" PATH="$W/bin:$PATH" bash "$W/Okarina.sh" ${2:+"$2"} >"$W/out" 2>&1)
@@ -438,7 +440,7 @@ STUB_ACTIONS=none start "$T/host.sh" && grep -q 'Zelda.3DS:' "$W/played" && grep
 home() {
   printf '%s %s 1 %s play,options,back\nSpielen\nOptionen\nZurück\n' "${VA%% *}" "$1" "$2"
 }
-home USA auto | cmp -s - "$W/home" &&
+home USA auto | cmp -s - "$W/home" && grep -Fxq '1 auto []' "$W/details" &&
   ok "only Play, Options and Back appear during automatic start" || no "home: $(cat "$W/home")"
 # Refresh the stamp using the simulated card's timestamps, then reuse it.
 LD_PRELOAD="$T/card.so" STUB_ACTIONS=play start "$T/host.sh" &&
@@ -449,16 +451,45 @@ LD_PRELOAD="$T/card.so" STUB_ACTIONS=play start "$T/host.sh" &&
 rm -f "$W/played"
 STUB_ACTIONS='options home' start "$T/host.sh" && [ ! -e "$W/played" ] &&
   [ "$(grep -Fc "${VA%% *}" "$W/said")" = 2 ] &&
-  tail -n 7 "$W/menus" >"$W/options" &&
-  printf 'play,game,language,uninstall,updates,back play\nSpielen\nSpiel  2/2\nSprache\nDeinstallieren\nUpdates suchen\nZurück\n' |
+  tail -n 8 "$W/menus" >"$W/options" &&
+  printf 'play,game,language,autostart,uninstall,updates,back play\nSpielen\nSpiel  2/2\nSprache\nAutostart  Ein\nDeinstallieren\nUpdates suchen\nZurück\n' |
     cmp -s - "$W/options" &&
   ok "Options places Back last when switching games is available" || no "options: $(cat "$W/menus")"
 mv "$W/another.cci" "$T/another.cci"
+STUB_ACTIONS='options autostart back back' start "$T/host.sh" &&
+  grep -qx 'play,language,autostart,uninstall,updates,back autostart' "$W/menus" &&
+  grep -qx 'Autostart  Aus' "$W/menus" && grep -qx 0 "$O/launcher-autostart" &&
+  printf '1 auto []\n0 wait []\n' | cmp -s - "$W/details" && [ ! -e "$W/played" ] &&
+  ok "turning automatic start off keeps focus and leaves home paused" || no "disable: $(cat "$W/menus")"
+STUB_ACTIONS=play start "$T/host.sh" && grep -Fxq '0 wait []' "$W/details" && grep -q 'Zelda.3DS:' "$W/played" &&
+  ok "the next start waits for Play" || no "disabled: $(cat "$W/details")"
+rm -f "$W/played"
+STUB_ACTIONS='options autostart back back' start "$T/host.sh" && grep -qx 1 "$O/launcher-autostart" &&
+  printf '0 wait []\n1 wait []\n' | cmp -s - "$W/details" && [ ! -e "$W/played" ] &&
+  ok "turning automatic start on only affects the next start" || no "enable: $(cat "$W/details")"
 STUB_ACTIONS='options uninstall back back back' start "$T/host.sh" &&
-  grep -qx 'play,language,uninstall,updates,back play' "$W/menus" &&
-  grep -qx 'play,language,uninstall,updates,back uninstall' "$W/menus" &&
+  grep -qx 'play,language,autostart,uninstall,updates,back play' "$W/menus" &&
+  grep -qx 'play,language,autostart,uninstall,updates,back uninstall' "$W/menus" &&
   [ -f "$O/VERSION" ] && [ ! -e "$W/played" ] && { home USA auto; home USA wait; } | cmp -s - "$W/home" &&
   ok "Back is last with one game and B cancels uninstall before leaving Options" || no "options: $(cat "$W/menus")"
+# The regional fixtures share a build. Select one with different code to
+# verify that the displayed save belongs to the selected build.
+genfix "$T/alternate.cci" python3 tests/fixtures/make_fixture.py --code-compressed "$T/alternate.cci" >/dev/null
+fixture_builds "$ROM" "$T/alternate.cci"
+cp "$T/alternate.cci" "$W/alternate.cci"
+first=$O/$("$IMP" id "$ROM" | cut -d' ' -f1)/save/savedata
+second=$O/$("$IMP" id "$T/alternate.cci" | cut -d' ' -f1)/save/savedata
+mkdir -p "$first/save04.bin" "$second"
+echo save >"$first/save00.bin"; touch -t 202412011230 "$first/save00.bin"
+echo save >"$first/save01.bin"; touch -t 202412010915 "$first/save01.bin"
+echo save >"$second/save02.bin"; touch -t 202502030904 "$second/save02.bin"
+echo newer >"$first/system.dat"; echo newer >"$first/save000.bin"
+ln -s system.dat "$first/save02.bin"; touch "$first/save03.bin"
+STUB_ACTIONS='options game back back' start "$T/host.sh" &&
+  printf '1 auto [2024-12-01 12:30]\n1 wait [2025-02-03 09:04]\n' | cmp -s - "$W/details" &&
+  ok "home shows the newest nonempty regular save slot for the selected build" || no "save: $(cat "$W/details")"
+rm "$W/alternate.cci"
+fixture_builds "$ROM"
 mv "$T/another.cci" "$W/another.cci"
 STUB_ACTIONS='options back home' start "$T/host.sh" && [ ! -e "$W/played" ] &&
   { home USA auto; home USA wait; } | cmp -s - "$W/home" &&
@@ -471,7 +502,7 @@ STUB_ACTIONS='options game back play' start "$T/host.sh" && grep -q 'another.cci
   ok "Play uses the selection from either screen" || no "Play after game selection"
 rm -f "$W/played"
 STUB_ACTIONS='options updates back back back' start "$T/host.sh" && grep -q 'Suche fehlgeschlagen' "$W/said" &&
-  grep -qx 'play,game,language,uninstall,updates,back updates' "$W/menus" &&
+  grep -qx 'play,game,language,autostart,uninstall,updates,back updates' "$W/menus" &&
   { home USA auto; home USA wait; } | cmp -s - "$W/home" &&
   ok "Back closes the offline message and then Options" || no "offline manual check"
 printf '%s\n' "$W/another.cci" >"$O/launch-once"
@@ -498,6 +529,7 @@ if [ "$(id -u)" != 0 ]; then
     ok "failed legacy cleanup preserves installed programs" || no "legacy cleanup failure"
 fi
 STUB_ACTIONS='options uninstall uninstall back' start "$T/host.sh" && [ ! -e "$O/VERSION" ] && ! grep -q pick "$WC" &&
+  [ ! -e "$O/launcher-autostart" ] && [ -s "$first/save00.bin" ] && [ -s "$second/save02.bin" ] &&
   keep | cmp -s - "$T/keep0" && ok "uninstall from options keeps saves and caches" || no "confirm uninstall"
 cp "$T/conf0" "$WC"
 start "$T/A.sh" --install-only && is relA "$VA" && cmp -s "$WC" "$T/conf0" && [ ! -s "$W/said" ] &&
@@ -685,9 +717,7 @@ for game in "$ROM" "$T/Europe.3ds" "$T/Japan.3ds"; do
     ! grep -Eq '^--(native|render)$' "$O/args" &&
     ok "Vulkan respects saved size and ignores renderer.txt for $(basename "$game")" || no "launch $game"
 done
-# The regional fixtures above share a code hash. Use a second synthetic
-# build to exercise a stale request after the host disconnects.
-genfix "$T/alternate.cci" python3 tests/fixtures/make_fixture.py --code-compressed "$T/alternate.cci" >/dev/null
+# Reuse the second build to exercise a stale request after the host disconnects.
 fixture_builds "$ROM" "$T/alternate.cci"
 us=$("$IMP" prepare "$ROM" "$O" 2>/dev/null | sed -n 's/^dir=//p')
 replay=$O/replay/test
@@ -738,6 +768,7 @@ cat >"$W/bin/curl" <<'CURL'
 for url; do :; done
 case "$url" in
   https://api.github.com/repos/asyncnorthstar/Okarina-RGDS/releases*)
+    echo check >>"$W/requests"
     printf '[{"draft":true,"tag_name":"v9.0.0"},{"draft":false,"prerelease":true,"tag_name":"v0.0.10","body":"## Notes - Release note","assets":[{"name":"Okarina.sh","state":"uploaded","size":%s,"digest":"sha256:%s"}]}]' \
       "$(wc -c <"$W/asset")" "$(sha256sum <"$W/asset" | cut -d' ' -f1)" ;;
   https://github.com/asyncnorthstar/Okarina-RGDS/releases/download/v0.0.10/Okarina.sh)
@@ -757,6 +788,13 @@ cp "$ROM" "$W/update.cci"
 echo update.cci >"$O/launcher-game"
 printf 'touch "$W/played"\n' >"$O/run.sh"
 rm -f "$W/played"
+echo 0 >"$O/launcher-autostart"
+: >"$W/requests"
+STUB_ACTIONS='options updates back back back' start "$T/local/Okarina.sh" &&
+  grep -qx 'Automatic start  Off' "$W/menus" && grep -q '^update,later,skip ' "$W/menus" &&
+  [ "$(wc -l <"$W/requests")" = 1 ] && [ ! -e "$W/played" ] &&
+  ok "with automatic start off only the manual update check runs" || no "disabled update: $(cat "$W/menus")"
+rm "$O/launcher-autostart"
 STUB_ACTIONS='none back back' start "$T/local/Okarina.sh" &&
   grep -q '^update,later,skip ' "$W/menus" && grep -q ' wait play,options,back$' "$W/home" &&
   [ ! -e "$W/played" ] && [ ! -e "$O/launcher-skip" ] &&

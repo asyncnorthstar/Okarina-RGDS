@@ -65,6 +65,10 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   Once the lower panel stopped changing, two samples of 15 and 17 seconds
   gave 25.00 and 24.85 updates/s. The longest gap was 44.1 ms across
   those two samples. The launcher used 98.6% of one core in the first.
+- **Check the physical SELECT key.** The [launcher tests on 2026-12-30](experiments/08-boundary-and-app.md#launcher-controls-and-warm-starts)
+  covered simulated input, the save time and the automatic start setting.
+  Repeat on the RG DS with BananaOS. Check that **Play** stays selected
+  when you press **SELECT** during the countdown.
 - **Check the physical launcher buttons and the smaller panels.** On the
   Plus the countdown took 2.01 s with the input device open and 2.11 s
   including display setup. On 2026-12-29 simulated gamepad input through
@@ -159,6 +163,10 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   With `setFocusable(false)` on the launcher panel, the first event
   moved the selection in two tests. Do the test with the D-pad
   (`HAT_Y`) on the handheld.
+  The [2026-12-30 tests](experiments/08-boundary-and-app.md#launcher-controls-and-warm-starts)
+  covered the RG DS with internal storage. On RG DDS, check the storage
+  label, **Last save**, **SELECT** and **Automatic start** on both panels.
+  Repeat with an SD card and confirm that the time changes with the volume.
 
 - **Choose ROM on RG DS and RG DDS.** The 2026-12-30 RG DS test used
   Android 14 without an SD card. The test APK `dev.okarina.issue62`

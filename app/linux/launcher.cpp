@@ -256,6 +256,27 @@ void wordmark(const Canvas& c, float cx, float cy, float scale, const Swarm& fli
   }
 }
 
+struct HomeText {
+  const char *internal, *card, *saved;
+  const char *countdown, *paused, *confirm, *back;
+};
+
+const HomeText& home_text(int language) {
+  static constexpr HomeText labels[] = {
+      {"Internal storage", "SD card", "Last save", "Starting in %d s   ·   SELECT to pause",
+       "Automatic start paused", "Confirm", "Back"},
+      {"Interner Speicher", "SD-Karte", "Zuletzt gespeichert", "Start in %d s   ·   Pause mit SELECT",
+       "Autostart pausiert", "Bestätigen", "Zurück"},
+      {"Stockage interne", "Carte SD", "Dernière sauvegarde", "Démarrage dans %d s   ·   Pause avec SELECT",
+       "Démarrage en pause", "Confirmer", "Retour"},
+      {"Memoria interna", "Tarjeta SD", "Último guardado", "Inicio en %d s   ·   SELECT para pausar",
+       "Inicio en pausa", "Confirmar", "Volver"},
+      {"Memoria interna", "Scheda SD", "Ultimo salvataggio", "Avvio tra %d s   ·   SELECT per la pausa",
+       "Avvio in pausa", "Conferma", "Indietro"},
+  };
+  return labels[std::clamp(language, 0, 4)];
+}
+
 void title(const Canvas& c, const Home& home, float time) {
   const float s = c.height / 768.f, cx = c.width / 2.f, cy = 346 * s;
   const float scale = std::min(c.width / 1024.f, s * 1.125f);
@@ -289,19 +310,38 @@ void title(const Canvas& c, const Home& home, float time) {
   meta.put(c, model, 54 * s, 60 * s, muted, 0);
   if (meta.width(version) > available && available > 0) meta.size *= available / meta.width(version);
   meta.put(c, version, c.width - 54 * s, 60 * s, muted, 1);
-  const auto region = latin(home.region);
-  Font{30 * s, art::regular, .75f * s}.put(c, region == "USA" ? "USA Rev 1" : region,
-                                           cx, 701 * s, muted);
+  const auto& words = home_text(home.language);
+  auto status = latin(home.region);
+  if (status == "USA") status = "USA Rev 1";
+  if (!status.empty()) status += latin("   ·   ");
+  status += latin(home.card ? words.card : words.internal);
+  const bool saved = home.last_save && *home.last_save;
+  Font{30 * s, art::regular, .5f * s}.put(c, status, cx, (saved ? 650 : 701) * s, body);
+  if (saved) {
+    const auto stamp = latin(words.saved) + "   " + latin(home.last_save);
+    Font{29 * s}.put(c, stamp, cx, 701 * s, muted);
+  }
 }
 
-void countdown(const Canvas& c, int language, int64_t elapsed, int paused) {
-  static constexpr const char* labels[][2] = {
-    {"Starting in %d s", "Automatic start paused"}, {"Start in %d s", "Autostart pausiert"},
-    {"Départ dans %d s", "Démarrage en pause"}, {"Inicio en %d s", "Inicio en pausa"},
-    {"Avvio tra %d s", "Avvio in pausa"}
-  };
-  const auto& words = labels[std::clamp(language, 0, 4)];
+void controls(const Canvas& c, const Home& home, int64_t elapsed, int paused) {
+  const auto& words = home_text(home.language);
   const float s = c.height / 768.f, cx = c.width / 2.f;
+  // Keep the button legend in place when the countdown fades away.
+  const Font key{27 * s, art::bold}, hint{27 * s};
+  const auto confirm = latin(words.confirm), back = latin(words.back);
+  const float space = 12 * s, gap = 60 * s;
+  const float width = key.width("A") + hint.width(confirm) + key.width("B") + hint.width(back);
+  float x = cx - (width + 2 * space + gap) / 2;
+  auto button = [&](View name, View action) {
+    key.put(c, name, x, 715 * s, steel, 0);
+    x += key.width(name) + space;
+    hint.put(c, action, x, 715 * s, muted, 0);
+    x += hint.width(action) + gap;
+  };
+  button("A", confirm);
+  button("B", back);
+  if (!home.autostart) return;
+
   Font font{29 * s};
   const auto smooth = [](float t) {
     t = unit(t);
@@ -314,15 +354,15 @@ void countdown(const Canvas& c, int language, int64_t elapsed, int paused) {
     elapsed -= paused;
     countdownOpacity = elapsed > 0 ? 1 - smooth(paused / 340.f) : 0;
     const float opacity = smooth((paused - 220) / 330.f) * smooth((kPauseMs - paused) / 1000.f);
-    if (opacity > 0) font.put(c, latin(words[1]), cx, 674 * s, 0x9ab0c6, .5f, opacity);
+    if (opacity > 0) font.put(c, latin(words.paused), cx, 658 * s, 0x9ab0c6, .5f, opacity);
     if (countdownOpacity == 0) return;
   }
   float fraction = unit(1 - elapsed / 2000.f);
-  line(c, cx - 205 * s, cx + 205 * s, 633 * s, 3 * s, 0x41566f, .58f * countdownOpacity);
-  line(c, cx - 205 * s, cx + (410 * fraction - 205) * s, 633 * s, 3 * s, steel, countdownOpacity);
+  line(c, cx - 205 * s, cx + 205 * s, 619 * s, 3 * s, 0x41566f, .58f * countdownOpacity);
+  line(c, cx - 205 * s, cx + (410 * fraction - 205) * s, 619 * s, 3 * s, steel, countdownOpacity);
   char caption[64];
-  std::snprintf(caption, sizeof caption, words[0], elapsed >= 1000 ? 1 : 2);
-  font.put(c, latin(caption), cx, 685 * s, 0x9ab0c6, .5f, countdownOpacity);
+  std::snprintf(caption, sizeof caption, words.countdown, elapsed >= 1000 ? 1 : 2);
+  font.put(c, latin(caption), cx, 658 * s, 0x9ab0c6, .5f, countdownOpacity);
 }
 
 View take(View& source, size_t count) {
@@ -495,7 +535,7 @@ Rows draw(const Canvas& c, const char* label, bool top, const Home* home,
     return {};
   }
   const auto rows = actions(c, latin(label), home != nullptr, selected, elapsed_ms);
-  if (home) countdown(c, home->language, elapsed_ms, paused_ms);
+  if (home) controls(c, *home, elapsed_ms, paused_ms);
   return rows;
 }
 

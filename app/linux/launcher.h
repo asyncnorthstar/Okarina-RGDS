@@ -12,6 +12,9 @@ struct Home {
   const char* version;
   const char* region;
   int language;
+  bool card = false;
+  const char* last_save = "";  // Local time of the last in-game save, if available.
+  bool autostart = true;
 };
 
 // Hit testing uses the same physical pixel rows as the drawing code.
@@ -19,8 +22,9 @@ struct Rows {
   int y, height, left;
 };
 
-// Home is absent in the installer and the options menu. The countdown runs
-// while paused_ms is negative. The animation clock is independent of it.
+// Home is absent in the installer and the options menu. With autostart
+// enabled, the countdown runs while paused_ms is negative. The animation
+// clock is independent of the countdown.
 // Each line on the lower panel is an action. A negative selection shows
 // a passive hint instead. A progress value of 0..100 adds a progress bar.
 Rows draw(const text::Canvas& canvas, const char* label, bool top, const Home* home,

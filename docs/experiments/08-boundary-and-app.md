@@ -229,6 +229,42 @@ through `pica-live`. `STATE: SAME` applies to that route and configuration.
 
 ## Installation
 
+### Launcher controls and warm starts
+
+On 2026-12-30 we compared the launcher in `08c95a7` with the changes for
+[#60](https://github.com/asyncnorthstar/Okarina-RGDS/issues/60) on the RG DS Plus.
+Both packages used the same isolated USA Rev 1 installation on exFAT.
+After a warm-up for each package, we let the two-second countdown expire
+three times. All six runs published 121 frames with a limit of 120.
+
+| Version | Time to first picture (s) | Median (s) | Home peak (KiB) | Player peak (KiB) |
+| --- | --- | ---: | ---: | ---: |
+| Before | 17.55, 15.06, 17.59 | 17.55 | 13,896 | 71,076 |
+| With #60 | 16.22, 14.32, 13.92 | 14.32 | 13,980 | 71,112 |
+
+A monitor started with the shelf script and checked for `first frame shown`
+in the new player log at intervals of approximately 55 ms. The times include
+the countdown, ROM check and Vulkan preparation. The two memory columns give
+the largest observed `VmHWM` in `/proc/<pid>/status` for each process across
+the three starts. The launcher and player run in sequence. The ROM check and
+Vulkan times varied between runs, so the timings do not establish a speedup.
+
+We tested **SELECT** with simulated gamepad input on the Plus and with
+ADB on the Android RG DS. Both launchers kept **Play** selected after
+the countdown paused. We compared **Last save** with the modification
+times of synthetic slot files. Both devices ignored a newer empty slot
+and a newer system file. The Plus displayed the time in the shelf's local
+time zone. Both launchers remembered **Automatic start** set to **Off**
+after a restart. The Android test package used its own storage and had
+no network permission. After moving the synthetic slots out of the save
+folder, we selected **Play** manually. Both devices published 121 frames.
+
+On the Plus, we selected a second copy of the USA dump with a long
+filename. The language changes kept the second entry selected. On
+Android we changed the language by touch. We checked both screens in
+all five languages on both devices. Host tests used different game
+builds to check that each build on BananaOS shows its own save time.
+
 ### First start and restart
 
 On 2026-12-30 we tested the [launcher steps](../architecture/08-boundary-and-app.md#launcher-screens)

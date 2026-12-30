@@ -49,7 +49,8 @@ text::Rect paint(void* data, const text::Canvas& canvas, const char* label, bool
   const auto rows = launcher::draw(canvas, label, top, d.home, elapsed, paused, d.percent, selected);
   if (!top) {
     d.rows = rows;
-    d.last_selection = !d.home || paused >= launcher::kPauseMs ? selected : -1;
+    const bool countdown = d.home && d.home->autostart && paused < launcher::kPauseMs;
+    d.last_selection = countdown ? -1 : selected;
   }
   return {0, 0, canvas.width, canvas.height};
 }
@@ -151,11 +152,15 @@ int main(int argc, char** argv) {
                                     panels[1].width, panels[1].height);
     const char* version = getenv("OKARINA_VERSION");
     const char* region = getenv("OKARINA_REGION");
+    const char* last_save = getenv("OKARINA_LAST_SAVE");
+    const char* autostart = getenv("OKARINA_AUTOSTART");
     const char* lang = getenv("OKARINA_LANGUAGE");
     const int language = lang && *lang >= '0' && *lang <= '4' ? *lang - '0' : 0;
-    const launcher::Home home{*model ? model : "BananaOS", version, region, language};
+    const launcher::Home home{*model ? model : "BananaOS", version, region, language,
+                              true, last_save ? last_save : "",
+                              !autostart || strcmp(autostart, "0") != 0};
     Dialog dialog{panels, argv[2], argv[3], region && *region && version && *version ? &home : nullptr};
-    const bool automatic = dialog.home && !strcmp(argv[4], "auto");
+    const bool automatic = dialog.home && home.autostart && !strcmp(argv[4], "auto");
     auto& menu = dialog.selection;
     menu.count = int(actions.size());
     if (!automatic) menu.paused_at = 0;

@@ -327,11 +327,22 @@ int main() {
 
     message::Selection menu{3};
     e.type = EV_KEY;
-    for (int code : {BTN_EAST, BTN_SOUTH, BTN_SELECT, BTN_START, BTN_NORTH, BTN_WEST}) {
+    for (int code : {BTN_EAST, BTN_SOUTH, BTN_START, BTN_NORTH, BTN_WEST}) {
       e.code = code;
       check(!menu.move(e, 80) && menu.paused_at < 0 && menu.index == 0,
             "face buttons and shortcuts do not move the cursor");
     }
+    message::Selection paused{3};
+    e.code = BTN_SELECT;
+    for (int value : {0, 2}) {
+      e.value = value;
+      check(!paused.move(e, 90) && paused.paused_at < 0, "SELECT release and repeat do not pause");
+    }
+    e.value = 1;
+    check(paused.move(e, 100) && paused.index == 0 && paused.paused_at == 100 &&
+              !message::answer(evdev::kJoypad, e, 1u << 2, paused.kKeys),
+          "SELECT cancels automatic start without moving or confirming");
+    check(!paused.move(e, 120) && paused.paused_at == 100, "SELECT does not resume a paused start");
     e.code = BTN_DPAD_UP;
     check(menu.move(e, 150) && menu.index == 2 && menu.paused_at == 150,
           "up wraps to Back and cancels automatic start");

@@ -55,7 +55,8 @@ static bool read_strings(JNIEnv* env, jobjectArray source, std::string (&fields)
 
 extern "C" JNIEXPORT void JNICALL Java_dev_okarina_app_Launcher_paint(
     JNIEnv* env, jclass, jobject bitmap, jboolean top, jstring label, jobjectArray guide,
-    jobjectArray home, jint language, jint paused, jint percent, jint selected, jint phase, jint done, jint total,
+    jobjectArray home, jint language, jboolean card, jboolean autostart,
+    jint paused, jint percent, jint selected, jint phase, jint done, jint total,
     jlong elapsed, jint finish, jintArray rows) {
   AndroidBitmapInfo info{};
   void* pixels = nullptr;
@@ -70,7 +71,8 @@ extern "C" JNIEXPORT void JNICALL Java_dev_okarina_app_Launcher_paint(
   if (s) {
     // Keep the rest of the lower bitmap in Android byte order when only
     // the pointer moves. The first frame after the hint fades clears it.
-    const bool settled = phase < 0 && !top && selected >= 0 && (!home || paused >= launcher::kPauseMs);
+    const bool settled = phase < 0 && !top && selected >= 0 &&
+                         (!home || !autostart || paused >= launcher::kPauseMs);
     jint previous[4] = {};
     if (settled) env->GetIntArrayRegion(rows, 0, 4, previous);
     if (phase < 0 && top && guide) {
@@ -81,9 +83,10 @@ extern "C" JNIEXPORT void JNICALL Java_dev_okarina_app_Launcher_paint(
     } else if (settled && previous[1] > 0 && previous[3] == selected) {
       area = launcher::animate_pointer(canvas, {previous[0], previous[1], previous[2]}, selected, elapsed);
     } else if (phase < 0) {
-      std::string fields[3];
+      std::string fields[4];
       if (!home || read_strings(env, home, fields)) {
-        const launcher::Home details{fields[0].c_str(), fields[1].c_str(), fields[2].c_str(), language};
+        const launcher::Home details{fields[0].c_str(), fields[1].c_str(), fields[2].c_str(),
+                                     language, bool(card), fields[3].c_str(), bool(autostart)};
         const auto layout = launcher::draw(canvas, s, top, home ? &details : nullptr, elapsed, paused,
                                            percent, selected);
         if (!top) {

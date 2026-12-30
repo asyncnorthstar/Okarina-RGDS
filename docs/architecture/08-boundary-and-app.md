@@ -618,10 +618,21 @@ A confirms the selection. On Android, you can also tap the row.
 To go back to the previous menu, press B or select **Back** and press A.
 On the start screen, B or **Back** closes the launcher.
 
-The start screen opens with **Play** selected. Up or Down pauses
-automatic start. **Back** is the last row in **Options**.
+For **Last save**, the launcher compares file modification times in the
+[savedata folder](#where-saves-live) for the selected Android volume
+or BananaOS build. It uses only `saveNN.bin` files that contain data.
+It does not use save state timestamps.
+
+The start screen opens with **Play** selected. **SELECT** pauses the
+two-second countdown without a change of selection. **Up** and **Down**
+also pause the countdown. **Back** is the last row in **Options**.
 When you go back from **Options**, automatic start stays paused.
 On Android, this also cancels the selection of a replacement ROM.
+
+Android keeps the **Automatic start** setting in the `autostart`
+preference. BananaOS uses `launcher-autostart`.
+With **Off**, the launcher waits for input and does not start the
+automatic update check.
 
 The launcher shows the step number and instructions in the selected language.
 
@@ -658,8 +669,9 @@ overhead and caches.
    start. `run.sh` supplies the build directory and RomFS range to the Vulkan
    launcher. The game reads RomFS from the dump as needed.
 
-The script remembers the selected filename in `launcher-game`. For a complete
-installation with that game present the countdown lasts two seconds.
+The script keeps the selected file name in `launcher-game`.
+If **Automatic start** is on and the installed game is available,
+the launcher starts the countdown.
 **Play** starts the game immediately. **Back** on the start screen goes
 to the shelf. In **Options**, **Language** changes the launcher language.
 The **Uninstall** prompt starts on **Back**. To remove the installed

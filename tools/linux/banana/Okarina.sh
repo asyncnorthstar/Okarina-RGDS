@@ -33,6 +33,8 @@ ui=${OKARINA_UI:-$ui}
 # BananaOS has no LANG. The launcher language is independent of the game.
 lang=$(cat "$O/launcher-language" 2>/dev/null)
 case $lang in [0-4]) ;; *) lang=0 ;; esac
+autostart=$(cat "$O/launcher-autostart" 2>/dev/null)
+[[ $autostart == 0 ]] || autostart=1
 words() { local values=("$@"); printf %s "${values[lang]}"; }
 labels() {
   # The player uses the launcher's language during graphics preparation.
@@ -48,15 +50,27 @@ labels() {
   saved=$(words 'Your saves stay in' 'Spielstände bleiben in' 'Sauvegardes conservées dans' 'Partidas guardadas en' 'Salvataggi conservati in')
 }
 labels
+latest_save() {
+  # Only the selected build's in-game slots count, not system data or states.
+  local dir=$O/${builds[selected]} file latest=
+  [[ ! -L $dir && ! -L $dir/save && ! -L $dir/save/savedata ]] || return
+  for file in "$dir"/save/savedata/save[0-9][0-9].bin; do
+    [[ ! -L $file && -f $file && -s $file ]] || continue
+    if [[ -z $latest || $file -nt $latest ]]; then latest=$file; fi
+  done
+  if [[ $latest ]]; then date -r "$latest" '+%Y-%m-%d %H:%M' 2>/dev/null; fi
+}
 ask() {
   # A replacement shelf script may be newer than the installed player.
-  local installed heading
+  local installed heading last_save=
   if [[ -f $O/VERSION ]]; then read -r installed _ <"$O/VERSION"; fi
   heading="OKARINA${installed:+ $installed}   /   BananaOS"
   # A region selects the installed game's home screen. All other dialogs
   # show their own text, including the version before a package replacement.
+  if [[ ${5:-} ]]; then last_save=$(latest_save); fi
   # Action names follow the order of the translated rows.
   choice=$(OKARINA_VERSION="$installed" OKARINA_REGION="${5:-}" \
+    OKARINA_LAST_SAVE="$last_save" OKARINA_AUTOSTART="$autostart" \
     OKARINA_FOCUS="${6:-}" \
     "$ui" "$1" "$heading
 
@@ -114,7 +128,7 @@ $remove"
     sh "$root/install.sh" --uninstall "$CONF" >>"$O/logs/install.log" 2>&1 ||
       fail "$remove: $CONF"
   fi
-  for f in $FILES VERSION launcher-language launcher-game launcher-skip; do
+  for f in $FILES VERSION launcher-language launcher-autostart launcher-game launcher-skip; do
     rm -f "$O/$f" || fail "$remove: $f"
   done
   rmdir "$O/vulkan" 2>/dev/null || true
@@ -235,6 +249,7 @@ $(words 'Skip version' 'Version auslassen' 'Ignorer la version' 'Saltar versión
 # Identify by header before offering Play. The full import still has to
 # succeed before publishing the installation. Keep paths as array elements.
 games=()
+builds=()
 regions=()
 selected=0
 previous=$(cat "$O/launcher-game" 2>/dev/null)
@@ -257,6 +272,7 @@ for path in "$shelf"/*.[cC][cC][iI] "$shelf"/*.3[dD][sS]; do
   if id=$("$root/okarina-import" id "$path" 2>"$tmp/error"); then
     [[ ${path##*/} == "$previous" ]] && selected=${#games[@]}
     games+=("$path")
+    builds+=("${id%% *}")
     regions+=("${id##* }")
   else
     detail=$(cat "$tmp/error")
@@ -276,8 +292,10 @@ options=0
 auto=wait
 if (( !fresh && count )) && [[ ${games[selected]##*/} == "$previous" ]]; then
   home=1
-  auto=auto
-  updater check "$tmp/automatic" "$current" >/dev/null 2>"$tmp/check.log" &
+  if (( autostart )); then
+    auto=auto
+    updater check "$tmp/automatic" "$current" >/dev/null 2>"$tmp/check.log" &
+  fi
 fi
 focus=
 while true; do
@@ -302,8 +320,11 @@ $back" "$auto" "${regions[selected]}"
   bottom="$(words Language Sprache Langue Idioma Lingua)"
   if [[ -f $O/VERSION ]]; then
     if (( options )); then
-      actions+=,uninstall
+      actions+=,autostart,uninstall
+      if (( autostart )); then enabled=$(words On Ein Oui Sí Sì)
+      else enabled=$(words Off Aus Non No No); fi
       bottom="$bottom
+$(words 'Automatic start' Autostart 'Démarrage auto' 'Inicio automático' 'Avvio automatico')  $enabled
 $remove"
     else
       actions+=,options
@@ -362,6 +383,7 @@ $back"
     back) (( options )) || exit 0; options=0; focus= ;;
     updates) update_menu manual ;;
     language) lang=$(((lang+1)%5)); labels; echo "$lang" >"$O/launcher-language" || fail "$space" ;;
+    autostart) autostart=$((1-autostart)); echo "$autostart" >"$O/launcher-autostart" || fail "$space" ;;
     game) selected=$(((selected+1)%count)) ;;
     uninstall) (( options )) && uninstall ;;
     play) (( count )) && break; exit 0 ;;
