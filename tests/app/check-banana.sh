@@ -209,10 +209,15 @@ else
   ok "a missing private loader blocks packaging"
 fi
 mv "$P/loader" "$P/vulkan/libvulkan.so.1"
+# Give the display enough incompressible data to exercise line wrapping.
+python3 -c 'import random, sys; sys.stdout.buffer.write(random.Random(0).randbytes(4096))' >>"$P/okarina-ui"
 cp "$ROM" "$P/game.cci"; cp "$dir/code.elf" "$P/code.elf"; : >"$P/romfs.bin"
 sh tools/linux/package.sh --bin "$P" "$T/pkg" >/dev/null 2>"$T/pe"
 names=$(cd "$T/pkg" 2>/dev/null && LC_ALL=C ls -A | tr '\n' '|')
 skip() { sed -n 's/^SKIP=\([0-9]*\) *$/\1/p' "$1" | head -n 1; }
+head -c "$(skip "$T/pkg/Okarina.sh")" "$T/pkg/Okarina.sh" |
+  LC_ALL=C awk 'length > 1024 { exit 1 } END { if (!NR) exit 1 }' &&
+  ok "short header lines for the BananaOS launcher scan" || no "long shelf script header line"
 vers() { sed -n "s/^VERSION='\\(.*\\)'\$/\\1/p" "$1" | head -n 1; }
 list=$(tail -c +$(($(skip "$T/pkg/Okarina.sh") + 1)) "$T/pkg/Okarina.sh" | tar -tzf - | tr '\n' '|')
 libs=$(printf 'vulkan/%s|' $vulkan_libs)
@@ -817,7 +822,7 @@ printf '%s\n' "$@" >"$(dirname "$0")/args"
 echo "$VK_DRIVER_FILES $XDG_CACHE_HOME $OKARINA_VULKAN_PLAY"
 STUB
 chmod +x "$O/okarina-linux"
-sed 's/^.* | base64 -d | gzip -dc /printf bad /' "$T/linux/Okarina.sh" >"$T/bad-display.sh"
+sed 's/^H4sI/AAAA/' "$T/linux/Okarina.sh" >"$T/bad-display.sh"
 start "$T/bad-display.sh"; rc=$?
 [ "$rc" = 1 ] && grep -q 'Copy Okarina.sh' "$W/out" &&
   ok "damaged display uses installed player with private loader" || no "damaged display"

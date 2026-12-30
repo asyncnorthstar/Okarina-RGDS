@@ -21,7 +21,9 @@ log() {
   fi
 }
 ui=$tmp/display
-printf %s '@DISPLAY@' | base64 -d | gzip -dc >"$ui"
+# Keep the encoded display on short lines. BananaOS scans each line with sed before starting bash.
+printf %s '
+@DISPLAY@' | base64 -d | gzip -dc >"$ui"
 if [[ $(sha256sum "$ui" | cut -d ' ' -f 1) != @DISPLAY_SUM@ ]] || ! chmod 700 "$ui"; then
   log "damaged display, copy Okarina.sh again"
   if [[ -x $O/okarina-linux ]]; then

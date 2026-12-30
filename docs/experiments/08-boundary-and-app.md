@@ -261,6 +261,22 @@ guest timeouts, no app timeouts and 244 audio underruns.
 Host tests simulated an interruption during a BananaOS repair and
 a readback error. In each test, the launcher recovered the previous files.
 
+### BananaOS shelf scan
+
+On 2026-12-30 the RG DS Plus took 14.51 and 14.72 s from entry into
+`/usr/libexec/banana/run-3ds` to the first launcher UI call with `e644d85`.
+Starting the same package directly with Bash took 0.23, 0.19 and 0.19 s.
+We used an isolated `OKARINA_DIR` with the installed importer and game
+selection. An `OKARINA_UI` probe read `/proc/uptime` and returned Back.
+These times exclude the shelf transition, panel setup and game start.
+
+Before it starts Bash, BananaOS uses BusyBox sed to look for a game ID.
+The scan took 13.511 s for the header alone, including one 246,238-byte
+line with the compressed display. Reading the entire package took 0.008 s.
+Wrapping the Base64 data at 76 columns reduced the header scan to 0.040 s.
+The full scan took 0.960 s. With the same binaries and probe, the three
+starts through `run-3ds` took 1.22, 1.26 and 1.23 s.
+
 ### Launcher controls and warm starts
 
 On 2026-12-30 we compared the launcher in `08c95a7` with the changes for

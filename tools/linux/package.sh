@@ -114,7 +114,7 @@ for helper in ("update", "check"):
     with open(os.path.join(os.path.dirname(head), helper + ".py"), encoding="utf-8") as script:
         h = h.replace("@" + helper.upper() + "@", script.read())
 display = open(ui, "rb").read()
-h = h.replace("@DISPLAY@", base64.b64encode(gzip.compress(display, mtime=0)).decode())
+h = h.replace("@DISPLAY@", base64.encodebytes(gzip.compress(display, mtime=0)).decode())
 h = h.replace("@DISPLAY_SUM@", hashlib.sha256(display).hexdigest())
 size = sum(os.stat(os.path.join(stage, f)).st_size for f in files.split())
 h = h.replace("@MIB@", str((size + 1048575) // 1048576))
