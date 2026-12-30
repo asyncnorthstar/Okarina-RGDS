@@ -848,6 +848,7 @@ final class Launcher {
         item(words("Check installation", "Installation prüfen", "Vérifier l'installation",
                 "Verificar instalación", "Verifica installazione"), this::checkInstallation);
         item(resetLabel(), this::confirmReset);
+        if (options) item(progressLabel(), () -> progress("menu"));
         item(words("Check for updates", "Updates suchen",
                 "Mises à jour", "Buscar actualizaciones", "Cerca aggiornamenti"), () -> {
             update = new UpdateDialog(true);
@@ -855,6 +856,47 @@ final class Launcher {
         });
         backItem(options ? this::showHome : app::finish);
         show(title);
+    }
+
+    private String progressLabel() {
+        return words("Saves & backups", "Spielstände & Sicherungen", "Sauvegardes et copies",
+                     "Partidas y copias", "Salvataggi e copie");
+    }
+
+    private void progress(String request) {
+        if (request.equals("back")) {
+            reopenOptions = true;
+            scanPaused(); // Restored files can change both Last save and Continue.
+            return;
+        }
+        reset();
+        checkingGame = true;
+        actions = progressLabel();
+        show(words("Checking progress", "Prüfe Spielstände", "Vérification des données",
+                   "Verificando datos", "Verifica dati"));
+        String region = expectedRegion();
+        verification = new Thread(() -> {
+            Thread worker = Thread.currentThread();
+            String page = app.progress(request, region, language);
+            app.runOnUiThread(() -> {
+                if (verification != worker || app.isDestroyed() || app.isFinishing()) return;
+                verification = null;
+                reset();
+                if (page == null) {
+                    backItem(() -> progress("back"));
+                    show(storageAdvice());
+                    return;
+                }
+                String[] lines = page.split("\n");
+                for (int i = 1; i < lines.length; ++i) {
+                    String[] row = lines[i].split("\\|", 2);
+                    item(row[1], () -> progress(row[0]));
+                }
+                back = () -> progress(request.equals("menu") || items.isEmpty() ? "back" : "menu");
+                show(lines[0].replace('\t', '\n'));
+            });
+        }, "progress-transfer");
+        verification.start();
     }
 
     enum Check { OK, APP, STORAGE, MISSING, DAMAGED }

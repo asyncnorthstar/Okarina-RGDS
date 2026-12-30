@@ -824,6 +824,14 @@ On BananaOS, `/data/okarina/<build>/` holds `save/savedata/`, `states/`,
 `settings.txt`, shader caches and recordings. The launcher leaves this data
 in place during an update or uninstall.
 
+The two launchers use [the same code](../../app/jni/progress.h) for backups.
+Each location has a directory for backups of in-game saves (`backups/saves`) and one for save states (`backups/states`).
+Each backup contains the files in `data` and a checksum in `sha256`.
+The launcher examines the source and destination again after confirmation.
+It makes a temporary copy and compares the SHA-256 checksums before it replaces the destination.
+Before a copy to the active game, the launcher examines each state for compatibility.
+If the app stops between the two directory renames, it puts the previous directory back before the next guest start.
+
 ## Play recordings
 
 The [app](../../app/jni/record.h) records runs that start from boot without

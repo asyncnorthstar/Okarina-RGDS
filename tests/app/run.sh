@@ -127,6 +127,15 @@ else
   echo "FAIL: t_counter (exit $tco):"; sed 's/^/      /' "$FIX/t_counter.txt" | tail -n 12; fail=1
 fi
 
+# Backup, restore and volume copy all use the same code as both launchers.
+if "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -Iapp/jni \
+     tests/app/t_progress.cpp -Wl,--wrap=statvfs -o "$FIX/t_progress" && "$FIX/t_progress" "$FIX/progress"; then
+  echo "ok:   verified progress transfers and interrupted publication"
+else
+  echo "FAIL: progress transfer tests"
+  fail=1
+fi
+
 # --- The in-game menu without the run (tests/app/t_menu.cpp over app/jni/menu.h and png_store.h)
 mkdir -p "$FIX/menu"
 set +e

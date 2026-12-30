@@ -10,6 +10,7 @@
 #include "menu.h"
 #include "blit.h"
 #include "resume.h"
+#include "progress_menu.h"
 
 // Read the same display settings as the in-game menu.
 extern "C" JNIEXPORT jintArray JNICALL Java_dev_okarina_app_Launcher_displaySettings(
@@ -53,6 +54,32 @@ static bool read_strings(JNIEnv* env, jobjectArray source, std::string (&fields)
     env->DeleteLocalRef(value);
   }
   return true;
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_dev_okarina_app_Main_progressPage(
+    JNIEnv* env, jclass, jobjectArray config, jint language, jboolean card, jint native,
+    jint tw, jint th, jint bw, jint bh, jobject check) {
+  std::string fields[8];
+  if (!read_strings(env, config, fields)) return nullptr;
+  const auto current = env->GetMethodID(env->GetObjectClass(check), "getAsBoolean", "()Z");
+  if (!current) return nullptr;
+  auto connected = [&] { return env->CallBooleanMethod(check, current) == JNI_TRUE; };
+  const auto top = blit::place(tw, th, 400), bottom = blit::place(bw, bh, 320);
+  const int w[] = {top.w, bottom.w}, h[] = {top.h, bottom.h};
+  std::string guest;
+  auto compatible = [&](const std::string& slot) {
+    if (guest.empty()) {
+      char path[1200];
+      guest_pick::pick(fields[5].c_str(), path, sizeof path);
+      guest = path;
+    }
+    return connected() && resume_state::compatible(guest.c_str(), fields[6].c_str(), fields[7].c_str(),
+        (fields[1] + "/saves").c_str(), slot, native, w, h);
+  };
+  progress::Transfer job{{fields[1], "saves"}, fields[2], fields[3], compatible, connected};
+  const progress::Menu menu{job, language, true, bool(card), fields[4]};
+  const auto page = menu.page(fields[0]);
+  return env->ExceptionCheck() ? nullptr : env->NewStringUTF(page.c_str());
 }
 
 extern "C" JNIEXPORT jstring JNICALL Java_dev_okarina_app_Main_findState(

@@ -27,6 +27,7 @@ struct Options {
   // app"), with `save` as it is; "": from the boot. Not with --input: the guest refuses a state
   // saved with another input script than the run's, and such a state has none.
   const char* state = "";
+  const char* progress = nullptr;  // launcher action, no guest execution
   const char* check_state = nullptr;  // "latest" or a previously displayed slot token
   const char* language = "";     // the guest's --language (2 to 8 letters a-z); "": the game's
   int frames = 0;                // the guest's --frames; 0: no limit

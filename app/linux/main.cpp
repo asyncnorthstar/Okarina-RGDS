@@ -28,11 +28,13 @@
 #include <string.h>
 #include <time.h>
 
+#include <algorithm>
 #include <atomic>
 #include <mutex>
 
 #include "app_core.h"
 #include "resume.h"
+#include "progress_menu.h"
 #include "app_log.h"
 #include "audio_linux.h"
 #include "cli.h"
@@ -120,7 +122,7 @@ int main(int argc, char** argv) {
     setenv("PAN_MESA_DEBUG", o.pan_debug, 1);
     LOG("okarina-linux: PAN_MESA_DEBUG=%s (--pan-debug)", o.pan_debug);
   }
-  if (o.files != nullptr && !o.check_state) {
+  if (o.files != nullptr && !o.check_state && !o.progress) {
     char cache[1100], note[1300];
     const int m = cli::mesa_cache(o.files, getenv("MESA_SHADER_CACHE_DIR"), cache, sizeof cache,
                                   note, sizeof note);
@@ -182,8 +184,36 @@ int main(int argc, char** argv) {
   const uint32_t panel_w[2] = {panels[0].width, panels[1].width},
                  panel_h[2] = {panels[0].height, panels[1].height};
   cli::screens(&a, o, panel_w, panel_h);
-  if (o.check_state) {
+  if (o.progress || o.check_state) {
     kms::device_close(g_device);
+    // Let the shelf take DRM master only after this process releases it.
+    // A transfer confirmation has two colons. Menu previews need no spinner.
+    if (o.check_state || std::count(o.progress, o.progress + strlen(o.progress), ':') == 2)
+      fputs("launcher: panels released\n", stderr);
+  }
+  if (o.progress) {
+    const char* region = getenv("OKARINA_REGION");
+    const char* language = getenv("OKARINA_LANGUAGE");
+    if (!region || (strcmp(region, "USA") && strcmp(region, "EUR") && strcmp(region, "JPN"))) return 2;
+    const std::string files(o.files);
+    auto compatible = [&](const std::string& slot) {
+#ifdef PLUS_VULKAN
+      char guest[1200];
+      guest_pick::pick(o.libs, guest, sizeof guest);
+      return o.romfs[0] && resume_state::compatible(guest, (files + "/" + o.image).c_str(),
+          o.romfs, (files + "/save").c_str(), slot, a.native_res, a.screen_w, a.screen_h);
+#else
+      (void)slot;
+      return false;
+#endif
+    };
+    progress::Transfer job{{files, "save"}, {}, !strcmp(region, "USA") ? "USA Rev 1" : region,
+                           compatible, [&] { return progress::directory(files); }};
+    const progress::Menu menu{job, language ? atoi(language) : 0, false, true, ""};
+    puts(menu.page(o.progress).c_str());
+    return 0;
+  }
+  if (o.check_state) {
 #ifdef PLUS_VULKAN
     const std::string files(o.files);
     const auto token = resume_state::select(files + "/states", o.libs, files + "/" + o.image,

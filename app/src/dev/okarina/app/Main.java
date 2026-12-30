@@ -1023,6 +1023,43 @@ public final class Main extends Activity {
         if (importWorker != null) importWorker.interrupt();
     }
 
+    private static native String progressPage(String[] config, int language, boolean card,
+            int resolution, int tw, int th, int bw, int bh, java.util.function.BooleanSupplier connected);
+
+    String progress(String request, String region, int language) {
+        try {
+            if (!sameStorage()) return null;
+            final String active = launcher.volumeId();
+            final boolean card = !SharedFolder.Volumes.INTERNAL.equals(active);
+            final SharedFolder.Volumes mounted = volumes();
+            String other = "";
+            for (String id : mounted.ids()) {
+                if (card ? id.equals(SharedFolder.Volumes.INTERNAL) : !id.equals(active)) {
+                    other = id;
+                    break;
+                }
+            }
+            final String id = other;
+            final File source = mounted.resolve(id);
+            final String folder = source == null ? "" : new File(source, SharedFolder.NAME).getPath();
+            final boolean checkState = request.startsWith("states:restore:") || request.startsWith("states:copy:");
+            final String romfs = checkState ? importedRomfs() : "";
+            if (romfs == null) return null;
+            final int resolution = Launcher.displaySettings(new File(runtimeFiles(), "settings.txt").getPath(),
+                                                           Settings.rgDds(panelSize))[0];
+            final String[] config = {request, romFolder().getPath(), folder,
+                    region.equals("USA") ? "USA Rev 1" : region, card ? active : id,
+                    getApplicationInfo().nativeLibraryDir, new File(gameDir(), "code.elf").getPath(), romfs};
+            return progressPage(config, language, card, resolution, panelSize[0][0], panelSize[0][1],
+                    panelSize[1][0], panelSize[1][1], () -> !Thread.currentThread().isInterrupted()
+                            && sameStorage() && (!request.contains(":copy") || source == null
+                            || source.equals(volumes().resolve(id))));
+        } catch (IOException | SecurityException e) {
+            Log.w(TAG, "Cannot access progress", e);
+            return null;
+        }
+    }
+
     private String pendingState;
     private static native String findState(String[] paths, Thread worker, int resolution,
                                            int tw, int th, int bw, int bh);

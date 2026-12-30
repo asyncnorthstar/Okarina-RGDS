@@ -75,6 +75,7 @@
 #include "replay.h"
 #include "state_part.h"
 #include "state_slot.h"
+#include "progress.h"
 #include "pica.h"
 #include "app_log.h"
 #include "ledger.h"
@@ -2847,6 +2848,8 @@ void play(Run& r, const Display& out, Screen* screen, DisplayClock& clock) {
   // Item 131: the savestates live in <states>/<name>/ (docs/savestate.md, "In the app"); a
   // directory that is refused leaves every save and load refused by name, the run goes on.
   // Item 140: with the shared saves, <states> is Okarina-RGDS/states beside them.
+  if (!progress::recover(progress::Path(save) / "savedata") || !progress::recover(g_opt.states))
+    return end(r, "start-up: cannot recover an interrupted progress transfer");
   snprintf(r.states, sizeof r.states, "%s", g_opt.states);
   if (g_opt.shared_save[0] != '\0') {
     if (!shared_save_dir_at(r.states, why_dir, sizeof why_dir)) {

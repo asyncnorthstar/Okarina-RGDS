@@ -116,6 +116,22 @@ During installation, the dots show that Okarina continues to write files.
 - On Android, you can select **Cancel** during **Checking game**.
   To start the import again, select the ROM and then **Install & Play**.
 
+**Saves & backups (development version only)**
+
+Okarina keeps one local backup for in-game saves and one for save states.
+On Android, you can also copy files between internal storage and the SD card.
+In **Storage**, select the destination first. A change of location does not move your files.
+
+1. In **Options**, select **Saves & backups**. Make sure that the game version and storage location are correct.
+2. Select **In-game saves** or **Save states**. For a new location, copy the in-game saves first.
+3. Select **Back up**, **Restore** or, on Android, **Copy from** the other location.
+4. Compare the source and destination dates. **Replace** removes all previous files of the selected type at the destination.
+   To keep those files, select **Cancel**.
+5. Select **Copy** or **Replace**. Wait for **Copy verified**. Okarina keeps the source files.
+
+If a state is not compatible, examine the game version, display resolution and in-game saves.
+If the SD card is missing, put the same card back in the handheld and try again.
+
 ### Android
 
 #### Install the app

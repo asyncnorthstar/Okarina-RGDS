@@ -452,13 +452,13 @@ LD_PRELOAD="$T/card.so" STUB_ACTIONS=play start "$T/host.sh" &&
 rm -f "$W/played"
 STUB_ACTIONS='options home' start "$T/host.sh" && [ ! -e "$W/played" ] &&
   [ "$(grep -Fc "${VA%% *}" "$W/said")" = 2 ] &&
-  tail -n 10 "$W/menus" >"$W/options" &&
-  printf 'play,game,language,autostart,check,reset,uninstall,updates,back play\nSpielen\nSpiel  2/2\nSprache\nAutostart  Ein\nInstallation prüfen\nGrafik-Cache leeren\nDeinstallieren\nUpdates suchen\nZurück\n' |
+  tail -n 11 "$W/menus" >"$W/options" &&
+  printf 'play,game,language,autostart,check,reset,progress,uninstall,updates,back play\nSpielen\nSpiel  2/2\nSprache\nAutostart  Ein\nInstallation prüfen\nGrafik-Cache leeren\nSpielstände & Sicherungen\nDeinstallieren\nUpdates suchen\nZurück\n' |
     cmp -s - "$W/options" &&
   ok "Options places Back last when switching games is available" || no "options: $(cat "$W/menus")"
 mv "$W/another.cci" "$T/another.cci"
 STUB_ACTIONS='options autostart back back' start "$T/host.sh" &&
-  grep -qx 'play,language,autostart,check,reset,uninstall,updates,back autostart' "$W/menus" &&
+  grep -qx 'play,language,autostart,check,reset,progress,uninstall,updates,back autostart' "$W/menus" &&
   grep -qx 'Autostart  Aus' "$W/menus" && grep -qx 0 "$O/launcher-autostart" &&
   printf '1 auto []\n0 wait []\n' | cmp -s - "$W/details" && [ ! -e "$W/played" ] &&
   ok "turning automatic start off keeps focus and leaves home paused" || no "disable: $(cat "$W/menus")"
@@ -469,8 +469,8 @@ STUB_ACTIONS='options autostart back back' start "$T/host.sh" && grep -qx 1 "$O/
   printf '0 wait []\n1 wait []\n' | cmp -s - "$W/details" && [ ! -e "$W/played" ] &&
   ok "turning automatic start on only affects the next start" || no "enable: $(cat "$W/details")"
 STUB_ACTIONS='options uninstall back back back' start "$T/host.sh" &&
-  grep -qx 'play,language,autostart,check,reset,uninstall,updates,back play' "$W/menus" &&
-  grep -qx 'play,language,autostart,check,reset,uninstall,updates,back uninstall' "$W/menus" &&
+  grep -qx 'play,language,autostart,check,reset,progress,uninstall,updates,back play' "$W/menus" &&
+  grep -qx 'play,language,autostart,check,reset,progress,uninstall,updates,back uninstall' "$W/menus" &&
   [ -f "$O/VERSION" ] && [ ! -e "$W/played" ] && { home USA auto; home USA wait; } | cmp -s - "$W/home" &&
   ok "Back is last with one game and B cancels uninstall before leaving Options" || no "options: $(cat "$W/menus")"
 # The regional fixtures share a build. Select one with different code to
@@ -599,7 +599,7 @@ STUB_ACTIONS='options game back play' start "$T/host.sh" && grep -q 'another.cci
   ok "Play uses the selection from either screen" || no "Play after game selection"
 rm -f "$W/played"
 STUB_ACTIONS='options updates back back back' start "$T/host.sh" && grep -q 'Suche fehlgeschlagen' "$W/said" &&
-  grep -qx 'play,game,language,autostart,check,reset,uninstall,updates,back updates' "$W/menus" &&
+  grep -qx 'play,game,language,autostart,check,reset,progress,uninstall,updates,back updates' "$W/menus" &&
   { home USA auto; home USA wait; } | cmp -s - "$W/home" &&
   ok "Back closes the offline message and then Options" || no "offline manual check"
 printf '%s\n' "$W/another.cci" >"$O/launch-once"

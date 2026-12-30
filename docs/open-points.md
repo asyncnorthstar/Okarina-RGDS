@@ -153,6 +153,12 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
 
 ## Android
 
+- **Saves & backups on Android.** On RG DS Plus and RG DS, the files after **Restore** had the same SHA-256 checksums as the source files.
+  The RG DS test used two directories in internal storage.
+  On RG DS and RG DDS, copy the in-game saves and save states to an SD card and back.
+  Remove the card after the confirmation screen opens. Examine the destination if the copy stops.
+  Put the same card back and try again. Load an in-game save and a compatible state.
+
 - **Continue on RG DDS and SD card.** On RG DS Plus, **Continue** loaded slot 7 at frame 118.
   On RG DS, it loaded slot 7 at frame 212.
   Do a test of **Continue** on RG DDS. Do the test again with an SD card on each Android device.

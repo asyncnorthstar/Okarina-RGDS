@@ -430,6 +430,46 @@ prepare_game() {
 $game_hint"
   fi
 }
+player_stage() {
+  # The player probes both panels for state compatibility. Opening the
+  # display at the same time can leave the progress dialog without DRM master.
+  local line
+  while IFS= read -r line; do
+    if [[ $line == 'launcher: panels released' ]]; then stage "$1"; return; fi
+  done
+}
+progress_menu() {
+  local dir=$O/${builds[selected]} request=menu romfs= title actions bottom id label
+  local busy
+  busy=$(words 'Checking progress' 'Prüfe Spielstände' 'Vérification des données' 'Verificando datos' 'Verifica dati')
+  while true; do
+    # The guest needs the verified RomFS range only for a state restore.
+    if [[ $request == states:restore:* ]]; then
+      prepare_game
+      [[ $(sed -n 's/^dir=//p' "$tmp/import") == "$dir" ]] || fail "$storage"
+      romfs=$(sed -n 's/^romfs=//p' "$tmp/import")
+    fi
+    OKARINA_REGION=${regions[selected]} LD_LIBRARY_PATH="$root/vulkan" "$root/okarina-linux" \
+      --files "$dir" --libs "$root" --image code.elf --romfs "$romfs" --progress "$request" \
+      2>&1 >"$tmp/progress" | tee -a "$O/logs/install.log" | player_stage "$busy"
+    if [[ ${PIPESTATUS[0]} != 0 ]]; then ask back "$storage" "$back"; return; fi
+    actions= bottom=
+    {
+      IFS= read -r title
+      while IFS='|' read -r id label; do
+        actions+=${actions:+,}$id
+        bottom+=${bottom:+$'\n'}$label
+      done
+    } <"$tmp/progress"
+    [[ $actions ]] || { ask back "$storage" "$back"; return; }
+    ask "$actions" "${title//$'\t'/$'\n'}" "$bottom"
+    case $choice in
+      back) [[ $request != menu ]] || return; request=menu ;;
+      home|none) return ;;
+      *) request=$choice ;;
+    esac
+  done
+}
 # Only inspect slot names on the normal start path. Open the data on request.
 has_states() {
   local dir=$O/${builds[selected]}/states path
@@ -443,7 +483,7 @@ check_state() {
   LD_LIBRARY_PATH="$root/vulkan" "$root/okarina-linux" --files "$dir" --libs "$root" \
     --image code.elf --romfs "$romfs" --check-state "$1" 2>&1 >"$tmp/state" |
     tee -a "$O/logs/import-last.txt" |
-    stage "$(words 'Checking state' 'Prüfe Speicherpunkt' 'Vérification de la sauvegarde' 'Verificando estado' 'Verifica stato')" >&2
+    player_stage "$(words 'Checking state' 'Prüfe Speicherpunkt' 'Vérification de la sauvegarde' 'Verificando estado' 'Verifica stato')" >&2
   [[ ${PIPESTATUS[0]} == 0 ]] && cat "$tmp/state"
 }
 continue_game() {
@@ -533,9 +573,10 @@ $back" "$auto" "${regions[selected]}"
 $(words 'Automatic start' Autostart 'Démarrage auto' 'Inicio automático' 'Avvio automatico')  $enabled
 $check_label"
       if (( count )); then
-        actions+=,reset
+        actions+=,reset,progress
         bottom="$bottom
-$cache_label"
+$cache_label
+$(words 'Saves & backups' 'Spielstände & Sicherungen' 'Sauvegardes et copies' 'Partidas y copias' 'Salvataggi e copie')"
       fi
       actions+=,uninstall
       bottom="$bottom
@@ -612,6 +653,7 @@ $back"
     updates) update_menu manual ;;
     check) check_installation ;;
     reset) reset_cache ;;
+    progress) progress_menu ;;
     search) scan; focus= ;;
     language) lang=$(((lang+1)%5)); labels; echo "$lang" >"$O/launcher-language" || fail "$space" ;;
     autostart) autostart=$((1-autostart)); echo "$autostart" >"$O/launcher-autostart" || fail "$space" ;;

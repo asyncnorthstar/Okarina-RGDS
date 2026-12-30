@@ -44,6 +44,16 @@ final class Main extends android.content.Context {
     final Thread uiThread = Thread.currentThread();
     int launches, cancellations, exits, storage, pickers;
     File expectedImport;
+    String progress(String request, String region, int language) {
+        assert Thread.currentThread() != uiThread;
+        if (request.equals("menu"))
+            return "USA Rev 1\tIn-game saves   1\tSave states   2\nsaves|In-game saves\nstates|Save states\nback|Back";
+        if (request.equals("saves"))
+            return "In-game saves\nsaves:backup|Back up\nsaves:restore|Restore\nmenu|Back";
+        if (request.equals("saves:backup"))
+            return "Replace all?\nsaves|Cancel\nsaves:backup:token|Replace";
+        throw new AssertionError(request);
+    }
     String offer = "", resumed, checked;
     String checkState(String pin) {
         assert Thread.currentThread() != uiThread;
@@ -564,11 +574,11 @@ public final class LauncherTest {
         start.run(); // even a late callback must not offer an update
         assert cursor() == 1 && label(bottom).equals(controls);
         press(Input.A);
-        assert field("home") == null && label(bottom).equals("Play\nChoose ROM\nStorage\nLanguage\nAutomatic start  On\nCheck installation\nReset graphics cache\nCheck for updates\nBack");
+        assert field("home") == null && label(bottom).equals("Play\nChoose ROM\nStorage\nLanguage\nAutomatic start  On\nCheck installation\nReset graphics cache\nSaves & backups\nCheck for updates\nBack");
         assert rows[1] == 0 : "old layout still active before the first draw";
         SystemClock.now = 7000;
         press(Input.UP);
-        assert cursor() == 8;
+        assert cursor() == 9;
         press(Input.A);
         assert label(bottom).equals(controls) && top.timer == null && app.exits == 0;
         assert (long)field("pausedAt") == SystemClock.now : "paused hint started before returning";
@@ -588,7 +598,7 @@ public final class LauncherTest {
         press(Input.A);
         assert cursor() == 1 && label(bottom).contains("1/2");
         press(Input.A);
-        tap(860); // Back
+        tap(940); // Back
         tap(140);
         assert app.launches == 1 && app.exits == 0 : "Back failed to restore the installed game";
         tap(220);
@@ -650,6 +660,18 @@ public final class LauncherTest {
         warning();
         assert app.cleared && label(top).contains("cache cleared");
         press(Input.B);
+
+        tap(700); // Saves & backups
+        app.nextCallback();
+        assert label(top).contains("In-game saves   1\nSave states   2");
+        press(Input.A);
+        app.nextCallback();
+        press(Input.A);
+        app.nextCallback();
+        assert label(bottom).equals("Cancel\nReplace") && cursor() == 0;
+        press(Input.A);
+        app.nextCallback();
+        assert label(bottom).startsWith("Back up") && app.launches == 0;
 
         // A missing executable must not make replacement look like a first install.
         launcher.open(folder, store, false, false);
@@ -758,7 +780,7 @@ public final class LauncherTest {
         bottom.onWindowFocusChanged(false);
         bottom.onWindowFocusChanged(true);
         hats(-1, 0);
-        assert cursor() == 7;
+        assert cursor() == 8;
         press(Input.B);
         assert top.timer == null && label(bottom).equals("Play\nOptions\nBack");
         press(Input.UP);
