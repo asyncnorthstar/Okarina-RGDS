@@ -746,10 +746,14 @@ If the provider supplies only a stream, the player can copy the ROM to
 
 If the selected volume contains an installed game, **Install & Play** shows
 a prompt with **Cancel** selected. The player must tap **Replace & Play**
-or select it and press **A** again. If the import stops before publication,
-the app compares the RomFS size, executable size and executable CRC with
-the installation stamp. The launcher shows **Play** only if the selected
-volume is available and the values agree.
+or select it and press **A** again.
+
+If a replacement stops before publication, the launcher removes the temporary files from `game.next`.
+On an SD card, it also removes the temporary files from the game directory that is not active.
+It keeps the empty `game.next` directory until it completes the [installation check](#installation-checks-and-repairs) with no errors.
+If Android stops the app during the check, the launcher does the check again at the next start.
+The launcher shows **Play** only if it finds no errors in the previous installation.
+The countdown does not start. Without `game.next`, the launcher uses the installation stamp.
 
 Each volume has a separate installation. Internal storage keeps the original
 private `files/game` layout. For a card, the private runtime directory is

@@ -222,13 +222,30 @@ final class GameStore {
         }
     }
 
-    // The native copy can finish while Cancel is already queued. Only
-    // discard the inactive files, including the private link on SD.
+    boolean pendingImport() {
+        return Files.isDirectory(staging.toPath(), LinkOption.NOFOLLOW_LINKS);
+    }
+
+    // Cancel can race the native rename. A process exit can also leave
+    // partial output in the private directory or the inactive card slot.
     void discardStaging() throws IOException {
-        if (!staging.isDirectory()) return;
-        if (card != null) Files.deleteIfExists(new File(inactiveSlot(), "romfs.bin").toPath());
-        for (String file : new String[] {"stamp", "source", "code.elf", "romfs.bin"})
+        if (!pendingImport()) return;
+        if (card != null) {
+            Path data = inactiveSlot().toPath();
+            if (Files.isSymbolicLink(data)) throw new IOException("Invalid SD staging directory");
+            Files.deleteIfExists(data.resolve("romfs.bin.part"));
+            Files.deleteIfExists(data.resolve("romfs.bin"));
+        }
+        for (String file : new String[] {"stamp", "stamp.tmp", "source", "code.elf", "code.elf.part",
+                                         "romfs.bin", "romfs.bin.part"})
             Files.deleteIfExists(new File(staging, file).toPath());
+        if (!game.exists() && !previous.exists()) finishRecovery();
+    }
+
+    // Keep game.next until the old game passes verification, even across
+    // a second process exit. Never remove a nonempty directory recursively.
+    void finishRecovery() throws IOException {
+        Files.delete(staging.toPath());
     }
 
     boolean publish(Original source) throws IOException {

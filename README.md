@@ -113,6 +113,8 @@ During installation, the dots show that Okarina continues to write files.
   **To install the previous version again, you must use its ROM.**
   The launcher selects **Cancel**. To go back to the previous screen, press **B**.
   To continue, select **Replace & Play** and press **A**. Okarina keeps your in-game saves and save states.
+  If Android stops the app during replacement, Okarina examines the previous installation at the next start.
+  The countdown does not start. If **Play** is available, select it to use the previous installation.
 - On Android, you can select **Cancel** during **Checking game**.
   To start the import again, select the ROM and then **Install & Play**.
 

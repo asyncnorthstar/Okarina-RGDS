@@ -76,9 +76,10 @@ final class Main extends android.content.Context {
     void chooseRom() { pickers++; }
     Launcher.Check check = Launcher.Check.OK;
     boolean cleared;
-    int repairPicks, repairs;
+    int repairPicks, repairs, checks;
     Launcher.Check checkInstallation(String expected, java.util.function.IntConsumer progress) {
         assert Thread.currentThread() != uiThread : "Installation check blocked the UI";
+        checks++;
         progress.accept(80);
         return check;
     }
@@ -515,6 +516,44 @@ public final class LauncherTest {
         assert !label(bottom).contains("Play") : "unverified game offered";
     }
 
+    private void interruptedReplacement(File folder) throws Exception {
+        GameStore store = new GameStore(Files.createTempDirectory(folder.getParentFile().toPath(), "private").toFile());
+        var staging = store.staging.toPath();
+        Files.createDirectory(staging);
+        store.stageTitle("original.cci", "USA");
+        Files.writeString(staging.resolve("stamp"), "one");
+        store.publish();
+        var part = Files.writeString(Files.createDirectory(staging).resolve("romfs.bin.part"), "unfinished");
+
+        // A size check on the old installation can still pass after damage.
+        app.check = Launcher.Check.DAMAGED;
+        launcher.open(folder, store, true, false);
+        app.nextCallback();
+        assert top.timer == null && label(top).contains("damaged") && !label(bottom).contains("Play")
+                : "an interrupted replacement bypassed the installation check";
+        assert !Files.exists(part);
+        press(Input.B);
+        assert !label(bottom).startsWith("Play") : "Back exposed a damaged game";
+
+        app.check = Launcher.Check.OK;
+        launcher.open(folder, store, true, false);
+        app.nextCallback();
+        assert top.timer == null && label(top).contains("interrupted") && label(bottom).startsWith("Play\n");
+        assert !Files.exists(staging) && app.launches == 0;
+        press(Input.A);
+        assert app.launches == 1;
+        launcher.open(folder, store, true, false);
+        app.nextCallback();
+        assert top.timer != null && app.checks == 2 : "ordinary starts must skip full verification";
+        app.nextCallback(); // Automatic update check.
+
+        Files.writeString(Files.createDirectory(staging).resolve("code.elf.part"), "cancelled");
+        launcher.open(folder, store, false, false, "stopped");
+        app.nextCallback();
+        assert app.checks == 3 && !Files.exists(staging) && top.timer == null;
+        assert label(top).contains("Cancelled") && label(bottom).startsWith("Play\n");
+    }
+
     private void continueState(File folder) throws Exception {
         GameStore store = new GameStore(folder);
         File slot = new File(folder, "states/slot7");
@@ -926,6 +965,7 @@ public final class LauncherTest {
         new LauncherTest().documentErrors(new File(args[0], "empty"));
         new LauncherTest().replacement(new File(args[0], "empty"), false);
         new LauncherTest().replacement(new File(args[0], "empty"), true);
+        new LauncherTest().interruptedReplacement(new File(args[0], "empty"));
         new LauncherTest().home(new File(args[0], "empty"));
         new LauncherTest().installation(new File(args[0], "empty"));
         new LauncherTest().startPreferences(new File(args[0], "volume-test"));

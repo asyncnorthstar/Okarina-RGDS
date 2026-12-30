@@ -1103,8 +1103,8 @@ public final class Main extends Activity {
         return hasStorage() && storageRoot().equals(volumes().resolve(launcher.volumeId()));
     }
 
-    // Run the full read only on request. The launch path still checks the
-    // stamp and the executable without reading the whole RomFS.
+    // Full reads are for explicit checks and recovery after replacement.
+    // A normal start checks the stamp and executable without reading the whole RomFS.
     Launcher.Check checkInstallation(String expected, java.util.function.IntConsumer progress) {
         try {
             if (!sameStorage() || !romFolder().canRead() || !romFolder().canWrite())
@@ -1136,28 +1136,25 @@ public final class Main extends Activity {
     }
 
     private void importFailure(String kind, boolean repair) {
-        boolean current = recoverAfterFailure();
+        boolean current = false;
+        try {
+            if (sameStorage()) {
+                store.recover();
+                if (!repair && gameDir().isDirectory() && store.pendingImport()) {
+                    // Use the same full check as a restart during replacement.
+                    launcher.open(romFolder(), store, false, Settings.rgDds(panelSize), kind);
+                    return;
+                }
+                store.discardStaging();
+                current = importedRomfs() != null;
+            }
+        } catch (IOException | SecurityException e) {
+            Log.w(TAG, "Cannot recover the installed game", e);
+        }
         // A stamp can still match a damaged RomFS. Keep a repair retry
         // in the same region and recheck the data before offering Play.
         if (repair) launcher.repairFailed(kind, storageRoot(), sameStorage());
         else launcher.refusal(kind, storageRoot(), current);
-    }
-
-    private boolean recoverAfterFailure() {
-        try {
-            if (!sameStorage()) return false;
-            store.recover();
-            try {
-                store.discardStaging();
-            } catch (IOException | SecurityException e) {
-                // A failed cleanup need not prevent starting the installed game.
-                Log.w(TAG, "Cannot clear the incomplete import", e);
-            }
-            return importedRomfs() != null;
-        } catch (IOException | SecurityException e) {
-            Log.w(TAG, "Cannot verify the installed game", e);
-            return false;
-        }
     }
 
     boolean removeOriginal(GameStore.Original original) {
@@ -1532,7 +1529,8 @@ public final class Main extends Activity {
                     try {
                         store = selectedStore();
                         store.recover();
-                    } catch (IOException x) {
+                        if (!gameDir().exists()) store.discardStaging();
+                    } catch (IOException | SecurityException x) {
                         Log.e(TAG, "Installation storage unavailable", x);
                         chosen = false;
                         importing = true;
@@ -1540,7 +1538,9 @@ public final class Main extends Activity {
                         return;
                     }
                 }
-                gameRomfs = importedRomfs();
+                // A pending replacement needs more than the normal stamp
+                // check. The scan worker verifies the installed files.
+                gameRomfs = launcher != null && store.pendingImport() ? null : importedRomfs();
                 if (launcher != null && (!chosen || gameRomfs == null)) {
                     answeredStorage();
                     importing = true;

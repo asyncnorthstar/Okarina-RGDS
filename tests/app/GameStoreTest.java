@@ -35,6 +35,9 @@ public final class GameStoreTest {
         GameStore store = new GameStore(files.toFile());
         Path live = files.resolve("game"), old = files.resolve("game.previous");
         Path next = store.staging.toPath();
+        Files.writeString(Files.createDirectory(next).resolve("code.elf.part"), "first install");
+        store.discardStaging();
+        if (Files.exists(next)) throw new AssertionError("a failed first install has no game to verify");
         Files.createDirectory(next);
         Files.writeString(next.resolve("romfs.bin"), "internal USA");
         Files.writeString(next.resolve("code.elf"), "USA");
@@ -64,7 +67,12 @@ public final class GameStoreTest {
         } catch (IOException expected) {
             if (!Files.readString(live.resolve("stamp")).equals("one")) throw expected;
         }
-        Files.delete(next.resolve("romfs.bin.part"));
+        Files.writeString(next.resolve("code.elf.part"), "unfinished");
+        Files.writeString(next.resolve("stamp.tmp"), "unfinished");
+        store.discardStaging();
+        if (Files.exists(next.resolve("romfs.bin.part")) || Files.exists(next.resolve("code.elf.part"))
+                || Files.exists(next.resolve("stamp.tmp")) || !Files.readString(live.resolve("stamp")).equals("one"))
+            throw new AssertionError("an interrupted import kept partial files or changed the installed game");
         Files.writeString(next.resolve("romfs.bin"), "internal EUR");
         Files.writeString(next.resolve("code.elf"), "EUR");
         store.stageTitle("Europa.3ds", "EUR");
@@ -94,6 +102,7 @@ public final class GameStoreTest {
         Files.createDirectory(staged);
         Path second = sd.prepareData().toPath().resolve("romfs.bin");
         Files.writeString(second, "incomplete");
+        Path partial = Files.writeString(second.resolveSibling("romfs.bin.part"), "unfinished");
         sd.stageTitle("Europäische Version.cci", "EUR");
         Files.move(runtime.resolve("game"), runtime.resolve("game.previous"));
         sd = new GameStore(runtime.toFile(), card.toFile());
@@ -107,7 +116,7 @@ public final class GameStoreTest {
         checkTitle(sd, "card.3ds", "USA");
         if (!Files.readString(data).equals("one")) throw new AssertionError("lost old card data");
         sd.discardStaging();
-        if (Files.exists(second) || !Files.readString(data).equals("one"))
+        if (Files.exists(second) || Files.exists(partial) || !Files.readString(data).equals("one"))
             throw new AssertionError("cancel must clear only the inactive slot");
         Files.writeString(sd.prepareData().toPath().resolve("romfs.bin"), "two");
         Files.writeString(staged.resolve("code.elf"), "EUR");

@@ -201,6 +201,12 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   the four installation files and the test files in `saves/savedata` and
   `states/quick` did not change. After we tapped **Replace & Play**, the
   launcher showed EUR. The two test files kept the same SHA-256 values.
+  In a second RG DS test, we stopped the app during replacement.
+  Before the change, the launcher kept a 92 MiB `romfs.bin.part` file and started the countdown.
+  After the change, the launcher removed the file and examined the previous installation before it showed **Play**.
+  The six SHA-256 values did not change.
+  We changed seven bytes in a copy of `romfs.bin` without a change in file size.
+  The launcher showed the repair menu.
   Do these tests on RG DDS and with an SD card on each handheld.
   Make sure that the installation on the other volume does not change.
 

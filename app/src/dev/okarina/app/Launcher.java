@@ -431,14 +431,24 @@ final class Launcher {
     }
 
     void open(File folder, GameStore current, boolean playable, boolean dds) {
+        open(folder, current, playable, dds, null);
+    }
+
+    void open(File folder, GameStore current, boolean playable, boolean dds, String failure) {
         model = dds ? "RG DDS" : "RG DS";
+        stopTimer();
         reset();
         importRoot = folder.getParentFile();
         if (volumeId() == null)
             prefs.edit().putString("volume", SharedFolder.Volumes.INTERNAL).apply();
         card = !SharedFolder.Volumes.INTERNAL.equals(volumeId());
-        show(words("Checking game files", "Prüfe Spieldateien", "Vérification des jeux",
-                   "Verificando archivos", "Verifica file"));
+        boolean recovering = current != null && current.pendingImport();
+        checkingGame = recovering;
+        show(recovering ? words("Checking the previous installation", "Prüfe die bisherige Installation",
+                "Vérification de l'installation précédente", "Verificando la instalación anterior",
+                "Verifica installazione precedente")
+                : words("Checking game files", "Prüfe Spieldateien", "Vérification des jeux",
+                        "Verificando archivos", "Verifica file"));
         new Thread(() -> {
             List<File> found = new ArrayList<>();
             List<String> ids = new ArrayList<>();
@@ -446,7 +456,9 @@ final class Launcher {
             // Older versions kept the description in per-volume preferences.
             GameStore.Title existing = current == null ? null : current.title(new GameStore.Title(
                     prefs.getString(gameKey("name"), "?"), prefs.getString(gameKey("region"), "?")));
-            GameStore.Title title = playable ? existing : null;
+            Check recovery = recovering ? verifyPrevious(current, existing.region) : null;
+            boolean usable = recovering ? recovery == Check.OK : playable;
+            GameStore.Title title = usable ? existing : null;
             File candidate = null;
             String candidateRegion = null;
             if (title != null) {
@@ -485,7 +497,7 @@ final class Launcher {
                 files.addAll(found);
                 regions.addAll(ids);
                 installed = title;
-                incomplete = playable ? null : existing;
+                incomplete = title == null ? existing : null;
                 repairSource = source;
                 repairRegion = sourceRegion;
                 lastSave = saved;
@@ -494,9 +506,16 @@ final class Launcher {
                 folderUnavailable = names == null;
                 invalidName = fileName;
                 error = last;
-                automatic = autostart && installed != null && !pauseAfterPicker && !folderUnavailable
+                automatic = !recovering && autostart && installed != null && !pauseAfterPicker && !folderUnavailable
                         && app.isResumedForLauncher();
                 pauseAfterPicker = false;
+                if (recovering) {
+                    pendingDocument = null;
+                    reopenOptions = false;
+                    if (recovery == Check.OK) refusal(failure == null ? "interrupted" : failure, importRoot, true);
+                    else checkResult(recovery);
+                    return;
+                }
                 if (pendingDocument != null) {
                     Runnable result = pendingDocument;
                     pendingDocument = null;
@@ -513,6 +532,17 @@ final class Launcher {
                 }
             });
         }, "launcher-scan").start();
+    }
+
+    private Check verifyPrevious(GameStore store, String region) {
+        try {
+            store.discardStaging();
+            Check result = app.checkInstallation(region, ignored -> {});
+            if (result == Check.OK) store.finishRecovery();
+            return result;
+        } catch (IOException | SecurityException e) {
+            return Check.STORAGE;
+        }
     }
 
     private void copyGuide() {
@@ -1311,6 +1341,11 @@ final class Launcher {
                     "ROM incomplète ou endommagée. Choisissez une autre copie.",
                     "ROM incompleta o dañada. Elige otra copia.",
                     "ROM incompleta o danneggiata. Scegli un'altra copia.");
+            case "interrupted": return words("Import interrupted. Previous installation verified.",
+                    "Import unterbrochen. Bisherige Installation geprüft.",
+                    "Importation interrompue. Installation précédente vérifiée.",
+                    "Importación interrumpida. Instalación anterior verificada.",
+                    "Importazione interrotta. Installazione precedente verificata.");
             case "stopped": return words("Cancelled. Select the ROM again to retry.",
                     "Abgebrochen. Wähle die ROM für einen neuen Versuch erneut aus.",
                     "Annulé. Sélectionnez à nouveau la ROM pour réessayer.",
