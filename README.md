@@ -64,14 +64,20 @@ On Android, keep 1.5 GB available for the import. Keep more space available for 
 
 ## Install
 
-When you first start the game, Okarina prepares Vulkan shaders. This step can add minutes to the start time.
+When you first start the game, Okarina compiles Vulkan shaders for your handheld.
+This step can add minutes to the start time.
 **Keep the handheld on until the game starts.**
-Subsequent starts use the shader cache.
+Subsequent starts are usually faster because Okarina uses the shader cache.
 
 The Android and BananaOS instructions show the launcher controls for **v0.0.7**.
 
 **Development version only (after v0.0.7).** On Android and BananaOS, the new start screen shows the handheld model, installed Okarina version and game region.
 When Okarina prepares the shaders, the bottom screen shows the version and the handheld model.
+
+At the first start, the launcher shows five steps on BananaOS and four on Android.
+Only BananaOS starts with a check of `Okarina.sh`.
+Each percentage is for the task on the screen.
+During installation, the dots show that Okarina continues to write files.
 
 - In the launcher menus, use **Up** or **Down** on the D-pad to select a row.
   The triangle points to the selected row. Press **A** to confirm. On Android, you can also tap the row.
@@ -94,6 +100,8 @@ When Okarina prepares the shaders, the bottom screen shows the version and the h
   **To install the previous version again, you must use its ROM.**
   The launcher selects **Cancel**. To go back to the previous screen, press **B**.
   To continue, select **Replace & Play** and press **A**. Okarina keeps your in-game saves and save states.
+- On Android, you can select **Cancel** during **Checking game**.
+  To start the import again, select the ROM and then **Install & Play**.
 
 ### Android
 

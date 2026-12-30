@@ -229,6 +229,31 @@ through `pica-live`. `STATE: SAME` applies to that route and configuration.
 
 ## Installation
 
+### First start and restart
+
+On 2026-12-30 we tested the [launcher steps](../architecture/08-boundary-and-app.md#launcher-screens)
+with USA Rev 1. We used an isolated installation under `replay/` on the RG DS Plus
+and a separate test APK with its own storage on the RG DS. Both used a limit of
+120 frames. Each successful run logged the first picture and 121 published frames.
+These are Vulkan preparation times from the player log. They exclude the countdown,
+the game check and installation.
+
+| Device | First start | Warm start |
+| --- | ---: | ---: |
+| RG DS Plus, BananaOS | 116.94 s | 4.45 s |
+| RG DS, Android 14 | 214.19 s | 2.01 s |
+
+We checked both screens in English and German. The sword screen named the
+current phase and showed the corresponding count. The other screen explained
+the cache. On the Plus the first import took 16.71 s. The warm start skipped
+the package check and installation. The exFAT check still took 8.27 s.
+On Android the import took 7.28 s. The warm start used the installed game.
+
+In a second clean installation on the Plus, a simulated **Home** hold
+cancelled preparation before the guest started. The player logged the
+1.5 s hold and released the displays. On restart the launcher reused the
+installation. Vulkan preparation took 114.09 s and the game started.
+
 ### BananaOS installation
 
 On the Plus on 2026-12-25 the ELF occupied 5 MiB, the Mesa cache 118 MiB

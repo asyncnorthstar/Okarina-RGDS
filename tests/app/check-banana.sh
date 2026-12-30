@@ -299,7 +299,7 @@ with tarfile.open(fileobj=io.BytesIO(data[skip:]), mode='r:gz') as old, tarfile.
         if m.name == 'okarina-import':
             content = imp.read_bytes()
         if m.name == 'okarina-linux':
-            content = b'#!/bin/sh\nprintf "%s\\n" "$OKARINA_VERSION" "$@" >"$W/played"\n'
+            content = b'#!/bin/sh\nprintf "%s\\n" "$OKARINA_VERSION" "$@" >"$W/played"\necho "$OKARINA_LANGUAGE" >"$W/language"\n'
         m.size = len(content)
         new.addfile(m, io.BytesIO(content))
 payload = out.getvalue()
@@ -409,6 +409,10 @@ cp "$T/exefs.cci" "$W/damaged.cci"
 STUB_ACTIONS='play back' start "$T/host.sh"; rc=$?
 [ "$rc" = 1 ] && grep -q 'Damaged or incomplete' "$W/said" && [ ! -e "$O/VERSION" ] && [ ! -e "$W/played" ] &&
   ok "header alone cannot publish an installation after full verification fails" || no "full verification: $(cat "$W/said")"
+grep -q 'Preparing graphics can take several minutes' "$W/said" &&
+  grep -q '^progress 1/5   Checking Okarina.sh' "$W/said" && grep -q '^progress 2/5   Checking game' "$W/said" &&
+  ! grep -q '^progress 3/5' "$W/said" &&
+  ok "a failed game check stops the first launch at step two" || no "verification steps: $(cat "$W/said")"
 rm "$W/damaged.cci"
 cp "$ROM" "$W/Zelda.3DS"
 STUB_ACTIONS='language back' start "$T/host.sh" && grep -q 'Installieren' "$W/said" &&
@@ -422,8 +426,13 @@ STUB_ACTIONS='game play' start "$T/host.sh" && grep -q 'Prüfe Spiel' "$W/said" 
   [ "$(head -n 1 "$W/played")" = "${VA%% *}" ] &&
   [ ! -e "$O/Install Okarina.sh" ] && cmp -s "$WC" "$T/conf0" && keep | cmp -s - "$T/keep0" &&
   ok "pick a game, check it and play without a shelf change" || no "direct launch: $(cat "$W/out" "$W/said")"
-rm -f "$W/played"
-STUB_ACTIONS=none start "$T/host.sh" && grep -q 'Zelda.3DS:' "$W/played" && grep -q 'reused' "$W/said" &&
+grep '^progress ' "$W/said" >"$W/stages"
+printf 'progress 1/5   Prüfe Okarina.sh Gerät anlassen\nprogress 2/5   Prüfe Spiel Gerät anlassen\nprogress 3/5   Installiere Okarina Gerät anlassen\n' |
+  cmp -s - "$W/stages" && grep -qx 1 "$W/language" && grep -q 'für schnellere Starts' "$W/said" &&
+  ok "the German setup steps lead into graphics preparation in German" || no "setup flow: $(cat "$W/said")"
+rm -f "$W/played" "$W/language"
+STUB_ACTIONS=none start "$T/host.sh" && grep -q 'Zelda.3DS:' "$W/played" && grep -q '^import: reused' "$O/logs/import-last.txt" &&
+  ! grep -q '^progress ' "$W/said" && grep -qx 1 "$W/language" &&
   grep -Fq "${VA%% *}" "$W/said" && ! grep -Fq "$VA" "$W/said" &&
   ok "warm launch remembers the selection and starts on timeout" || no "warm launch: $(cat "$W/out" "$W/said")"
 home() {
@@ -431,6 +440,12 @@ home() {
 }
 home USA auto | cmp -s - "$W/home" &&
   ok "only Play, Options and Back appear during automatic start" || no "home: $(cat "$W/home")"
+# Refresh the stamp using the simulated card's timestamps, then reuse it.
+LD_PRELOAD="$T/card.so" STUB_ACTIONS=play start "$T/host.sh" &&
+  LD_PRELOAD="$T/card.so" STUB_ACTIONS=play start "$T/host.sh" &&
+  grep -q '^import: reused' "$O/logs/import-last.txt" && grep -q '^import: 100 %' "$W/said" &&
+  grep -q '^progress 2/5   Prüfe Spiel' "$W/said" && ! grep -Eq '^progress [13]/5' "$W/said" &&
+  ok "a warm exFAT start still shows the required ROM check" || no "card verification: $(cat "$W/said")"
 rm -f "$W/played"
 STUB_ACTIONS='options home' start "$T/host.sh" && [ ! -e "$W/played" ] &&
   [ "$(grep -Fc "${VA%% *}" "$W/said")" = 2 ] &&
@@ -460,10 +475,13 @@ STUB_ACTIONS='options updates back back back' start "$T/host.sh" && grep -q 'Suc
   { home USA auto; home USA wait; } | cmp -s - "$W/home" &&
   ok "Back closes the offline message and then Options" || no "offline manual check"
 printf '%s\n' "$W/another.cci" >"$O/launch-once"
+rm -f "$W/language"
 start "$T/host.sh" && grep -q 'another.cci:' "$W/played" && [ ! -s "$W/said" ] && [ ! -e "$O/launch-once" ] &&
+  grep -qx 1 "$W/language" &&
   ok "play.sh launches its selected file once without prompting" || no "developer launch"
 mv "$W/Zelda.3DS" "$W/renamed.3DS"
 STUB_ACTIONS='game play' start "$T/host.sh" && grep -q 'renamed.3DS:' "$W/played" &&
+  grep -q '^progress 2/5   Prüfe Spiel' "$W/said" && ! grep -Eq '^progress [13]/5' "$W/said" &&
   ok "a moved game can be selected again" || no "renamed dump"
 STUB_ACTIONS='options uninstall confirm back back' start "$T/host.sh" &&
   grep -qx 'back,uninstall back' "$W/menus" && grep -q 'Okarina deinstallieren?' "$W/said" &&

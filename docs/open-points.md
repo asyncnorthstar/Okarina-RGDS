@@ -83,7 +83,10 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   isolated US installation on the Plus reached the first frame both after
   Install & Play and on automatic restart. SELECT paused automatic start,
   X switched to German and B returned to the shelf. Vulkan preparation
-  took 120.38 s cold and 2.11 s warm. Check uninstall separately and
+  took 120.38 s cold and 2.11 s warm. The [2026-12-30 launcher tests](experiments/08-boundary-and-app.md#first-start-and-restart)
+  covered both screens in English and German on the Plus and Android
+  RG DS, including cancellation and restart on the Plus. Repeat with
+  the physical **Home** key on BananaOS. Check uninstall separately and
   confirm the storage reserve after a cold start with empty Vulkan caches.
 - **Play through the game.** No one has played from start to finish on the port.
   Check first visits, boss fights, inventory and song effects. Keep the recording

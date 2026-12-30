@@ -112,8 +112,7 @@ constexpr uint8_t kFont[95][kGlyphH] = {
     {0x00, 0x00, 0x08, 0x15, 0x02, 0x00, 0x00, 0x00, 0x00},  // ~
 };
 
-void put_glyph(const Canvas& c, int x0, int y0, unsigned char ch, int scale, uint32_t fg) {
-  const uint8_t* g = glyph(ch);
+void put_bitmap(const Canvas& c, int x0, int y0, const uint8_t* g, int scale, uint32_t fg) {
   for (int r = 0; r < kGlyphH; ++r)
     for (int col = 0; col < kGlyphW; ++col) {
       if ((g[r] >> (kGlyphW - 1 - col) & 1) == 0) continue;
@@ -127,6 +126,10 @@ void put_glyph(const Canvas& c, int x0, int y0, unsigned char ch, int scale, uin
         }
       }
     }
+}
+
+void put_glyph(const Canvas& c, int x, int y, unsigned char ch, int scale, uint32_t fg) {
+  put_bitmap(c, x, y, glyph(ch), scale, fg);
 }
 
 }  // namespace
@@ -239,7 +242,104 @@ const char* model(int width, int height, int other_width, int other_height) {
   return "";
 }
 
-void splash(const Canvas& c, const char* device, int64_t elapsed_ms) {
+namespace {
+
+struct StartupText {
+  const char *prepare, *start, *wait;
+  const char* phases[5];  // Stage order.
+  const char* units[5];
+  const char* explanation[3];
+  const char *cancel, *retry;
+};
+
+const StartupText& words(Startup startup) {
+  static constexpr StartupText labels[] = {
+      {"Preparing graphics", "Starting game", "Please wait",
+       {"Reading game materials", "Compiling shaders", "Building pipelines", "Linking shaders",
+        "Loading vertex programs"},
+       {"materials", "entries", "pipelines", "programs", "programs"},
+       {"Preparing graphics can take several minutes",
+        "the first time. Okarina saves the results",
+        "so later starts are usually faster."},
+       "Hold HOME for 1.5 s to cancel.",
+       "Okarina retries unfinished work next time."},
+      {"Bereite Grafik vor", "Starte Spiel", "Bitte warten",
+       {"Lese Materialien", "Kompiliere Shader", "Erstelle Grafikpipelines", "Verknüpfe Shader",
+        "Lade Vertexprogramme"},
+       {"Materialien", "Einträge", "Pipelines", "Programme", "Programme"},
+       {"Beim ersten Start kann die Grafikvorbereitung",
+        "mehrere Minuten dauern. Okarina speichert",
+        "die Ergebnisse für einen schnelleren Start."},
+       "Zum Abbrechen HOME 1,5 s gedrückt halten.",
+       "Okarina holt den Rest beim nächsten Start nach."},
+      {"Préparation graphique", "Démarrage du jeu", "Veuillez patienter",
+       {"Lecture des matériaux", "Compilation des shaders", "Création des pipelines",
+        "Liaison des shaders", "Chargement des programmes de sommets"},
+       {"matériaux", "entrées", "pipelines", "programmes", "programmes"},
+       {"Le premier lancement peut prendre plusieurs",
+        "minutes. Okarina garde les données graphiques",
+        "pour démarrer plus vite les fois suivantes."},
+       "Pour annuler, maintenez HOME pendant 1,5 s.",
+       "Okarina réessaiera au prochain lancement."},
+      {"Preparando gráficos", "Iniciando el juego", "Espera un momento",
+       {"Leyendo materiales", "Compilando shaders", "Creando pipelines", "Enlazando shaders",
+        "Cargando programas de vértices"},
+       {"materiales", "entradas", "pipelines", "programas", "programas"},
+       {"Preparar los gráficos puede tardar varios",
+        "minutos la primera vez. Okarina guarda los",
+        "resultados para acelerar los próximos inicios."},
+       "Mantén HOME 1,5 s para cancelar.",
+       "Okarina lo intentará de nuevo al iniciar."},
+      {"Preparazione grafica", "Avvio del gioco", "Attendi",
+       {"Lettura dei materiali", "Compilazione degli shader", "Creazione delle pipeline",
+        "Collegamento degli shader", "Caricamento dei programmi per vertici"},
+       {"materiali", "voci", "pipeline", "programmi", "programmi"},
+       {"Al primo avvio, preparare la grafica può",
+        "richiedere diversi minuti. Okarina salva i",
+        "risultati per velocizzare gli avvii successivi."},
+       "Tieni premuto HOME per 1,5 s per annullare.",
+       "Okarina riproverà al prossimo avvio."},
+  };
+  return labels[std::clamp(startup.language, 0, 4)];
+}
+
+// Only the translated startup labels use accented letters. Add the mark
+// above the lowercase glyph without changing the plain ASCII message font.
+void startup_line(const Canvas& c, const char* text, int y, int size, uint32_t color) {
+  static constexpr uint8_t acute[kGlyphH] = {2, 4}, grave[kGlyphH] = {8, 4}, dots[kGlyphH] = {10};
+  struct Accent {
+    char32_t letter;
+    char base;
+    const uint8_t* mark;
+  };
+  static constexpr Accent accents[] = {
+      {U'á', 'a', acute}, {U'é', 'e', acute}, {U'ó', 'o', acute}, {U'à', 'a', grave},
+      {U'ò', 'o', grave}, {U'ä', 'a', dots}, {U'ü', 'u', dots},
+  };
+  int n = 0;
+  for (const char* p = text; *p; ++p)
+    if ((*p & 0xc0) != 0x80) ++n;
+  const int scale = std::max(1, (size * c.height + 384) / 768);
+  int x = (c.width - (n * kCellW - 1) * scale) / 2;
+  const int top = y * c.height / 768 - 7 * scale / 2;
+  for (auto p = reinterpret_cast<const unsigned char*>(text); *p; x += kCellW * scale) {
+    unsigned char ch = *p++;
+    if (ch == 0xc3 && *p) {
+      ch = 0xc0 | (*p++ & 63);
+      for (auto a : accents) {
+        if (ch != a.letter) continue;
+        ch = a.base;
+        put_bitmap(c, x, top - scale, a.mark, scale, color);
+        break;
+      }
+    }
+    put_glyph(c, x, top, ch, scale, color);
+  }
+}
+
+}  // namespace
+
+void splash(const Canvas& c, const char* device, int64_t elapsed_ms, Startup startup, bool starting) {
   constexpr uint32_t gold[] = {0xa16829, 0xc78529, 0xe6a739, 0xf8bf40,
                                0xf8d050, 0xffe580, 0xfff4ba, 0xfffde3};
   for (int y = 0; y < c.height; ++y)
@@ -247,16 +347,17 @@ void splash(const Canvas& c, const char* device, int64_t elapsed_ms) {
 
   // The small panel keeps whole glyphs by using fewer rows per triangle.
   const int unit = std::min(c.width / 4, c.height / 3);
-  const int rows = std::max(1, unit / 13);
-  const int cx = c.width / 2, cy = c.height / 2 - unit / 8;
+  const int radius = unit * 3 / 5;
+  const int rows = std::max(1, radius / 13);
+  const int cx = c.width / 2, cy = c.height * (startup.banana ? 168 : 216) / 768;
   const double seconds = elapsed_ms / 1000.0;
   const double wave = sin(seconds * 1.04719755);
   const int bob = int(unit * wave / 48);
   const double sweep = (elapsed_ms % 6000) / 6000.0 * 6 - 2;
   for (int i = 0; i < 80; ++i) {
     const double u = fmod(i * 0.618034 + seconds / 15, 1.0);
-    const int x = cx + int(unit * (1.4 * sin(i * 43.2) + .04 * sin(seconds + i)));
-    const int y = cy + int(unit * (1.1 - 2.3 * u));
+    const int x = cx + int(radius * (1.4 * sin(i * 43.2) + .04 * sin(seconds + i)));
+    const int y = cy + int(radius * (.91 - 1.9 * u));
     const double glow = sin(u * 3.141593) * (.6 + .4 * sin(seconds * 2 + i));
     if (glow > .2) put_glyph(c, x, y, i % 7 ? '.' : '+', 1, gold[int(glow * 5)]);
   }
@@ -287,7 +388,7 @@ void splash(const Canvas& c, const char* device, int64_t elapsed_ms) {
       put_glyph(c, cx + (2 * i - n + 1) * pitch / 2 - 5 * scale / 2,
                 y - 7 * scale / 2, word[i], scale, color);
   };
-  const int title_y = cy + unit * 9 / 8;
+  const int title_y = cy + radius * 9 / 8;
   const int scale = std::max(1, unit / 50);
   label("OKARINA", title_y, scale, 8 * scale, 0xf0f0e8);
   for (int side : {-1, 1}) {
@@ -297,6 +398,14 @@ void splash(const Canvas& c, const char* device, int64_t elapsed_ms) {
   }
   const int small = std::max(1, unit / 80);
   label(device, title_y + unit / 5, small, 7 * small, gold[4]);
+
+  const auto& labels = words(startup);
+  for (int i = 0; i < 3; ++i)
+    startup_line(c, labels.explanation[i], (startup.banana ? 480 : 548) + i * 44, 3, 0xf0f0e8);
+  if (startup.banana && !starting) {
+    startup_line(c, labels.cancel, 654, 3, gold[4]);
+    startup_line(c, labels.retry, 698, 3, 0xb4c6de);
+  }
 }
 
 namespace {
@@ -346,39 +455,29 @@ void blade_cell(const Canvas& c, int x, int y, int col, int row, double end) {
 }
 }  // namespace
 
-void sword(const Canvas& c, Progress progress, int64_t elapsed_ms, int finish_ms) {
+void sword(const Canvas& c, Progress progress, int64_t elapsed_ms, int finish_ms, Startup startup) {
   for (int y = 0; y < c.height; ++y)
     std::fill_n(c.px + size_t(y) * c.stride, c.width, 0x182030);
   const int w = c.width, h = c.height;
-  const auto [stage, done, total] = progress;
-  const double end = total ? 108.0 * std::min(done, total) / total : 0;
-  const bool complete = total && done == total && finish_ms >= 0;
+  const auto [stage, count, total] = progress;
+  const auto done = std::min(count, total);
+  const bool complete = finish_ms >= 0;
+  const double end = complete ? 108 : total ? 108.0 * done / total : 0;
   const double time = elapsed_ms / 1000.0;
-  auto label = [&](const char* s, int y, int size, uint32_t color) {
-    const int scale = std::max(1, (size * h + 384) / 768);
-    int x = (w - (int(strlen(s)) * kCellW - 1) * scale) / 2;
-    for (; *s; ++s, x += kCellW * scale)
-      put_glyph(c, x, y * h / 768 - 7 * scale / 2, *s, scale, color);
-  };
-  label("Preparing graphics", 146, 5, 0xf0f0e8);
-  const char* phase = "Reading game materials";
-  const char* unit = "";
-  switch (stage) {
-    case Stage::Materials: break;
-    case Stage::Shaders: phase = "Compiling shaders"; unit = "entries"; break;
-    case Stage::Pipelines: phase = "Building pipelines"; unit = "pipelines"; break;
-    case Stage::Links: phase = "Linking shaders"; unit = "programs"; break;
-    case Stage::Vertices: phase = "Loading vertex programs"; unit = "programs"; break;
-  }
-  label(phase, 207, 3, 0xb4c6de);
+  const auto& labels = words(startup);
+  const int steps = startup.banana ? 5 : 4;
   char line[80];
-  if (total) {
+  snprintf(line, sizeof line, "%d/%d  %s", complete ? steps : steps - 1, steps,
+           complete ? labels.start : labels.prepare);
+  startup_line(c, line, 146, 5, 0xf0f0e8);
+  if (!complete) startup_line(c, labels.phases[int(stage)], 207, 3, 0xb4c6de);
+  if (!complete && total) {
     snprintf(line, sizeof line, "%u%%", unsigned(uint64_t(done) * 100 / total));
-    label(line, 569, 6, kSteel);
-    snprintf(line, sizeof line, "%u / %u %s", done, total, unit);
-    label(line, 626, 3, 0xf0f0e8);
-  } else {
-    label("Please wait", 595, 3, kSteel);
+    startup_line(c, line, 569, 6, kSteel);
+    snprintf(line, sizeof line, "%u / %u %s", done, total, labels.units[int(stage)]);
+    startup_line(c, line, 626, 3, 0xf0f0e8);
+  } else if (!complete) {
+    startup_line(c, labels.wait, 595, 3, kSteel);
   }
 
   // Coordinates use the 1024x768 design grid. Sample fewer glyphs on the

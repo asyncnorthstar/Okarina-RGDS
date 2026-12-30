@@ -231,14 +231,34 @@ public final class LauncherTest {
         key(ACTION_UP, Input.A);
         assert app.launches == 3 : "continue after failed verification";
 
-        launcher.progress(1);
+        launcher.progress(-1);
+        assert label(top).contains("1/4   Checking game") && (int)field("importPercent") < 0
+                : "no percentage before the byte count is known";
         assert label(bottom).equals("Cancel");
         key(ACTION_DOWN, Input.A);
+        launcher.progress(1);
         launcher.progress(2);
+        assert (int)field("importPercent") == 2;
         key(ACTION_UP, Input.A);
         assert app.cancellations == 1 : "percentage update lost Cancel";
         press(Input.B);
         assert app.cancellations == 2 : "B must cancel the pending import";
+        launcher.progress(99);
+        key(ACTION_DOWN, Input.A);
+        launcher.progress(100);
+        key(ACTION_UP, Input.A);
+        assert label(top).contains("2/4   Installing game") && (int)field("importPercent") < 0
+                : "verified bytes do not measure file sync";
+        assert label(bottom).contains("Keep the device on") && app.cancellations == 2
+                : "a held button crossed the end of verification";
+        launcher.graphics(false, 0, 0, 0);
+        assert (int)field("phase") == 0 && (int)field("total") == 0 && !(boolean)field("installing");
+        launcher.graphics(false, 2, 1, 4);
+        assert (int)field("done") == 1 && (int)field("total") == 4;
+        launcher.hide();
+        launcher.graphics(false, 0, 0, 0);
+        assert (int)field("phase") == 0 && (int)field("importPercent") < 0
+                : "a warm start must not show the old installation";
     }
 
     private Object field(String name) throws ReflectiveOperationException {

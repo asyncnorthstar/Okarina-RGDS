@@ -35,6 +35,8 @@ lang=$(cat "$O/launcher-language" 2>/dev/null)
 case $lang in [0-4]) ;; *) lang=0 ;; esac
 words() { local values=("$@"); printf %s "${values[lang]}"; }
 labels() {
+  # The player uses the launcher's language during graphics preparation.
+  export OKARINA_LANGUAGE=$lang
   back=$(words Back Zurück Retour Volver Indietro)
   options_label=$(words Options Optionen Options Opciones Opzioni)
   play=$(words Play Spielen Jouer Jugar Gioca)
@@ -54,7 +56,7 @@ ask() {
   # A region selects the installed game's home screen. All other dialogs
   # show their own text, including the version before a package replacement.
   # Action names follow the order of the translated rows.
-  choice=$(OKARINA_VERSION="$installed" OKARINA_REGION="${5:-}" OKARINA_LANGUAGE="$lang" \
+  choice=$(OKARINA_VERSION="$installed" OKARINA_REGION="${5:-}" \
     OKARINA_FOCUS="${6:-}" \
     "$ui" "$1" "$heading
 
@@ -146,7 +148,7 @@ if ! complete; then
 
 $(words Required Benötigt Requis Necesario Richiesti)  $need MiB
 $(words Available Verfügbar Disponible Disponible Disponibili)  $free MiB"
-  unpack | stage "1/3   $(words 'Checking Okarina.sh' 'Prüfe Okarina.sh' 'Vérification de Okarina.sh' 'Verificando Okarina.sh' 'Verifica Okarina.sh')"
+  unpack | stage "1/5   $(words 'Checking Okarina.sh' 'Prüfe Okarina.sh' 'Vérification de Okarina.sh' 'Verificando Okarina.sh' 'Verifica Okarina.sh')"
   result=("${PIPESTATUS[@]}")
   if (( result[0] || result[1] )); then
     rm -rf "$part"
@@ -215,7 +217,7 @@ $(words 'Skip version' 'Version auslassen' 'Ignorer la version' 'Saltar versión
     ask back "$space" "$back"
     return
   fi
-  updater download "$result" "$self" 2>>"$O/logs/install.log" | stage "GitHub   /   Okarina.sh   $tag"
+  updater download "$result" "$self" 2>>"$O/logs/install.log" | stage "$(words Downloading Lade Téléchargement Descargando Scaricamento)   Okarina.sh   $tag"
   status=${PIPESTATUS[0]}
   if (( status )); then
     ask back "$(words 'Download failed.' 'Download fehlgeschlagen.' 'Échec du téléchargement.' 'Error de descarga.' 'Download fallito.')" "$back"
@@ -310,15 +312,13 @@ $options_label"
     fi
   fi
   if (( count )); then
-    title="Ocarina of Time 3D  /  ${regions[selected]}
-
-${rom##*/}"
+    title="Ocarina of Time 3D  /  ${regions[selected]}"
     action=$play
     if (( fresh )); then
       action=$(words 'Install & Play' 'Installieren + Spielen' 'Installer et jouer' 'Instalar y jugar' 'Installa e gioca')
       title="$title
 
-$(words 'The first start can take several minutes.' 'Der erste Start kann mehrere Minuten dauern.' 'Le premier lancement peut prendre plusieurs minutes.' 'El primer inicio puede tardar varios minutos.' 'Il primo avvio può durare alcuni minuti.')"
+$(words 'Preparing graphics can take several minutes. Okarina saves them for faster starts.' 'Die Grafikvorbereitung kann mehrere Minuten dauern. Okarina speichert das Ergebnis für schnellere Starts.' 'La préparation graphique peut prendre plusieurs minutes. Okarina conserve le résultat pour démarrer plus vite.' 'Preparar los gráficos puede tardar varios minutos. Okarina los guarda para iniciar más rápido.' 'Preparare la grafica può richiedere alcuni minuti. Okarina salva il risultato per avvii più rapidi.')"
       old=$(cat "$O/VERSION" 2>/dev/null)
       if [[ $old && $old != "$VERSION" ]]; then
         title="$title
@@ -327,6 +327,9 @@ $(words 'Replace version' 'Version ersetzen' 'Remplacer la version' 'Cambiar ver
 ${old%% *} -> ${VERSION%% *}"
       fi
     fi
+    title="$title
+
+${rom##*/}"
     if (( count > 1 )); then
       actions=game,$actions
       bottom="$(words Game Spiel Jeu Juego Gioco)  $((selected+1))/$count
@@ -365,11 +368,21 @@ $back"
     *) exit 0 ;;
   esac
 done
-fresh_prefix=
-if (( fresh )); then fresh_prefix="2/3   "; fi
+check_game() {
+  # A cache hit can finish before the display opens. On exFAT even
+  # a reused ELF needs the full ROM check. Forward its progress and
+  # show activity if the first line takes a while to arrive.
+  local first=
+  if (( !fresh )) && IFS= read -r -t 0.25 first; then
+    [[ $first == 'import: reused '* ]] && return 0
+    first+=$'\n'
+  fi
+  { printf '%s' "$first"; cat; } |
+    stage "2/5   $(words 'Checking game' 'Prüfe Spiel' 'Vérification du jeu' 'Verificando juego' 'Verifica gioco')"
+}
 "$root/okarina-import" prepare "$rom" "$O" 2>&1 >"$tmp/import" |
   tee "$O/logs/import-last.txt" |
-  stage "${fresh_prefix}$(words 'Checking game' 'Prüfe Spiel' 'Vérification du jeu' 'Verificando juego' 'Verifica gioco')"
+  check_game
 result=("${PIPESTATUS[@]}")
 if (( result[0] || result[1] || result[2] )); then
   detail=$(tail -n 1 "$O/logs/import-last.txt")
@@ -379,7 +392,7 @@ if (( result[0] || result[1] || result[2] )); then
 $game_hint"
 fi
 if (( fresh )); then
-  publish | stage "3/3   $(words Installing Installiere Installation Instalando Installazione)"
+  publish | stage "3/5   $(words 'Installing Okarina' 'Installiere Okarina' 'Installation de Okarina' 'Instalando Okarina' 'Installazione di Okarina')"
   result=("${PIPESTATUS[@]}")
   (( result[0] == 0 && result[1] == 0 )) || fail "$space"
 fi

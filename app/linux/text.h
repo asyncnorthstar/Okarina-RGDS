@@ -50,7 +50,13 @@ int draw_panel(const Canvas& c, const char* label, bool top);
 
 // Both panels must match a known native mode to name the handheld.
 const char* model(int width, int height, int other_width, int other_height);
-void splash(const Canvas& c, const char* device, int64_t elapsed_ms);
+
+struct Startup {
+  int language = 0;  // The launcher lists English, German, French, Spanish and Italian in this order.
+  bool banana = false;
+};
+void splash(const Canvas& c, const char* device, int64_t elapsed_ms, Startup startup = {},
+            bool starting = false);
 
 constexpr int kFlashMs = 450;
 enum class Stage { Materials, Shaders, Pipelines, Links, Vertices };
@@ -59,7 +65,8 @@ struct Progress {
   unsigned done = 0, total = 0;
 };
 // A negative finish_ms means preparation has not finished yet.
-void sword(const Canvas& c, Progress progress, int64_t elapsed_ms, int finish_ms = -1);
+void sword(const Canvas& c, Progress progress, int64_t elapsed_ms, int finish_ms = -1,
+           Startup startup = {});
 
 }  // namespace text
 

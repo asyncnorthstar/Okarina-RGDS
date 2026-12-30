@@ -24,16 +24,16 @@ public final class ShadersTest {
             }
         }
         Shaders.Progress p = new Shaders.Progress(0);
-        check(p.phase == 0 && p.step() == 0 && p.label().equals("list"), "catalogue");
+        check(p.phase == 0 && p.step() < 0 && p.label().equals("list"), "no percentage for catalogue");
         p = new Shaders.Progress(10L << 32);
         check(p.phase == 1 && p.step() == 0 && p.label().equals("stages"), "first stage");
         p = new Shaders.Progress((10L << 32) | 10);
         check(p.step() == 1000 && p.label().equals("stages"), "last stage");
         p = new Shaders.Progress((20L << 32) | 0x80000005L);
-        check(p.phase == 2 && p.done == 5 && p.total == 20 && p.step() == 1250
+        check(p.phase == 2 && p.done == 5 && p.total == 20 && p.step() == 250
               && p.label().equals("pipelines"), "pipeline counters");
         p = new Shaders.Progress((20L << 32) | 0x80000014L);
-        check(p.step() == 2000, "complete");
+        check(p.step() == 1000, "complete");
         for (boolean de : new boolean[] {false, true}) {
             for (String k : new String[] {"title", "list", "vulkan", "stages", "pipelines"}) {
                 final String t = Shaders.text(k, de);

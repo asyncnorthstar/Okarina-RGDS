@@ -46,6 +46,7 @@ final class Launcher {
     private Runnable back;
     private Thread verification;
     private int importPercent = -1;
+    private boolean checkingGame, installing;
     // A gesture belongs to the row and screen where it began.
     private int heldKey, touchedRow = -1, hat;
     private int phase = -1, done, total;
@@ -95,10 +96,14 @@ final class Launcher {
             long now = SystemClock.uptimeMillis();
             int paused = automatic ? -1 : (int) Math.min(Integer.MAX_VALUE, now - pausedAt);
             int row = items.isEmpty() ? -1 : cursor;
-            paint(frame, top, label, top ? guide : null, home, language, paused, importPercent, row,
+            // Opening a document and syncing the installation have no byte counter.
+            boolean waiting = top && (checkingGame || installing) && importPercent < 0;
+            String text = waiting ? label + "...".substring(0, 1 + (int)(now / 400 % 3)) : label;
+            paint(frame, top, text, top ? guide : null, home, language, paused, importPercent, row,
                     phase, done, total, now - opened, finished < 0 ? -1 : (int)(now - finished), rows);
             canvas.drawBitmap(frame, 0, 0, null);
             if (phase >= 0) postInvalidateDelayed(40);
+            else if (waiting) postInvalidateDelayed(400);
             else if (!app.isFinishing() && (top ? home != null : row >= 0))
                 postInvalidateDelayed(Math.max(1, 33 - (SystemClock.uptimeMillis() - now)));
         }
@@ -219,6 +224,7 @@ final class Launcher {
     private void reset() {
         cancelGestures();
         importPercent = -1;
+        checkingGame = installing = false;
         guide = home = null;
         waitingForRom = false;
         actions = "";
@@ -923,7 +929,11 @@ final class Launcher {
                     "ROM incomplète ou endommagée. Choisissez une autre copie.",
                     "ROM incompleta o dañada. Elige otra copia.",
                     "ROM incompleta o danneggiata. Scegli un'altra copia.");
-            case "stopped": return words("Cancelled", "Abgebrochen", "Annulé", "Cancelado", "Annullato");
+            case "stopped": return words("Cancelled. Select the ROM again to retry.",
+                    "Abgebrochen. Wähle die ROM für einen neuen Versuch erneut aus.",
+                    "Annulé. Sélectionnez à nouveau la ROM pour réessayer.",
+                    "Cancelado. Vuelve a seleccionar la ROM para reintentarlo.",
+                    "Annullato. Seleziona di nuovo la ROM per riprovare.");
             case "write": return words("Cannot save the game. Check available storage.",
                     "Speichern fehlgeschlagen. Prüfe den freien Speicher.",
                     "Écriture impossible. Vérifiez l'espace libre.",
@@ -960,23 +970,24 @@ final class Launcher {
         // The last progress callback counts verified bytes. File sync,
         // executable creation and publication still have to complete.
         if (percent >= 100) {
+            if (installing) return;
             reset();
-            String dots = "...".substring(0, 1 + (int)(SystemClock.uptimeMillis() / 400 % 3));
-            actions = words("Please wait", "Bitte warten", "Veuillez patienter",
-                    "Espera un momento", "Attendi") + dots;
-            show(words("Finishing installation", "Installation wird abgeschlossen",
-                    "Fin de l'installation", "Finalizando la instalación", "Completamento installazione")
-                    + dots + "\n\n" + locationName(volumeId()));
+            installing = true;
+            actions = words("Keep the device on", "Gerät eingeschaltet lassen", "Ne pas éteindre",
+                    "No apagues la consola", "Non spegnere");
+            show("2/4   " + words("Installing game", "Installiere Spiel", "Installation du jeu",
+                    "Instalando juego", "Installazione del gioco") + "\n\n" + locationName(volumeId()));
             return;
         }
         // Keep a pending Cancel gesture across percentage updates.
-        if (importPercent < 0) {
+        if (!checkingGame) {
             reset();
+            checkingGame = true;
             back = app::cancelImport;
             item(cancelLabel(), back);
         }
         importPercent = percent;
-        show(words("Checking game", "Prüfe Spiel", "Vérification du jeu", "Verificando juego",
+        show("1/4   " + words("Checking game", "Prüfe Spiel", "Vérification du jeu", "Verificando juego",
                 "Verifica gioco"));
     }
 
@@ -995,8 +1006,8 @@ final class Launcher {
     void finishGraphics(Runnable next) {
         if (phase < 0) { next.run(); return; }
         finished = SystemClock.uptimeMillis();
-        done = total = Math.max(1, total);
         panels[0].invalidate();
+        panels[1].invalidate();
         panels[0].postDelayed(() -> {
             if (app.isDestroyed() || app.isFinishing()) return;
             hide();

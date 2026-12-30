@@ -197,7 +197,9 @@ static void animate(Board* board, const kms::Panel panels[2], int finish_ms) {
   const text::Canvas top{board->canvas[0], w, h, w};
   const text::Canvas bottom{board->canvas[1], bw, bh, bw};
   const int64_t elapsed = now_ms() - board->opened_ms;
-  text::sword(top, board->progress, elapsed, finish_ms);
+  const char* lang = getenv("OKARINA_LANGUAGE");
+  const text::Startup startup{lang && *lang >= '0' && *lang <= '4' ? *lang - '0' : 0, true};
+  text::sword(top, board->progress, elapsed, finish_ms, startup);
   const char* model = text::model(w, h, bw, bh);
   const char* version = getenv("OKARINA_VERSION");
   char label[128];
@@ -205,7 +207,7 @@ static void animate(Board* board, const kms::Panel panels[2], int finish_ms) {
     snprintf(label, sizeof label, "%s%s%s", model, *model ? "   /   " : "", version);
     model = label;
   }
-  text::splash(bottom, model, elapsed);
+  text::splash(bottom, model, elapsed, startup, finish_ms >= 0);
   present(board, 0, top, {0, 0, w, h});
   present(board, 1, bottom, {0, 0, bw, bh});
 }

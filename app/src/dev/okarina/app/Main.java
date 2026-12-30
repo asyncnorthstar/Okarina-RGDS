@@ -865,10 +865,16 @@ public final class Main extends Activity {
                     poll.postDelayed(this, 200);
                     return;
                 }
-                importBar.setMax(1000);
-                importBar.setProgress(permille);
-                importPercent.setText(permille / 10 + " %");
-                importCount.setText(GameImport.progress(done, total, de));
+                if (done >= total) {
+                    importBar.setIndeterminate(true);
+                    importPercent.setText("");
+                    importCount.setText(de ? "Installiere Spiel …" : "Installing game …");
+                } else {
+                    importBar.setIndeterminate(false);
+                    importBar.setProgress(permille);
+                    importPercent.setText(permille / 10 + " %");
+                    importCount.setText(GameImport.progress(done, total, de));
+                }
             }
             poll.postDelayed(this, 200);
         }
@@ -1055,7 +1061,7 @@ public final class Main extends Activity {
 
     private void startImport(RomSource rom) {
         importCancelled = false;
-        if (launcher != null) launcher.progress(0);
+        if (launcher != null) launcher.progress(-1);
         else importScreen(GameImport.text("title", de), GameImport.importing(rom.name, de));
         if (launcher != null && !sameStorage()) {
             importFinished(rom, "write\n0\nstorage unavailable");
@@ -1087,8 +1093,8 @@ public final class Main extends Activity {
         if (launcher == null) {
             progressBox.setVisibility(View.VISIBLE);
             importBar.setMax(1000);
-            importBar.setProgress(0);
-            importPercent.setText("0 %");  // until the total is known (the headers), not an empty line
+            importBar.setIndeterminate(true);
+            importPercent.setText("");
             importCount.setText(GameImport.text("headers", de));
             importButton(GameImport.text("cancel", de), false, v -> importStop(importId)).requestFocus();
         }
@@ -1338,11 +1344,12 @@ public final class Main extends Activity {
             preparingVulkan = true;
             importScreen(Shaders.text("title", de), Shaders.text("vulkan", de));
             progressBox.setVisibility(View.VISIBLE);
-            importBar.setMax(2000);
+            importBar.setMax(1000);
         }
         int step = current.step();
-        importBar.setProgress(step);
-        importPercent.setText(step / 20 + " %");
+        importBar.setIndeterminate(step < 0);
+        if (step >= 0) importBar.setProgress(step);
+        importPercent.setText(step < 0 ? "" : step / 10 + " %");
         importCount.setText(Shaders.text(current.label(), de));
     }
 
@@ -1443,6 +1450,12 @@ public final class Main extends Activity {
                 ? "synthetic" : "files") + "; frames " + (frames > 0 ? frames : "no limit"));
         started = true;
         shown = true;
+        if (launcher != null && vulkan == Shaders.PREPARE) {
+            // Cover the transition to the first native progress report, even
+            // when the cache loads before the first poll.
+            preparingVulkan = importing = true;
+            launcher.graphics(Settings.rgDds(panelSize), 0, 0, 0);
+        }
         final Display lower = getSystemService(DisplayManager.class).getDisplay(displayId[1]);
         motionRotation(lower != null ? lower.getRotation() : 0);
         run = start(surface[0], surface[1], displayId[0], displayId[1], runtimeFiles().getPath(),

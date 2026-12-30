@@ -623,6 +623,21 @@ automatic start. **Back** is the last row in **Options**.
 When you go back from **Options**, automatic start stays paused.
 On Android, this also cancels the selection of a replacement ROM.
 
+The launcher shows the step number and instructions in the selected language.
+
+| Step | BananaOS | Android |
+| --- | --- | --- |
+| Package check | 1/5 | None |
+| Game check | 2/5 | 1/4 |
+| Installation | 3/5 | 2/4 |
+| Vulkan graphics | 4/5 | 3/4 |
+| Game start | 5/5 | 4/4 |
+
+The launcher shows a percentage only if the total for the task is available.
+The sword animation continues while Okarina prepares the graphics.
+On a warm start, Okarina uses the installed game and the shader cache.
+On exFAT cards, the BananaOS launcher does the game check at each start.
+
 ### BananaOS installation
 
 Both the dump and `Okarina.sh` stay in `BANANA/roms/3ds` on the card.

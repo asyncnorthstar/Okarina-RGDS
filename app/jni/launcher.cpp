@@ -94,9 +94,9 @@ extern "C" JNIEXPORT void JNICALL Java_dev_okarina_app_Launcher_paint(
     } else if (top) {
       const auto stage = phase == 1 ? text::Stage::Shaders : phase == 2 ? text::Stage::Pipelines
                        : phase == 3 ? text::Stage::Links : text::Stage::Materials;
-      text::sword(canvas, {stage, unsigned(done), unsigned(total)}, elapsed, finish);
+      text::sword(canvas, {stage, unsigned(done), unsigned(total)}, elapsed, finish, {language});
     } else {
-      text::splash(canvas, s, elapsed);
+      text::splash(canvas, s, elapsed, {language}, finish >= 0);
     }
     env->ReleaseStringUTFChars(label, s);
     // text::Canvas is XRGB. The bitmap's bytes are R, G, B, A.

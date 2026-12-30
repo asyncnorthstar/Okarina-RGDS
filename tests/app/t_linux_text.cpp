@@ -20,6 +20,23 @@ void check(bool ok, const char* what) {
   }
 }
 constexpr uint32_t kFg = 0x00F0F0F0, kBg = 0x00101018;
+
+// Count the separated lines of ink outside the animated part of the panel.
+// Small gaps between an accent and the letter belong to the same line.
+int label_lines(const text::Canvas& c, int begin, int end) {
+  int lines = 0, last = -10;
+  for (int y = begin * c.height / 768; y < end * c.height / 768; ++y) {
+    const auto* row = c.px + y * c.stride;
+    int left = 0, right = c.width;
+    while (left < right && row[left] == c.px[0]) ++left;
+    if (left == right) continue;
+    while (row[right - 1] == c.px[0]) --right;
+    check(left >= c.width / 40 && c.width - right >= c.width / 40, "startup text fits both margins");
+    if (y - last > 5) ++lines;
+    last = y;
+  }
+  return lines;
+}
 }  // namespace
 
 int main() {
@@ -205,15 +222,27 @@ int main() {
     memset(second, 0, sizeof second);
     text::splash({first, w, h, pitch}, name, 0);
     text::splash({second, w, h, pitch}, name, 1700);
-    const int footer = h * 4 / 5 * pitch;
+    const int footer = h * 370 / 768 * pitch;
     check(memcmp(first, second, footer * sizeof(*first)) != 0, "the emblem moves");
     check(!memcmp(first + footer, second + footer, (h * pitch - footer) * sizeof(*first)),
           "title and model stay still");
     text::splash({second, w, h, pitch}, "", 0);
     check(memcmp(first + footer, second + footer, (h * pitch - footer) * sizeof(*first)) != 0,
           "model is visible below the title");
+    const text::Canvas panel{second, w, h, pitch};
+    for (int language = 0; language < 5; ++language) {
+      text::splash(panel, name, 0, {language, false});
+      check(label_lines(panel, 500, 768) == 3, "Android explains the cache without a HOME prompt");
+      if (language)
+        check(memcmp(first + footer, second + footer, (h * pitch - footer) * sizeof(*first)),
+              "the startup explanation follows the launcher language");
+      text::splash(panel, name, 0, {language, true});
+      check(label_lines(panel, 440, 768) == 5, "BananaOS adds cancellation and retry instructions");
+      text::splash(panel, name, 0, {language, true}, true);
+      check(label_lines(panel, 440, 768) == 3, "hide HOME when cancellation is no longer available");
+    }
     for (int row = 0; row < h; ++row)
-      check(first[row * pitch + w] == 0, "splash leaves row padding alone");
+      check(!first[row * pitch + w] && !second[row * pitch + w], "splash leaves row padding alone");
   }
 
   for (int w : {640, 1024, 1200}) {
@@ -227,9 +256,10 @@ int main() {
     check(memcmp(first, second, bytes), "particles move without a total");
     const text::Progress half{text::Stage::Pipelines, 50, 100};
     const text::Progress full{text::Stage::Pipelines, 100, 100};
-    text::sword(a, half, 900);
     text::sword(b, half, 900, 0);
-    check(!memcmp(first, second, bytes), "no flash on an unfinished blade");
+    text::sword(a, {}, 900, 0);
+    check(!memcmp(first, second, bytes), "starting the game ignores missing or stale progress");
+    text::sword(a, half, 900);
     auto steel = [&](int x) {
       for (int y = h / 2 - 4; y <= h / 2 + 10; ++y)
         for (int col = x; col < x + 20; ++col)
@@ -245,7 +275,29 @@ int main() {
     for (int row = 0; row < h; ++row)
       check(first[row * pitch + w] == 0, "sword leaves row padding alone");
     text::sword(a, full, 900, text::kFlashMs);
-    check(!memcmp(first, second, bytes), "flash fades completely");
+    const int blade = h / 3 * pitch;
+    check(!memcmp(first + blade, second + blade, blade * sizeof(*first)), "flash fades completely");
+    for (int language = 0; language < 5; ++language) {
+      for (auto stage : {text::Stage::Materials, text::Stage::Shaders, text::Stage::Pipelines,
+                         text::Stage::Links, text::Stage::Vertices}) {
+        const auto progress = stage == text::Stage::Materials ? text::Progress{} :
+                              text::Progress{stage, 1197, 3005};
+        text::sword(a, progress, 900, -1, {language, false});
+        text::sword(b, progress, 900, -1, {language, true});
+        check(label_lines(a, 70, 235) == 2 && label_lines(b, 70, 235) == 2,
+              "graphics step and phase fit on separate lines");
+        check(memcmp(first, second, (h / 4) * pitch * sizeof(*first)),
+              "graphics step number depends on the platform");
+        check(label_lines(a, 540, 768) == (progress.total ? 2 : 1),
+              "show percentage and count only with a measured total");
+      }
+      text::sword(a, {}, 900, 0, {language, false});
+      text::sword(b, full, 900, 0, {language, true});
+      check(steel(w * 4 / 5) && label_lines(a, 70, 235) == 1 && label_lines(b, 70, 235) == 1,
+            "a full sword and the last step appear even without a last progress update");
+      check(!label_lines(a, 540, 768) && !label_lines(b, 540, 768),
+            "no percentage or phase count while starting the game");
+    }
   }
 
   if (g_fail != 0) {

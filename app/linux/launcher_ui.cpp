@@ -1,9 +1,12 @@
 // The self-extracting launcher carries this display separately from the player.
 // It can explain a broken download before there is an installation on disk.
+#include <errno.h>
+#include <poll.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <string>
@@ -62,16 +65,53 @@ bool progress(kms::Device* device, kms::Panel* panels, const char* title, const 
   Dialog dialog{panels, title, hint, nullptr};
   if (!message::board_open(device, panels, &dialog.board, error, size, paint, &dialog, title, hint))
     return false;
-  char line[1024];
-  while (fgets(line, sizeof line, stdin)) {
-    int percent;
-    if (sscanf(line, "import: %d %%", &percent) != 1 || percent < 0 || percent > 100) continue;
-    if (percent == dialog.percent) continue;
-    dialog.percent = percent;
-    redraw(&dialog, 0);
+  pollfd input{STDIN_FILENO, POLLIN, 0};
+  std::string line, activity;
+  int dots = 0;
+  bool ok = true;
+  for (;;) {
+    // Keep the display moving during unpacking, file sync and pauses
+    // between reports. A single pipe read can contain part of a line or
+    // several reports, so draw only the last available percentage.
+    const int ready = poll(&input, 1, 350);
+    if (!ready) {
+      dots = dots % 3 + 1;
+      activity = std::string(title) + std::string(dots, '.');
+      dialog.title = activity.c_str();
+      redraw(&dialog, 0);
+      continue;
+    }
+    char bytes[1024];
+    const ssize_t n = ready < 0 ? -1 : read(input.fd, bytes, sizeof bytes);
+    if (n == 0) break;
+    if (n < 0) {
+      if (errno == EINTR) continue;
+      snprintf(error, size, "progress: %s", strerror(errno));
+      ok = false;
+      break;
+    }
+    int next = dialog.percent;
+    for (ssize_t i = 0; i < n; ++i) {
+      if (bytes[i] == '\n') {
+        int percent;
+        char unit;
+        // 100% counts only hashed or downloaded bytes. Verification,
+        // writing the executable and publishing files can still fail.
+        if (sscanf(line.c_str(), "import: %3d %c", &percent, &unit) == 2 &&
+            unit == '%' && percent >= 0 && percent <= 100)
+          next = percent < 100 ? percent : -1;
+        line.clear();
+      } else if (line.size() < sizeof bytes) {
+        line += bytes[i];
+      }
+    }
+    if (next != dialog.percent) {
+      dialog.percent = next;
+      redraw(&dialog, 0);
+    }
   }
   message::board_close(device, &dialog.board);
-  return true;
+  return ok;
 }
 }  // namespace
 
