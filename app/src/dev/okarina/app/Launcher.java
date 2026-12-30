@@ -802,7 +802,7 @@ final class Launcher {
                 copyGuide();
                 title = "";
             } else {
-                title = invalidName + "\n" + issue(error) + "\n\n" + location
+                title = shortName(invalidName) + "\n" + issue(error) + "\n\n" + location
                         + "\n.cci / .3ds   USA / EUR / JPN";
             }
             waitingForRom = files.isEmpty();
@@ -822,7 +822,7 @@ final class Launcher {
                                 "Gardez une copie de la ROM.", "Guarda una copia de la ROM.",
                                 "Conserva una copia della ROM.");
             }
-            title += "\n\n" + name;
+            title += "\n\n" + shortName(name);
             if (rom == null) item(playLabel(), () -> app.launchChoice(null));
             else installItem(name, regions.get(selected), () -> app.launchChoice(rom), this::menu);
             if (files.size() > 1)
@@ -1072,7 +1072,9 @@ final class Launcher {
     // Leave room for both names and the warning, even on the smaller panel.
     private static String shortName(String name) {
         name = name.replace('\n', ' ').replace('\r', ' ');
-        return name.length() <= 60 ? name : name.substring(0, 29) + "..." + name.substring(name.length() - 28);
+        if (name.codePointCount(0, name.length()) <= 60) return name;
+        return name.substring(0, name.offsetByCodePoints(0, 29)) + "..."
+                + name.substring(name.offsetByCodePoints(name.length(), -28));
     }
 
     private String cancelLabel() {
@@ -1250,7 +1252,7 @@ final class Launcher {
                             "ROM original", "ROM originale");
         }
         show(title + "\n\n" + locationName(volumeId()) + " / " + SharedFolder.NAME
-                + "\n" + source.file.getName() + "\n" + source.size() / 1000000 + " MB");
+                + "\n" + shortName(source.file.getName()) + "\n" + source.size() / 1000000 + " MB");
     }
 
     private void verifyOriginal(GameStore.Original source) {

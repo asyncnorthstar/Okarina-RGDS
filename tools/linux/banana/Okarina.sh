@@ -311,10 +311,21 @@ scan() {
   count=${#games[@]}
   if (( !count )); then home=0; fi
 }
+# The recovery prompt can show two filenames. Keep the start and extension
+# of each on screen. Bash on BananaOS counts bytes, so cut between UTF-8 characters.
+short_name() {
+  local LC_ALL=C name=${1//$'\n'/ }
+  name=${name//$'\r'/ }
+  if (( ${#name} <= 60 )); then printf %s "$name"; return; fi
+  local left=29 right=$((${#name} - 28))
+  while (( left > 0 )) && [[ ${name:left:1} == [$'\x80'-$'\xbf'] ]]; do ((--left)); done
+  while [[ ${name:right:1} == [$'\x80'-$'\xbf'] ]]; do ((++right)); done
+  printf '%s...%s' "${name:0:left}" "${name:right}"
+}
 restore_hint() {
   printf '%s\n%s\n%s\n\n%s' \
     "$(words 'Game missing or damaged.' 'Spiel fehlt oder ist beschädigt.' 'Jeu absent ou endommagé.' 'Juego ausente o dañado.' 'Gioco mancante o danneggiato.')" \
-    "${1:-.cci / .3ds}" \
+    "$(short_name "${1:-.cci / .3ds}")" \
     "$(words 'Restore your decrypted ROM in roms/3ds.' 'Entschlüsselte ROM wieder nach roms/3ds kopieren.' 'Remettez la ROM déchiffrée dans roms/3ds.' 'Restaura la ROM descifrada en roms/3ds.' 'Ripristina la ROM decifrata in roms/3ds.')" \
     "$(words 'Keep it on the card. Okarina reads the game directly from this file.' 'Die ROM muss auf der Karte bleiben. Okarina liest das Spiel direkt aus dieser Datei.' 'Gardez la ROM sur la carte. Okarina lit le jeu directement dans ce fichier.' 'Déjala en la tarjeta. Okarina lee el juego directamente de ese archivo.' 'Lasciala sulla scheda. Okarina legge il gioco direttamente dal file.')"
 }
@@ -603,9 +614,10 @@ $(words 'Replace version' 'Version ersetzen' 'Remplacer la version' 'Cambiar ver
 ${old%% *} -> ${VERSION%% *}"
       fi
     fi
+    display_name=$(short_name "${rom##*/}")
     title="$title
 
-${rom##*/}"
+$display_name"
     if (( count > 1 )); then
       actions=game,$actions
       bottom="$(words Game Spiel Jeu Juego Gioco)  $((selected+1))/$count
@@ -625,14 +637,14 @@ $bottom"
 $game_hint
 USA / EUR / JPN
 
-${invalid:0:72}
+$(short_name "$invalid")
 $(issue "$reason")"
   fi
   if [[ $missing ]]; then
     title="$(restore_hint "$missing")"
     if (( count )); then title="$title
 
-$play   ${rom##*/}"; fi
+$play   $display_name"; fi
     actions=search,$actions
     bottom="$search
 $bottom"

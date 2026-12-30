@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -47,13 +48,27 @@ void background(const Canvas& c, bool top, text::Rect area) {
   const auto& ramp = top ? upper : lower;
   const int radius = std::max(c.width * 5 / 8, 1);
   const unsigned factor = unsigned((uint64_t(ramp.size()) << 16) / (radius * radius));
+  const int cx = c.width / 2, cy = 355 * c.height / 768;
   for (int y = area.y; y < area.y + area.height; ++y) {
     Color* out = c.px + y * c.stride;
-    const int dy = y - 355 * c.height / 768;
-    for (int x = area.x; x < area.x + area.width; ++x) {
-      const int dx = x - c.width / 2;
+    // Both halves of the gradient have the same colours. Only reuse
+    // pixels inside this repaint, before the foreground goes on top.
+    const int dy = y - cy;
+    if (dy > 0 && cy - dy >= area.y) {
+      std::copy_n(c.px + (cy - dy) * c.stride + area.x, area.width, out + area.x);
+      continue;
+    }
+    const auto at = [&](int dx) {
       unsigned i = (unsigned(dx * dx + dy * dy) * factor) >> 16;
-      out[x] = ramp[std::min(i, unsigned(ramp.size() - 1))];
+      return ramp[std::min(i, unsigned(ramp.size() - 1))];
+    };
+    if (area.width == c.width) {
+      if (c.width % 2 == 0) out[0] = at(cx);
+      out[cx] = at(0);
+      for (int dx = 1; cx + dx < c.width; ++dx)
+        out[cx - dx] = out[cx + dx] = at(dx);
+    } else {
+      for (int x = area.x; x < area.x + area.width; ++x) out[x] = at(x - cx);
     }
   }
 }
@@ -194,24 +209,31 @@ Fly flight(int i, float elapsed, float em, float cx, float cy) {
 
 // A soft halo, hot centre and pinprick of light. Draw only the local footprint.
 void spark(const Canvas& c, const Fly& f) {
-  const float r = f.radius * .52f;
+  constexpr float outer = .52f, strength = .14f, inner = .285f, coreRadius = .014f;
+  // The outer halo's alpha is proportional to (1-t)^2 * (1+t).
+  // Bound (1+t) by two and skip the part that rounds down to zero.
+  const float bound = std::max(1.f, 2 * 256 * strength * f.glow);
+  const float halo = outer * (1 - 1 / std::sqrt(bound));
+  const float r = std::max({halo * f.radius, inner * f.radius, coreRadius * f.radius + .5f});
   for (int y = std::max(0, int(f.y - r)); y < std::min(c.height, int(f.y + r + 1)); ++y) {
     Color* row = c.px + y * c.stride;
     float dy = y + .5f - f.y;
-    for (int x = std::max(0, int(f.x - r)); x < std::min(c.width, int(f.x + r + 1)); ++x) {
+    const float span = std::sqrt(std::max(0.f, r * r - dy * dy));
+    for (int x = std::max(0, int(f.x - span)); x < std::min(c.width, int(f.x + span + 1)); ++x) {
       float dx = x + .5f - f.x;
       float d = std::sqrt(dx * dx + dy * dy) / f.radius;
-      if (d >= .52f) continue;
-      auto layer = [&](float radius, Color tint, float strength) {
+      if (d >= outer) continue;
+      auto layer = [&](float radius, Color tint, float opacity) {
+        if (d >= radius) return;
         float t = d / radius;
-        if (t < 1) row[x] = mix(row[x], tint, int(256 * f.glow * strength * (1 - t) * (1 - t * t)));
+        row[x] = mix(row[x], tint, int(256 * f.glow * opacity * (1 - t) * (1 - t * t)));
       };
-      layer(.52f, 0xa9f349, .14f);
-      layer(.285f, 0xc0fc5b, .28f);
+      layer(outer, 0xa9f349, strength);
+      layer(inner, 0xc0fc5b, .28f);
       layer(.123f, 0xd4ff71, .52f);
       layer(.060f, 0xe6ff7c, .9f);
       layer(.029f, 0xfcffc8, 1);
-      const float core = unit((.014f - d) * f.radius + .5f);
+      const float core = unit((coreRadius - d) * f.radius + .5f);
       if (core > 0) row[x] = mix(row[x], 0xffffef, int(256 * f.glow * core));
     }
   }
@@ -224,8 +246,23 @@ void wordmark(const Canvas& c, float cx, float cy, float scale, const Swarm& fli
   const float top = cy - art::logo.h * scale / 2;
   const bool direct = scale == 1 && left == int(left) && top == int(top);
   const int shadow = std::max(1, int(4 * scale));
+  // A light can reach only a small part of the wordmark. Keep one bit per
+  // light in each column and intersect it with the current row's lights.
+  constexpr float reach = .58f;
+  std::array<unsigned, 32> columns{};
+  const int shift = std::bit_width((c.width - 1) / columns.size());
+  for (size_t i = 0; i < flies.size(); ++i) {
+    const auto& f = flies[i];
+    const float r = f.radius * reach;
+    const int first = std::max(0, int(f.x - r)) >> shift;
+    const int last = std::min(c.width - 1, int(f.x + r)) >> shift;
+    for (int j = first; j <= last; ++j) columns[j] |= 1u << i;
+  }
   // Draw the shadow ahead of the current row. The next rows cover it with the face.
   for (int y = std::max(0, int(top)); y < std::min(c.height, int(top + art::logo.h * scale)); ++y) {
+    unsigned row = 0;
+    for (size_t i = 0; i < flies.size(); ++i)
+      if (std::abs(flies[i].y - y) < flies[i].radius * reach) row |= 1u << i;
     for (int x = std::max(0, int(left)); x < std::min(c.width, int(left + art::logo.w * scale)); ++x) {
       const auto sample = [&](const Mask& mask) -> int {
         // On the Plus the wordmark is already at its native pixel size.
@@ -245,8 +282,9 @@ void wordmark(const Canvas& c, float cx, float cy, float scale, const Swarm& fli
                  : t < .72f ? mix(0x95b6d2, 0x537fa6, int(256 * (t - .36f) / .36f))
                             : mix(0x537fa6, 0x8db0d0, int(256 * (t - .72f) / .28f));
       Color rim = mix(p, 0xd4ebff, 52);
-      for (auto& f : flies) {
-        const float dx = f.x - x, dy = f.y - y, r = f.radius * .58f;
+      for (unsigned lights = row & columns[x >> shift]; lights; lights &= lights - 1) {
+        const auto& f = flies[std::countr_zero(lights)];
+        const float dx = f.x - x, dy = f.y - y, r = f.radius * reach;
         const float d2 = dx * dx + dy * dy;
         if (d2 >= r * r) continue;
         float d = std::sqrt(d2) / r;

@@ -607,10 +607,20 @@ rm -f "$W/language"
 start "$T/host.sh" && grep -q 'another.cci:' "$W/played" && [ ! -s "$W/said" ] && [ ! -e "$O/launch-once" ] &&
   grep -qx 1 "$W/language" &&
   ok "play.sh launches its selected file once without prompting" || no "developer launch"
-mv "$W/Zelda.3DS" "$W/renamed.3DS"
-STUB_ACTIONS='game play' start "$T/host.sh" && grep -q 'renamed.3DS:' "$W/played" &&
+# The missing game and its replacement share a prompt. Place accents
+# across both cut points in the byte-oriented BananaOS shell.
+prefix=$(printf '%028d' 1)
+suffix=$(printf '%023d.3DS' 2)
+middle=$(printf '%0160d' 3)
+renamed="${prefix}ä${middle}ö${suffix}"
+printf 'Missing%s-USA.3DS\n' "$middle" >"$O/launcher-game"
+mv "$W/Zelda.3DS" "$W/$renamed"
+STUB_ACTIONS='game play' start "$T/host.sh" && grep -Fq "$renamed:" "$W/played" &&
+  grep -Fxq "$renamed" "$O/launcher-game" &&
+  grep -Eq '^Missing[0-9]+\.\.\.[0-9]+-USA\.3DS$' "$W/said" &&
+  grep -Fq "Spielen   $prefix...$suffix" "$W/said" &&
   grep -q '^progress 2/5   Prüfe Spiel' "$W/said" && ! grep -Eq '^progress [13]/5' "$W/said" &&
-  ok "a moved game can be selected again" || no "renamed dump"
+  ok "the prompt shortens both names but Play remembers the full path" || no "renamed dump"
 STUB_ACTIONS='options uninstall confirm back back' start "$T/host.sh" &&
   grep -qx 'back,uninstall back' "$W/menus" && grep -q 'Okarina deinstallieren?' "$W/said" &&
   [ "$(grep -cx 'Deinstallieren' "$W/menus")" = 3 ] && [ -f "$O/VERSION" ] &&

@@ -52,19 +52,6 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   automatic detection, skip, manual retry, offline start and an interrupted
   download. Verify the physical buttons, text layout and return to gameplay
   with the next release. The test used a simulated game launch.
-- **Bring the launcher animation to 30 FPS on the Plus.** On 2026-12-29
-  the isolated Nachtlicht preview on BananaOS 0.8.1 showed the blue
-  wordmark and moving lights above the three menu actions on two
-  1024×768 panels. With the animated selection arrow, the upper
-  framebuffer changed 19.75 times/s during the countdown and 19.49
-  times/s during the pause message. With only the arrow moving on
-  the lower panel, the upper panel averaged 24.68 updates/s over 17 s.
-  The longest gap was 44.43 ms. Before the arrow, sampling the upper
-  framebuffer gave 19.46 updates/s
-  during the countdown and 19.40 while the pause message was visible.
-  Once the lower panel stopped changing, two samples of 15 and 17 seconds
-  gave 25.00 and 24.85 updates/s. The longest gap was 44.1 ms across
-  those two samples. The launcher used 98.6% of one core in the first.
 - **Check the physical SELECT key.** The [launcher tests on 2026-12-30](experiments/08-boundary-and-app.md#launcher-controls-and-warm-starts)
   covered simulated input, the save time and the automatic start setting.
   Repeat on the RG DS with BananaOS. Check that **Play** stays selected
@@ -79,6 +66,8 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   The start screen stayed paused. B cancelled a simulated uninstall
   prompt and returned to Options. B on the start screen returned to
   the BananaOS shelf.
+  The [launcher animation](experiments/08-boundary-and-app.md#launcher-animation)
+  test on the Plus gave 30 FPS.
   A recording showed the arrow moving 16 pixels horizontally on each
   row. The preview did not start a game. Repeat on the RG DS
   at 640×480 and check the wordmark and lights. Check language selection

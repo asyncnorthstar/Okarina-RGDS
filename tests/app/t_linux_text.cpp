@@ -130,6 +130,24 @@ int main() {
   check(!*text::model(640, 480, 1024, 768) && !*text::model(800, 600, 800, 600),
         "unknown or mixed modes do not invent a model");
   static uint32_t first[1201 * 768], second[1201 * 768];
+  // The gradient is centred above the middle of the screen. Check both
+  // sides of the centre pixel, the unmatched bottom rows and row padding.
+  for (int w : {640, 641}) {
+    constexpr int h = 480, cy = 355 * h / 768;
+    const int pitch = w + 1;
+    memset(first, 0, sizeof first);
+    launcher::draw({first, w, h, pitch}, "", true, nullptr, 0, -1);
+    bool intact = true;
+    for (int j = 0; j < h; ++j) {
+      const auto* row = first + j * pitch;
+      intact &= row[w] == 0 && row[0] != 0;
+      for (int i = w / 2; i < w; ++i)
+        intact &= row[i] != 0 && row[i] == row[2 * (w / 2) - i];
+      if (j < cy)
+        intact &= !memcmp(row, first + (2 * cy - j) * pitch, w * sizeof(*row));
+    }
+    check(intact, "the gradient fills even and odd widths without touching the padding");
+  }
   // The Android upper screen can be wider than its touch panel.
   for (int w : {640, 1024, 1200}) {
     const int h = w == 1200 ? 720 : w * 3 / 4, pitch = w + 1;
@@ -155,6 +173,13 @@ int main() {
     }
     check(blue > w * h / 50, "the wordmark has a filled steel-blue face");
     check(glow > 0, "yellow-green fireflies are visible around the letters");
+    if (w == 1024) {
+      // On the Plus the first moving light passes behind the O. Its rim
+      // still catches the light, even where the letter hides the halo.
+      const int rim = 377 * pitch + 173;
+      check((first[rim] >> 16) < 100 && (second[rim] >> 16) > 180,
+            "a passing light illuminates the rim of the O");
+    }
     info.version = "v0.0.8";
     info.region = "JPN";
     launcher::draw(other, "", true, &info, 0, -1);

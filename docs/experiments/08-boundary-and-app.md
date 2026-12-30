@@ -297,6 +297,31 @@ Android we changed the language by touch. We checked both screens in
 all five languages on both devices. Host tests used different game
 builds to check that each build on BananaOS shows its own save time.
 
+### Launcher animation
+
+On 2026-12-30 we compared two versions of the [launcher](../../app/linux/launcher.cpp)
+on the RG DS Plus. We used `4f9e9f9` for the test before the changes to the
+background, the lights and the letters. The two versions showed four menu
+items in German and the time of the last save.
+
+| Menu | Time (s) | Before (FPS) | After (FPS) |
+| --- | ---: | ---: | ---: |
+| Countdown | 2 | 19.50 | 30.00 |
+| Pause message | 3 | 19.67 | 30.00 |
+| After the message | 17 | 24.65 | 30.00 |
+
+We measured the time after each update to the two 1024×768 framebuffers.
+We included the initial picture at each start.
+The countdown test stopped after 2 seconds.
+The test in pause mode stopped after 20 seconds.
+The maximum interval between updates decreased from 52.98 to 35.38 ms.
+For `okarina-ui`, `getrusage` gave a maximum of 13,864 KiB before the changes
+and 13,760 KiB after the changes (`ru_maxrss`). We did not start the game.
+
+We also compared 600 pictures on the Plus and 2,000 on the host.
+We used the same animation times for the two versions.
+All pixels were the same.
+
 ### First start and restart
 
 On 2026-12-30 we tested the [launcher steps](../architecture/08-boundary-and-app.md#launcher-screens)

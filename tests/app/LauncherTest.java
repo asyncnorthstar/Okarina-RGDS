@@ -160,6 +160,9 @@ public final class LauncherTest {
         Files.write(file.toPath(), new byte[]{1});
         launcher.afterInstall(GameStore.Original.capture(file), false);
         warning();
+        assert label(top).contains("\nsource ") && label(top).contains("...")
+                && label(top).endsWith(".cci\n0 MB") && !label(top).contains(file.getName())
+                : "the source name must leave room for the file size";
         assert cursor() == 1 && label(bottom).equals("Keep and play\nBack\nDelete and play");
         press(Input.A);
         assert file.exists() && app.launches == 0 && label(bottom).endsWith("Delete ROM...")
@@ -308,13 +311,17 @@ public final class LauncherTest {
     private void firstInstall(File folder) throws Exception {
         launcher.open(folder, null, false, false);
         app.nextCallback();
-        File rom = new File(folder, "first.3ds");
+        String prefix = "first\n" + "W".repeat(22) + "\ud83d\udcc1";
+        String suffix = "\ud83d\udcc1" + "W".repeat(19) + "-USA.3ds";
+        File rom = new File(folder, prefix + "W".repeat(140) + suffix);
         addRom(rom, "USA");
         addRom(new File(folder, "other.cci"), "EUR");
         // Redraw the picker with both candidates.
         var menu = Launcher.class.getDeclaredMethod("menu");
         menu.setAccessible(true);
         menu.invoke(launcher);
+        assert label(top).endsWith(prefix.replace('\n', ' ') + "..." + suffix)
+                : "the scan keeps whole characters at both ends of a long filename";
         assert label(bottom).startsWith("Install & Play\nGame  1/2\nChoose ROM\n");
         app.expectedImport = rom;
         press(Input.A);
@@ -910,7 +917,7 @@ public final class LauncherTest {
 
     public static void main(String[] args) throws Exception {
         java.util.Locale.setDefault(java.util.Locale.ENGLISH);
-        new LauncherTest().run(File.createTempFile("source", ".cci", new File(args[0])));
+        new LauncherTest().run(File.createTempFile("source\n" + "W".repeat(180), ".cci", new File(args[0])));
         new LauncherTest().firstInstall(new File(args[0], "empty"));
         new LauncherTest().documentInstall(new File(args[0], "empty"));
         new LauncherTest().documentReplacement(new File(args[0], "empty"));
