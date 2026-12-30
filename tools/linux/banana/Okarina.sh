@@ -687,6 +687,22 @@ fi
 if [[ $previous != "${rom##*/}" ]]; then
   printf '%s\n' "${rom##*/}" >"$O/launcher-game" || fail "$space"
 fi
+# BananaOS looks up artwork by the script name without its extension.
+shelf_icon() {
+  local name=${self##*/} box=$shelf/media/box
+  local base=$box/${name%.*}
+  [[ ! -L $shelf/media && ! -L $box ]] || return 1
+  [[ ! -e $base.png && ! -L $base.png && ! -e $base.jpg ]] || return 0
+  "$O/okarina-import" icon "$rom" >"$tmp/icon.smdh" || return 1
+  cat >"$tmp/icon.py" <<'PYICON' || return 1
+@ICON@
+PYICON
+  mkdir -p "$box" || return 1
+  python3 -I - "$tmp" "$base.png" <<'PYPNG'
+@SHELF_ICON@
+PYPNG
+}
+shelf_icon 2>>"$O/logs/install.log" || log "could not add the ROM icon to the shelf"
 # Pass the verified import directly to the player. Clean temporary files
 # before exec, which does not run the shell's EXIT trap.
 OKARINA_PREPARED=$(cat "$tmp/import") || fail "$space"

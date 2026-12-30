@@ -677,6 +677,19 @@ overhead and caches.
    start. `run.sh` supplies the build directory and RomFS range to the Vulkan
    launcher. The game reads RomFS from the dump as needed.
 
+After a successful import, the script checks for a shelf picture on each
+game start. If neither `media/box/Okarina.png` nor `media/box/Okarina.jpg`
+exists beside `Okarina.sh`, it reads the large ExeFS icon from the selected
+dump and enlarges it with a Mitchell filter.
+The launcher tints the light grey background gold from each side of the icon.
+It keeps the original shading and stops at the shield.
+A 40-pixel white border surrounds the 432 × 432 gold image.
+The script also writes the same image to `media/label/Okarina.png` if
+there is no PNG or JPG label. BananaOS 0.8.1 uses this label directly
+and thus keeps the white border on the cartridge.
+The picture uses the script name without
+the extension. A missing icon or a write error does not block play.
+
 The script keeps the selected file name in `launcher-game`.
 If **Automatic start** is on and the installed game is available,
 the launcher starts the countdown.
@@ -712,6 +725,11 @@ fails, the old script is restored and run in the same mode to repair any
 partial installation. Both installations publish `VERSION` last.
 
 ### Standalone Android launcher
+
+The standalone APK includes an [adaptive icon](../../app/ui/launcher/mipmap-anydpi-v26/ic_launcher.xml)
+that shows a blue shield with a silver rim on a black background.
+The vector artwork uses no ROM data.
+The separate APK builder template keeps its replaceable PNG.
 
 The [Activity](../../app/src/dev/okarina/app/Main.java) requests storage
 access and resolves the shared folder name before the launcher scans

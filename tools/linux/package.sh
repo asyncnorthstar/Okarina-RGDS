@@ -68,7 +68,7 @@ need "$vk/pan.json" text
 need "$vk/NOTICES.txt" text
 for f in $vulkan_libs; do need "$vk/$f" aarch64; done
 need "$here/tools/linux/vulkan/launch.sh" text
-for f in $scripts Okarina.sh update.py check.py; do
+for f in $scripts Okarina.sh update.py check.py shelf_icon.py; do
   need "$here/tools/linux/banana/$f" text
 done
 rm -rf "$out"
@@ -98,6 +98,8 @@ hash=$({
   sha256sum <"$here/tools/linux/banana/Okarina.sh"
   sha256sum <"$here/tools/linux/banana/update.py"
   sha256sum <"$here/tools/linux/banana/check.py"
+  sha256sum <"$here/tools/linux/banana/shelf_icon.py"
+  sha256sum <"$here/builder/oot3d_builder/icon.py"
   sha256sum <"$bin/okarina-ui"
   (cd "$st" && sha256sum $files)
 } | sha256sum | cut -c 1-12)
@@ -110,9 +112,11 @@ python3 -I - "$here/tools/linux/banana/Okarina.sh" "$out/payload.tgz" "$out/Okar
 import base64, gzip, hashlib, sys, os
 head, payload, dest, version, files, ui, stage = sys.argv[1:]
 h = open(head, encoding="utf-8").read()
-for helper in ("update", "check"):
+for helper in ("update", "check", "shelf_icon"):
     with open(os.path.join(os.path.dirname(head), helper + ".py"), encoding="utf-8") as script:
         h = h.replace("@" + helper.upper() + "@", script.read())
+with open(os.path.join(os.path.dirname(head), "../../../builder/oot3d_builder/icon.py"), encoding="utf-8") as icon:
+    h = h.replace("@ICON@", icon.read())
 display = open(ui, "rb").read()
 h = h.replace("@DISPLAY@", base64.encodebytes(gzip.compress(display, mtime=0)).decode())
 h = h.replace("@DISPLAY_SUM@", hashlib.sha256(display).hexdigest())

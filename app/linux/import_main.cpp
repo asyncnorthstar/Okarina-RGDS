@@ -1,5 +1,5 @@
-// okarina-import: the BananaOS launcher's helper (ROADMAP item 147 slices 5-6, D64), import_cache.h
-// from the command line.
+// okarina-import: the BananaOS launcher's command-line helper.
+//   okarina-import icon ROM          the raw ExeFS icon on stdout
 //   okarina-import id ROM            the build by the headers alone (the pick hook, < 3 s):
 //                                    "<build> <region>" on stdout, exit 0
 //   okarina-import prepare ROM ROOT  the import cache <ROOT>/<build> made or reused: on stdout
@@ -11,6 +11,7 @@
 #include <time.h>
 
 #include "import_cache.h"
+#include "romcore.h"
 
 namespace {
 
@@ -35,6 +36,14 @@ bool on_progress(void* ctx, uint64_t done, uint64_t total) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  if (argc == 3 && strcmp(argv[1], "icon") == 0) {
+    std::string icon, error;
+    if (!romcore::read_exefs_file(argv[2], "icon", 0x36c0, &icon, &error)) {
+      fprintf(stderr, "okarina: %s: %s\n", argv[2], error.c_str());
+      return 1;
+    }
+    return fwrite(icon.data(), 1, icon.size(), stdout) == icon.size() && fflush(stdout) == 0 ? 0 : 1;
+  }
   if (argc == 3 && strcmp(argv[1], "id") == 0) {
     const import_cache::Result r = import_cache::identify(argv[2]);
     if (!r.ok) {
@@ -59,6 +68,7 @@ int main(int argc, char** argv) {
   }
   fprintf(stderr,
           "usage: okarina-import id ROM\n"
+          "       okarina-import icon ROM\n"
           "       okarina-import prepare ROM ROOT\n");
   return 2;
 }

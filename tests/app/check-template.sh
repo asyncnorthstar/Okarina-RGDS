@@ -63,6 +63,13 @@ java -cp "$OUT" dev.okarina.app.InstallationTest "$APK" "$OUT/launcher/apk/lib/a
 "$BT/aapt2" dump badging "$APK" >"$OUT/launcher.txt"
 grep -q "^package: name='dev.okarina.launcher'" "$OUT/launcher.txt" || fail "launcher package"
 grep -q "^launchable-activity: name='dev.okarina.app.Main'" "$OUT/launcher.txt" || fail "launcher activity"
+grep -Fq "icon='res/mipmap-anydpi-v26/ic_launcher.xml'" "$OUT/launcher.txt" ||
+  fail "standalone launcher does not use its adaptive icon"
+"$BT/aapt2" dump xmltree --file res/mipmap-anydpi-v26/ic_launcher.xml "$APK" >"$OUT/icon.txt"
+grep -q 'E: adaptive-icon' "$OUT/icon.txt" && grep -q 'E: foreground' "$OUT/icon.txt" &&
+  grep -q 'E: background' "$OUT/icon.txt" || fail "incomplete adaptive icon"
+"$BT/aapt2" dump xmltree --file res/drawable/launcher_shield.xml "$APK" | grep -q 'E: vector' ||
+  fail "missing shield vector"
 if unzip -Z1 "$APK" | grep -Eq '^assets/(game/|template\.)|libf_boundary_draw'; then
   fail "launcher must import the game itself"
 fi

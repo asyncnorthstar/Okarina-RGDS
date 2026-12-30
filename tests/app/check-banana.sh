@@ -13,7 +13,7 @@ trap 'rc=$?; rm -rf "$K" "$FIX"; if [ "$rc" -ne 0 ] && [ "$verdict" -eq 0 ]; the
 fail=0
 ok() { echo "ok:   $1"; }
 no() { echo "FAIL: $1"; fail=1; }
-genfix "$T/good.cci" python3 tests/fixtures/make_fixture.py "$T/good.cci" >/dev/null
+genfix "$T/good.cci" python3 tests/fixtures/make_fixture.py "$T/good.cci" --icon >/dev/null
 python3 - "$T/good.cci" "$T" <<'PYEOF'
 import struct, sys
 d = bytearray(open(sys.argv[1], 'rb').read())
@@ -434,6 +434,45 @@ STUB_ACTIONS='game play' start "$T/host.sh" && grep -q 'Prüfe Spiel' "$W/said" 
   [ "$(head -n 1 "$W/played")" = "${VA%% *}" ] &&
   [ ! -e "$O/Install Okarina.sh" ] && cmp -s "$WC" "$T/conf0" && keep | cmp -s - "$T/keep0" &&
   ok "pick a game, check it and play without a shelf change" || no "direct launch: $(cat "$W/out" "$W/said")"
+cover=$W/media/box/Okarina.png
+python3 - "$cover" <<'PYICON' && ok "centred gold shelf icon with a white border" || no "wrong shelf icon"
+import struct, sys, zlib
+sys.path.insert(0, "tests/fixtures")
+sys.path.insert(0, "tools/linux/banana")
+from make_fixture import icon_pixel
+from shelf_icon import cover
+white, silver, blue = (255, 255, 255), (214, 219, 189), (0, 0, 255)
+pixels = [[white]*8 + [silver, white] + [blue]*30 + [white]*8 for _ in range(48)]
+pixels[:2] = [[white]*48 for _ in range(2)]
+pixels[-2:] = [[white]*48 for _ in range(2)]
+picture = cover(pixels)
+for row in pixels[2:-2]:
+    assert all(r > g > b for r, g, b in row[:8] + row[-8:])
+    assert row[8:40] == [silver, white] + [blue]*30
+data = open(sys.argv[1], "rb").read()
+assert struct.unpack_from(">II", data, 16) == (512, 512)
+raw = zlib.decompress(data[41:])
+def pixel(x, y):
+    i = y * (512 * 3 + 1) + 1 + x * 3
+    return raw[i:i+3]
+for i in range(512):
+    for j in (0, 39, 472, 511):
+        assert pixel(i, j) == pixel(j, i) == bytes(white)
+for i in range(40, 472):
+    for j in (40, 471):
+        for r, g, b in (picture[i][j], picture[j][i]):
+            assert r > g > b and b <= 190
+assert picture[40][40] != picture[40][471]
+def centre(n):
+    return int(40 + (44.5 + 9*n) * 432 / 512)
+for x, y in ((5, 6), (19, 21), (40, 42)):
+    r, g, b = icon_pixel(x, y)
+    expected = (r * 255 / 31, g * 255 / 63, b * 255 / 31)
+    actual = pixel(centre(x), centre(y))
+    assert max(abs(p - q) for p, q in zip(actual, expected)) < 20
+PYICON
+cmp -s "$cover" "$W/media/label/Okarina.png" && ok "cartridge label matches the cover" || no "wrong cartridge label"
+echo custom >"$cover"
 grep '^progress ' "$W/said" >"$W/stages"
 printf 'progress 1/5   Prüfe Okarina.sh Gerät anlassen\nprogress 2/5   Prüfe Spiel Gerät anlassen\nprogress 3/5   Installiere Okarina Gerät anlassen\n' |
   cmp -s - "$W/stages" && grep -qx 1 "$W/language" && grep -q 'für schnellere Starts' "$W/said" &&
@@ -443,6 +482,7 @@ STUB_ACTIONS=none start "$T/host.sh" && grep -q 'Zelda.3DS:' "$W/played" && grep
   ! grep -q '^progress ' "$W/said" && grep -qx 1 "$W/language" &&
   grep -Fq "${VA%% *}" "$W/said" && ! grep -Fq "$VA" "$W/said" &&
   ok "warm launch remembers the selection and starts on timeout" || no "warm launch: $(cat "$W/out" "$W/said")"
+echo custom | cmp -s - "$cover" && ok "warm launch keeps custom artwork" || no "custom artwork replaced"
 home() {
   printf '%s %s 1 %s play,options,back\nSpielen\nOptionen\nZurück\n' "${VA%% *}" "$1" "$2"
 }

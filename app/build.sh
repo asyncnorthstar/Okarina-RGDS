@@ -146,11 +146,14 @@ if [ "$TEMPLATE" -eq 1 ]; then
     { echo "APP TEMPLATE: FAIL the release manifest was not made from app/AndroidManifest.xml"; exit 1; }
 fi
 if [ "$TEMPLATE" -eq 1 ]; then
-  # The launcher icon: a placeholder of our own (builder/oot3d_builder/icon.py), which the builder
-  # replaces with the dump's own icon; the template names its path in assets/template.json.
   rm -rf "$OUT/res" "$OUT/res.flat.zip"
-  mkdir -p "$OUT/res/mipmap-mdpi"
-  PYTHONPATH=builder python3 -m oot3d_builder.icon "$OUT/res/mipmap-mdpi/ic_launcher.png"
+  if [ "$LAUNCHER" = 1 ]; then
+    cp -R app/ui/launcher "$OUT/res"
+  else
+    # The builder replaces this PNG at the path recorded in template.json.
+    mkdir -p "$OUT/res/mipmap-mdpi"
+    PYTHONPATH=builder python3 -m oot3d_builder.icon "$OUT/res/mipmap-mdpi/ic_launcher.png"
+  fi
   # The settings screen's label (its task title, not a launcher entry), English and German.
   mkdir -p "$OUT/res/values" "$OUT/res/values-de"
   printf '<resources><string name="settings_label">Okarina RGDS Settings</string></resources>\n' \

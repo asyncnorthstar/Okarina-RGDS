@@ -72,6 +72,12 @@ Subsequent starts are usually faster because Okarina uses the shader cache.
 The Android and BananaOS instructions show the launcher controls for **v0.0.7**.
 
 **Development version only (after v0.0.7).**
+On Android, the app icon shows a blue shield on a black background before you select a game file.
+On BananaOS, Okarina makes a cover and a cartridge label from the game icon after a successful import.
+If you already have a PNG or JPG cover, Okarina skips this step.
+It also keeps existing PNG and JPG labels.
+If the menu still shows the old picture, restart the handheld.
+
 On Android and BananaOS, the start screen shows the handheld model, installed Okarina version and game region.
 The storage location is **SD card** on BananaOS and **Internal storage** or **SD card** on Android.
 If an in-game save is available, **Last save** shows the local date and time (`YYYY-MM-DD HH:MM`).
@@ -347,6 +353,8 @@ The updater saves the previous launcher as `Okarina.sh.bak` in the same folder.
 3. When the launcher shows **Uninstalled**, delete `Okarina.sh` from the card to remove the shelf entry.
 
 Your saves stay in `/data/okarina`.
+In the development version, the cover and cartridge label also stay on the card.
+For `Okarina.sh`, the files are `media/box/Okarina.png` and `media/label/Okarina.png` in `BANANA/roms/3ds`.
 
 </details>
 
