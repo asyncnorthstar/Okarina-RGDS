@@ -760,6 +760,9 @@ shared saves stay intact.
 
 #### Source file removal after a folder import
 
+Only **Install & Play** and **Replace & Play** can show **Delete ROM...**.
+During a repair, the launcher keeps the source ROM.
+
 Before native import, the import thread records the file identity, size,
 modification time and SHA-256 digest in memory. It reads the whole source
 because the native checks cover only selected regions. Only a successful
@@ -774,6 +777,28 @@ Where the file system exposes Unix change time, the worker also checks
 that it stayed constant during each read. A read failure or interruption
 keeps the source. A missing file key or a
 symbolic link skips the offer. No delete request survives a restart.
+
+### Installation checks and repairs
+
+On BananaOS, [**Check installation**](../../tools/linux/banana/check.py)
+compares the app files with the files in `Okarina.sh` after a SHA-256
+check of the package.
+The launcher compares `code.elf` and `rom.txt` with a new import of the
+selected ROM. Before a repair, it makes a backup of the files it must
+replace. After the repair, it compares the SHA-256 values again.
+
+On Android, [`Installation`](../../app/src/dev/okarina/app/Installation.java)
+compares the size and CRC-32 of each file in the APK with its ZIP entry.
+It does the same check for the three installed native libraries.
+The SHA-256 values of `code.elf` and `romfs.bin` must
+agree with the values for the same game version. During a repair, the
+app does this check in `game.next` before it replaces the previous
+installation. If the repair stops, the app does the usual start checks
+on the previous installation.
+
+On Android and BananaOS, **Reset graphics cache** removes `vulkan.bin`,
+`vulkan-driver.bin` and their `.bin.tmp` files for the selected
+installation. On BananaOS, it also removes `mesa-cache`.
 
 ### Where saves live
 

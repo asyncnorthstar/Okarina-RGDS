@@ -167,6 +167,7 @@ fi
 javac --release 11 -Xlint:-options -cp "$JAR" -d "$OUT/classes" \
   app/src/dev/okarina/app/Release.java app/src/dev/okarina/app/Updates.java app/src/dev/okarina/app/UpdateProvider.java \
   app/src/dev/okarina/app/GameStore.java app/src/dev/okarina/app/RomSource.java \
+  app/src/dev/okarina/app/Installation.java \
   app/src/dev/okarina/app/Launcher.java app/src/dev/okarina/app/Main.java app/src/dev/okarina/app/Input.java \
   app/src/dev/okarina/app/Settings.java app/src/dev/okarina/app/Volume.java \
   app/src/dev/okarina/app/GameImport.java app/src/dev/okarina/app/SettingsScreen.java \

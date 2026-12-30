@@ -229,6 +229,38 @@ through `pica-live`. `STATE: SAME` applies to that route and configuration.
 
 ## Installation
 
+### Installation checks and repairs
+
+The 2026-12-30 [installation checks](../architecture/08-boundary-and-app.md#installation-checks-and-repairs)
+used USA Rev 1. We used `replay/` on the BananaOS RG DS Plus and an
+isolated APK with internal storage on the Android RG DS.
+The initial checks found no errors.
+
+- On the Plus, the launcher showed the missing file name `USA.cci` and
+  the folder `roms/3ds`. We put the ROM back. **Search again** found
+  damage to `README.txt` and `code.elf` (three bytes each).
+- On Android, we changed seven bytes in `romfs.bin` without a change
+  in file size. The check found the damage. We stopped the app with
+  169,316,352 bytes in staging and started the repair again.
+
+The repaired files had their initial SHA-256 values. After repair and
+graphics cache reset, the ROM, settings and test files for saves and
+save states kept their SHA-256 values. Each device showed the first
+picture and published 121 frames (limit 120) without guest or app
+timeouts. The warm start on the Plus had no audio underruns.
+After the cache reset on Android with wireless ADB, Vulkan preparation
+time was 216.887 s. The log showed 45 audio underruns.
+
+An Android test APK simulated 509 MB of available space. With the stamp
+missing, the app rejected the repair before the first write (510 MB necessary).
+Without the simulation, the stamp and the two files had their initial
+SHA-256 values after repair. With wireless ADB and a warm cache, Vulkan
+preparation time was 1.892 s. The app published 121 frames with two
+guest timeouts, no app timeouts and 244 audio underruns.
+
+Host tests simulated an interruption during a BananaOS repair and
+a readback error. In each test, the launcher recovered the previous files.
+
 ### Launcher controls and warm starts
 
 On 2026-12-30 we compared the launcher in `08c95a7` with the changes for

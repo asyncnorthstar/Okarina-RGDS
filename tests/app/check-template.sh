@@ -18,6 +18,8 @@ mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 javac --release 11 -Xlint:-options -d "$OUT" app/src/dev/okarina/app/GameStore.java tests/app/GameStoreTest.java
 java -cp "$OUT" dev.okarina.app.GameStoreTest "$OUT"
+javac --release 11 -Xlint:-options -d "$OUT" app/src/dev/okarina/app/Installation.java tests/app/InstallationTest.java
+java -cp "$OUT" dev.okarina.app.InstallationTest "$OUT"
 javac --release 11 -Xlint:-options -d "$OUT" app/src/dev/okarina/app/Release.java tests/app/ReleaseTest.java
 java -cp "$OUT" dev.okarina.app.ReleaseTest
 sh tests/app/check-launcher.sh
@@ -56,6 +58,8 @@ if [ ! -f "$APK" ] || [ "$TPL" -nt "$APK" ]; then
 fi
 "$BT/apksigner" verify "$APK" || fail "launcher signature"
 "$BT/zipalign" -c -p 4 "$APK" || fail "launcher alignment"
+java -cp "$OUT" dev.okarina.app.InstallationTest "$APK" "$OUT/launcher/apk/lib/arm64-v8a" ||
+  fail "launcher installation check"
 "$BT/aapt2" dump badging "$APK" >"$OUT/launcher.txt"
 grep -q "^package: name='dev.okarina.launcher'" "$OUT/launcher.txt" || fail "launcher package"
 grep -q "^launchable-activity: name='dev.okarina.app.Main'" "$OUT/launcher.txt" || fail "launcher activity"

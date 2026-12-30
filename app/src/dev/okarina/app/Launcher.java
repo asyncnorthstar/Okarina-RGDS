@@ -40,7 +40,9 @@ final class Launcher {
     private final List<File> files = new ArrayList<>();
     private final List<String> regions = new ArrayList<>();
     private final List<Runnable> items = new ArrayList<>();
-    private GameStore.Title installed;
+    private GameStore.Title installed, incomplete;
+    private File repairSource;
+    private String repairRegion;
     private int language, selected, cursor;
     private String model, error = "", invalidName = "", actions = "";
     private boolean automatic, folderUnavailable, waitingForRom;
@@ -288,7 +290,8 @@ final class Launcher {
         search();
         item(storageLabel(), app::chooseStorage);
         backItem(app::finish);
-        show(locationName(volumeId()) + "\n\n" + reason);
+        card = !SharedFolder.Volumes.INTERNAL.equals(volumeId());
+        show(locationName(volumeId()) + "\n" + storageAdvice() + "\n\n" + reason);
     }
 
     void locations(SharedFolder.Volumes available, boolean dds) {
@@ -350,7 +353,10 @@ final class Launcher {
                 + spaceSummary(id, card, card == null ? null : volumes.resolve(card), true);
         if (saved != null && !java.util.Arrays.asList(locations).contains(saved)) {
             title = locationName(saved) + " " + words("unavailable", "nicht verfügbar",
-                    "indisponible", "no disponible", "non disponibile") + "\n" + title;
+                    "indisponible", "no disponible", "non disponibile") + "\n"
+                    + words("Insert it and select Refresh.", "Einlegen und Aktualisieren wählen.",
+                            "Insérez-la et sélectionnez Actualiser.", "Insértala y elige Actualizar.",
+                            "Inseriscila e seleziona Aggiorna.") + "\n" + title;
         } else if (locations.length == 1) {
             title += "\n" + words("No writable SD card", "Keine beschreibbare SD-Karte",
                     "Aucune carte SD accessible", "Sin tarjeta SD disponible", "Scheda SD non disponibile");
@@ -421,7 +427,7 @@ final class Launcher {
                 .withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(latest));
     }
 
-    void open(File folder, GameStore current, boolean dds) {
+    void open(File folder, GameStore current, boolean playable, boolean dds) {
         model = dds ? "RG DDS" : "RG DS";
         reset();
         importRoot = folder.getParentFile();
@@ -435,8 +441,11 @@ final class Launcher {
             List<String> ids = new ArrayList<>();
             String refusal = "", invalid = "";
             // Older versions kept the description in per-volume preferences.
-            GameStore.Title title = current == null ? null : current.title(new GameStore.Title(
+            GameStore.Title existing = current == null ? null : current.title(new GameStore.Title(
                     prefs.getString(gameKey("name"), "?"), prefs.getString(gameKey("region"), "?")));
+            GameStore.Title title = playable ? existing : null;
+            File candidate = null;
+            String candidateRegion = null;
             if (title != null) {
                 found.add(null); // The private import works after removing the original ROM.
                 ids.add(title.region);
@@ -447,6 +456,11 @@ final class Launcher {
                 if (!file.isFile()) continue;
                 String id = identify(file.getPath());
                 if (supported(id)) {
+                    if ((existing == null || !supported(existing.region) || id.equals(existing.region))
+                            && (candidate == null || existing != null && name.equals(existing.name))) {
+                        candidate = file;
+                        candidateRegion = id;
+                    }
                     if (title != null && name.equals(title.name) && id.equals(title.region)) continue;
                     found.add(file);
                     ids.add(id);
@@ -455,6 +469,8 @@ final class Launcher {
                     invalid = name;
                 }
             }
+            final File source = candidate;
+            final String sourceRegion = candidateRegion;
             final String last = refusal, fileName = invalid;
             final String saved = title == null ? "" : lastSave(folder);
             app.runOnUiThread(() -> {
@@ -464,6 +480,9 @@ final class Launcher {
                 files.addAll(found);
                 regions.addAll(ids);
                 installed = title;
+                incomplete = playable ? null : existing;
+                repairSource = source;
+                repairRegion = sourceRegion;
                 lastSave = saved;
                 selected = 0;
                 folderUnavailable = names == null;
@@ -741,6 +760,9 @@ final class Launcher {
                 prefs.edit().putBoolean("autostart", autostart).apply();
             });
         }
+        item(words("Check installation", "Installation prüfen", "Vérifier l'installation",
+                "Verificar instalación", "Verifica installazione"), this::checkInstallation);
+        item(resetLabel(), this::confirmReset);
         item(words("Check for updates", "Updates suchen",
                 "Mises à jour", "Buscar actualizaciones", "Cerca aggiornamenti"), () -> {
             update = new UpdateDialog(true);
@@ -748,6 +770,176 @@ final class Launcher {
         });
         backItem(options ? this::showHome : app::finish);
         show(title);
+    }
+
+    enum Check { OK, APP, STORAGE, MISSING, DAMAGED }
+
+    private String expectedRegion() {
+        GameStore.Title title = installed != null ? installed : incomplete;
+        return title == null ? "?" : title.region;
+    }
+
+    private void checkInstallation() {
+        reset();
+        checkingGame = true;
+        back = () -> {
+            verification.interrupt();
+            verification = null;
+            menu();
+        };
+        item(cancelLabel(), back);
+        show(words("Checking installation", "Prüfe Installation", "Vérification de l'installation",
+                "Verificando instalación", "Verifica installazione"));
+        String region = expectedRegion();
+        verification = new Thread(() -> {
+            Thread worker = Thread.currentThread();
+            Check result = app.checkInstallation(region, percent -> app.runOnUiThread(() -> {
+                if (verification != worker || worker.isInterrupted()) return;
+                importPercent = percent;
+                panels[0].invalidate();
+            }));
+            app.runOnUiThread(() -> {
+                if (verification != worker || app.isDestroyed() || app.isFinishing()) return;
+                verification = null;
+                if (worker.isInterrupted()) menu();
+                else checkResult(result);
+            });
+        }, "installation-check");
+        verification.start();
+    }
+
+    private String storageAdvice() {
+        return card ? words("Insert this SD card and try again.", "Lege diese SD-Karte ein und versuche es erneut.",
+                "Insérez cette carte SD et réessayez.", "Inserta esta tarjeta SD y vuelve a intentarlo.",
+                "Inserisci questa scheda SD e riprova.")
+                : words("Check file access and try again.", "Prüfe den Dateizugriff und versuche es erneut.",
+                        "Vérifiez les autorisations et réessayez.", "Revisa los permisos y vuelve a intentarlo.",
+                        "Verifica i permessi e riprova.");
+    }
+
+    private void checkResult(Check result) {
+        reset();
+        String message;
+        switch (result) {
+            case OK:
+                message = words("Installation OK", "Installation in Ordnung", "Installation correcte",
+                        "Instalación correcta", "Installazione corretta");
+                item(playLabel(), () -> app.launchChoice(null));
+                break;
+            case APP:
+                message = words("App files missing or damaged. Install Okarina.apk over the current app.",
+                        "App-Dateien fehlen oder sind beschädigt. Installiere Okarina.apk über die vorhandene App.",
+                        "Fichiers absents ou endommagés. Installez Okarina.apk sur l'application actuelle.",
+                        "Faltan archivos de la app o están dañados. Instala Okarina.apk sobre la app actual.",
+                        "File dell'app mancanti o danneggiati. Installa Okarina.apk sopra l'app attuale.");
+                break;
+            case STORAGE:
+                message = storageAdvice();
+                item(storageLabel(), app::chooseStorage);
+                search();
+                break;
+            default:
+                message = result == Check.MISSING
+                        ? words("Game files missing.", "Spieldateien fehlen.", "Fichiers du jeu absents.",
+                                "Faltan archivos del juego.", "File di gioco mancanti.")
+                        : words("Game files damaged.", "Spieldateien beschädigt.", "Fichiers du jeu endommagés.",
+                                "Archivos del juego dañados.", "File di gioco danneggiati.");
+                message += "\n" + repairAdvice();
+                if (repairSource != null) {
+                    message += "\n\n" + shortName(repairSource.getName());
+                    item(words("Use folder ROM", "ROM aus Ordner", "ROM du dossier",
+                            "ROM de la carpeta", "ROM della cartella"),
+                            () -> repairPreview(new RomSource(repairSource), repairRegion));
+                }
+                chooseRepairItem();
+                break;
+        }
+        backItem(this::menu);
+        show(locationName(volumeId()) + "\n\n" + message);
+    }
+
+    private String repairAdvice() {
+        String region = expectedRegion();
+        return words("Choose a decrypted ROM to repair the game.", "Wähle eine entschlüsselte ROM zur Reparatur.",
+                "Choisissez une ROM déchiffrée pour réparer le jeu.", "Elige una ROM descifrada para reparar el juego.",
+                "Scegli una ROM decrittata per riparare il gioco.")
+                + "\n.cci / .3ds   " + (supported(region) ? region : "USA / EUR / JPN");
+    }
+
+    private void chooseRepairItem() {
+        item(chooseRomLabel(), app::chooseRepairRom);
+    }
+
+    void repairPreview(RomSource rom, String region) {
+        reset();
+        if (supported(expectedRegion()) && !expectedRegion().equals(region)) {
+            chooseRepairItem();
+            backItem(this::menu);
+            show(words("Wrong region", "Falsche Region", "Région incorrecte", "Región incorrecta", "Regione errata")
+                    + "  /  " + region + "\n\n" + repairAdvice());
+            return;
+        }
+        back = this::menu;
+        item(cancelLabel(), back);
+        item(words("Repair", "Reparieren", "Réparer", "Reparar", "Ripara"), () -> app.repair(rom, region));
+        show(words("Replace the installed game files?", "Installierte Spieldateien ersetzen?",
+                    "Remplacer les fichiers du jeu ?", "¿Reemplazar los archivos del juego?",
+                    "Sostituire i file di gioco?")
+                + "\n" + locationName(volumeId()) + "  /  " + region + "\n" + shortName(rom.name)
+                + "\n\n" + words("Okarina rebuilds and checks the game. It keeps saves, states, settings and the ROM.",
+                    "Okarina installiert und prüft das Spiel neu. Spielstände, Speicherpunkte, Einstellungen und ROM bleiben erhalten.",
+                    "Okarina réinstalle et vérifie le jeu. Sauvegardes, états, réglages et ROM sont conservés.",
+                    "Okarina reinstala y verifica el juego. Conserva partidas, estados, ajustes y ROM.",
+                    "Okarina reinstalla e verifica il gioco. Conserva salvataggi, stati, impostazioni e ROM."));
+    }
+
+    void repairFailed(String kind, File root, boolean available) {
+        if (!available) {
+            checkResult(Check.STORAGE);
+            return;
+        }
+        reset();
+        String message = issue(kind);
+        if ("write".equals(kind)) {
+            message += "\n\n" + selectedSpace(root);
+            item(storageLabel(), app::chooseStorage);
+        }
+        chooseRepairItem();
+        backItem(this::scanPaused);
+        show(message);
+    }
+
+    void repaired() {
+        reset();
+        item(playLabel(), () -> app.launchChoice(null));
+        backItem(this::scanPaused);
+        show(words("Game repaired and checked.", "Spiel repariert und geprüft.", "Jeu réparé et vérifié.",
+                "Juego reparado y verificado.", "Gioco riparato e verificato."));
+    }
+
+    private String resetLabel() {
+        return words("Reset graphics cache", "Grafik-Cache leeren", "Vider le cache graphique",
+                "Borrar caché gráfica", "Svuota cache grafica");
+    }
+
+    private void confirmReset() {
+        reset();
+        back = this::menu;
+        item(cancelLabel(), back);
+        item(resetLabel(), () -> {
+            boolean ok = app.resetGraphics();
+            reset();
+            backItem(this::menu);
+            show(ok ? words("Graphics cache cleared.", "Grafik-Cache geleert.", "Cache graphique vidé.",
+                    "Caché gráfica borrada.", "Cache grafica svuotata.")
+                    : words("Cannot clear graphics cache.", "Grafik-Cache konnte nicht geleert werden.",
+                            "Échec de la suppression du cache.", "Error al borrar la caché.",
+                            "Impossibile svuotare la cache.") + "\n" + storageAdvice());
+        });
+        show(resetLabel() + "?\n" + locationName(volumeId()) + "\n\n"
+                + words("The next start may take longer.", "Der nächste Start kann länger dauern.",
+                        "Le prochain démarrage peut prendre plus de temps.", "El próximo inicio puede tardar más.",
+                        "Il prossimo avvio potrebbe richiedere più tempo."));
     }
 
     // Leave room for both names and the warning, even on the smaller panel.
@@ -764,8 +956,12 @@ final class Launcher {
         return "USA".equals(id) || "EUR".equals(id) || "JPN".equals(id);
     }
 
+    private String chooseRomLabel() {
+        return words("Choose ROM", "ROM auswählen", "Choisir une ROM", "Elegir ROM", "Scegli ROM");
+    }
+
     private void chooseRomItem() {
-        item(words("Choose ROM", "ROM auswählen", "Choisir une ROM", "Elegir ROM", "Scegli ROM"), () -> {
+        item(chooseRomLabel(), () -> {
             // Returning from DocumentsUI must not trigger the empty folder's resume scan.
             waitingForRom = false;
             app.chooseRom();
@@ -805,7 +1001,7 @@ final class Launcher {
     private void installItem(String name, String region, Runnable install, Runnable cancel) {
         item(words("Install & Play", "Installieren + Spielen", "Installer et jouer",
                 "Instalar y jugar", "Installa e gioca"), () -> {
-            if (installed == null) install.run();
+            if (installed == null && incomplete == null) install.run();
             else confirmReplacement(name, region, install, cancel);
         });
     }
@@ -816,12 +1012,13 @@ final class Launcher {
         item(cancelLabel(), back);
         item(words("Replace & Play", "Ersetzen + Spielen", "Remplacer et jouer",
                 "Reemplazar y jugar", "Sostituisci e gioca"), install);
+        GameStore.Title previous = installed != null ? installed : incomplete;
         show(words("Replace installed game?", "Installiertes Spiel ersetzen?",
                     "Remplacer le jeu installé ?", "¿Reemplazar el juego instalado?",
                     "Sostituire il gioco installato?")
                 + "\n" + locationName(volumeId()) + "\n\n"
                 + words("Installed", "Installiert", "Jeu installé", "Instalado", "Installato")
-                + "  /  " + installed.region + "\n" + shortName(installed.name) + "\n\n"
+                + "  /  " + previous.region + "\n" + shortName(previous.name) + "\n\n"
                 + words("New", "Neu", "Nouveau jeu", "Nuevo", "Nuovo")
                 + "  /  " + region + "\n" + shortName(name) + "\n\n"
                 + words("To switch back, you need the previous ROM.",
@@ -1020,6 +1217,15 @@ final class Launcher {
         // The source or the card may have changed since confirmation.
         backItem(installed != null ? this::scanPaused : this::menu);
         show(message);
+    }
+
+    void checkingRepair() {
+        reset();
+        checkingGame = true;
+        back = app::cancelImport;
+        item(cancelLabel(), back);
+        show(words("Checking repaired files", "Prüfe reparierte Dateien", "Vérification des fichiers réparés",
+                "Verificando archivos reparados", "Verifica file riparati"));
     }
 
     void progress(int percent) {

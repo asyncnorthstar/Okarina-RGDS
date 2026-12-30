@@ -153,6 +153,10 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
 
 ## Android
 
+- **Installation repairs.** Do the [repair and graphics cache tests](experiments/08-boundary-and-app.md#installation-checks-and-repairs)
+  on RG DDS with internal storage. Use an SD card on RG DS and RG DDS.
+  Remove the card before the check. Put the same card back and select **Refresh**.
+
 - **Check the new launcher controls on RG DS and RG DDS.** The APK builds
   and host tests cover selection, confirmation and B. On each device,
   check the moving arrow, Up and Down, A and touch. Use B to go from
@@ -206,6 +210,8 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   time was 8.270 s. The log showed one guest timeout and 185 audio underruns.
   Each cold start used wireless ADB (`--ei frames 120`) and a new process.
   Each log showed `END ok` after 121 frames.
+  The [warm start after repair](experiments/08-boundary-and-app.md#installation-checks-and-repairs)
+  also showed two guest timeouts and 244 audio underruns with wireless ADB.
   Do the tests again without wireless ADB.
 
 - **Android updates on RG DS and RG DDS.** Do a test with the next

@@ -491,6 +491,29 @@ The RG DS Plus has no gyroscope.
 | The game pauses for a short time in a new scene. | Okarina can pause to prepare a graphics effect that is not in the shader cache. |
 | Okarina cannot load a save state. | Refer to [Save states](#save-states) for the device, resolution and file requirements. |
 
+**Installation repair and graphics cache reset (development version only).**
+In **Options**, select **Check installation**.
+On Android, you can also do this check before installation.
+The launcher selects **Cancel** at the repair prompt.
+The repair keeps your ROM, in-game saves, save states and settings.
+
+- On BananaOS, keep the ROM on the card. The game reads data directly from it.
+  If the ROM is missing or damaged, copy a decrypted ROM of the same version to `BANANA/roms/3ds`.
+  Use the file name on the screen. Then select **Search again**.
+  If `Okarina.sh` is damaged, copy a new `Okarina.sh` to the same folder.
+  To replace missing or damaged installation files, select **Repair**.
+- If Android cannot find the SD card, put the same card back in the handheld.
+  In **Storage**, select **Refresh**.
+- If the Android app files are missing or damaged, install `Okarina.apk` as an update.
+- For missing or damaged game files on Android, select **Choose ROM** to use a decrypted `.cci` or `.3ds` file.
+  If the launcher finds a compatible ROM in the game folder, you can also select **Use folder ROM**.
+  Make sure that the ROM has the correct region. Select **Repair** to install the game again from this ROM.
+  After the repair, select **Play**.
+
+**A graphics cache reset can add minutes to the next start.**
+In **Options**, select **Reset graphics cache**. The launcher selects **Cancel**.
+To remove the cache, select **Reset** on BananaOS or **Reset graphics cache** on Android.
+
 [Open an issue on GitHub](https://github.com/asyncnorthstar/Okarina-RGDS/issues).
 Include the handheld model, operating system and Okarina version.
 Give the location in the game and the steps before the problem occurred.

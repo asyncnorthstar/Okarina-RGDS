@@ -41,11 +41,16 @@ labels() {
   export OKARINA_LANGUAGE=$lang
   back=$(words Back Zurück Retour Volver Indietro)
   options_label=$(words Options Optionen Options Opciones Opzioni)
+  check_label=$(words 'Check installation' 'Installation prüfen' "Vérifier l'installation" 'Verificar instalación' 'Verifica installazione')
+  cache_label=$(words 'Reset graphics cache' 'Grafik-Cache leeren' 'Vider le cache graphique' 'Borrar caché gráfica' 'Svuota cache grafica')
+  cancel=$(words Cancel Abbrechen Annuler Cancelar Annulla)
+  search=$(words 'Search again' 'Erneut suchen' 'Rechercher' 'Volver a buscar' 'Cerca di nuovo')
   play=$(words Play Spielen Jouer Jugar Gioca)
   remove=$(words Uninstall Deinstallieren Désinstaller Desinstalar Disinstalla)
   wait_hint=$(words 'Keep the device on' 'Gerät anlassen' 'Ne pas éteindre' 'No apagues la consola' 'Non spegnere')
   game_hint=$(words 'Use a decrypted .cci or .3ds in roms/3ds.' 'Entschlüsselte .cci oder .3ds nach roms/3ds kopieren.' 'Copiez un .cci ou .3ds déchiffré dans roms/3ds.' 'Copia un .cci o .3ds descifrado en roms/3ds.' 'Copia un .cci o .3ds decifrato in roms/3ds.')
   space=$(words 'Free space on the card and retry.' 'Speicher freigeben und neu starten.' 'Libérez de la place et réessayez.' 'Libera espacio y vuelve a intentar.' 'Libera spazio e riprova.')
+  storage=$(words 'Cannot use the card. Check that it is connected and writable.' 'Kein Zugriff auf die Karte. Verbindung und Schreibschutz prüfen.' "Carte inaccessible. Vérifiez la connexion et les droits en écriture." 'Tarjeta no disponible. Comprueba la conexión y la escritura.' 'Scheda non disponibile. Controlla la connessione e la scrittura.')
   damaged=$(words 'Copy Okarina.sh to roms/3ds again.' 'Okarina.sh erneut nach roms/3ds kopieren.' 'Recopiez Okarina.sh dans roms/3ds.' 'Copia Okarina.sh de nuevo en roms/3ds.' 'Ricopia Okarina.sh in roms/3ds.')
   saved=$(words 'Your saves stay in' 'Spielstände bleiben in' 'Sauvegardes conservées dans' 'Partidas guardadas en' 'Salvataggi conservati in')
 }
@@ -81,8 +86,16 @@ fail() {
   if [[ $mode != --install-only ]]; then ask back "$1" "$back"; fi
   exit 1
 }
+checker() {
+  python3 -I - "$1" "$O" "$part" "$FILES" "${2:-}" <<'PYTHON'
+@CHECK@
+PYTHON
+}
 mode=${1:-}
-mkdir -p "$O/logs" || fail "$space"
+mkdir -p "$O/logs" || fail "$storage"
+if [[ -e $O/.okarina-repair ]]; then
+  checker recover 2>>"$O/logs/install.log" || fail "$storage"
+fi
 complete() {
   [[ $(cat "$O/VERSION" 2>/dev/null) == "$VERSION" ]] || return 1
   for f in $FILES; do [[ -f $O/$f ]] || return 1; done
@@ -145,19 +158,22 @@ stage() {
   if [[ $mode == --install-only ]]; then cat >/dev/null
   else "$ui" progress "$1" "$wait_hint"; fi
 }
+available() {
+  free=$(df -Pk "$O" | awk 'END {print $4}')
+  [[ $free =~ ^[0-9]+$ ]] || return 1
+  free=$((free / 1024))
+}
 root=$O
 fresh=0
-rm -rf "$part" || fail "$space"
+rm -rf "$part" "$O/.okarina-check" || fail "$storage"
+# ASSUMPTION: 192 MiB covers allocation overhead, ELF and cold caches.
+# Revisit if a cold start exceeds it (Plus, 2026-12-25: 5 MiB ELF,
+# 118 MiB Mesa cache and 10 MiB vulkan.bin on the installed card).
+need=$((@MIB@ + 192))
 if ! complete; then
   fresh=1
   root=$part
-  # ASSUMPTION: 192 MiB covers allocation overhead, ELF and cold caches.
-  # Revisit if a cold start exceeds it (Plus, 2026-12-25: 5 MiB ELF,
-  # 118 MiB Mesa cache and 10 MiB vulkan.bin on the installed card).
-  need=$((@MIB@ + 192))
-  free=$(df -Pk "$O" | awk 'END {print $4}')
-  [[ $free =~ ^[0-9]+$ ]] || fail "df: $O"
-  free=$((free / 1024))
+  available || fail "$storage"
   (( free >= need )) || fail "$space
 
 $(words Required Benötigt Requis Necesario Richiesti)  $need MiB
@@ -246,13 +262,6 @@ $(words 'Skip version' 'Version auslassen' 'Ignorer la version' 'Saltar versión
   rm -rf "$tmp"
   exec bash "$self"
 }
-# Identify by header before offering Play. The full import still has to
-# succeed before publishing the installation. Keep paths as array elements.
-games=()
-builds=()
-regions=()
-selected=0
-previous=$(cat "$O/launcher-game" 2>/dev/null)
 # Translate the actionable part. The complete diagnostic stays in the log.
 issue() {
   case $1 in
@@ -264,29 +273,137 @@ issue() {
     *) printf '%s' "$1" ;;
   esac
 }
-reason=
-invalid=
+# Identify by header before offering Play. The full import still has to
+# succeed before publishing the installation. Keep paths as array elements.
 shopt -s nullglob
-for path in "$shelf"/*.[cC][cC][iI] "$shelf"/*.3[dD][sS]; do
-  [[ -f $path ]] || continue
-  if id=$("$root/okarina-import" id "$path" 2>"$tmp/error"); then
-    [[ ${path##*/} == "$previous" ]] && selected=${#games[@]}
-    games+=("$path")
-    builds+=("${id%% *}")
-    regions+=("${id##* }")
-  else
-    detail=$(cat "$tmp/error")
-    log "$detail"
-    invalid=${path##*/}
-    reason=${detail#"okarina: $path: "}
-  fi
-done
-if [[ -z $invalid ]]; then
-  for path in "$shelf"/*.[cC][iI][aA] "$shelf"/*.[cC][xX][iI]; do
-    [[ -f $path ]] && invalid=${path##*/}
+previous=$(cat "$O/launcher-game" 2>/dev/null)
+[[ $previous == */* ]] && previous=
+scan() {
+  local path id detail
+  games=()
+  builds=()
+  regions=()
+  selected=0
+  missing=$previous
+  reason=
+  invalid=
+  for path in "$shelf"/*.[cC][cC][iI] "$shelf"/*.3[dD][sS]; do
+    [[ -f $path ]] || continue
+    if id=$("$root/okarina-import" id "$path" 2>"$tmp/error") &&
+       [[ $id =~ ^[0-9a-f]{64}[[:space:]](USA|EUR|JPN)$ ]]; then
+      if [[ ${path##*/} == "$previous" ]]; then selected=${#games[@]}; missing=; fi
+      games+=("$path")
+      builds+=("${id%% *}")
+      regions+=("${id##* }")
+    else
+      detail=$(cat "$tmp/error")
+      log "$detail"
+      invalid=${path##*/}
+      reason=${detail#"okarina: $path: "}
+    fi
   done
-fi
-count=${#games[@]}
+  if [[ -z $invalid ]]; then
+    for path in "$shelf"/*.[cC][iI][aA] "$shelf"/*.[cC][xX][iI]; do
+      [[ -f $path ]] && invalid=${path##*/}
+    done
+  fi
+  count=${#games[@]}
+  if (( !count )); then home=0; fi
+}
+restore_hint() {
+  printf '%s\n%s\n%s\n\n%s' \
+    "$(words 'Game missing or damaged.' 'Spiel fehlt oder ist beschädigt.' 'Jeu absent ou endommagé.' 'Juego ausente o dañado.' 'Gioco mancante o danneggiato.')" \
+    "${1:-.cci / .3ds}" \
+    "$(words 'Restore your decrypted ROM in roms/3ds.' 'Entschlüsselte ROM wieder nach roms/3ds kopieren.' 'Remettez la ROM déchiffrée dans roms/3ds.' 'Restaura la ROM descifrada en roms/3ds.' 'Ripristina la ROM decifrata in roms/3ds.')" \
+    "$(words 'Keep it on the card. Okarina reads the game directly from this file.' 'Die ROM muss auf der Karte bleiben. Okarina liest das Spiel direkt aus dieser Datei.' 'Gardez la ROM sur la carte. Okarina lit le jeu directement dans ce fichier.' 'Déjala en la tarjeta. Okarina lee el juego directamente de ese archivo.' 'Lasciala sulla scheda. Okarina legge il gioco direttamente dal file.')"
+}
+verify() {
+  # Keep a staged update separate. Never run the installed helper to check itself.
+  local part=$O/.okarina-check
+  mkdir "$part" || return 17
+  trap 'rm -rf "$O/.okarina-check"' EXIT
+  unpack && checker "$@"
+}
+check_installation() {
+  local action=check label=$check_label file status message problem repair
+  repair=$(words Repair Reparieren Réparer Reparar Ripara)
+  while true; do
+    file=${games[selected]:-}
+    if [[ $missing ]]; then file=$shelf/$missing; fi
+    if ! available || [[ ! -w $O || ! -r $shelf || (-f $file && ! -r $file) ]]; then status=17
+    elif (( free < need )); then status=16
+    elif [[ ! -f $file ]]; then status=14
+    else
+      verify "$action" "$file" 2>>"$O/logs/install.log" | tee "$tmp/verify" | stage "$label"
+      status=${PIPESTATUS[0]}
+      # If the helper was killed, do not offer Play or Uninstall until
+      # startup has restored every backup.
+      if [[ -e $O/.okarina-repair ]]; then
+        ask back "$(words 'Repair interrupted. Start Okarina again to restore the previous files.' 'Reparatur unterbrochen. Okarina erneut starten, um die bisherigen Dateien wiederherzustellen.' 'Réparation interrompue. Relancez Okarina pour restaurer les fichiers précédents.' 'Reparación interrumpida. Reinicia Okarina para restaurar los archivos anteriores.' 'Riparazione interrotta. Riavvia Okarina per ripristinare i file precedenti.')" "$back"
+        exit 0
+      fi
+      if (( status == 14 )); then
+        tail -n 1 "$tmp/verify" >>"$O/logs/install.log"
+        grep -q 'the import could not be written' "$tmp/verify" && status=17
+      fi
+    fi
+    case $status in
+      0)
+        if (( fresh )); then
+          root=$O; fresh=0
+          rm -rf "$part"
+        fi
+        if [[ $missing ]]; then scan; fi
+        message=$(words 'Installation verified. Choose Play.' 'Installation geprüft. Spielen wählen.' 'Installation vérifiée. Sélectionnez Jouer.' 'Instalación verificada. Elige Jugar.' 'Installazione verificata. Seleziona Gioca.') ;;
+      10|11|12)
+        problem=
+        if (( status != 11 )); then
+          problem=$(words 'App files missing or damaged.' 'Programmdateien fehlen oder sind beschädigt.' "Fichiers de l’application absents ou endommagés." 'Archivos de la aplicación ausentes o dañados.' "File dell’app mancanti o danneggiati.")
+        fi
+        if (( status != 10 )); then
+          problem="${problem:+$problem$'\n'}$(words 'Imported game data missing or damaged.' 'Importierte Spieldaten fehlen oder sind beschädigt.' 'Données importées absentes ou endommagées.' 'Datos importados ausentes o dañados.' 'Dati importati mancanti o danneggiati.')"
+        fi
+        ask cancel,repair "$problem
+
+$(words 'Repair from Okarina.sh and your ROM? Saves and settings stay in place.' 'Mit Okarina.sh und der ROM reparieren? Spielstände und Einstellungen bleiben erhalten.' 'Réparer avec Okarina.sh et la ROM ? Sauvegardes et réglages conservés.' '¿Reparar con Okarina.sh y la ROM? Se conservan las partidas y los ajustes.' 'Riparare con Okarina.sh e la ROM? Salvataggi e impostazioni restano invariati.')" "$cancel
+$repair"
+        [[ $choice == repair ]] || return
+        action=repair
+        label=$repair
+        continue ;;
+      14)
+        ask search,back "$(restore_hint "${file##*/}")" "$search
+$back"
+        [[ $choice == search ]] || return
+        scan
+        action=check
+        label=$check_label
+        continue ;;
+      15) message=$(words 'Different version. Choose Install & Play to update.' 'Andere Version. Zum Aktualisieren Installieren + Spielen wählen.' 'Version différente. Sélectionnez Installer et jouer.' 'Versión diferente. Elige Instalar y jugar.' 'Versione diversa. Seleziona Installa e gioca.') ;;
+      16) message=$space ;;
+      2) message=$damaged ;;
+      *) message=$storage ;;
+    esac
+    ask back "$message" "$back"
+    return
+  done
+}
+reset_cache() {
+  local build=${builds[selected]} clear status
+  clear=$(words Reset Leeren Vider Borrar Svuota)
+  ask cancel,reset "$cache_label?
+
+$(words 'The next start can take several minutes.' 'Der nächste Start kann mehrere Minuten dauern.' 'Le prochain démarrage peut prendre plusieurs minutes.' 'El próximo inicio puede tardar varios minutos.' 'Il prossimo avvio può richiedere diversi minuti.')" "$cancel
+$clear"
+  [[ $choice == reset ]] || return
+  if [[ ! $build =~ ^[0-9a-f]{64}$ || -L $O/$build ]]; then ask back "$storage" "$back"; return; fi
+  { rm -f "$O/$build"/{vulkan,vulkan-driver}.bin{,.tmp} && rm -rf "$O/$build/mesa-cache"; } |
+    stage "$cache_label"
+  status=${PIPESTATUS[0]}
+  if (( status )); then ask back "$storage" "$back"
+  else ask back "$(words 'Graphics cache cleared.' 'Grafik-Cache geleert.' 'Cache graphique vidé.' 'Caché gráfica borrada.' 'Cache grafica svuotata.')" "$back"; fi
+}
+scan
 home=0
 options=0
 auto=wait
@@ -318,13 +435,21 @@ $back" "$auto" "${regions[selected]}"
   fi
   actions=language
   bottom="$(words Language Sprache Langue Idioma Lingua)"
-  if [[ -f $O/VERSION ]]; then
+  if [[ -f $O/VERSION || $previous ]]; then
     if (( options )); then
-      actions+=,autostart,uninstall
+      actions+=,autostart,check
       if (( autostart )); then enabled=$(words On Ein Oui Sí Sì)
       else enabled=$(words Off Aus Non No No); fi
       bottom="$bottom
 $(words 'Automatic start' Autostart 'Démarrage auto' 'Inicio automático' 'Avvio automatico')  $enabled
+$check_label"
+      if (( count )); then
+        actions+=,reset
+        bottom="$bottom
+$cache_label"
+      fi
+      actions+=,uninstall
+      bottom="$bottom
 $remove"
     else
       actions+=,options
@@ -368,6 +493,15 @@ USA / EUR / JPN
 ${invalid:0:72}
 $(issue "$reason")"
   fi
+  if [[ $missing ]]; then
+    title="$(restore_hint "$missing")"
+    if (( count )); then title="$title
+
+$play   ${rom##*/}"; fi
+    actions=search,$actions
+    bottom="$search
+$bottom"
+  fi
   if (( !fresh )); then
     actions+=,updates
     bottom="$bottom
@@ -382,6 +516,9 @@ $back"
     options) options=1; focus= ;;
     back) (( options )) || exit 0; options=0; focus= ;;
     updates) update_menu manual ;;
+    check) check_installation ;;
+    reset) reset_cache ;;
+    search) scan; focus= ;;
     language) lang=$(((lang+1)%5)); labels; echo "$lang" >"$O/launcher-language" || fail "$space" ;;
     autostart) autostart=$((1-autostart)); echo "$autostart" >"$O/launcher-autostart" || fail "$space" ;;
     game) selected=$(((selected+1)%count)) ;;

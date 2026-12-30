@@ -255,6 +255,7 @@ printf '%s %s\n%s\n' "$1" "$focus" "$3" >>"$W/menus"
 [ "$(printf '%s\n' "$1" | tr ',' '\n' | wc -l)" = "$(printf '%s\n' "$3" | wc -l)" ] || exit 1
 case ",$1," in *",$focus,"*) ;; *) exit 1 ;; esac
 choice=$(head -n 1 "$W/choices")
+if [ "$choice" = search ] && [ -f "$W/restored" ]; then mv "$W/restored" "$W/Zelda.3DS"; fi
 sed -i '1d' "$W/choices"
 case $choice in
   '') exit 1 ;;
@@ -451,13 +452,13 @@ LD_PRELOAD="$T/card.so" STUB_ACTIONS=play start "$T/host.sh" &&
 rm -f "$W/played"
 STUB_ACTIONS='options home' start "$T/host.sh" && [ ! -e "$W/played" ] &&
   [ "$(grep -Fc "${VA%% *}" "$W/said")" = 2 ] &&
-  tail -n 8 "$W/menus" >"$W/options" &&
-  printf 'play,game,language,autostart,uninstall,updates,back play\nSpielen\nSpiel  2/2\nSprache\nAutostart  Ein\nDeinstallieren\nUpdates suchen\nZurück\n' |
+  tail -n 10 "$W/menus" >"$W/options" &&
+  printf 'play,game,language,autostart,check,reset,uninstall,updates,back play\nSpielen\nSpiel  2/2\nSprache\nAutostart  Ein\nInstallation prüfen\nGrafik-Cache leeren\nDeinstallieren\nUpdates suchen\nZurück\n' |
     cmp -s - "$W/options" &&
   ok "Options places Back last when switching games is available" || no "options: $(cat "$W/menus")"
 mv "$W/another.cci" "$T/another.cci"
 STUB_ACTIONS='options autostart back back' start "$T/host.sh" &&
-  grep -qx 'play,language,autostart,uninstall,updates,back autostart' "$W/menus" &&
+  grep -qx 'play,language,autostart,check,reset,uninstall,updates,back autostart' "$W/menus" &&
   grep -qx 'Autostart  Aus' "$W/menus" && grep -qx 0 "$O/launcher-autostart" &&
   printf '1 auto []\n0 wait []\n' | cmp -s - "$W/details" && [ ! -e "$W/played" ] &&
   ok "turning automatic start off keeps focus and leaves home paused" || no "disable: $(cat "$W/menus")"
@@ -468,8 +469,8 @@ STUB_ACTIONS='options autostart back back' start "$T/host.sh" && grep -qx 1 "$O/
   printf '0 wait []\n1 wait []\n' | cmp -s - "$W/details" && [ ! -e "$W/played" ] &&
   ok "turning automatic start on only affects the next start" || no "enable: $(cat "$W/details")"
 STUB_ACTIONS='options uninstall back back back' start "$T/host.sh" &&
-  grep -qx 'play,language,autostart,uninstall,updates,back play' "$W/menus" &&
-  grep -qx 'play,language,autostart,uninstall,updates,back uninstall' "$W/menus" &&
+  grep -qx 'play,language,autostart,check,reset,uninstall,updates,back play' "$W/menus" &&
+  grep -qx 'play,language,autostart,check,reset,uninstall,updates,back uninstall' "$W/menus" &&
   [ -f "$O/VERSION" ] && [ ! -e "$W/played" ] && { home USA auto; home USA wait; } | cmp -s - "$W/home" &&
   ok "Back is last with one game and B cancels uninstall before leaving Options" || no "options: $(cat "$W/menus")"
 # The regional fixtures share a build. Select one with different code to
@@ -490,6 +491,102 @@ STUB_ACTIONS='options game back back' start "$T/host.sh" &&
   ok "home shows the newest nonempty regular save slot for the selected build" || no "save: $(cat "$W/details")"
 rm "$W/alternate.cci"
 fixture_builds "$ROM"
+# Installation checks run from the embedded archive even when the installed
+# player is damaged. Keep progress and the original dump under observation.
+game=${first%/save/savedata}
+other=${second%/save/savedata}
+mkdir -p "$game/states/0" "$game/mesa-cache/driver" "$other/mesa-cache"
+echo settings >"$game/settings.txt"; echo state >"$game/states/0/state"
+echo shader >"$game/mesa-cache/driver/entry"; echo driver >"$game/vulkan-driver.bin"
+echo snapshot >"$game/vulkan.bin"; echo other >"$other/mesa-cache/entry"
+touch "$game/vulkan.bin.tmp" "$game/vulkan-driver.bin.tmp"
+sha256sum "$W/Zelda.3DS" "$first/save00.bin" "$game/settings.txt" "$game/states/0/state" \
+  "$other/mesa-cache/entry" "$O/launcher-language" "$O/launcher-autostart" >"$T/progress"
+cp "$game/code.elf" "$T/good.elf"
+STUB_ACTIONS='options check back back back' start "$T/host.sh" &&
+  grep -q 'Installation geprüft' "$W/said" && grep -q '^import: 100 %' "$W/said" &&
+  [ ! -e "$O/.okarina-check" ] && [ ! -e "$W/played" ] &&
+  ok "a healthy installation checks the complete game without starting it" || no "verify: $(cat "$W/said" "$W/out")"
+printf '#!/bin/sh\necho "disk 1000 999 1 99%% /"\n' >"$W/bin/df"; chmod +x "$W/bin/df"
+STUB_ACTIONS='options check back back back' start "$T/host.sh" &&
+  grep -q 'Speicher freigeben' "$W/said" && [ ! -e "$O/.okarina-check" ] &&
+  ok "low space prevents staging a repair" || no "repair space: $(cat "$W/said")"
+printf '#!/bin/sh\nexit 1\n' >"$W/bin/df"
+STUB_ACTIONS='options check back back back' start "$T/host.sh" &&
+  grep -q 'Kein Zugriff auf die Karte' "$W/said" && [ ! -e "$O/.okarina-check" ] &&
+  ok "unavailable storage is distinct from low space" || no "storage: $(cat "$W/said")"
+rm "$W/bin/df"
+head -c -100 "$T/host.sh" >"$T/checkcut.sh"
+STUB_ACTIONS='options check back back back' start "$T/checkcut.sh" &&
+  grep -q 'Okarina.sh erneut' "$W/said" && cmp -s "$game/code.elf" "$T/good.elf" &&
+  ok "a damaged repair source asks for the shelf script again" || no "repair package: $(cat "$W/said")"
+mv "$W/Zelda.3DS" "$W/restored"
+STUB_ACTIONS='options check search repair back play' start "$T/host.sh" &&
+  grep -q 'Zelda.3DS' "$W/said" && grep -q 'roms/3ds' "$W/said" && grep -q 'auf der Karte bleiben' "$W/said" &&
+  grep -q 'Erneut suchen' "$W/said" && grep -q 'Installation geprüft' "$W/said" &&
+  grep -q 'Zelda.3DS:' "$W/played" &&
+  ok "missing ROM names the file and folder and can be restored without restarting" || no "missing source: $(cat "$W/said")"
+rm -f "$W/played"
+mv "$W/Zelda.3DS" "$W/kept"; cp "$T/exefs.cci" "$W/Zelda.3DS"
+STUB_ACTIONS='options check back back back' start "$T/host.sh" &&
+  grep -q 'Spiel fehlt oder ist beschädigt' "$W/said" && ! grep -q 'Installation geprüft' "$W/said" &&
+  cmp -s "$game/code.elf" "$T/good.elf" && cmp -s "$W/Zelda.3DS" "$T/exefs.cci" &&
+  ok "a damaged source cannot be used to repair an import" || no "bad source: $(cat "$W/said")"
+mv "$W/kept" "$W/Zelda.3DS"
+# Corrupt a package file without breaking the player. A write fault after
+# replacement must be detected on readback. A killed helper must recover
+# the previous files before the next start.
+cc -shared -fPIC -x c -o "$T/repair.so" - <<'FAULT' || no "build repair fault fixture"
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+int rename(const char *from, const char *to) {
+  int rc = renameat(AT_FDCWD, from, AT_FDCWD, to);
+  if (!rc && strstr(from, "/.okarina-check/README.txt")) {
+    if (getenv("INTERRUPT_REPAIR")) _exit(70);
+    truncate(to, 1);
+  }
+  return rc;
+}
+FAULT
+echo changed >"$O/README.txt"
+LD_PRELOAD="$T/repair.so" STUB_ACTIONS='options check repair back back back' start "$T/host.sh" &&
+  grep -q 'Programmdateien fehlen' "$W/said" && grep -q 'Kein Zugriff' "$W/said" &&
+  grep -qx changed "$O/README.txt" && [ ! -e "$O/.okarina-repair" ] &&
+  ok "failed readback rolls back the repair immediately" || no "repair verification: $(cat "$W/said")"
+INTERRUPT_REPAIR=1 LD_PRELOAD="$T/repair.so" STUB_ACTIONS='options check repair back play' start "$T/host.sh" &&
+  grep -q 'Reparatur unterbrochen' "$W/said" && [ ! -e "$W/played" ] && [ -f "$O/.okarina-repair/README.txt" ] &&
+  STUB_ACTIONS=play start "$T/host.sh" && grep -q 'Zelda.3DS:' "$W/played" &&
+  grep -qx changed "$O/README.txt" && [ ! -e "$O/.okarina-repair" ] &&
+  ok "a start after interrupted repair recovers the working installation" || no "repair interruption: $(cat "$W/said")"
+rm -f "$W/played"
+echo damaged >"$game/code.elf"
+STUB_ACTIONS='options check confirm back back' start "$T/host.sh" &&
+  grep -qx 'cancel,repair cancel' "$W/menus" && grep -q 'Importierte Spieldaten' "$W/said" &&
+  grep -qx damaged "$game/code.elf" && grep -qx changed "$O/README.txt" &&
+  ok "repair reports app and game damage and defaults to Cancel" || no "repair cancellation: $(cat "$W/said")"
+STUB_ACTIONS='options check repair back play' start "$T/host.sh" &&
+  grep -q 'Installation geprüft' "$W/said" && grep -q 'Zelda.3DS:' "$W/played" &&
+  cmp -s "$game/code.elf" "$T/good.elf" && cmp -s "$O/README.txt" tools/linux/banana/README.txt &&
+  grep -q '^import: reused' "$O/logs/import-last.txt" && [ ! -e "$O/.okarina-repair" ] &&
+  ok "repair rebuilds and verifies app files and game data before Play" || no "repair: $(cat "$W/said")"
+rm -f "$W/played" "$O/okarina-import"
+STUB_ACTIONS='options check repair back play' start "$T/host.sh" &&
+  grep -q 'Installation geprüft' "$W/said" && cmp -s "$O/okarina-import" "$IMP" &&
+  grep -q 'Zelda.3DS:' "$W/played" &&
+  ok "the verified package restores a missing importer" || no "missing importer: $(cat "$W/said")"
+rm -f "$W/played"
+STUB_ACTIONS='options reset confirm back back' start "$T/host.sh" &&
+  grep -qx 'cancel,reset cancel' "$W/menus" && grep -q 'mehrere Minuten' "$W/said" &&
+  [ -s "$game/vulkan.bin" ] && [ -s "$game/vulkan-driver.bin" ] && [ -s "$game/mesa-cache/driver/entry" ] &&
+  ok "cache reset warns about the next start and defaults to Cancel" || no "cancel reset: $(cat "$W/said")"
+STUB_ACTIONS='options reset reset back back back' start "$T/host.sh" &&
+  [ ! -e "$game/vulkan.bin" ] && [ ! -e "$game/vulkan-driver.bin" ] && [ ! -e "$game/mesa-cache" ] &&
+  [ ! -e "$game/vulkan.bin.tmp" ] && [ ! -e "$game/vulkan-driver.bin.tmp" ] &&
+  sha256sum --status -c "$T/progress" && cmp -s "$game/code.elf" "$T/good.elf" &&
+  ok "only the selected graphics caches change, all progress and the source survive" || no "reset: $(cat "$W/said")"
 mv "$T/another.cci" "$W/another.cci"
 STUB_ACTIONS='options back home' start "$T/host.sh" && [ ! -e "$W/played" ] &&
   { home USA auto; home USA wait; } | cmp -s - "$W/home" &&
@@ -502,7 +599,7 @@ STUB_ACTIONS='options game back play' start "$T/host.sh" && grep -q 'another.cci
   ok "Play uses the selection from either screen" || no "Play after game selection"
 rm -f "$W/played"
 STUB_ACTIONS='options updates back back back' start "$T/host.sh" && grep -q 'Suche fehlgeschlagen' "$W/said" &&
-  grep -qx 'play,game,language,autostart,uninstall,updates,back updates' "$W/menus" &&
+  grep -qx 'play,game,language,autostart,check,reset,uninstall,updates,back updates' "$W/menus" &&
   { home USA auto; home USA wait; } | cmp -s - "$W/home" &&
   ok "Back closes the offline message and then Options" || no "offline manual check"
 printf '%s\n' "$W/another.cci" >"$O/launch-once"

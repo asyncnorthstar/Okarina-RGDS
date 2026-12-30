@@ -746,13 +746,14 @@ public final class Main extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (launcher != null && requestCode == Launcher.INSTALL_ACCESS) launcher.installAccessResult();
-        if (launcher != null && requestCode == CHOOSE_ROM) {
+        if (launcher != null && (requestCode == CHOOSE_ROM || requestCode == REPAIR_ROM)) {
+            boolean repair = requestCode == REPAIR_ROM;
             Uri uri = resultCode == RESULT_OK && data != null ? data.getData() : null;
             if (store == null) {
                 // Android recreated the activity while DocumentsUI was open.
                 // Recover the selected volume before offering to replace anything.
-                launcher.afterDocumentScan(() -> documentResult(uri));
-            } else documentResult(uri);
+                launcher.afterDocumentScan(() -> documentResult(uri, repair));
+            } else documentResult(uri, repair);
         }
     }
 
@@ -960,23 +961,27 @@ public final class Main extends Activity {
         update();
     }
 
-    private static final int CHOOSE_ROM = 702;
+    private static final int CHOOSE_ROM = 702, REPAIR_ROM = 703;
     private CancellationSignal romRead;
 
-    void chooseRom() {
+    void chooseRom() { pickRom(CHOOSE_ROM); }
+
+    void chooseRepairRom() { pickRom(REPAIR_ROM); }
+
+    private void pickRom(int request) {
         Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE)
                 .setType("*/*")
                 .putExtra(Intent.EXTRA_LOCAL_ONLY, true)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         try {
-            startActivityForResult(pick, CHOOSE_ROM);
+            startActivityForResult(pick, request);
         } catch (android.content.ActivityNotFoundException | SecurityException e) {
-            launcher.refusal("picker", storageRoot(), recoverAfterFailure());
+            importFailure("picker", request == REPAIR_ROM);
         }
     }
 
-    private void documentResult(Uri uri) {
+    private void documentResult(Uri uri, boolean repair) {
         if (uri == null) {
             launcher.documentCancelled();
             return;
@@ -1001,8 +1006,9 @@ public final class Main extends Activity {
                 if (romRead != cancel || cancel.isCanceled() || isFinishing() || isDestroyed()) return;
                 romRead = null;
                 String id = rom == null ? "unreadable" : rom.identification;
-                if (!sameStorage()) launcher.refusal("write", storageRoot(), false);
-                else if (!Launcher.supported(id)) launcher.refusal(id, storageRoot(), recoverAfterFailure());
+                if (!sameStorage()) importFailure("write", repair);
+                else if (!Launcher.supported(id)) importFailure(id, repair);
+                else if (repair) launcher.repairPreview(rom, id);
                 else launcher.documentPreview(rom.name, id, () -> startImport(rom));
             });
         }, "rom-headers").start();
@@ -1033,6 +1039,46 @@ public final class Main extends Activity {
         return hasStorage() && storageRoot().equals(volumes().resolve(launcher.volumeId()));
     }
 
+    // Run the full read only on request. The launch path still checks the
+    // stamp and the executable without reading the whole RomFS.
+    Launcher.Check checkInstallation(String expected, java.util.function.IntConsumer progress) {
+        try {
+            if (!sameStorage() || !romFolder().canRead() || !romFolder().canWrite())
+                return Launcher.Check.STORAGE;
+            if (!Installation.app(getApplicationInfo().sourceDir, getApplicationInfo().nativeLibraryDir))
+                return Launcher.Check.APP;
+            File dir = gameDir();
+            File data = new File(dir, "romfs.bin"), code = new File(dir, "code.elf");
+            if (!data.isFile() || !code.isFile() || !new File(dir, GAME_STAMP).isFile())
+                return Launcher.Check.MISSING;
+            if (importedRomfs() == null)
+                return sameStorage() ? Launcher.Check.DAMAGED : Launcher.Check.STORAGE;
+            long total = data.length() + code.length();
+            int[] percent = {-1};
+            String region = Installation.game(dir, bytes -> {
+                int next = (int) Math.min(100, 100 * bytes / Math.max(1, total));
+                if (next != percent[0]) progress.accept(percent[0] = next);
+            });
+            if (!sameStorage()) return Launcher.Check.STORAGE;
+            return region != null && (!Launcher.supported(expected) || region.equals(expected))
+                    ? Launcher.Check.OK : Launcher.Check.DAMAGED;
+        } catch (IOException | SecurityException e) {
+            return Launcher.Check.STORAGE;
+        }
+    }
+
+    boolean resetGraphics() {
+        return sameStorage() && Installation.resetGraphics(runtimeFiles());
+    }
+
+    private void importFailure(String kind, boolean repair) {
+        boolean current = recoverAfterFailure();
+        // A stamp can still match a damaged RomFS. Keep a repair retry
+        // in the same region and recheck the data before offering Play.
+        if (repair) launcher.repairFailed(kind, storageRoot(), sameStorage());
+        else launcher.refusal(kind, storageRoot(), current);
+    }
+
     private boolean recoverAfterFailure() {
         try {
             if (!sameStorage()) return false;
@@ -1060,18 +1106,26 @@ public final class Main extends Activity {
     }
 
     private void startImport(RomSource rom) {
+        startImport(rom, null);
+    }
+
+    void repair(RomSource rom, String region) {
+        startImport(rom, region);
+    }
+
+    private void startImport(RomSource rom, String repairRegion) {
         importCancelled = false;
         if (launcher != null) launcher.progress(-1);
         else importScreen(GameImport.text("title", de), GameImport.importing(rom.name, de));
         if (launcher != null && !sameStorage()) {
-            importFinished(rom, "write\n0\nstorage unavailable");
+            importFinished(rom, "write\n0\nstorage unavailable", null, repairRegion);
             return;
         }
         final File dir = launcher != null ? store.staging : gameDir();
         File importData = dir;
         new File(dir, GAME_STAMP).delete();  // the files below do not count until it is back
         if (!dir.isDirectory() && !dir.mkdirs()) {
-            importFinished(rom, "write\n0\ncannot make " + dir);
+            importFinished(rom, "write\n0\ncannot make " + dir, null, repairRegion);
             return;
         }
         // Clear an unfinished import before checking the free space.
@@ -1082,12 +1136,12 @@ public final class Main extends Activity {
             if (store != null) importData = store.prepareData();
         } catch (IOException | SecurityException x) {
             Log.e(TAG, "Cannot stage game data", x);
-            importFinished(rom, "write\n0\n" + x.getMessage());
+            importFinished(rom, "write\n0\n" + x.getMessage(), null, repairRegion);
             return;
         }
         boolean onCard = !importData.equals(dir);
         if (!GameImport.hasRoom(onCard, dir.getUsableSpace(), onCard ? importData.getUsableSpace() : 0)) {
-            importFinished(rom, "write\n0\ninsufficient installation space");
+            importFinished(rom, "write\n0\ninsufficient installation space", null, repairRegion);
             return;
         }
         if (launcher == null) {
@@ -1105,7 +1159,7 @@ public final class Main extends Activity {
         romRead = cancel;
         final String out = dir.getPath(), data = importData.getPath();
         importWorker = new Thread(() -> {
-            GameStore.Original source = standalone && rom.file != null
+            GameStore.Original source = standalone && repairRegion == null && rom.file != null
                     ? GameStore.Original.capture(rom.file) : null;
             String outcome;
             try {
@@ -1118,19 +1172,28 @@ public final class Main extends Activity {
             } catch (IOException | RuntimeException e) {
                 outcome = "unreadable\n0\nCannot reopen the selected ROM";
             }
+            if (repairRegion != null && "ok".equals(GameImport.parse(outcome)[0])) {
+                // Check the bytes on disk before publishing. Until the rename,
+                // the old game (including its SD slot) is still available.
+                runOnUiThread(() -> {
+                    if (isDestroyed() || isFinishing() || importId != id) return;
+                    poll.removeCallbacks(importPoll);
+                    launcher.checkingRepair();
+                });
+                if (!repairRegion.equals(Installation.game(dir, null)))
+                    outcome = "verif\n0\nRebuilt game did not match the selected region";
+            }
             final String result = outcome;
             runOnUiThread(() -> {
-                if (!isDestroyed() && !isFinishing() && importId == id) importFinished(rom, result, source);
+                if (!isDestroyed() && !isFinishing() && importId == id)
+                    importFinished(rom, result, source, repairRegion);
             });
         }, "import");
         importWorker.start();
     }
 
-    private void importFinished(RomSource rom, String result) {
-        importFinished(rom, result, null);
-    }
-
-    private void importFinished(RomSource rom, String result, GameStore.Original source) {
+    private void importFinished(RomSource rom, String result, GameStore.Original source,
+                                String repairRegion) {
         importId = 0;
         romRead = null;
         importWorker = null;
@@ -1140,7 +1203,8 @@ public final class Main extends Activity {
         if (launcher != null && importCancelled) {
             r[0] = "stopped";
             r[2] = "Cancelled before publication";
-        } else if (launcher != null && r[0].equals("ok") && !launcher.matchesSelection(rom, r[2])) {
+        } else if (launcher != null && r[0].equals("ok")
+                && (repairRegion == null ? !launcher.matchesSelection(rom, r[2]) : !repairRegion.equals(r[2]))) {
             r[0] = "verif";
             r[2] = "ROM changed since selection";
         }
@@ -1164,7 +1228,7 @@ public final class Main extends Activity {
         if (!r[0].equals("ok")) {
             Log.i(TAG, "import: refused " + rom.name + ": " + r[0] + " " + r[2]);
             if (launcher != null) {
-                launcher.refusal(r[0], storageRoot(), recoverAfterFailure());
+                importFailure(r[0], repairRegion != null);
                 return;
             }
             final String[] words = GameImport.refusal(r[0], r[2], de);
@@ -1181,7 +1245,8 @@ public final class Main extends Activity {
         }
         Log.i(TAG, "import: done, " + rom.name);
         if (launcher != null) {
-            if (source == null) launchChoice(null);
+            if (repairRegion != null) launcher.repaired();
+            else if (source == null) launchChoice(null);
             else launcher.afterInstall(source, false);
             return;
         }
@@ -1414,7 +1479,8 @@ public final class Main extends Activity {
                     answeredStorage();
                     importing = true;
                     chosen = false;
-                    launcher.open(romFolder(), gameRomfs == null ? null : store, Settings.rgDds(panelSize));
+                    launcher.open(romFolder(), gameDir().exists() ? store : null,
+                            gameRomfs != null, Settings.rgDds(panelSize));
                     return;
                 }
                 if (gameRomfs == null) {
