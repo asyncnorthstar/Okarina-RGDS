@@ -90,6 +90,15 @@ int main(int argc, char** argv) {
   CHECK(session_save(s, argv[1]));
   session_close(s);
   CHECK(session_check_state(argv[1], 1) && boss::uploads == 0);
+  // Launcher checks use the requested layout without a live Vulkan session.
+  boss::dual = false;
+  const int w[] = {640, 640}, h[] = {384, 480};
+  CHECK(session_check_panels(argv[1], 1, 2, w, h));
+  CHECK(!session_check_panels(argv[1], 2, 2, w, h));
+  CHECK(!session_check_panels(argv[1], 1, 1, w, h));
+  CHECK(!session_check_panels(argv[1], 1, 0, w, h));
+  CHECK(boss::uploads == 0 && PanelHeight(0) == 800);
+  boss::dual = true;
   uint32_t next, rows;
   s = session_open_state(argv[1], &next);
   CHECK(s && next == 1 && boss::uploads == 2);

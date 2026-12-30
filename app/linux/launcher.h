@@ -31,6 +31,7 @@ Rows draw(const text::Canvas& canvas, const char* label, bool top, const Home* h
           int64_t elapsed_ms, int paused_ms, int progress = -1, int selected = 0);
 // After the countdown fades, only the pointer needs a new frame.
 text::Rect animate_pointer(const text::Canvas& canvas, Rows rows, int selected, int64_t elapsed_ms);
+void preview(const text::Canvas& canvas, const char* label, const char* path);
 void guide(const text::Canvas& canvas, const char* heading, const char* copy,
            const char* folder, const char* search, const char* note);
 }  // namespace launcher

@@ -839,9 +839,18 @@ static bool read_memory(FILE* f, uint8_t* dest, uint8_t* scratch, size_t n) {
   return true;
 }
 
-static bool read_session(const char* path, uint32_t* frame, Session* session) {
+#ifdef PLUS_VULKAN
+using CheckLayout = PanelSizes;
+#else
+struct CheckLayout;
+#endif
+
+// A launcher worker has no session. Do not write its failures to the
+// live player's diagnostic buffer after a cancelled search.
+static bool read_session(const char* path, uint32_t* frame, Session* session,
+                         const CheckLayout* layout = nullptr) {
   FILE* f = fopen(path, "rb");
-  if (f == nullptr) return bad("renderer state: cannot open %s", path);
+  if (f == nullptr) return !layout && bad("renderer state: cannot open %s", path);
   auto* scratch = session == nullptr ? new (std::nothrow) pica::Gpu : nullptr;
   auto* processor = session == nullptr ? scratch : &session->s.gpu;
   uint8_t* gpu = static_cast<uint8_t*>(malloc(pica::Gpu::state_bytes()));
@@ -852,7 +861,7 @@ static bool read_session(const char* path, uint32_t* frame, Session* session) {
                          memcmp(magic, kStateMagic, 8) != 0))
     why = "not a renderer state of this version";
 #ifdef PLUS_VULKAN
-  const bool vulkan = boss::dual && head[0] == kPanelVersion;
+  const bool vulkan = (layout || boss::dual) && head[0] == kPanelVersion;
   bool seen_panels = false;
   boss::PanelState panels;
   const uint8_t* address[2][boss::PanelState::slots] = {};
@@ -893,7 +902,8 @@ static bool read_session(const char* path, uint32_t* frame, Session* session) {
         boss::upload_panel(i, j, pixels.data());
         return true;
       };
-      if (seen_panels || !seen_screens || !panels.read(f, n, screens, mapped, image))
+      if (seen_panels || !seen_screens ||
+          !panels.read(f, n, screens, mapped, image, layout ? *layout : panel_sizes))
         why = "the Vulkan panel record is malformed";
       seen_panels = true;
 #endif
@@ -929,7 +939,7 @@ static bool read_session(const char* path, uint32_t* frame, Session* session) {
       session->s.screen[i] = place(session->s, addr, size);
     }
   }
-  if (why != nullptr) return bad("renderer state: %s: %s", path, why);
+  if (why != nullptr) return !layout && bad("renderer state: %s: %s", path, why);
 #ifdef PLUS_VULKAN
   if (session && vulkan) boss::load_panels(panels, address);
 #endif
@@ -942,6 +952,14 @@ bool session_check_state(const char* path, uint32_t expected) {
   if (!read_session(path, &frame, nullptr)) return false;
   return frame == expected || bad("renderer state: frame %u differs from guest frame %u", frame, expected);
 }
+
+#ifdef PLUS_VULKAN
+bool session_check_panels(const char* path, uint32_t expected, int native, const int w[2], const int h[2]) {
+  const auto layout = boss::panel_layout(native, w, h);
+  uint32_t frame;
+  return read_session(path, &frame, nullptr, &layout) && frame == expected;
+}
+#endif
 
 Session* session_open_state(const char* path, uint32_t* frame) {
   Session* session = session_open();

@@ -1,6 +1,8 @@
 // Software UI shared by Okarina.apk and the stand-alone BananaOS installer.
 // Layout coordinates follow the two 1024 x 768 panels in the RG DS Plus design.
 #include "launcher.h"
+#include "../jni/state_picture.h"
+#include <sys/stat.h>
 
 #include <algorithm>
 #include <array>
@@ -537,6 +539,32 @@ Rows draw(const Canvas& c, const char* label, bool top, const Home* home,
   const auto rows = actions(c, latin(label), home != nullptr, selected, elapsed_ms);
   if (home) controls(c, *home, elapsed_ms, paused_ms);
   return rows;
+}
+
+void preview(const Canvas& c, const char* label, const char* path) {
+  state_picture::Picture picture;
+  struct stat st{};
+  if (lstat(path, &st) || !S_ISREG(st.st_mode) || !state_picture::read(path, &picture)) {
+    draw(c, label, true, nullptr, 0, 0);
+    return;
+  }
+  background(c, true, {0, 0, c.width, c.height});
+  const auto content = latin(label);
+  View caption = content;
+  heading(c, take(caption, caption.find('\n')));
+  if (caption.starts_with("\n")) caption.remove_prefix(1);
+  const float s = c.height / 768.f, width = c.width - 108 * s;
+  Font font{39 * s, art::bold};
+  if (font.width(caption) > width) font.size *= width / font.width(caption);
+  font.put(c, caption, c.width * .5f, 142 * s, white);
+  const float scale = std::min(width / picture.w, 500 * s / picture.h);
+  const int w = int(picture.w * scale), h = int(picture.h * scale);
+  const int x0 = (c.width - w) / 2, y0 = int(454 * s) - h / 2;
+  state_picture::scale(picture.w, picture.h, w, h,
+      [&](int x, int y) { return &picture.rgb[(y * picture.w + x) * 3]; },
+      [&](int x, int y, int r, int g, int b) {
+        c.px[(y0 + y) * c.stride + x0 + x] = (r << 16) | (g << 8) | b;
+      });
 }
 
 void guide(const Canvas& c, const char* header, const char* copy,

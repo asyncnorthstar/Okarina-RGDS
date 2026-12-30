@@ -1476,8 +1476,9 @@ const char* validate(FILE* f, long size, const char* dir, bool frames, bool pref
   return bad;
 }
 
-const char* load_refusal(const char* dir) {
-  recover_old(dir);
+}  // namespace
+
+const char* state_check(const char* dir) {
   char path[4200];
   snprintf(path, sizeof path, "%s/guest.bin", dir);
   struct stat st;
@@ -1487,7 +1488,15 @@ const char* load_refusal(const char* dir) {
   if (f == nullptr) return "cannot open <dir>/guest.bin";
   const char* why = validate(f, long(st.st_size), dir, true, true);
   fclose(f);
-  if (why != nullptr) return why;
+  return why;
+}
+
+namespace {
+const char* load_refusal(const char* dir) {
+  recover_old(dir);
+  if (const char* why = state_check(dir)) return why;
+  char path[4200];
+  struct stat st;
   snprintf(path, sizeof path, "%s/renderer.bin", dir);
   if (lstat(path, &st) != 0 || !S_ISREG(st.st_mode)) return "it has no renderer.bin";
   if (!capture_boundary_check_renderer(g_capture.frame)) return "renderer.bin failed validation";

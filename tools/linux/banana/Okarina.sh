@@ -46,6 +46,7 @@ labels() {
   cancel=$(words Cancel Abbrechen Annuler Cancelar Annulla)
   search=$(words 'Search again' 'Erneut suchen' 'Rechercher' 'Volver a buscar' 'Cerca di nuovo')
   play=$(words Play Spielen Jouer Jugar Gioca)
+  resume_label=$(words Continue Fortsetzen Continuer Continuar Continua)
   remove=$(words Uninstall Deinstallieren Désinstaller Desinstalar Disinstalla)
   wait_hint=$(words 'Keep the device on' 'Gerät anlassen' 'Ne pas éteindre' 'No apagues la consola' 'Non spegnere')
   game_hint=$(words 'Use a decrypted .cci or .3ds in roms/3ds.' 'Entschlüsselte .cci oder .3ds nach roms/3ds kopieren.' 'Copiez un .cci ou .3ds déchiffré dans roms/3ds.' 'Copia un .cci o .3ds descifrado en roms/3ds.' 'Copia un .cci o .3ds decifrato in roms/3ds.')
@@ -403,6 +404,86 @@ $clear"
   if (( status )); then ask back "$storage" "$back"
   else ask back "$(words 'Graphics cache cleared.' 'Grafik-Cache geleert.' 'Cache graphique vidé.' 'Caché gráfica borrada.' 'Cache grafica svuotata.')" "$back"; fi
 }
+check_game() {
+  # A cache hit can finish before the display opens. On exFAT even
+  # a reused ELF needs the full ROM check. Forward its progress and
+  # show activity if the first line takes a while to arrive.
+  local first=
+  if (( !fresh )) && IFS= read -r -t 0.25 first; then
+    [[ $first == 'import: reused '* ]] && return 0
+    first+=$'\n'
+  fi
+  { printf '%s' "$first"; cat; } |
+    stage "2/5   $(words 'Checking game' 'Prüfe Spiel' 'Vérification du jeu' 'Verificando juego' 'Verifica gioco')"
+}
+prepare_game() {
+  local result detail
+  "$root/okarina-import" prepare "$rom" "$O" 2>&1 >"$tmp/import" |
+    tee "$O/logs/import-last.txt" |
+    check_game
+  result=("${PIPESTATUS[@]}")
+  if (( result[0] || result[1] || result[2] )); then
+    detail=$(tail -n 1 "$O/logs/import-last.txt")
+    log "$detail"
+    fail "$(issue "${detail#"okarina: $rom: "}")
+
+$game_hint"
+  fi
+}
+# Only inspect slot names on the normal start path. Open the data on request.
+has_states() {
+  local dir=$O/${builds[selected]}/states path
+  [[ -d $dir && ! -L $dir ]] || return 1
+  for path in "$dir"/quick{,.old} "$dir"/slot[1-9]*; do
+    [[ ${path##*/} =~ ^(quick|slot[1-9][0-9]?)(\.old)?$ && -d $path && ! -L $path ]] && return 0
+  done
+  return 1
+}
+check_state() {
+  LD_LIBRARY_PATH="$root/vulkan" "$root/okarina-linux" --files "$dir" --libs "$root" \
+    --image code.elf --romfs "$romfs" --check-state "$1" 2>&1 >"$tmp/state" |
+    tee -a "$O/logs/import-last.txt" |
+    stage "$(words 'Checking state' 'Prüfe Speicherpunkt' 'Vérification de la sauvegarde' 'Verificando estado' 'Verifica stato')" >&2
+  [[ ${PIPESTATUS[0]} == 0 ]] && cat "$tmp/state"
+}
+continue_game() {
+  local dir romfs token name saved identity slot when reason
+  prepare_game
+  dir=$(sed -n 's/^dir=//p' "$tmp/import")
+  romfs=$(sed -n 's/^romfs=//p' "$tmp/import")
+  if [[ $dir == "$O/${builds[selected]}" && $romfs ]] && token=$(check_state latest); then
+    IFS='|' read -r name saved identity <<<"$token"
+    if [[ $name =~ ^(quick|slot[1-9][0-9]?)(\.old)?$ && $saved =~ ^[0-9]+$ && $identity ]]; then
+      slot=Quick
+      if [[ $name == slot* ]]; then
+        slot=${name#slot}
+        slot="$(words Slot Platz Emplacement Ranura Slot) ${slot%.old}"
+      fi
+      when=$(date -d "@$saved" '+%Y-%m-%d %H:%M')
+      OKARINA_PREVIEW="$dir/states/$name/picture.ppm" ask continue,play,back \
+        "${regions[selected]}   /   $slot   /   $when" "$resume_label
+$play
+$back"
+      case $choice in
+        play) prepared=1; return 0 ;;
+        continue) if [[ $(check_state "$token") == "$token" ]]; then resume=$name; prepared=1; return 0; fi ;;
+        *) return 1 ;;
+      esac
+    fi
+  fi
+  if [[ $name ]]; then
+    reason=$(words 'Cannot resume this state' 'Speicherpunkt nicht mehr verfügbar' 'Reprise impossible' 'No se puede continuar' 'Impossibile continuare')
+  else
+    reason=$(words 'No compatible state' 'Kein passender Speicherpunkt' 'Aucune sauvegarde compatible' 'No hay estados compatibles' 'Nessuno stato compatibile')
+  fi
+  ask play,back "$reason
+$(words 'Check the game, resolution and saves.' 'Prüfe Spiel, Auflösung und Spielstände.' 'Vérifiez le jeu, la résolution et les sauvegardes.' 'Revisa el juego, la resolución y las partidas.' 'Verifica gioco, risoluzione e salvataggi.')" "$play
+$back"
+  [[ $choice == play ]] || return 1
+  prepared=1
+}
+prepared=0
+resume=
 scan
 home=0
 options=0
@@ -418,11 +499,19 @@ focus=
 while true; do
   if (( count )); then rom=${games[selected]}; fi
   if (( home && !options )); then
-    ask play,options,back "" "$play
+    actions=play
+    bottom=$play
+    if has_states; then
+      actions+=,continue
+      bottom="$bottom
+$resume_label"
+    fi
+    ask "$actions,options,back" "" "$bottom
 $options_label
 $back" "$auto" "${regions[selected]}"
     case $choice in
       play) break ;;
+      continue) auto=wait; continue_game && break; continue ;;
       options) options=1; auto=wait; continue ;;
       none)
         [[ $auto == auto ]] || exit 0
@@ -481,6 +570,11 @@ ${rom##*/}"
       bottom="$(words Game Spiel Jeu Juego Gioco)  $((selected+1))/$count
 $bottom"
     fi
+    if (( !fresh )) && has_states; then
+      actions=continue,$actions
+      bottom="$resume_label
+$bottom"
+    fi
     actions=play,$actions
     bottom="$action
 $bottom"
@@ -523,33 +617,12 @@ $back"
     autostart) autostart=$((1-autostart)); echo "$autostart" >"$O/launcher-autostart" || fail "$space" ;;
     game) selected=$(((selected+1)%count)) ;;
     uninstall) (( options )) && uninstall ;;
+    continue) auto=wait; continue_game && break ;;
     play) (( count )) && break; exit 0 ;;
     *) exit 0 ;;
   esac
 done
-check_game() {
-  # A cache hit can finish before the display opens. On exFAT even
-  # a reused ELF needs the full ROM check. Forward its progress and
-  # show activity if the first line takes a while to arrive.
-  local first=
-  if (( !fresh )) && IFS= read -r -t 0.25 first; then
-    [[ $first == 'import: reused '* ]] && return 0
-    first+=$'\n'
-  fi
-  { printf '%s' "$first"; cat; } |
-    stage "2/5   $(words 'Checking game' 'Prüfe Spiel' 'Vérification du jeu' 'Verificando juego' 'Verifica gioco')"
-}
-"$root/okarina-import" prepare "$rom" "$O" 2>&1 >"$tmp/import" |
-  tee "$O/logs/import-last.txt" |
-  check_game
-result=("${PIPESTATUS[@]}")
-if (( result[0] || result[1] || result[2] )); then
-  detail=$(tail -n 1 "$O/logs/import-last.txt")
-  log "$detail"
-  fail "$(issue "${detail#"okarina: $rom: "}")
-
-$game_hint"
-fi
+if (( !prepared )); then prepare_game; fi
 if (( fresh )); then
   publish | stage "3/5   $(words 'Installing Okarina' 'Installiere Okarina' 'Installation de Okarina' 'Instalando Okarina' 'Installazione di Okarina')"
   result=("${PIPESTATUS[@]}")
@@ -564,4 +637,4 @@ OKARINA_PREPARED=$(cat "$tmp/import") || fail "$space"
 export OKARINA_PREPARED
 export OKARINA_VERSION=${VERSION%% *}
 rm -rf "$tmp"
-exec sh "$O/run.sh" "$rom"
+exec sh "$O/run.sh" "$rom" "$resume"

@@ -792,6 +792,16 @@ cat >"$O/okarina-linux" <<'STUB'
 #!/bin/sh
 [ "$LD_LIBRARY_PATH" = "$(dirname "$0")/vulkan" ] || exit 8
 if [ "$1" = --message ]; then echo "$2"; exit 0; fi
+if [ "$9" = --check-state ]; then
+  echo "${10}" >>"$W/checks"
+  case "${10}" in
+    latest) ;;
+    'slot7|1735732800|original') [ ! -e "$W/changed" ] || exit 1 ;;
+    *) exit 2 ;;
+  esac
+  echo 'slot7|1735732800|original'
+  exit 0
+fi
 [ "${#VK_PLAY_KEY}" = 64 ] || exit 9
 printf '%s\n' "$@" >"$(dirname "$0")/args"
 echo "$VK_DRIVER_FILES $XDG_CACHE_HOME $OKARINA_VULKAN_PLAY"
@@ -840,6 +850,24 @@ sh "$O/run.sh" "$ROM"; rc=$?
 [ "$rc" = 1 ] && [ ! -e "$O/args" ] && [ ! -e "$O/next-run.txt" ] &&
   ok "a changed replay ELF is refused at launch" || no "changed replay ELF"
 fixture_builds "$ROM"
+# Continue is explicit and the second check must use the exact slot shown.
+cp "$ROM" "$W/resume.cci"
+echo resume.cci >"$O/launcher-game"
+mkdir -p "$us/states/slot7"
+STUB_ACTIONS='confirm' start "$T/linux/Okarina.sh" &&
+  [ ! -e "$W/checks" ] && ! grep -qx -- --state "$O/args" &&
+  ok "Play is first and does not check states" || no "default Play with a state"
+STUB_ACTIONS='continue continue' start "$T/linux/Okarina.sh" &&
+  grep -q 'Slot 7.*2025-01-' "$W/said" &&
+  [ "$(paste -sd ' ' "$W/checks")" = 'latest slot7|1735732800|original' ] &&
+  [ "$(tail -n 2 "$O/args" | paste -sd ' ' -)" = "--state slot7" ] &&
+  ok "Continue confirms a numbered state and passes it once" || no "Continue: $(tail -n 10 "$W/said")"
+touch "$W/changed"
+STUB_ACTIONS='continue continue play' start "$T/linux/Okarina.sh" &&
+  grep -q 'Cannot resume' "$W/said" && ! grep -qx -- --state "$O/args" &&
+  ok "a changed slot offers a normal start" || no "Continue rejection"
+rmdir "$us/states/slot7"
+rm -f "$W/resume.cci" "$O/launcher-game" "$W/changed"
 # Starts in different seconds rotate out the original log. Check that the
 # uninstall preserves the saves, caches and logs present after both launches.
 keep >"$T/before-linux-uninstall"

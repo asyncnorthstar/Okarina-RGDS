@@ -102,6 +102,10 @@ bool session_save(Session* session, FILE* f);
 Session* session_open_state(const char* path, uint32_t* frame);
 // Read and check the whole file against the guest frame without opening a session.
 bool session_check_state(const char* path, uint32_t expected);
+#ifdef PLUS_VULKAN
+// The launcher checks the selected resolution before there is a live session.
+bool session_check_panels(const char* path, uint32_t expected, int native, const int w[2], const int h[2]);
+#endif
 // The frame record session_frame() takes next.
 uint32_t session_next(const Session* session);
 

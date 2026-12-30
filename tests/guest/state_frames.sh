@@ -158,6 +158,9 @@ for k in 1 2 3 4 5; do
   grep -aqx "pica-live: renderer state for frame $k written" "$T/lb$k.txt" &&
     grep -aq "^guest: STATE saved at frame $k " "$T/lb$k.txt" && [ -f "$T/q$k/renderer.bin" ] && ok ||
     { bad "boundary k=$k: no state with the renderer's part: $(grep -a 'STATE\|renderer' "$T/lb$k.txt" | head -n 2)"; continue; }
+  sh tools/run-guest.sh "$IMG" 30 "$G" --romfs "$ROMFS" --save-dir "$T/lb$k.sd" \
+      --state-check "$T/q$k" >"$T/check$k.log" 2>&1 && ok ||
+    bad "boundary k=$k: launcher preflight refused the state: $(tail -n 2 "$T/check$k.log")"
   live "ll$k" --state "$T/q$k" -- --frames 6 --state-load "$T/q$k" --title usa --measure 100
   ! grep -q '^guest: RomFS hint ' "$T/ll$k.txt" || bad "boundary k=$k: startup hint after a load"
   awk -v n="$k" '$2 >= n' "$T/la/digests.txt" >"$T/la$k.pic"
@@ -165,6 +168,13 @@ for k in 1 2 3 4 5; do
     cmp -s "$T/la$k.pic" "$T/ll$k/digests.txt" && ok ||
     bad "boundary k=$k: the loaded run's pictures differ: $(grep -a '^pica-live\|^guest: \(STOP\|FAIL\|END\)' "$T/ll$k.txt" | tail -n 2)"
 done
+
+mkdir -p "$T/incomplete"
+head -c 64 "$T/q1/guest.bin" >"$T/incomplete/guest.bin"
+sh tools/run-guest.sh "$IMG" 30 "$G" --romfs "$ROMFS" --save-dir "$T/lb1.sd" \
+  --state-check "$T/incomplete" >"$T/incomplete.log" 2>&1
+grep -q '^guest: FAIL state-check:' "$T/incomplete.log" &&
+  [ "$(wc -c <"$T/incomplete/guest.bin")" -eq 64 ] && ok || bad "launcher accepted truncated state"
 
 # --- the app's requests ----------------------------------------------------------------------
 # The guest takes a request at its next VBlank pair, which the ring puts up to three frames ahead

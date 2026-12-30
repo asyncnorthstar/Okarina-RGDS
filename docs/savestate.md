@@ -323,6 +323,13 @@ for its syncs holds the game for 4.3 to 6.4 s there, against 0.36 to 0.42 s with
 - **Slots**. Quick save and Quick load share `<files>/states/quick`. The in-game menu
   offers Quick and `slot1` through `slot99`. X opens the grid. Picking a slot shows its
   picture and timestamp without loading or saving. The app creates slots on demand.
+- **Continue**. The launcher compares the modification times of the slot directories.
+  It uses [the same backup directory](../runtime/shared/state_dir.h) as the menu.
+  The guest examines the game image, state records and necessary save files with `--state-check`.
+  The renderer examines the frame number and the panel data for the selected resolution.
+  After confirmation, the launcher examines the directory, `guest.bin` and `renderer.bin` again.
+  A change to the file identity, size or modification time cancels the load.
+  The game uses `--state-saves live` to keep the in-game saves.
 - **Shortcuts**. L3 defaults to Quick save. Assign Quick load or Quick save to L2, R2
   or L3 in Controls. Each acts once per press. After a stop the menu button can load
   Quick when there is no live session to lose.

@@ -38,8 +38,11 @@ extern DialogueSizes dialogue_sizes;
 namespace boss {
 // A 480-column target scaled equally along both axes retains the
 // guest's two samples per displayed pixel (including unscaled 1x).
+inline bool panel_halves(int i, int width, int height) {
+  return width * (i ? 320 : 400) == height * 480;
+}
 inline bool panel_halves(int i) {
-  return PanelWidth(i) * (i ? 320 : 400) == PanelHeight(i) * 480;
+  return panel_halves(i, PanelWidth(i), PanelHeight(i));
 }
 
 inline void panel_viewport(int vp[4], int i, int width, int x, int y, int w, int h) {
@@ -60,25 +63,29 @@ inline void panel_viewport(int vp[4], int i, int width, int x, int y, int w, int
   vp[3] = scale(y + h, PanelHeight(i), rows) - vp[1];
 }
 #ifdef PLUS_VULKAN
+inline PanelSizes panel_layout(int native, const int w[2], const int h[2]) {
+  PanelSizes sizes = DEFAULT_PANEL_SIZES;
+  if (native == 1) {
+    for (int i = 0; i < 2; ++i) {
+      bool given = w[i] > 0 && h[i] > 0;
+      sizes.width[i] = given ? h[i] : (i ? 480 : 384);
+      sizes.height[i] = given ? w[i] : 640;
+    }
+  } else if (native != 2 && native >= 0) {
+    // At 1x keep all 480 columns for guest supersampling. A narrow
+    // framebuffer uses the first 240 columns of the same allocation.
+    sizes = {{480, 480}, {400, 320}, 1};
+  }
+  return sizes;
+}
 inline void configure_panels(int native, const int w[2], const int h[2]) {
-  panel_sizes = DEFAULT_PANEL_SIZES;
+  panel_sizes = panel_layout(native, w, h);
 #ifdef LIVE_CATALOG
   for (int i = 0; i < 2; ++i) {
     dialogue_sizes.width[i] = h[i];
     dialogue_sizes.height[i] = w[i];
   }
 #endif
-  if (native == 1) {
-    for (int i = 0; i < 2; ++i) {
-      bool given = w[i] > 0 && h[i] > 0;
-      PanelWidth(i) = given ? h[i] : (i ? 480 : 384);
-      PanelHeight(i) = given ? w[i] : 640;
-    }
-  } else if (native != 2 && native >= 0) {
-    // At 1x keep all 480 columns for guest supersampling. A narrow
-    // framebuffer uses the first 240 columns of the same allocation.
-    panel_sizes = {{480, 480}, {400, 320}, 1};
-  }
 }
 #endif
 } // namespace boss

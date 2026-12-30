@@ -87,7 +87,12 @@ During installation, the dots show that Okarina continues to write files.
 - To start the game immediately, press **A** on **Play**. A network connection is not necessary.
   To pause the two-second countdown and keep **Play** selected, press **SELECT**.
   **Up** or **Down** also pauses the countdown and changes the selection.
-- To open **Options** from **Play**, press **Down** and then **A**.
+- To load a [save state](#save-states) from the start screen, select **Continue**.
+  Okarina examines **Quick** and slots **1 to 99** to find the last compatible state.
+  Make sure that the slot, date and time are correct. The top screen also shows the picture if available.
+  Select **Continue** again to load the state.
+  **Play** and automatic start always start the game without a state.
+- Use **Down** to select **Options**, then **A**.
   To change the launcher language, press **A** on **Language** in **Options**.
 - In **Options**, press **A** on **Automatic start** to change the setting.
   The initial setting is **On**. Okarina keeps your selection.

@@ -8,6 +8,8 @@
 #include "../linux/text.h"
 #include "romcore.h"
 #include "menu.h"
+#include "blit.h"
+#include "resume.h"
 
 // Read the same display settings as the in-game menu.
 extern "C" JNIEXPORT jintArray JNICALL Java_dev_okarina_app_Launcher_displaySettings(
@@ -53,11 +55,27 @@ static bool read_strings(JNIEnv* env, jobjectArray source, std::string (&fields)
   return true;
 }
 
+extern "C" JNIEXPORT jstring JNICALL Java_dev_okarina_app_Main_findState(
+    JNIEnv* env, jclass, jobjectArray paths, jobject worker, jint native,
+    jint tw, jint th, jint bw, jint bh) {
+  const auto interrupted = env->GetMethodID(env->GetObjectClass(worker), "isInterrupted", "()Z");
+  if (!interrupted) return nullptr;
+  std::string fields[6];
+  if (!read_strings(env, paths, fields)) return nullptr;
+  const auto top = blit::place(tw, th, 400), bottom = blit::place(bw, bh, 320);
+  const int w[] = {top.w, bottom.w}, h[] = {top.h, bottom.h};
+  const auto token = resume_state::select(fields[0], fields[1].c_str(), fields[2], fields[3],
+                                          fields[4], native, w, h, fields[5], [&] {
+    return env->CallBooleanMethod(worker, interrupted);
+  });
+  return env->NewStringUTF(token.c_str());
+}
+
 extern "C" JNIEXPORT void JNICALL Java_dev_okarina_app_Launcher_paint(
     JNIEnv* env, jclass, jobject bitmap, jboolean top, jstring label, jobjectArray guide,
     jobjectArray home, jint language, jboolean card, jboolean autostart,
     jint paused, jint percent, jint selected, jint phase, jint done, jint total,
-    jlong elapsed, jint finish, jintArray rows) {
+    jlong elapsed, jint finish, jintArray rows, jstring picture) {
   AndroidBitmapInfo info{};
   void* pixels = nullptr;
   if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS ||
@@ -75,7 +93,13 @@ extern "C" JNIEXPORT void JNICALL Java_dev_okarina_app_Launcher_paint(
                          (!home || !autostart || paused >= launcher::kPauseMs);
     jint previous[4] = {};
     if (settled) env->GetIntArrayRegion(rows, 0, 4, previous);
-    if (phase < 0 && top && guide) {
+    if (phase < 0 && top && picture) {
+      const char* path = env->GetStringUTFChars(picture, nullptr);
+      if (path) {
+        launcher::preview(canvas, s, path);
+        env->ReleaseStringUTFChars(picture, path);
+      }
+    } else if (phase < 0 && top && guide) {
       std::string fields[4];
       if (read_strings(env, guide, fields))
         launcher::guide(canvas, s, fields[0].c_str(), fields[1].c_str(), fields[2].c_str(),

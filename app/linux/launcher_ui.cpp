@@ -46,6 +46,10 @@ text::Rect paint(void* data, const text::Canvas& canvas, const char* label, bool
   if (!top && selected >= 0 && selected == d.last_selection)
     return launcher::animate_pointer(canvas, d.rows, selected, elapsed);
   if (top && !d.home && menu.count && elapsed > 0) return {};
+  if (top && getenv("OKARINA_PREVIEW")) {
+    launcher::preview(canvas, label, getenv("OKARINA_PREVIEW"));
+    return {0, 0, canvas.width, canvas.height};
+  }
   const auto rows = launcher::draw(canvas, label, top, d.home, elapsed, paused, d.percent, selected);
   if (!top) {
     d.rows = rows;

@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "menu.h"
+#include "resume.h"
 #include "png_store.h"
 #include "title.h"
 
@@ -138,6 +139,49 @@ int count(const menu::Canvas& c, uint32_t colour) {
 int main(int argc, char** argv) {
   if (argc < 2) return 2;
   using namespace menu;
+  {
+    std::string root = std::string(argv[1]) + "/resume-XXXXXX";
+    EXPECT(mkdtemp(root.data()) != nullptr);
+    int reads = 0;
+    auto valid = [&](const std::string& path) {
+      ++reads;
+      return !path.ends_with("/slot99");
+    };
+    auto find = [&](std::string pin = "") { return resume_state::latest(root.c_str(), pin, valid); };
+    auto save = [&](std::string name, time_t time, bool complete = true) {
+      const auto dir = root + "/" + name;
+      EXPECT(mkdir(dir.c_str(), 0700) == 0);
+      auto file = [&](const char* leaf) {
+        FILE* f = fopen((dir + leaf).c_str(), "wb");
+        EXPECT(f && fclose(f) == 0);
+      };
+      file("/guest.bin");
+      if (complete) file("/renderer.bin");
+      if (name.ends_with(".old")) file("/OOT3DSST");
+      timespec times[] = {{time, 0}, {time, 0}};
+      EXPECT(utimensat(AT_FDCWD, dir.c_str(), times, 0) == 0);
+    };
+    EXPECT(find().empty() && reads == 0);
+    save("quick", 100);
+    save("slot7", 110);
+    save("slot8", 120, false);
+    save("slot99", 130);
+    save("slot100", 140);
+    save("slot7.tmp", 150);
+    const auto pin = find();
+    EXPECT(pin.starts_with("slot7|110|") && reads == 2);
+    EXPECT(rename((root + "/quick").c_str(), (root + "/previous").c_str()) == 0);
+    save("quick", 160);
+    EXPECT(find().starts_with("quick|160|") && find(pin) == pin);
+    EXPECT(truncate((root + "/slot7/guest.bin").c_str(), 1) == 0 && find(pin).empty());
+    save("slot1.old", 170);
+    EXPECT(find().starts_with("slot1.old|170|"));
+    for (int i = 2; i < 99; ++i)
+      if (i != 7 && i != 8) save("slot" + std::to_string(i), 200 + i);
+    reads = 0;
+    EXPECT(find().starts_with("slot98|298|") && reads == 1);
+    EXPECT(resume_state::latest(root.c_str(), "", [](const auto&) { return false; }).empty());
+  }
   {  // the list: starts at Resume, wraps both ways
     State s = opened();
     EXPECT(s.sel == kResume);

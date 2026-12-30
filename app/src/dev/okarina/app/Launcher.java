@@ -31,7 +31,7 @@ final class Launcher {
     private static native void paint(Bitmap target, boolean top, String label, String[] guide,
                                      String[] home, int language, boolean card, boolean autostart,
                                      int paused, int percent, int cursor, int phase, int done,
-                                     int total, long elapsed, int finish, int[] rows);
+                                     int total, long elapsed, int finish, int[] rows, String picture);
 
     private final Main app;
     private final SharedPreferences prefs;
@@ -48,6 +48,8 @@ final class Launcher {
     private boolean automatic, folderUnavailable, waitingForRom;
     private boolean card, autostart;
     private String lastSave = "";
+    private File states;
+    private String picture;
     private File importRoot;
     private String[] guide, home;
     private SharedFolder.Volumes volumes;
@@ -114,7 +116,7 @@ final class Launcher {
             String text = waiting ? label + "...".substring(0, 1 + (int)(now / 400 % 3)) : label;
             paint(frame, top, text, top ? guide : null, home, language, card, autostart, paused,
                     importPercent, row, phase, done, total, now - opened,
-                    finished < 0 ? -1 : (int)(now - finished), rows);
+                    finished < 0 ? -1 : (int)(now - finished), rows, top ? picture : null);
             canvas.drawBitmap(frame, 0, 0, null);
             if (phase >= 0) postInvalidateDelayed(40);
             else if (waiting) postInvalidateDelayed(400);
@@ -240,6 +242,7 @@ final class Launcher {
         importPercent = -1;
         checkingGame = installing = false;
         guide = home = null;
+        picture = null;
         waitingForRom = false;
         actions = "";
         items.clear();
@@ -473,6 +476,8 @@ final class Launcher {
             final String sourceRegion = candidateRegion;
             final String last = refusal, fileName = invalid;
             final String saved = title == null ? "" : lastSave(folder);
+            final File slots = new File(folder, "states");
+            final boolean offer = title != null && hasStates(slots);
             app.runOnUiThread(() -> {
                 if (app.isDestroyed() || app.isFinishing()) return;
                 files.clear();
@@ -484,6 +489,7 @@ final class Launcher {
                 repairSource = source;
                 repairRegion = sourceRegion;
                 lastSave = saved;
+                states = offer ? slots : null;
                 selected = 0;
                 folderUnavailable = names == null;
                 invalidName = fileName;
@@ -686,6 +692,84 @@ final class Launcher {
         return words("Play", "Spielen", "Jouer", "Jugar", "Gioca");
     }
 
+    // Listing names keeps Play and the countdown independent of state file sizes.
+    private static boolean hasStates(File dir) {
+        try {
+            if (Files.isSymbolicLink(dir.toPath())) return false;
+            String[] names = dir.list();
+            if (names != null) {
+                for (String name : names)
+                    if (name.matches("(quick|slot[1-9][0-9]?)(\\.old)?")
+                            && Files.isDirectory(new File(dir, name).toPath(), LinkOption.NOFOLLOW_LINKS))
+                        return true;
+            }
+        } catch (SecurityException unavailable) {
+            return false;
+        }
+        return false;
+    }
+
+    private String continueLabel() {
+        return words("Continue", "Fortsetzen", "Continuer", "Continuar", "Continua");
+    }
+
+    private void checkState(String pin) {
+        reset();
+        checkingGame = true;
+        back = () -> {
+            verification.interrupt();
+            verification = null;
+            showHome();
+        };
+        item(cancelLabel(), back);
+        show(words("Checking state", "Prüfe Speicherpunkt", "Vérification de la sauvegarde",
+                   "Verificando estado", "Verifica stato"));
+        verification = new Thread(() -> {
+            Thread worker = Thread.currentThread();
+            String result = app.checkState(pin);
+            app.runOnUiThread(() -> {
+                if (verification != worker || app.isDestroyed() || app.isFinishing()) return;
+                verification = null;
+                if (worker.isInterrupted() || !app.isResumedForLauncher()) showHome();
+                else stateResult(pin, result);
+            });
+        }, "state-check");
+        verification.start();
+    }
+
+    private void stateResult(String pin, String token) {
+        reset();
+        if (token.isEmpty() || (!pin.isEmpty() && !token.equals(pin))) {
+            item(playLabel(), () -> app.launchChoice(null));
+            backItem(this::showHome);
+            String reason = pin.isEmpty()
+                    ? words("No compatible state", "Kein passender Speicherpunkt",
+                            "Aucune sauvegarde compatible", "No hay estados compatibles",
+                            "Nessuno stato compatibile")
+                    : words("Cannot resume this state", "Speicherpunkt nicht mehr verfügbar",
+                            "Reprise impossible", "No se puede continuar", "Impossibile continuare");
+            show(reason + "\n" + words("Check the game, resolution and saves.",
+                    "Prüfe Spiel, Auflösung und Spielstände.", "Vérifiez le jeu, la résolution et les sauvegardes.",
+                    "Revisa el juego, la resolución y las partidas.", "Verifica gioco, risoluzione e salvataggi."));
+            return;
+        }
+        String[] parts = token.split("\\|", 3);
+        if (!pin.isEmpty()) {
+            app.resumeState(parts[0]);
+            return;
+        }
+        String name = parts[0].replace(".old", "");
+        String slot = name.equals("quick") ? "Quick"
+                : words("Slot", "Platz", "Emplacement", "Ranura", "Slot") + " " + name.substring(4);
+        String time = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ROOT)
+                .withZone(ZoneId.systemDefault()).format(Instant.ofEpochSecond(Long.parseLong(parts[1])));
+        picture = new File(new File(states, parts[0]), "picture.ppm").getPath();
+        item(continueLabel(), () -> checkState(token));
+        item(playLabel(), () -> app.launchChoice(null));
+        backItem(this::showHome);
+        show(regions.get(0) + "   /   " + slot + "   /   " + time);
+    }
+
     private void showHome() {
         update = null;
         if (home == null) opened = pausedAt = SystemClock.uptimeMillis();
@@ -695,6 +779,7 @@ final class Launcher {
         selected = 0;
         home = new String[] {model, installedVersion, regions.get(0), lastSave};
         item(playLabel(), () -> app.launchChoice(null));
+        if (states != null) item(continueLabel(), () -> checkState(""));
         item(words("Options", "Optionen", "Options", "Opciones", "Opzioni"), this::menu);
         backItem(app::finish);
         show("");

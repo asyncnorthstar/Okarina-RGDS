@@ -16,27 +16,28 @@ struct PanelState {
   uint8_t crop[2][slots]{}; // 0 full, 1 first half, 2 average adjacent samples
   std::vector<Debt> ranges;
 
-  static uint32_t bytes(int i) {
-    return PanelWidth(i) * PanelHeight(i) * 4;
+  static uint32_t bytes(int i, const PanelSizes& layout = panel_sizes) {
+    return layout.width[i] * layout.height[i] * 4;
   }
   // Existing 2x and 3x records are distinguished by their payload sizes.
   // Other layouts need an explicit shape, including ones with equal areas.
-  static bool explicit_size() {
-    int k = PanelWidth(0) / 240;
-    return (k != 2 && k != 3) || PanelWidth(0) != k * 240 || PanelWidth(1) != k * 240 ||
-           PanelHeight(0) != k * 400 || PanelHeight(1) != k * 320;
+  static bool explicit_size(const PanelSizes& layout = panel_sizes) {
+    int k = layout.width[0] / 240;
+    return (k != 2 && k != 3) || layout.width[0] != k * 240 || layout.width[1] != k * 240 ||
+           layout.height[0] != k * 400 || layout.height[1] != k * 320;
   }
   static constexpr uint32_t shape_flag = 1u << 31;
-  static bool shape(FILE *f, bool save) {
-    uint32_t sizes[] = {unsigned(PanelWidth(0)), unsigned(PanelHeight(0)),
-                        unsigned(PanelWidth(1)), unsigned(PanelHeight(1)), unsigned(PanelUnscaled)};
+  static bool shape(FILE *f, bool save, const PanelSizes& layout = panel_sizes) {
+    uint32_t sizes[] = {unsigned(layout.width[0]), unsigned(layout.height[0]),
+                        unsigned(layout.width[1]), unsigned(layout.height[1]), unsigned(layout.unscaled)};
     if (save) return fwrite(sizes, 4, 5, f) == 5;
     uint32_t saved[5];
     return fread(saved, 4, 5, f) == 5 && std::equal(saved, saved + 5, sizes);
   }
   static constexpr uint32_t max_ranges = 65536;
-  uint32_t size() const {
-    return 12 + (explicit_size() ? 20 : 0) + count[0] * (8 + bytes(0)) + count[1] * (8 + bytes(1)) + ranges.size() * 28;
+  uint32_t size(const PanelSizes& layout = panel_sizes) const {
+    return 12 + (explicit_size(layout) ? 20 : 0) + count[0] * (8 + bytes(0, layout))
+           + count[1] * (8 + bytes(1, layout)) + ranges.size() * 28;
   }
   bool valid(const uint32_t screens[4]) const {
     for (int i = 0; i < 2; ++i) {
@@ -81,22 +82,24 @@ struct PanelState {
 
   // Preflight reads every byte without touching live GPU resources.
   template<class Mapped, class Pixels>
-  bool read(FILE *f, uint32_t n, const uint32_t screens[4], Mapped mapped, Pixels pixels) {
+  bool read(FILE *f, uint32_t n, const uint32_t screens[4], Mapped mapped, Pixels pixels,
+            const PanelSizes& layout = panel_sizes) {
     uint32_t nr;
     if (fread(count, 4, 2, f) != 2 || fread(&nr, 4, 1, f) != 1 ||
-        count[0] > slots || count[1] > slots || bool(nr & shape_flag) != explicit_size()) return false;
+        count[0] > slots || count[1] > slots || bool(nr & shape_flag) != explicit_size(layout)) return false;
     nr &= ~shape_flag;
-    if (nr > max_ranges || (explicit_size() && !shape(f, false))) return false;
+    if (nr > max_ranges || (explicit_size(layout) && !shape(f, false, layout))) return false;
     ranges.resize(nr);
-    if (size() != n) return false;
+    if (size(layout) != n) return false;
     for (int i = 0; i < 2; ++i)
       for (unsigned j = 0; j < count[i]; ++j) {
         uint32_t slot[2];
-        if (fread(slot, 4, 2, f) != 2 || slot[1] > (panel_halves(i) ? 2u : 1u) ||
+        if (fread(slot, 4, 2, f) != 2 ||
+            slot[1] > (panel_halves(i, layout.width[i], layout.height[i]) ? 2u : 1u) ||
             !mapped(slot[0], 240 * (i ? 320 : 400) * 3)) return false;
         address[i][j] = slot[0];
         crop[i][j] = slot[1];
-        if (!pixels(i, j, bytes(i))) return false;
+        if (!pixels(i, j, bytes(i, layout))) return false;
       }
     for (auto &d : ranges) {
       uint32_t row[7];

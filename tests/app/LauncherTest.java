@@ -44,6 +44,13 @@ final class Main extends android.content.Context {
     final Thread uiThread = Thread.currentThread();
     int launches, cancellations, exits, storage, pickers;
     File expectedImport;
+    String offer = "", resumed, checked;
+    String checkState(String pin) {
+        assert Thread.currentThread() != uiThread;
+        checked = pin;
+        return offer;
+    }
+    void resumeState(String name) { resumed = name; }
     void launchChoice(File file) {
         assert java.util.Objects.equals(file, expectedImport) : "unexpected launch: " + file;
         expectedImport = null;
@@ -491,6 +498,48 @@ public final class LauncherTest {
         assert !label(bottom).contains("Play") : "unverified game offered";
     }
 
+    private void continueState(File folder) throws Exception {
+        GameStore store = new GameStore(folder);
+        File slot = new File(folder, "states/slot7");
+        Files.createDirectories(slot.toPath());
+        launcher.open(folder, store, true, false);
+        app.nextCallback(); // scan
+        assert label(bottom).equals("Play\nContinue\nOptions\nBack") && cursor() == 0;
+        top.timer.run();
+        app.nextCallback(); // late update response must not start Continue
+        assert app.launches == 1 && app.checked == null && app.resumed == null;
+        launcher.open(folder, store, true, false);
+        app.nextCallback(); // scan
+        app.nextCallback(); // automatic update check
+        app.offer = "slot7|1735732800|original";
+        warning();
+        app.nextCallback();
+        assert label(top).contains("Slot 7") && label(top).contains("2025-01-");
+        assert label(bottom).equals("Continue\nPlay\nBack") && app.checked.isEmpty();
+        assert field("picture").equals(new File(slot, "picture.ppm").getPath());
+        app.offer = "";
+        press(Input.A);
+        app.nextCallback();
+        assert app.checked.equals("slot7|1735732800|original") && app.resumed == null;
+        assert label(top).contains("Cannot resume") && field("picture") == null;
+        press(Input.A);
+        assert app.launches == 2;
+        launcher.open(folder, store, true, false);
+        app.nextCallback(); // scan
+        app.nextCallback(); // automatic update check
+        app.offer = "quick|1735732801|new";
+        warning();
+        app.nextCallback();
+        assert label(top).contains("Quick");
+        press(Input.B);
+        assert cursor() == 0 && top.timer == null && field("picture") == null;
+        warning();
+        app.nextCallback();
+        press(Input.A);
+        app.nextCallback();
+        assert app.checked.equals(app.offer) && app.resumed.equals("quick");
+    }
+
     private void home(File folder) throws Exception {
         launcher.open(folder, null, false, false);
         app.nextCallback();
@@ -855,6 +904,7 @@ public final class LauncherTest {
         new LauncherTest().back(new File(args[0], "empty"));
         new LauncherTest().storage(new File(args[0], "empty"));
         new LauncherTest().updates(new File(args[0], "empty"));
+        new LauncherTest().continueState(new File(args[0], "resume"));
         System.out.println("PASS launcher gestures");
     }
 }

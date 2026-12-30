@@ -32,6 +32,7 @@
 #include <mutex>
 
 #include "app_core.h"
+#include "resume.h"
 #include "app_log.h"
 #include "audio_linux.h"
 #include "cli.h"
@@ -119,7 +120,7 @@ int main(int argc, char** argv) {
     setenv("PAN_MESA_DEBUG", o.pan_debug, 1);
     LOG("okarina-linux: PAN_MESA_DEBUG=%s (--pan-debug)", o.pan_debug);
   }
-  if (o.files != nullptr) {
+  if (o.files != nullptr && !o.check_state) {
     char cache[1100], note[1300];
     const int m = cli::mesa_cache(o.files, getenv("MESA_SHADER_CACHE_DIR"), cache, sizeof cache,
                                   note, sizeof note);
@@ -156,6 +157,45 @@ int main(int argc, char** argv) {
     }
     printf("key=%s\n", message::key_name(key));
     return r == 1 ? 0 : 3;
+  }
+  char source[1024];
+  // The in-game menu's settings (menu.h, <files>/settings.txt): the top screen's size unless the
+  // command line gives one (--native or --render), and the counter when the file has it on. The core reads the rest (the stick's dead zone) itself.
+  menu::Settings chosen;
+  char settings[1200];
+  snprintf(settings, sizeof settings, "%s/settings.txt", o.files);
+  const bool have_settings = menu::load(settings, &chosen);
+  if (have_settings) {
+    if (o.native < 0 && o.render[0] == 0) {
+      const menu::Render& r = menu::kRenderList[chosen.render];
+      o.native = r.native;
+      for (int i = 0; i < 4; ++i) o.render[i] = r.render[i];
+    }
+    LOG("okarina-linux: %s: top screen %s, counter %d, dead zone %d %%, language %s", settings,
+        menu::kRenderList[chosen.render].name, chosen.counter,
+        chosen.dead_zone, menu::language_name(chosen.language));
+  }
+  core::Start a = cli::start(o, source, sizeof source);
+  a.vulkan = 1;
+  if (a.native_res < 0) a.native_res = 2;
+  if (have_settings && chosen.counter != 0) a.counter_on = 1;
+  const uint32_t panel_w[2] = {panels[0].width, panels[1].width},
+                 panel_h[2] = {panels[0].height, panels[1].height};
+  cli::screens(&a, o, panel_w, panel_h);
+  if (o.check_state) {
+    kms::device_close(g_device);
+#ifdef PLUS_VULKAN
+    const std::string files(o.files);
+    const auto token = resume_state::select(files + "/states", o.libs, files + "/" + o.image,
+        o.romfs[0] == '/' ? o.romfs : files + "/" + o.romfs, files + "/" + o.save,
+        a.native_res, a.screen_w, a.screen_h, strcmp(o.check_state, "latest") ? o.check_state : "");
+    if (token.empty()) return 1;
+    puts(token.c_str());
+    return 0;
+#else
+    LOG("FAIL --check-state requires the Vulkan player");
+    return 1;
+#endif
   }
   struct sigaction sa = {};
   sa.sa_handler = on_signal;
@@ -206,30 +246,6 @@ int main(int argc, char** argv) {
   linux_platform::open(kms::ops(g_device), panels, o.flip);
   audio::configure(pcm::alsa(), o.audio_device,
                    (unsigned long)o.audio_buffer_ms * audio::kRate / 1000);
-  char source[1024];
-  // The in-game menu's settings (menu.h, <files>/settings.txt): the top screen's size unless the
-  // command line gives one (--native or --render), and the counter when the file has it on. The core reads the rest (the stick's dead zone) itself.
-  menu::Settings chosen;
-  char settings[1200];
-  snprintf(settings, sizeof settings, "%s/settings.txt", o.files);
-  const bool have_settings = menu::load(settings, &chosen);
-  if (have_settings) {
-    if (o.native < 0 && o.render[0] == 0) {
-      const menu::Render& r = menu::kRenderList[chosen.render];
-      o.native = r.native;
-      for (int i = 0; i < 4; ++i) o.render[i] = r.render[i];
-    }
-    LOG("okarina-linux: %s: top screen %s, counter %d, dead zone %d %%, language %s", settings,
-        menu::kRenderList[chosen.render].name, chosen.counter,
-        chosen.dead_zone, menu::language_name(chosen.language));
-  }
-  core::Start a = cli::start(o, source, sizeof source);
-  a.vulkan = 1;
-  if (a.native_res < 0) a.native_res = 2;
-  if (have_settings && chosen.counter != 0) a.counter_on = 1;
-  const uint32_t panel_w[2] = {panels[0].width, panels[1].width},
-                 panel_h[2] = {panels[0].height, panels[1].height};
-  cli::screens(&a, o, panel_w, panel_h);
   if (o.interactive() && reader.quick_controls()) a.quick_prompt = quick_prompt;
   const uint64_t id = core::start(a);
   if (id == 0) {

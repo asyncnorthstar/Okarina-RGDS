@@ -8,7 +8,7 @@
 # build it does not know: okarina-import's one line) is named on the panels with the reason until
 # a key is pressed (okarina-linux --message): BananaOS's menu shows nothing a
 # program prints.
-#   run.sh DUMP
+#   run.sh DUMP [confirmed state]
 here=$(cd "$(dirname "$0")" && pwd) || exit 1
 mkdir -p "$here/logs" || exit 1
 log="$here/logs/okarina-$(date +%Y%m%d-%H%M%S).log"
@@ -63,6 +63,7 @@ fi
 # Replay options can select another files directory. Use it for the
 # catalogue and both caches too. Leave display defaults to the player.
 dump=$1
+resume=$2
 files=$dir
 set -f
 # shellcheck disable=SC2086
@@ -86,6 +87,14 @@ case "$files" in
     cmp -s "$files/code.elf" "$dir/code.elf" ||
       refuse "The replay code does not match this game. Start again." "$dump" ;;
 esac
+if [ -n "$resume" ]; then
+  case "${resume%.old}" in
+    quick|slot[1-9]|slot[1-9][0-9]) ;;
+    *) refuse "Invalid state name." "$dump" ;;
+  esac
+  [ "$files" = "$dir" ] || refuse "The state belongs to another game folder." "$dump"
+  extra="$extra --state $resume"
+fi
 echo "okarina: Vulkan (PanVK)" >&2
 # shellcheck disable=SC2086
 sh "$here/vulkan/launch.sh" "$here" "$here/vulkan" "$files" --romfs "$romfs" $extra

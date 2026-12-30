@@ -540,6 +540,7 @@ int main(int argc, char** argv) {
   bool live_lists = false;
   bool svc_trace = false;
   const char* state_load_dir = nullptr;
+  const char* state_check_dir = nullptr;
   bool state_saves = false;
   bool state_part = false;
   const char* record_path = nullptr;
@@ -558,6 +559,8 @@ int main(int argc, char** argv) {
       }
     } else if (strcmp(argv[i], "--state-load") == 0 && state_load_dir == nullptr) {
       state_load_dir = argv[i + 1];
+    } else if (strcmp(argv[i], "--state-check") == 0 && !state_check_dir) {
+      state_check_dir = argv[i + 1];
     } else if (strcmp(argv[i], "--state-saves") == 0 && !state_saves) {
       state_saves = true;
       if (!state_saves_set(argv[i + 1], &why)) {
@@ -665,6 +668,8 @@ int main(int argc, char** argv) {
   }
   // An "@ romfs" anchor of the script names a file of the RomFS, which --romfs (in
   // any order of the arguments) gives.
+  // The launcher's read-only check takes only the image, RomFS and live save directory.
+  if (state_check_dir && (argc != 8 || !romfs || !save_dir)) usage = true;
   if (!usage && input && record) {
     fprintf(stderr, "guest: FAIL record-input: with --input-script the script is the record\n");
     return 2;
@@ -698,7 +703,7 @@ int main(int argc, char** argv) {
                     "[--frames <n>] [--stop-at-frame <n>] [--input-script <file>] [--capture <dir>] "
                     "[--boundary <file> | --boundary-refs <file>] [--measure <n>] [--audio-out <file.wav>] [--svc-trace <file>] "
                     "[--record-input <file>] [--gx-hash <n>] [--lever <mask>] "
-                    "[--state-save-at <frame> <dir>] [--state-load <dir>] [--state-saves live|copy] "
+                    "[--state-check <dir>] [--state-save-at <frame> <dir>] [--state-load <dir>] [--state-saves live|copy] "
                     "[--state-part-fd <n>] [--title usa|eur|jpn] [--language <code>] [--interp-offer 1] [--boots <n>]\n");
     return 2;
   }
@@ -758,6 +763,14 @@ int main(int argc, char** argv) {
     if (measure) fprintf(stderr, "guest: RomFS warm read %llu bytes\n", (unsigned long long)bytes);
   }
   // With --boundary the app may ask for a save or a load at any pair (boundary.h, "Savestates").
+  if (state_check_dir) {
+    state_image_set(image);
+    if (const char* bad = state_check(state_check_dir)) {
+      fprintf(stderr, "guest: FAIL state-check: %s\n", bad);
+      return 2;
+    }
+    return 0;
+  }
   if (state_save_wanted() || state_load_dir != nullptr || boundary != nullptr) state_image_set(image);
   if (!poll_patch(image, title, st.stub_bytes, &why)) {   // no line: the log is the same with it
     fprintf(stderr, "guest: FAIL patch: %s\n", why);

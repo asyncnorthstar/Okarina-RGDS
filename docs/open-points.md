@@ -153,6 +153,11 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
 
 ## Android
 
+- **Continue on RG DDS and SD card.** On RG DS Plus, **Continue** loaded slot 7 at frame 118.
+  On RG DS, it loaded slot 7 at frame 212.
+  Do a test of **Continue** on RG DDS. Do the test again with an SD card on each Android device.
+  Use a different display resolution for the compatibility check.
+
 - **Installation repairs.** Do the [repair and graphics cache tests](experiments/08-boundary-and-app.md#installation-checks-and-repairs)
   on RG DDS with internal storage. Use an SD card on RG DS and RG DDS.
   Remove the card before the check. Put the same card back and select **Refresh**.

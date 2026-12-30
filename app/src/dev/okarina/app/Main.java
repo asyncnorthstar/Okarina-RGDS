@@ -1023,6 +1023,33 @@ public final class Main extends Activity {
         if (importWorker != null) importWorker.interrupt();
     }
 
+    private String pendingState;
+    private static native String findState(String[] paths, Thread worker, int resolution,
+                                           int tw, int th, int bw, int bh);
+
+    String checkState(String pin) {
+        try {
+            if (!sameStorage()) return "";
+            String romfs = importedRomfs();
+            if (romfs == null) return "";
+            int resolution = Launcher.displaySettings(new File(runtimeFiles(), "settings.txt").getPath(),
+                                                      Settings.rgDds(panelSize))[0];
+            String[] paths = {sharedStates().getPath(), getApplicationInfo().nativeLibraryDir,
+                    new File(gameDir(), "code.elf").getPath(), romfs, sharedSaves().getPath(), pin};
+            String token = findState(paths, Thread.currentThread(), resolution, panelSize[0][0], panelSize[0][1],
+                                     panelSize[1][0], panelSize[1][1]);
+            if (token != null && sameStorage()) return token;
+        } catch (IOException | SecurityException e) {
+            Log.w(TAG, "Cannot check state", e);
+        }
+        return "";
+    }
+
+    void resumeState(String name) {
+        pendingState = name;
+        launchChoice(null);
+    }
+
     void launchChoice(File rom) {
         if (rom != null) {
             startImport(rom);
@@ -1419,6 +1446,8 @@ public final class Main extends Activity {
     }
 
     private void startRun() {
+        final String state = pendingState;
+        pendingState = null;
         final Intent i = getIntent();
         final Settings cfg;
         String image = text(i, "image", ""), romfs = text(i, "romfs", ""), apkRomfs = "";
@@ -1534,7 +1563,7 @@ public final class Main extends Activity {
               romfs, text(i, "save", "save"), text(i, "input", ""),
               text(i, "fault", ""), i.getIntExtra("quiet", 5000), i.getIntExtra("skip", SKIP),
               cfg.get("counter"), i.getIntExtra("place", PLACE),
-              cfg.forStart("lever"), cfg.forStart("native"), text(i, "state", ""),
+              cfg.forStart("lever"), cfg.forStart("native"), state == null ? text(i, "state", "") : state,
               cfg.get("gyro"), cfg.get("gyrosens"), cfg.get("gyroinvert"), apkRomfs,
               getApplicationInfo().sourceDir, sharedSave, gameRomfs,
               text(i, "language", Settings.languageCode(cfg.get("lang"),

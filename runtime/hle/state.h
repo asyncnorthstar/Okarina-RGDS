@@ -142,6 +142,8 @@ uint64_t state_image_hash(const Image& image);
 bool state_part_set(const char* fd, const char** why);
 // After protect_image(), before the game starts, when either switch is given: the image's hash.
 void state_image_set(const Image& image);
+// Check the guest records and live saves without recovering or loading the slot.
+const char* state_check(const char* dir);
 // --state-load <dir>: replace the process by the state. false: why (nothing of the guest ran).
 // frames: --capture or --boundary is given, so the state must hold the frame records' part
 // (CAPTURE, SHADOW), which then becomes capture.cpp's before capture_set/capture_boundary_set.

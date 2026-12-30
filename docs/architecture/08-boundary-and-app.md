@@ -629,6 +629,14 @@ also pause the countdown. **Back** is the last row in **Options**.
 When you go back from **Options**, automatic start stays paused.
 On Android, this also cancels the selection of a replacement ROM.
 
+If the launcher finds a slot directory, it shows **Continue**.
+[State selection](../../app/jni/resume.h) starts when the player selects **Continue**.
+The launcher first examines the slot that changed last.
+It uses the guest for the device and the selected display resolution.
+Before a load, the launcher examines the same slot again.
+If the state is not compatible, the player can select **Play** or **Back**.
+See [Save states](../savestate.md#in-the-app-appjniappcpp-appjnimenuh).
+
 Android keeps the **Automatic start** setting in the `autostart`
 preference. BananaOS uses `launcher-autostart`.
 With **Off**, the launcher waits for input and does not start the
