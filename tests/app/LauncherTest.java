@@ -42,7 +42,7 @@ final class Main extends android.content.Context {
     void startActivityForResult(android.content.Intent intent, int request) { throw new AssertionError(); }
     void startActivity(android.content.Intent intent) { throw new AssertionError(); }
     final Thread uiThread = Thread.currentThread();
-    int launches, cancellations, exits, storage;
+    int launches, cancellations, exits, storage, pickers;
     File expectedImport;
     void launchChoice(File file) {
         assert java.util.Objects.equals(file, expectedImport) : "unexpected launch: " + file;
@@ -56,6 +56,7 @@ final class Main extends android.content.Context {
     File getFilesDir() { return new File("."); }
     Runnable rescan = () -> { throw new AssertionError("unexpected rescan"); };
     void scanAgain() { rescan.run(); }
+    void chooseRom() { pickers++; }
     void chooseStorage() { storage++; }
     void finish() { exits++; }
     void cancelImport() { cancellations++; }
@@ -263,10 +264,124 @@ public final class LauncherTest {
         var menu = Launcher.class.getDeclaredMethod("menu");
         menu.setAccessible(true);
         menu.invoke(launcher);
-        assert label(bottom).startsWith("Install & Play\nGame");
+        assert label(bottom).startsWith("Install & Play\nGame  1/2\nChoose ROM\n");
         app.expectedImport = rom;
         press(Input.A);
         assert app.launches == 1 : "first install asked for confirmation";
+    }
+
+    private void documentInstall(File folder) throws Exception {
+        launcher.open(folder, null, false);
+        app.nextCallback();
+        String guide = label(bottom);
+        assert guide.startsWith("Search again\nChoose ROM\n") && launcher.waitingForRom();
+        tap(220);
+        assert app.pickers == 1 && !launcher.waitingForRom() : "resume would rescan during the picker";
+        launcher.documentCancelled();
+        assert label(bottom).equals(guide) && launcher.waitingForRom() && app.launches == 0;
+
+        press(Input.DOWN);
+        press(Input.A);
+        assert app.pickers == 2;
+        int[] cancelled = {0}, installed = {0};
+        launcher.readingRom(() -> cancelled[0]++);
+        assert label(bottom).equals("Cancel") && !launcher.waitingForRom();
+        assert launcher.goBack() && cancelled[0] == 1 : "system Back must cancel the read";
+        launcher.documentCancelled();
+        tap(220);
+        launcher.readingRom(() -> cancelled[0]++);
+        key(ACTION_DOWN, Input.A);
+        launcher.documentPreview("download.3ds", "EUR", () -> installed[0]++);
+        key(ACTION_UP, Input.A);
+        assert cancelled[0] == 1 && installed[0] == 0 : "held Cancel crossed the preview";
+        assert label(bottom).equals("Install & Play\nBack") && !launcher.waitingForRom();
+        String preview = label(top);
+        assert preview.contains("download.3ds") && preview.contains("EUR")
+                && preview.contains("Internal storage") && preview.contains("510 MB");
+        press(Input.A);
+        assert installed[0] == 1 && app.launches == 0 : "first document install must use the chosen source";
+    }
+
+    private void documentReplacement(File folder) throws Exception {
+        var prefs = (android.content.SharedPreferences)field("prefs");
+        prefs.edit().putString("volume", "SD1").putString("name.SD1", "current.cci")
+                .putString("region.SD1", "USA").apply();
+        launcher.open(folder, new GameStore(folder), true);
+        app.nextCallback();
+        app.nextCallback();
+        File scanned = new File(folder, "folder.3ds");
+        addRom(scanned, "JPN");
+        tap(220); // Options
+        tap(220); // Game
+        tap(300); // Choose ROM
+        assert app.pickers == 1 && top.timer == null;
+        int[] installed = {0};
+        Runnable install = () -> installed[0]++;
+        launcher.documentPreview("download.cci", "EUR", install);
+        String preview = label(top);
+        assert preview.contains("SD card SD1") && preview.contains("500 MB SD") && preview.contains("10 MB internal")
+                && preview.contains("download.cci") && preview.contains("EUR") && !preview.contains("folder.3ds");
+        press(Input.B);
+        assert launcher.matchesSelection(new RomSource(scanned), "JPN") && label(top).contains("folder.3ds")
+                && top.timer == null && installed[0] == 0 : "Back lost the folder selection";
+        tap(300);
+        assert app.pickers == 2;
+        launcher.documentPreview("download.cci", "EUR", install);
+        tap(140);
+        assert cursor() == 0 && label(bottom).equals("Cancel\nReplace & Play");
+        assert label(top).contains("USA\ncurrent.cci") && label(top).contains("EUR\ndownload.cci")
+                && label(top).contains("SD card SD1") && !label(top).contains("JPN");
+        tap(140); // Repeating Install must cancel.
+        assert label(top).contains("download.cci") && label(bottom).equals("Install & Play\nBack")
+                && installed[0] == 0;
+        press(Input.A);
+        press(Input.DOWN);
+        press(Input.A);
+        assert installed[0] == 1 && app.launches == 0 : "replacement must import only the chosen document";
+    }
+
+    private void recreatedPicker(File folder, boolean installed) throws Exception {
+        int[] installs = {0};
+        launcher.afterDocumentScan(() ->
+                launcher.documentPreview("picked.3ds", "EUR", () -> installs[0]++));
+        launcher.open(folder, installed ? new GameStore(folder) : null, false);
+        app.nextCallback();
+        assert label(top).contains("picked.3ds") && top.timer == null && !(boolean)field("automatic")
+                && !launcher.waitingForRom();
+        press(Input.A);
+        if (installed) {
+            assert installs[0] == 0 && label(bottom).equals("Cancel\nReplace & Play")
+                    : "picker result bypassed the recovered installation";
+        } else assert installs[0] == 1;
+        assert app.launches == 0 && top.timer == null;
+
+        // A later scan must not reopen an already handled picker result.
+        launcher.open(folder, null, false);
+        app.nextCallback();
+        assert launcher.waitingForRom() && label(bottom).startsWith("Search again");
+    }
+
+    private void documentErrors(File folder) throws Exception {
+        launcher.open(folder, null, false);
+        app.nextCallback();
+        int requests = 0;
+        for (String kind : new String[]{"not_card", "unreadable", "revision", "picker", "verif"}) {
+            tap(220);
+            requests++;
+            assert app.pickers == requests && !launcher.waitingForRom();
+            launcher.refusal(kind, folder, false);
+            String message = label(top);
+            if (kind.equals("not_card")) assert message.contains(".cci") && message.contains(".3ds") : message;
+            if (kind.equals("unreadable")) assert message.contains("read") : message;
+            if (kind.equals("revision")) assert message.contains("revision") : message;
+            if (kind.equals("picker")) assert message.contains("folder") : message;
+            if (kind.equals("verif")) assert message.contains("damaged") : message;
+            assert label(bottom).startsWith("Search again\nChoose ROM\n") && !label(bottom).contains("Play");
+        }
+        boolean[] rescanned = {false};
+        app.rescan = () -> rescanned[0] = true;
+        tap(140); // Search again still scans the folder.
+        assert rescanned[0] && app.pickers == requests && app.launches == 0 && app.exits == 0;
     }
 
     private void replacement(File folder, boolean card) throws Exception {
@@ -295,7 +410,8 @@ public final class LauncherTest {
         assert message.contains(card ? "SD card SD1" : "Internal storage");
         assert message.contains("USA\n" + (card ? "installed-on-card.cci" : "current.cci"))
                 && message.contains("EUR\nreplacement.3ds") && message.contains("previous ROM");
-        assert launcher.matchesSelection(other, "EUR") && !launcher.matchesSelection(other, "JPN");
+        RomSource chosen = new RomSource(other);
+        assert launcher.matchesSelection(chosen, "EUR") && !launcher.matchesSelection(chosen, "JPN");
         tap(140);
         assert label(bottom).startsWith("Install & Play") && app.launches == 0 : "repeated tap";
         press(Input.A);
@@ -365,11 +481,11 @@ public final class LauncherTest {
         start.run(); // even a late callback must not offer an update
         assert cursor() == 1 && label(bottom).equals(controls);
         press(Input.A);
-        assert field("home") == null && label(bottom).equals("Play\nStorage\nLanguage\nCheck for updates\nBack");
+        assert field("home") == null && label(bottom).equals("Play\nChoose ROM\nStorage\nLanguage\nCheck for updates\nBack");
         assert rows[1] == 0 : "old layout still active before the first draw";
         SystemClock.now = 7000;
         press(Input.UP);
-        assert cursor() == 4;
+        assert cursor() == 5;
         press(Input.A);
         assert label(bottom).equals(controls) && top.timer == null && app.exits == 0;
         assert (long)field("pausedAt") == SystemClock.now : "paused hint started before returning";
@@ -389,12 +505,12 @@ public final class LauncherTest {
         press(Input.A);
         assert cursor() == 1 && label(bottom).contains("1/2");
         press(Input.A);
-        tap(540); // Back
+        tap(620); // Back
         tap(140);
         assert app.launches == 1 && app.exits == 0 : "Back failed to restore the installed game";
         tap(220);
-        tap(380); // Language
-        assert label(bottom).contains("Sprache") && cursor() == 3;
+        tap(460); // Language
+        assert label(bottom).contains("Sprache") && cursor() == 4;
         press(Input.UP);
         press(Input.A);
         assert app.storage == 1;
@@ -427,7 +543,7 @@ public final class LauncherTest {
         bottom.onWindowFocusChanged(false);
         bottom.onWindowFocusChanged(true);
         hats(-1, 0);
-        assert cursor() == 3;
+        assert cursor() == 4;
         press(Input.B);
         assert top.timer == null && label(bottom).equals("Play\nOptions\nBack");
         press(Input.UP);
@@ -462,7 +578,7 @@ public final class LauncherTest {
         app.nextCallback();
         app.nextCallback();
         tap(220); // Options
-        tap(220); // Storage
+        tap(300); // Storage
         assert app.storage == 1;
         launcher.locations(volumes, true);
         assert label(bottom).equals("Confirm\nStorage\nRefresh\nLanguage\nBack");
@@ -559,6 +675,11 @@ public final class LauncherTest {
         java.util.Locale.setDefault(java.util.Locale.ENGLISH);
         new LauncherTest().run(File.createTempFile("source", ".cci", new File(args[0])));
         new LauncherTest().firstInstall(new File(args[0], "empty"));
+        new LauncherTest().documentInstall(new File(args[0], "empty"));
+        new LauncherTest().documentReplacement(new File(args[0], "empty"));
+        new LauncherTest().recreatedPicker(new File(args[0], "empty"), false);
+        new LauncherTest().recreatedPicker(new File(args[0], "empty"), true);
+        new LauncherTest().documentErrors(new File(args[0], "empty"));
         new LauncherTest().replacement(new File(args[0], "empty"), false);
         new LauncherTest().replacement(new File(args[0], "empty"), true);
         new LauncherTest().home(new File(args[0], "empty"));

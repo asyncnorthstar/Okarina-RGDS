@@ -113,6 +113,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.BatteryManager;
 import android.os.Bundle;
+import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
@@ -213,6 +214,8 @@ public final class Main extends Activity {
     // thread of its own). GameImport.parse reads the result. importStop(id)
     // stops import `id` and any earlier one; the progress is the running import's bytes hashed.
     private static native String importGame(String rom, String outDir, String dataDir, long id);
+    private static native String identifyDocument(int fd);
+    private static native String importDocument(int fd, String outDir, String dataDir, long id);
     private static native long importDone();
     private static native long importTotal();
     private static native void importStop(long id);
@@ -743,6 +746,14 @@ public final class Main extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (launcher != null && requestCode == Launcher.INSTALL_ACCESS) launcher.installAccessResult();
+        if (launcher != null && requestCode == CHOOSE_ROM) {
+            Uri uri = resultCode == RESULT_OK && data != null ? data.getData() : null;
+            if (store == null) {
+                // Android recreated the activity while DocumentsUI was open.
+                // Recover the selected volume before offering to replace anything.
+                launcher.afterDocumentScan(() -> documentResult(uri));
+            } else documentResult(uri);
+        }
     }
 
     @Override
@@ -943,7 +954,56 @@ public final class Main extends Activity {
         update();
     }
 
+    private static final int CHOOSE_ROM = 702;
+    private CancellationSignal romRead;
+
+    void chooseRom() {
+        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("*/*")
+                .putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivityForResult(pick, CHOOSE_ROM);
+        } catch (android.content.ActivityNotFoundException | SecurityException e) {
+            launcher.refusal("picker", storageRoot(), recoverAfterFailure());
+        }
+    }
+
+    private void documentResult(Uri uri) {
+        if (uri == null) {
+            launcher.documentCancelled();
+            return;
+        }
+        final CancellationSignal cancel = new CancellationSignal();
+        romRead = cancel;
+        launcher.readingRom(() -> {
+            romRead = null;
+            cancel.cancel();
+            launcher.documentCancelled();
+        });
+        new Thread(() -> {
+            RomSource selection;
+            try {
+                selection = RomSource.inspect(getContentResolver(), uri, cancel, Main::identifyDocument);
+            } catch (IOException | RuntimeException e) {
+                // The provider may go away, deny access or cancel a pending request.
+                selection = null;
+            }
+            final RomSource rom = selection;
+            runOnUiThread(() -> {
+                if (romRead != cancel || cancel.isCanceled() || isFinishing() || isDestroyed()) return;
+                romRead = null;
+                String id = rom == null ? "unreadable" : rom.identification;
+                if (!sameStorage()) launcher.refusal("write", storageRoot(), false);
+                else if (!Launcher.supported(id)) launcher.refusal(id, storageRoot(), recoverAfterFailure());
+                else launcher.documentPreview(rom.name, id, () -> startImport(rom));
+            });
+        }, "rom-headers").start();
+    }
+
     void cancelImport() {
+        if (romRead != null) romRead.cancel();
         if (importId != 0) {
             importCancelled = true;
             importStop(importId);
@@ -990,9 +1050,13 @@ public final class Main extends Activity {
     }
 
     private void startImport(File rom) {
+        startImport(new RomSource(rom));
+    }
+
+    private void startImport(RomSource rom) {
         importCancelled = false;
         if (launcher != null) launcher.progress(0);
-        else importScreen(GameImport.text("title", de), GameImport.importing(rom.getName(), de));
+        else importScreen(GameImport.text("title", de), GameImport.importing(rom.name, de));
         if (launcher != null && !sameStorage()) {
             importFinished(rom, "write\n0\nstorage unavailable");
             return;
@@ -1031,13 +1095,24 @@ public final class Main extends Activity {
         final boolean standalone = launcher != null;
         final long id = IMPORT_IDS.incrementAndGet();
         importId = id;
+        final CancellationSignal cancel = new CancellationSignal();
+        romRead = cancel;
         final String out = dir.getPath(), data = importData.getPath();
         importWorker = new Thread(() -> {
-            GameStore.Original source = standalone ? GameStore.Original.capture(rom) : null;
-            runOnUiThread(() -> {
-                if (!isDestroyed() && importId == id) poll.postDelayed(importPoll, 200);
-            });
-            final String result = importGame(rom.getPath(), out, data, id);
+            GameStore.Original source = standalone && rom.file != null
+                    ? GameStore.Original.capture(rom.file) : null;
+            String outcome;
+            try {
+                outcome = rom.read(getContentResolver(), cancel, (path, fd) -> {
+                    runOnUiThread(() -> {
+                        if (!isDestroyed() && importId == id) poll.postDelayed(importPoll, 200);
+                    });
+                    return path == null ? importDocument(fd, out, data, id) : importGame(path, out, data, id);
+                });
+            } catch (IOException | RuntimeException e) {
+                outcome = "unreadable\n0\nCannot reopen the selected ROM";
+            }
+            final String result = outcome;
             runOnUiThread(() -> {
                 if (!isDestroyed() && !isFinishing() && importId == id) importFinished(rom, result, source);
             });
@@ -1045,12 +1120,13 @@ public final class Main extends Activity {
         importWorker.start();
     }
 
-    private void importFinished(File rom, String result) {
+    private void importFinished(RomSource rom, String result) {
         importFinished(rom, result, null);
     }
 
-    private void importFinished(File rom, String result, GameStore.Original source) {
+    private void importFinished(RomSource rom, String result, GameStore.Original source) {
         importId = 0;
+        romRead = null;
         importWorker = null;
         poll.removeCallbacks(importPoll);
         final String[] r = GameImport.parse(result);
@@ -1066,7 +1142,7 @@ public final class Main extends Activity {
             try {
                 if (launcher != null) {
                     if (!sameStorage()) throw new IOException("Storage unavailable");
-                    store.stageTitle(rom.getName(), r[2]);
+                    store.stageTitle(rom.name, r[2]);
                 }
                 writeStamp(launcher == null ? gameDir() : store.staging, r[1]);
                 if (launcher != null && !store.publish(source)) {
@@ -1080,7 +1156,7 @@ public final class Main extends Activity {
             }
         }
         if (!r[0].equals("ok")) {
-            Log.i(TAG, "import: refused " + rom.getName() + ": " + r[0] + " " + r[2]);
+            Log.i(TAG, "import: refused " + rom.name + ": " + r[0] + " " + r[2]);
             if (launcher != null) {
                 launcher.refusal(r[0], storageRoot(), recoverAfterFailure());
                 return;
@@ -1091,19 +1167,19 @@ public final class Main extends Activity {
             alertOne.setText(words[0]);
             alertTwo.setText(words[1]);
             alertTwo.setVisibility(words[1].isEmpty() ? View.GONE : View.VISIBLE);
-            alertRom.setText(rom.getName());
+            alertRom.setText(rom.name);
             alertRom.setVisibility(View.VISIBLE);
             importDefault = importButton(GameImport.text("search", de), true, v -> showImport());
             importDefault.requestFocus();
             return;
         }
-        Log.i(TAG, "import: done, " + rom.getName() + " may be deleted");
+        Log.i(TAG, "import: done, " + rom.name);
         if (launcher != null) {
             if (source == null) launchChoice(null);
             else launcher.afterInstall(source, false);
             return;
         }
-        importScreen(GameImport.text("title", de), GameImport.done(rom.getName(), de));
+        importScreen(GameImport.text("title", de), GameImport.done(rom.name, de));
         importDoneMark.setVisibility(View.VISIBLE);
         importDefault = importButton(GameImport.text("play", de), true, v -> {
             importing = false;

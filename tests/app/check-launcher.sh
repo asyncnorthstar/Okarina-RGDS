@@ -21,7 +21,79 @@ public class PackageManager {
 }
 JAVA
 echo 'package android.content; public class Intent { public Intent(String action, android.net.Uri uri) {} }' >"$out/Intent.java"
-echo 'package android.net; public class Uri { public static Uri parse(String value) { throw new AssertionError(); } }' >"$out/Uri.java"
+cat >"$out/Uri.java" <<'JAVA'
+package android.net;
+public class Uri {
+    private final String value;
+    private Uri(String value) { this.value = value; }
+    public static Uri parse(String value) { return new Uri(value); }
+    public String getScheme() { return java.net.URI.create(value).getScheme(); }
+}
+JAVA
+echo 'package android.provider; public interface OpenableColumns { String DISPLAY_NAME = "_display_name"; }' >"$out/OpenableColumns.java"
+echo 'package android.os; public class OperationCanceledException extends RuntimeException {}' >"$out/OperationCanceledException.java"
+cat >"$out/CancellationSignal.java" <<'JAVA'
+package android.os;
+public class CancellationSignal {
+    private boolean cancelled;
+    public void cancel() { cancelled = true; }
+    public boolean isCanceled() { return cancelled; }
+    public void throwIfCanceled() { if (cancelled) throw new OperationCanceledException(); }
+}
+JAVA
+cat >"$out/Cursor.java" <<'JAVA'
+package android.database;
+public class Cursor implements AutoCloseable {
+    private final String name;
+    public boolean closed;
+    public Cursor(String name) { this.name = name; }
+    public boolean moveToFirst() { return true; }
+    public int getColumnIndex(String column) { return android.provider.OpenableColumns.DISPLAY_NAME.equals(column) ? 0 : -1; }
+    public String getString(int index) { assert index == 0 && !closed; return name; }
+    public void close() { closed = true; }
+}
+JAVA
+cat >"$out/ParcelFileDescriptor.java" <<'JAVA'
+package android.os;
+public class ParcelFileDescriptor implements java.io.Closeable {
+    private final int fd;
+    private final long size;
+    public boolean closed;
+    public ParcelFileDescriptor(int fd, long size) { this.fd = fd; this.size = size; }
+    public long getStatSize() { return size; }
+    public int getFd() { assert !closed; return fd; }
+    public void close() { closed = true; }
+}
+JAVA
+cat >"$out/ContentResolver.java" <<'JAVA'
+package android.content;
+import android.database.Cursor;
+import android.net.Uri;
+import android.os.CancellationSignal;
+import android.os.ParcelFileDescriptor;
+public class ContentResolver {
+    public static final String SCHEME_CONTENT = "content";
+    public String name;
+    public long size = 1024;
+    public boolean missing, denied;
+    public int opens;
+    public Cursor cursor;
+    public ParcelFileDescriptor descriptor;
+    public Cursor query(Uri uri, String[] columns, String selection, String[] args, String order, CancellationSignal signal) {
+        signal.throwIfCanceled();
+        assert cursor == null || cursor.closed;
+        return cursor = new Cursor(name);
+    }
+    public ParcelFileDescriptor openFileDescriptor(Uri uri, String mode, CancellationSignal signal)
+            throws java.io.FileNotFoundException {
+        signal.throwIfCanceled();
+        assert "r".equals(mode);
+        assert descriptor == null || descriptor.closed;
+        if (denied) throw new SecurityException();
+        return descriptor = missing ? null : new ParcelFileDescriptor(++opens, size);
+    }
+}
+JAVA
 echo 'package android.provider; public class Settings { public static final String ACTION_MANAGE_UNKNOWN_APP_SOURCES = ""; }' >"$out/Settings.java"
 echo 'package android.util; public class Log { public static void w(String tag, String text, Throwable e) { throw new AssertionError(e); } }' >"$out/Log.java"
 cat >"$out/SharedPreferences.java" <<'JAVA'
@@ -109,5 +181,7 @@ JAVA
 echo 'package android.graphics; public class Canvas { public void drawBitmap(Bitmap b, int x, int y, Object p) {} }' >"$out/Canvas.java"
 echo 'package android.os; public class SystemClock { public static long now; public static long uptimeMillis() { return now; } }' >"$out/SystemClock.java"
 javac --release 11 -Xlint:-options -d "$out" "$out"/*.java "$src/Launcher.java" "$src/Pad.java" \
-    "$src/Release.java" "$src/GameStore.java" "$src/GameImport.java" "$src/SharedFolder.java" tests/app/LauncherTest.java
+    "$src/Release.java" "$src/GameStore.java" "$src/GameImport.java" "$src/SharedFolder.java" "$src/RomSource.java" \
+    tests/app/LauncherTest.java tests/app/RomSourceTest.java
+java -ea -cp "$out" dev.okarina.app.RomSourceTest
 java -ea -cp "$out" dev.okarina.app.LauncherTest "$out"

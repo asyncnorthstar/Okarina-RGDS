@@ -33,6 +33,10 @@ struct Check {
 // ROM intact; romfs_offset and romfs_size stay 0.
 Check identify(const char* path);
 
+// The descriptor overloads borrow a readable, seekable regular file. They
+// move its file offset. Keep it open and do not seek it during the call.
+Check identify(int fd);
+
 // Bytes hashed so far of `total` while the RomFS's hash tree is checked; return false to stop.
 using ProgressFn = bool (*)(void* ctx, uint64_t done, uint64_t total);
 
@@ -54,6 +58,8 @@ Check check(const char* path, ProgressFn progress = nullptr, void* ctx = nullptr
 // Android can direct just romfs.bin and its .part file to a separate
 // staging directory on removable storage. The executable stays private.
 Check import_romfs(const char* rom, const char* out_dir, ProgressFn progress = nullptr,
+                   void* ctx = nullptr, const char* data_dir = nullptr);
+Check import_romfs(int fd, const char* out_dir, ProgressFn progress = nullptr,
                    void* ctx = nullptr, const char* data_dir = nullptr);
 
 // <out_dir>/code.elf from the ROM's .code, as `romtool elf` writes it. False with *err set if

@@ -42,6 +42,7 @@ final class Launcher {
     private String[] locations;
     private int locationIndex;
     private boolean pauseAfterPicker, reopenOptions;
+    private Runnable pendingDocument;
     private Runnable back;
     private Thread verification;
     private int importPercent = -1;
@@ -263,6 +264,7 @@ final class Launcher {
     }
 
     void storageError(boolean dds, String reason) {
+        pendingDocument = null;
         model = dds ? "RG DDS" : "RG DS";
         reset();
         search();
@@ -272,6 +274,7 @@ final class Launcher {
     }
 
     void locations(SharedFolder.Volumes available, boolean dds) {
+        pendingDocument = null;
         stopTimer();
         model = dds ? "RG DDS" : "RG DS";
         volumes = available;
@@ -396,7 +399,7 @@ final class Launcher {
                 File file = new File(folder, name);
                 if (!file.isFile()) continue;
                 String id = identify(file.getPath());
-                if ("USA".equals(id) || "EUR".equals(id) || "JPN".equals(id)) {
+                if (supported(id)) {
                     if (title != null && name.equals(title.name) && id.equals(title.region)) continue;
                     found.add(file);
                     ids.add(id);
@@ -419,6 +422,12 @@ final class Launcher {
                 error = last;
                 automatic = installed != null && !pauseAfterPicker && !folderUnavailable && app.isResumedForLauncher();
                 pauseAfterPicker = false;
+                if (pendingDocument != null) {
+                    Runnable result = pendingDocument;
+                    pendingDocument = null;
+                    result.run();
+                    return;
+                }
                 if (installed != null && !folderUnavailable && !reopenOptions) showHome();
                 else menu();
                 reopenOptions = false;
@@ -437,11 +446,11 @@ final class Launcher {
         boolean enough = GameImport.hasRoom(card, app.getFilesDir().getUsableSpace(),
                 card ? importRoot.getUsableSpace() : 0);
         guide = new String[] {
-            words("Copy your decrypted ROM (.cci or .3ds) into the folder below. Use a file manager or transfer it from your PC over USB.",
-                    "Kopiere deine entschlüsselte ROM (.cci oder .3ds) per USB oder mit dem Dateimanager in den folgenden Ordner.",
-                    "Copiez le fichier .cci ou .3ds déchiffré dans ce dossier par USB ou avec le gestionnaire de fichiers.",
-                    "Copia el archivo .cci o .3ds descifrado en esta carpeta por USB o con el gestor de archivos.",
-                    "Copia il file .cci o .3ds decifrato in questa cartella tramite USB o con il gestore file."),
+            words("Use Choose ROM to open your decrypted .cci or .3ds file. Or copy it by USB to this folder.",
+                    "Öffne die entschlüsselte .cci oder .3ds mit ROM auswählen oder kopiere sie per USB in diesen Ordner.",
+                    "Ouvrez le fichier .cci ou .3ds déchiffré avec Choisir une ROM ou copiez-le par USB dans ce dossier.",
+                    "Usa Elegir ROM para abrir el archivo .cci o .3ds descifrado o cópialo por USB en esta carpeta.",
+                    "Apri il file .cci o .3ds decrittato con Scegli ROM o copialo tramite USB in questa cartella."),
             storage + " / " + SharedFolder.NAME + "/",
             words("After copying, return to Okarina. If your game is missing, select Search again.",
                     "Kehre nach dem Kopieren zu Okarina zurück. Falls dein Spiel fehlt, wähle Erneut suchen.",
@@ -660,16 +669,13 @@ final class Launcher {
                                 "Conserva una copia della ROM.");
             }
             title += "\n\n" + name;
-            item(rom == null ? playLabel()
-                    : words("Install & Play", "Installieren + Spielen", "Installer et jouer",
-                            "Instalar y jugar", "Installa e gioca"), () -> {
-                if (rom != null && installed != null) confirmReplacement(rom);
-                else app.launchChoice(rom);
-            });
+            if (rom == null) item(playLabel(), () -> app.launchChoice(null));
+            else installItem(name, regions.get(selected), () -> app.launchChoice(rom), this::menu);
             if (files.size() > 1)
                 cycle(words("Game", "Spiel", "Jeu", "Juego", "Gioco")
                         + "  " + (selected + 1) + "/" + files.size(), () -> selected = (selected + 1) % files.size());
         }
+        chooseRomItem();
         item(guide == null ? storageLabel()
                 : words("Change storage", "Speicherort wechseln", "Changer le stockage",
                         "Cambiar memoria", "Cambia memoria"), app::chooseStorage);
@@ -694,12 +700,62 @@ final class Launcher {
         return words("Cancel", "Abbrechen", "Annuler", "Cancelar", "Annulla");
     }
 
-    private void confirmReplacement(File rom) {
+    static boolean supported(String id) {
+        return "USA".equals(id) || "EUR".equals(id) || "JPN".equals(id);
+    }
+
+    private void chooseRomItem() {
+        item(words("Choose ROM", "ROM auswählen", "Choisir une ROM", "Elegir ROM", "Scegli ROM"), () -> {
+            // Returning from DocumentsUI must not trigger the empty folder's resume scan.
+            waitingForRom = false;
+            app.chooseRom();
+        });
+    }
+
+    void afterDocumentScan(Runnable result) {
+        pauseAfterPicker = true;
+        pendingDocument = result;
+    }
+
+    void documentCancelled() {
+        menu();
+    }
+
+    void readingRom(Runnable cancel) {
         reset();
-        back = this::menu;
+        back = cancel;
+        item(cancelLabel(), cancel);
+        show(words("Checking game file", "Prüfe Spieldatei", "Vérification du fichier",
+                "Verificando archivo", "Verifica file"));
+    }
+
+    void documentPreview(String name, String region, Runnable install) {
+        reset();
+        installItem(name, region, install, () -> documentPreview(name, region, install));
+        backItem(this::menu);
+        show(words("Selected ROM", "Ausgewählte ROM", "ROM sélectionnée", "ROM elegida", "ROM selezionata")
+                + "  /  " + region + "\n" + shortName(name) + "\n\n"
+                + words("Install to", "Installationsziel", "Destination", "Destino", "Destinazione")
+                + "  /  " + locationName(volumeId()) + "\n" + selectedSpace(importRoot) + "\n\n"
+                + words("The original file stays in place.", "Die Originaldatei bleibt erhalten.",
+                        "Le fichier d'origine reste en place.", "Se conserva el archivo original.",
+                        "Il file originale viene conservato."));
+    }
+
+    private void installItem(String name, String region, Runnable install, Runnable cancel) {
+        item(words("Install & Play", "Installieren + Spielen", "Installer et jouer",
+                "Instalar y jugar", "Installa e gioca"), () -> {
+            if (installed == null) install.run();
+            else confirmReplacement(name, region, install, cancel);
+        });
+    }
+
+    private void confirmReplacement(String name, String region, Runnable install, Runnable cancel) {
+        reset();
+        back = cancel;
         item(cancelLabel(), back);
         item(words("Replace & Play", "Ersetzen + Spielen", "Remplacer et jouer",
-                "Reemplazar y jugar", "Sostituisci e gioca"), () -> app.launchChoice(rom));
+                "Reemplazar y jugar", "Sostituisci e gioca"), install);
         show(words("Replace installed game?", "Installiertes Spiel ersetzen?",
                     "Remplacer le jeu installé ?", "¿Reemplazar el juego instalado?",
                     "Sostituire il gioco installato?")
@@ -707,7 +763,7 @@ final class Launcher {
                 + words("Installed", "Installiert", "Jeu installé", "Instalado", "Installato")
                 + "  /  " + installed.region + "\n" + shortName(installed.name) + "\n\n"
                 + words("New", "Neu", "Nouveau jeu", "Nuevo", "Nuovo")
-                + "  /  " + regions.get(selected) + "\n" + shortName(rom.getName()) + "\n\n"
+                + "  /  " + region + "\n" + shortName(name) + "\n\n"
                 + words("To switch back, you need the previous ROM.",
                         "Für den Wechsel zurück brauchst du die alte ROM.",
                         "Il faut l'ancienne ROM pour revenir à ce jeu.",
@@ -777,8 +833,9 @@ final class Launcher {
         return true;
     }
 
-    boolean matchesSelection(File rom, String region) {
-        return rom.equals(files.get(selected)) && region.equals(regions.get(selected));
+    boolean matchesSelection(RomSource rom, String region) {
+        if (rom.file == null) return region.equals(rom.identification);
+        return rom.file.equals(files.get(selected)) && region.equals(regions.get(selected));
     }
 
     void afterInstall(GameStore.Original source, boolean confirm) {
@@ -840,11 +897,32 @@ final class Launcher {
 
     private String issue(String kind) {
         switch (kind) {
+            case "not_card": return words("Choose a decrypted .cci or .3ds game file.",
+                    "Wähle eine entschlüsselte .cci- oder .3ds-Datei.",
+                    "Choisissez un jeu déchiffré .cci ou .3ds.",
+                    "Elige un archivo .cci o .3ds descifrado.", "Scegli un file .cci o .3ds decrittato.");
+            case "unreadable": return words("Cannot read the file. Choose a local file or copy it to the folder.",
+                    "Datei nicht lesbar. Wähle eine lokale Datei oder kopiere sie in den Ordner.",
+                    "Fichier illisible. Sélectionnez un fichier local ou copiez-le dans le dossier.",
+                    "No se puede leer. Elige un archivo local o cópialo en la carpeta.",
+                    "File illeggibile. Scegli un file locale o copialo nella cartella.")
+                    + "\n" + locationName(volumeId()) + " / " + SharedFolder.NAME;
+            case "picker": return words("Cannot open the file picker. Copy the ROM to the game folder.",
+                    "Dateiauswahl nicht verfügbar. Kopiere die ROM in den Spielordner.",
+                    "Sélecteur indisponible. Copiez la ROM dans le dossier du jeu.",
+                    "Selector no disponible. Copia la ROM en la carpeta del juego.",
+                    "Selettore non disponibile. Copia la ROM nella cartella del gioco.");
             case "foreign": return words("Another game", "Anderes Spiel", "Autre jeu", "Otro juego", "Altro gioco");
             case "revision": return words("Unsupported revision", "Unbekannte Spielversion",
                     "Version incompatible", "Version incompatible", "Versione non supportata");
             case "encrypted": return words("Encrypted file", "Datei verschlüsselt",
                     "Fichier chiffré", "Archivo cifrado", "File cifrato");
+            case "cut_short":
+            case "verif": return words("Incomplete or damaged ROM. Choose another copy.",
+                    "ROM unvollständig oder beschädigt. Wähle eine andere Kopie.",
+                    "ROM incomplète ou endommagée. Choisissez une autre copie.",
+                    "ROM incompleta o dañada. Elige otra copia.",
+                    "ROM incompleta o danneggiata. Scegli un'altra copia.");
             case "stopped": return words("Cancelled", "Abgebrochen", "Annulé", "Cancelado", "Annullato");
             case "write": return words("Cannot save the game. Check available storage.",
                     "Speichern fehlgeschlagen. Prüfe den freien Speicher.",
@@ -868,6 +946,7 @@ final class Launcher {
                     "Puoi avviare il gioco installato.");
         }
         search();
+        chooseRomItem();
         if ("write".equals(kind)) {
             message += "\n\n" + selectedSpace(root);
             item(storageLabel(), app::chooseStorage);

@@ -813,8 +813,7 @@ bool in_exefs(const NcchHeader& ncch, const ExefsEntry& e) {
   return 0x200ULL + e.offset + e.size <= uint64_t(ncch.exefs_size) * kMediaUnit;
 }
 
-bool load(const char* path, std::FILE*& f, Loaded& l, Report& r) {
-  f = std::fopen(path, "rb");
+bool load(std::FILE* f, Loaded& l, Report& r) {
   if (!f) {
     r.bad("open", std::strerror(errno));
     return false;
@@ -856,6 +855,11 @@ bool load(const char* path, std::FILE*& f, Loaded& l, Report& r) {
     return false;
   }
   return true;
+}
+
+bool load(const char* path, std::FILE*& f, Loaded& l, Report& r) {
+  f = std::fopen(path, "rb");
+  return load(f, l, r);
 }
 
 int cmd_tree(const char* path, size_t limit) {
@@ -1645,8 +1649,7 @@ int cmd_payload(const char* path, bool scan) {
          return std::string(b);
        }(),
        prologues_per_mib >= 1000.0);
-  // The rest is reported, not gated: the verdict must be exactly the two
-  // roadmap criteria, or a fixture cannot tell PASS and FAIL apart cleanly.
+  // Only the two criteria above decide the verdict in the fixture tests.
   std::printf("  info  BX lr epilogues          %zu\n", m.epilogues);
   // Thumb would dodge the cond test, so it gets its own number: real Thumb code
   // beats chance on push/pop halfwords, noise sits at or below it.
@@ -1819,14 +1822,13 @@ struct ElfBuilt {
 // <out>/code.elf from the ROM's .code, decompressed, with the exheader's segments. Prints
 // nothing but load()'s report lines, and those only when !quiet: the CLI's elf prints from `b`,
 // the import (romcore::write_code_elf) prints nothing.
-bool build_elf(const char* path, const fs::path& out, uint32_t base, bool quiet, ElfBuilt& b,
+bool build_elf(std::FILE* f, const fs::path& out, uint32_t base, bool quiet, ElfBuilt& b,
                std::string& err, const char* name = "code.elf",
                const std::string* expected_build = nullptr) {
-  std::FILE* f = nullptr;
   Loaded l;
   Report r;
   r.quiet = quiet;
-  if (!load(path, f, l, r)) {
+  if (!load(f, l, r)) {
     if (f) std::fclose(f);
     err = r.first_fail;
     return false;
@@ -1914,7 +1916,7 @@ bool build_elf(const char* path, const fs::path& out, uint32_t base, bool quiet,
 int cmd_elf(const char* path, const fs::path& out, uint32_t base) {
   ElfBuilt b;
   std::string err;
-  const bool built = build_elf(path, out, base, false, b, err);
+  const bool built = build_elf(std::fopen(path, "rb"), out, base, false, b, err);
   if (!b.loaded) {  // load() printed why, as it always has
     std::printf("RESULT: FAIL\n");
     return 1;
@@ -2157,13 +2159,9 @@ romcore::Kind check_header(std::FILE* f, std::string* detail, std::string* regio
   return Kind::ok;
 }
 
-// The import's check (romcore::check), and with `sink` the import's copy of level 3 in the same
-// pass (romcore::import_romfs): rom.py's header checks, then verif's.
-romcore::Check check_rom(const char* path, romcore::ProgressFn fn, void* ctx,
-                         Level3Sink* sink = nullptr) {
+romcore::Check identify_rom(std::FILE* f) {
   using romcore::Kind;
   romcore::Check c;
-  std::FILE* f = std::fopen(path, "rb");
   if (!f) {
     c.kind = Kind::unreadable;
     c.detail = std::strerror(errno);
@@ -2171,17 +2169,24 @@ romcore::Check check_rom(const char* path, romcore::ProgressFn fn, void* ctx,
   }
   c.kind = check_header(f, &c.detail, &c.region, &c.build);
   if (c.kind == Kind::cut_short) c.detail = "the file ends inside a header";
+  return c;
+}
+
+// The import's check (romcore::check), and with `sink` the import's copy of level 3 in the same
+// pass (romcore::import_romfs): rom.py's header checks, then verif's.
+romcore::Check check_rom(std::FILE* f, romcore::ProgressFn fn, void* ctx,
+                         Level3Sink* sink = nullptr) {
+  using romcore::Kind;
+  romcore::Check c = identify_rom(f);
   if (c.kind != Kind::ok) {
-    std::fclose(f);
+    if (f) std::fclose(f);
     return c;
   }
-  std::fclose(f);
   Loaded l;
   Report r;
   r.quiet = true;
-  f = nullptr;
-  if (!load(path, f, l, r)) {
-    if (f) std::fclose(f);
+  if (!load(f, l, r)) {
+    std::fclose(f);
     c.kind = Kind::verif;
     c.detail = r.first_fail;
     return c;
@@ -2231,7 +2236,7 @@ bool sync_path(const fs::path& p, int flags, std::string* err) {
   return ok;
 }
 
-romcore::Check import_rom(const char* path, const char* out_dir, romcore::ProgressFn fn,
+romcore::Check import_rom(const romcore::PinnedRom& source, const char* out_dir, romcore::ProgressFn fn,
                           void* ctx, const char* data_dir = nullptr) {
   using romcore::Kind;
   const fs::path dir(out_dir), data(data_dir ? data_dir : out_dir);
@@ -2250,12 +2255,11 @@ romcore::Check import_rom(const char* path, const char* out_dir, romcore::Progre
     return c;
   };
   clear();
-  romcore::PinnedRom source(path);
   if (source.version.empty()) return refuse(Kind::unreadable, "cannot open the ROM");
   Level3Sink sink;
   sink.fd = ::open(romfs_part.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
   if (sink.fd < 0) return refuse(Kind::write, "romfs.bin.part: " + std::string(std::strerror(errno)));
-  romcore::Check c = check_rom(source.path.c_str(), fn, ctx, &sink);
+  romcore::Check c = check_rom(source.reader(), fn, ctx, &sink);
   const bool synced = c.kind == Kind::ok && ::fsync(sink.fd) == 0;
   std::string sync_error = synced ? "" : std::strerror(errno);
   const bool closed = ::close(sink.fd) == 0;
@@ -2270,7 +2274,7 @@ romcore::Check import_rom(const char* path, const char* out_dir, romcore::Progre
   std::string err;
   // 0x00100000: the 3DS's code address, `romtool elf`'s default --base.
   if (source.changed()) return refuse(Kind::verif, "ROM changed during verification");
-  if (!build_elf(source.path.c_str(), dir, 0x00100000, true, b, err, "code.elf.part", &c.build))
+  if (!build_elf(source.reader(), dir, 0x00100000, true, b, err, "code.elf.part", &c.build))
     return refuse(b.write_failed ? Kind::write : Kind::verif, "code.elf: " + err);
   if (!sync_path(elf_part, O_RDONLY, &err)) return refuse(Kind::write, err);
   if (source.changed()) return refuse(Kind::verif, "ROM changed during import");
@@ -2282,7 +2286,7 @@ romcore::Check import_rom(const char* path, const char* out_dir, romcore::Progre
 
 // romtool check <rom>: the import's check from the command line (tests/romtool).
 int cmd_check(const char* path) {
-  const romcore::Check c = check_rom(path, nullptr, nullptr);
+  const romcore::Check c = romcore::check(path);
   if (c.kind != romcore::Kind::ok) {
     std::printf("CHECK: %s %s\n", romcore::kind_name(c.kind), c.detail.c_str());
     return 1;
@@ -2297,7 +2301,7 @@ int cmd_check(const char* path) {
 int cmd_import(const char* path, const char* out) {
   std::error_code ec;
   fs::create_directories(out, ec);
-  const romcore::Check c = import_rom(path, out, nullptr, nullptr);
+  const romcore::Check c = romcore::import_romfs(path, out);
   if (c.kind != romcore::Kind::ok) {
     std::printf("IMPORT: %s %s\n", romcore::kind_name(c.kind), c.detail.c_str());
     return 1;
@@ -2433,11 +2437,11 @@ const char* kind_name(Kind k) {
 }
 
 Check check(const char* path, ProgressFn progress, void* ctx, uint8_t* romfs_digest) {
-  if (!romfs_digest) return check_rom(path, progress, ctx);
+  if (!romfs_digest) return check_rom(std::fopen(path, "rb"), progress, ctx);
   Sha256 hash;
   Level3Sink sink;
   sink.hash = &hash;
-  Check c = check_rom(path, progress, ctx, &sink);
+  Check c = check_rom(std::fopen(path, "rb"), progress, ctx, &sink);
   if (c.kind == Kind::ok) {
     const auto digest = hash.digest();
     std::copy(digest.begin(), digest.end(), romfs_digest);
@@ -2446,22 +2450,28 @@ Check check(const char* path, ProgressFn progress, void* ctx, uint8_t* romfs_dig
 }
 
 Check identify(const char* path) {
-  Check c;
   std::FILE* f = std::fopen(path, "rb");
-  if (!f) {
-    c.kind = Kind::unreadable;
-    c.detail = std::strerror(errno);
-    return c;
-  }
-  c.kind = check_header(f, &c.detail, &c.region, &c.build);
-  if (c.kind == Kind::cut_short) c.detail = "the file ends inside a header";
-  std::fclose(f);
+  Check c = identify_rom(f);
+  if (f) std::fclose(f);
+  return c;
+}
+
+Check identify(int fd) {
+  PinnedRom source(fd);
+  std::FILE* f = source.reader();
+  Check c = identify_rom(f);
+  if (f) std::fclose(f);
   return c;
 }
 
 Check import_romfs(const char* rom, const char* out_dir, ProgressFn progress, void* ctx,
                    const char* data_dir) {
-  return import_rom(rom, out_dir, progress, ctx, data_dir);
+  return import_rom(PinnedRom(rom), out_dir, progress, ctx, data_dir);
+}
+
+Check import_romfs(int fd, const char* out_dir, ProgressFn progress, void* ctx,
+                   const char* data_dir) {
+  return import_rom(PinnedRom(fd), out_dir, progress, ctx, data_dir);
 }
 
 bool write_code_elf(const char* path, const char* out_dir, std::string* err,
@@ -2469,7 +2479,8 @@ bool write_code_elf(const char* path, const char* out_dir, std::string* err,
   ElfBuilt b;
   std::string e;
   // 0x00100000: the 3DS's code address, `romtool elf`'s default --base.
-  if (build_elf(path, out_dir, 0x00100000, true, b, e, "code.elf", expected_build)) return true;
+  if (build_elf(std::fopen(path, "rb"), out_dir, 0x00100000, true, b, e, "code.elf", expected_build))
+    return true;
   if (err) *err = e;
   return false;
 }

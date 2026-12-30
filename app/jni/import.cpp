@@ -40,12 +40,9 @@ int64_t now_ms() {
   return int64_t(t.tv_sec) * 1000 + t.tv_nsec / 1000000;
 }
 
-}  // namespace
-
 // The last field gives the verified region on success or the reason for refusal.
-extern "C" JNIEXPORT jstring JNICALL Java_dev_okarina_app_Main_importGame(
-    JNIEnv* env, jclass, jstring rom, jstring out_dir, jstring data_dir, jlong id) {
-  const char* r = env->GetStringUTFChars(rom, nullptr);
+jstring run_import(JNIEnv* env, const char* path, int fd, jstring out_dir, jstring data_dir,
+                   jlong id) {
   const char* o = env->GetStringUTFChars(out_dir, nullptr);
   const char* data = env->GetStringUTFChars(data_dir, nullptr);
   // Kept past the return: tests/app's stand-in NewStringUTF keeps the pointer, JNI copies it.
@@ -67,8 +64,9 @@ extern "C" JNIEXPORT jstring JNICALL Java_dev_okarina_app_Main_importGame(
       c.kind = romcore::Kind::stopped;
       c.detail = "stopped before it began";
     } else {
-      LOG("import %lld: %s into %s", (long long)id, r, o);
-      c = romcore::import_romfs(r, o, on_progress, &ctx, data);
+      LOG("import %lld: %s into %s", (long long)id, path ? path : "document", o);
+      c = path ? romcore::import_romfs(path, o, on_progress, &ctx, data)
+               : romcore::import_romfs(fd, o, on_progress, &ctx, data);
     }
     // A refusal's detail may quote hashes read from the ROM ("expected <hex> got <hex>"): no
     // ROM-derived bytes in logs (AGENTS.md section 1), so it is cut there, for logcat and Java.
@@ -80,10 +78,32 @@ extern "C" JNIEXPORT jstring JNICALL Java_dev_okarina_app_Main_importGame(
     result = std::string(romcore::kind_name(c.kind)) + "\n" + std::to_string(c.romfs_size) + "\n" +
              (c.kind == romcore::Kind::ok ? c.region : c.detail);
   }
-  env->ReleaseStringUTFChars(rom, r);
   env->ReleaseStringUTFChars(out_dir, o);
   env->ReleaseStringUTFChars(data_dir, data);
   return env->NewStringUTF(result.c_str());
+}
+
+}  // namespace
+
+extern "C" JNIEXPORT jstring JNICALL Java_dev_okarina_app_Main_importGame(
+    JNIEnv* env, jclass, jstring rom, jstring out_dir, jstring data_dir, jlong id) {
+  const char* path = env->GetStringUTFChars(rom, nullptr);
+  if (!path) return nullptr;
+  jstring result = run_import(env, path, -1, out_dir, data_dir, id);
+  env->ReleaseStringUTFChars(rom, path);
+  return result;
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_dev_okarina_app_Main_identifyDocument(
+    JNIEnv* env, jclass, jint fd) {
+  const auto check = romcore::identify(fd);
+  return env->NewStringUTF(check.kind == romcore::Kind::ok ? check.region.c_str()
+                                                           : romcore::kind_name(check.kind));
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_dev_okarina_app_Main_importDocument(
+    JNIEnv* env, jclass, jint fd, jstring out_dir, jstring data_dir, jlong id) {
+  return run_import(env, nullptr, fd, out_dir, data_dir, id);
 }
 
 // The running import's bytes hashed so far, and of how many (0 before its tree is read).

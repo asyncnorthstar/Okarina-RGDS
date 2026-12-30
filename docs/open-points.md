@@ -157,6 +157,26 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   moved the selection in two tests. Do the test with the D-pad
   (`HAT_Y`) on the handheld.
 
+- **Choose ROM on RG DS and RG DDS.** The 2026-12-30 RG DS test used
+  Android 14 without an SD card. The test APK `dev.okarina.issue62`
+  used internal app directories without **All files access**.
+  We canceled the picker. The launcher rejected a `.cia` file.
+  For USA Rev 1 (512 MiB, Downloads), the preview showed the correct
+  file name and 510 MB in internal storage. The native import time was
+  11.532 s. The SHA-256 value of the ROM did not change.
+  The replacement prompt selected **Cancel**. When we pressed **B** at
+  24 MiB, the app removed the `.part` file. The launcher rejected a
+  4 MiB ROM and could not read a file that we moved after the preview.
+  Each time, **Play** was available. The four installation files and two
+  test files for saves and states kept the same SHA-256 values.
+  **Search again** found the renamed ROM in the game folder as the
+  second game. We moved the ROM out of the folder. Automatic start in
+  a new process (`--ei frames 120`) showed the first frame after
+  213.587 s of Vulkan preparation. The log showed `END ok` after
+  121 frames, no guest or app timeouts and 48 audio underruns.
+  Do these tests on RG DDS. On each handheld, use an SD card as the
+  source and as the installation location.
+
 - **Replace USA Rev 1 with EUR on Android.** The 2026-12-30 tests on
   RG DS (Android 14) used an isolated APK in internal storage without
   an SD card. A double tap on **Install & Play**, **Cancel**, **B** and

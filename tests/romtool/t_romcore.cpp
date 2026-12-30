@@ -9,7 +9,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fcntl.h>
 #include <string>
+#include <unistd.h>
 #include <vector>
 
 #include "romcore.h"
@@ -188,6 +190,40 @@ int main(int argc, char** argv) {
     return slurp(imp + "/romfs.bin") == copy && slurp(imp + "/code.elf") == cli &&
            !exists(imp + "/romfs.bin.part") && !exists(imp + "/code.elf.part");
   };
+  // A document provider grants read access to an open file. It need not
+  // supply a path which can be reopened or a file positioned at byte zero.
+  const std::string picked = scratch + "/picked.cci";
+  fs::copy_file(good, picked, fs::copy_options::overwrite_existing);
+  const int fd = ::open(picked.c_str(), O_RDONLY | O_CLOEXEC);
+  fs::remove(picked);
+  expect(fd >= 0 && ::lseek(fd, 100, SEEK_SET) == 100 &&
+             romcore::identify(fd).build == c.build, "identify the open document without its path");
+  const auto installed = romcore::import_romfs(fd, code.c_str(), nullptr, nullptr, card.c_str());
+  expect(installed.kind == romcore::Kind::ok && installed.region == c.region &&
+             slurp(card + "/romfs.bin") == copy && slurp(code + "/code.elf") == cli,
+         "the document import has the same verified data on SD and private executable");
+  Seen interrupted;
+  interrupted.stop_after = 2;
+  const auto cancelled = romcore::import_romfs(fd, imp.c_str(), on_progress, &interrupted, nullptr);
+  expect(cancelled.kind == romcore::Kind::stopped && preserved(),
+         "cancelling an open document preserves the earlier installation");
+  expect(::close(fd) == 0, "the caller still owns the selected file descriptor");
+  expect(romcore::identify(-1).kind == romcore::Kind::unreadable &&
+             romcore::import_romfs(-1, imp.c_str(), nullptr, nullptr, nullptr).kind ==
+                 romcore::Kind::unreadable && preserved(),
+         "lost document access does not replace the game");
+  const int corrupt = ::open(bad, O_RDONLY | O_CLOEXEC);
+  const auto rejected = romcore::import_romfs(corrupt, imp.c_str(), nullptr, nullptr, nullptr);
+  expect(rejected.kind == romcore::Kind::verif && preserved(),
+         "document imports reject a damaged hash tree before publication");
+  if (corrupt >= 0) ::close(corrupt);
+  Change document{picked, argv[8], false};
+  fs::copy_file(good, picked);
+  const int changing = ::open(picked.c_str(), O_RDONLY | O_CLOEXEC);
+  const auto changed = romcore::import_romfs(changing, imp.c_str(), change_source, &document);
+  expect(document.ran && changed.kind == romcore::Kind::verif && preserved(),
+         "a document changed during import is refused even with its timestamp restored");
+  if (changing >= 0) ::close(changing);
   for (bool replace : {true, false}) {
     Change change{scratch + "/selected.cci", scratch + "/other.cci", replace};
     fs::copy_file(good, change.selected, fs::copy_options::overwrite_existing);

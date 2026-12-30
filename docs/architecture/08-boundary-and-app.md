@@ -697,6 +697,18 @@ game. For SD installs it is split into 500 MB for RomFS and 10 MB internally
 for the executable and stamp. This excludes the original ROM and later
 graphics caches. Low space does not prevent selecting an installed game.
 
+**Choose ROM** uses `ACTION_OPEN_DOCUMENT` for local files. The Android
+file picker selects the source. It does not change the installation location.
+[`RomSource`](../../app/src/dev/okarina/app/RomSource.java) opens the
+document in read-only mode for the header check and again for the import.
+On RG DS, Android rejected `open` on the `/proc/self/fd` path with
+`EACCES`. [`PinnedRom`](../../romtool/src/romsource.h) uses `F_DUPFD_CLOEXEC`
+to get a copy of the file descriptor and `fstat` to find changes to the
+file during import. The importer reads the ROM without a temporary copy.
+If the provider supplies only a stream, the player can copy the ROM to
+`Okarina-RGDS` and use **Search again**.
+**Choose ROM** always keeps the source file.
+
 If the selected volume contains an installed game, **Install & Play** shows
 a prompt with **Cancel** selected. The player must tap **Replace & Play**
 or select it and press **A** again. If the import stops before publication,
@@ -718,6 +730,8 @@ the old directory if publication was interrupted. Only after publication
 does it remove the previous data. A launch checks that the link targets one
 of the two slots on the selected card. Uninstalling removes app data, while
 shared saves stay intact.
+
+#### Source file removal after a folder import
 
 Before native import, the import thread records the file identity, size,
 modification time and SHA-256 digest in memory. It reads the whole source

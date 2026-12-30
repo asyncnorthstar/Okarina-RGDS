@@ -84,10 +84,15 @@ When Okarina prepares the shaders, the bottom screen shows the version and the h
   On the start screen, **B** or **Back** closes the launcher.
 - To see the next file, press **A** on **Game**.
   In the Android storage menu, press **A** on **Storage** to see the next location.
-- To replace the game on Android, use **Game** in **Options** to select a different ROM.
-  Select **Install & Play**. Make sure that the file names, regions and storage location are correct.
+- On Android, select **Choose ROM** before the first installation or in **Options**.
+  In the Android file picker, select a decrypted `.cci` or `.3ds` file from **Downloads** or an SD card.
+  Make sure that **Selected ROM** shows the correct file name and region.
+  **Install to** shows the storage location and the necessary space.
+  Select **Install & Play**. Okarina keeps the source file.
+  If Okarina cannot read the file, copy it to `Okarina-RGDS` with USB. Then select **Search again**.
+- If you replace a game on Android, compare the file names and regions.
   **To install the previous version again, you must use its ROM.**
-  The launcher selects **Cancel**. To go back to **Options**, press **B**.
+  The launcher selects **Cancel**. To go back to the previous screen, press **B**.
   To continue, select **Replace & Play** and press **A**. Okarina keeps your in-game saves and save states.
 
 ### Android
