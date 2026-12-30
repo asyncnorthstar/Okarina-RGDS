@@ -424,7 +424,7 @@ public final class LauncherTest {
         launcher.open(folder, null, false, false);
         app.nextCallback();
         int requests = 0;
-        for (String kind : new String[]{"not_card", "unreadable", "revision", "picker", "verif"}) {
+        for (String kind : new String[]{"not_card", "unreadable", "revision", "picker", "verif", "changed"}) {
             tap(220);
             requests++;
             assert app.pickers == requests && !launcher.waitingForRom();
@@ -435,6 +435,7 @@ public final class LauncherTest {
             if (kind.equals("revision")) assert message.contains("revision") : message;
             if (kind.equals("picker")) assert message.contains("folder") : message;
             if (kind.equals("verif")) assert message.contains("damaged") : message;
+            if (kind.equals("changed")) assert message.contains("changed") && message.contains("again") : message;
             assert label(bottom).startsWith("Search again\nChoose ROM\n") && !label(bottom).contains("Play");
         }
         boolean[] rescanned = {false};

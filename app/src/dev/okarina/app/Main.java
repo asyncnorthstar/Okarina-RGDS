@@ -215,6 +215,7 @@ public final class Main extends Activity {
     // stops import `id` and any earlier one; the progress is the running import's bytes hashed.
     private static native String importGame(String rom, String outDir, String dataDir, long id);
     private static native String identifyDocument(int fd);
+    private static native String documentVersion(int fd);
     private static native String importDocument(int fd, String outDir, String dataDir, long id);
     private static native long importDone();
     private static native long importTotal();
@@ -994,18 +995,20 @@ public final class Main extends Activity {
             launcher.documentCancelled();
         });
         new Thread(() -> {
-            RomSource selection;
+            RomSource selection = null;
+            String failure = null;
             try {
-                selection = RomSource.inspect(getContentResolver(), uri, cancel, Main::identifyDocument);
+                selection = RomSource.inspect(getContentResolver(), uri, cancel,
+                        Main::documentVersion, Main::identifyDocument);
             } catch (IOException | RuntimeException e) {
                 // The provider may go away, deny access or cancel a pending request.
-                selection = null;
+                failure = e instanceof RomSource.Changed ? "changed" : "unreadable";
             }
             final RomSource rom = selection;
+            final String id = rom == null ? failure : rom.identification;
             runOnUiThread(() -> {
                 if (romRead != cancel || cancel.isCanceled() || isFinishing() || isDestroyed()) return;
                 romRead = null;
-                String id = rom == null ? "unreadable" : rom.identification;
                 if (!sameStorage()) importFailure("write", repair);
                 else if (!Launcher.supported(id)) importFailure(id, repair);
                 else if (repair) launcher.repairPreview(rom, id);
@@ -1230,6 +1233,8 @@ public final class Main extends Activity {
                     });
                     return path == null ? importDocument(fd, out, data, id) : importGame(path, out, data, id);
                 });
+            } catch (RomSource.Changed e) {
+                outcome = "changed\n0\nSelected document changed";
             } catch (IOException | RuntimeException e) {
                 outcome = "unreadable\n0\nCannot reopen the selected ROM";
             }

@@ -740,6 +740,10 @@ On RG DS, Android rejected `open` on the `/proc/self/fd` path with
 `EACCES`. [`PinnedRom`](../../romtool/src/romsource.h) uses `F_DUPFD_CLOEXEC`
 to get a copy of the file descriptor and `fstat` to find changes to the
 file during import. The importer reads the ROM without a temporary copy.
+The launcher compares the file metadata before and after the header check
+and again before and after the import. It uses the device ID, inode number,
+size, modification time and status change time from `fstat`.
+If the name or one of these values changes, select **Choose ROM** again.
 If the provider supplies only a stream, the player can copy the ROM to
 `Okarina-RGDS` and use **Search again**.
 **Choose ROM** always keeps the source file.

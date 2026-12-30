@@ -18,6 +18,10 @@ final class RomSource {
     final String name;
     final String identification;
     private final Uri document;
+    private final IntFunction<String> versionOf;
+    private final String version;
+
+    static final class Changed extends IOException {}
 
     // Exactly one input is available. The file descriptor is borrowed
     // for the duration of read() and is -1 for a folder import.
@@ -30,30 +34,48 @@ final class RomSource {
         name = file.getName();
         document = null;
         identification = null;
+        versionOf = null;
+        version = null;
     }
 
-    private RomSource(Uri uri, String name, String identification) {
+    private RomSource(Uri uri, String name, String identification,
+                      IntFunction<String> versionOf, String version) {
         file = null;
         document = uri;
         this.name = name;
         this.identification = identification;
+        this.versionOf = versionOf;
+        this.version = version;
     }
 
     static RomSource inspect(ContentResolver resolver, Uri uri, CancellationSignal cancel,
-                             IntFunction<String> identify) throws IOException {
+                             IntFunction<String> versionOf, IntFunction<String> identify) throws IOException {
         if (uri == null || !ContentResolver.SCHEME_CONTENT.equals(uri.getScheme()))
             throw new IOException("Missing document");
         String name = displayName(resolver, uri, cancel);
-        String id = GameImport.roms(new String[] {name}).isEmpty() ? "not_card"
-                : withDescriptor(resolver, uri, cancel, identify);
-        return new RomSource(uri, name, id);
+        if (GameImport.roms(new String[] {name}).isEmpty())
+            return new RomSource(uri, name, "not_card", versionOf, "");
+        return withDescriptor(resolver, uri, cancel, fd -> {
+            String version = versionOf.apply(fd);
+            if (version.isEmpty()) throw new IOException("Cannot identify the selected file");
+            String id = identify.apply(fd);
+            if (!version.equals(versionOf.apply(fd))) throw new Changed();
+            return new RomSource(uri, name, id, versionOf, version);
+        });
     }
 
     String read(ContentResolver resolver, CancellationSignal cancel, Reader action)
             throws IOException {
         if (file != null) return action.read(file.getPath(), -1);
-        if (!name.equals(displayName(resolver, document, cancel))) throw new IOException("Document renamed");
-        return withDescriptor(resolver, document, cancel, fd -> action.read(null, fd));
+        if (!name.equals(displayName(resolver, document, cancel))) throw new Changed();
+        // A URI can point to a different file under the same name after
+        // confirmation. Compare the open file, never a path from the provider.
+        return withDescriptor(resolver, document, cancel, fd -> {
+            if (version.isEmpty() || !version.equals(versionOf.apply(fd))) throw new Changed();
+            String result = action.read(null, fd);
+            if (!version.equals(versionOf.apply(fd))) throw new Changed();
+            return result;
+        });
     }
 
     private static String displayName(ContentResolver resolver, Uri uri, CancellationSignal cancel)
@@ -70,14 +92,18 @@ final class RomSource {
         throw new IOException("Missing document name");
     }
 
+    private interface DescriptorReader<T> {
+        T read(int fd) throws IOException;
+    }
+
     // On RG DS, Android allowed reads on the selected descriptor but denied
     // reopening its /proc/self/fd path. Lend it to romcore for one call.
-    private static String withDescriptor(ContentResolver resolver, Uri uri, CancellationSignal cancel,
-                                         IntFunction<String> action) throws IOException {
+    private static <T> T withDescriptor(ContentResolver resolver, Uri uri, CancellationSignal cancel,
+                                        DescriptorReader<T> action) throws IOException {
         try (ParcelFileDescriptor fd = resolver.openFileDescriptor(uri, "r", cancel)) {
             if (fd == null || fd.getStatSize() < 0) throw new IOException("Need a local file");
             cancel.throwIfCanceled();
-            return action.apply(fd.getFd());
+            return action.read(fd.getFd());
         }
     }
 }

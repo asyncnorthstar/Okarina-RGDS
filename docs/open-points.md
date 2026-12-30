@@ -189,6 +189,16 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   a new process (`--ei frames 120`) showed the first frame after
   213.587 s of Vulkan preparation. The log showed `END ok` after
   121 frames, no guest or app timeouts and 48 audio underruns.
+  In a second RG DS test, we changed the modification time of the
+  selected file after the preview. Before the change to the launcher,
+  the temporary file contained 152 MiB after 2 seconds.
+  After the change, the launcher stopped the import before the first write.
+  We selected the file again. The import time was 10.605 s.
+  We did the test again with an installed game. The four installation files
+  kept the same SHA-256 values. We removed the ROM from Downloads.
+  For each of the next two starts, the log showed 121 frames and two guest timeouts.
+  The logs showed 241 and 236 audio underruns.
+  Do an audio check at the start of the game on RG DS.
   Do these tests on RG DDS. On each handheld, use an SD card as the
   source and as the installation location.
 

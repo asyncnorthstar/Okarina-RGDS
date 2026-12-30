@@ -15,6 +15,7 @@
 #include <string>
 
 #include "romcore.h"
+#include "romsource.h"
 
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "OOT3D", __VA_ARGS__)
 
@@ -99,6 +100,11 @@ extern "C" JNIEXPORT jstring JNICALL Java_dev_okarina_app_Main_identifyDocument(
   const auto check = romcore::identify(fd);
   return env->NewStringUTF(check.kind == romcore::Kind::ok ? check.region.c_str()
                                                            : romcore::kind_name(check.kind));
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_dev_okarina_app_Main_documentVersion(
+    JNIEnv* env, jclass, jint fd) {
+  return env->NewStringUTF(romcore::source_version(fd).c_str());
 }
 
 extern "C" JNIEXPORT jstring JNICALL Java_dev_okarina_app_Main_importDocument(

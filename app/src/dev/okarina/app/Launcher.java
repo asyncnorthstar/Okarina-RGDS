@@ -1319,6 +1319,11 @@ final class Launcher {
                     "Wähle eine entschlüsselte .cci- oder .3ds-Datei.",
                     "Choisissez un jeu déchiffré .cci ou .3ds.",
                     "Elige un archivo .cci o .3ds descifrado.", "Scegli un file .cci o .3ds decrittato.");
+            case "changed": return words("The file changed. Select the ROM again.",
+                    "Die Datei hat sich geändert. Wähle die ROM erneut aus.",
+                    "Le fichier a changé. Sélectionnez à nouveau la ROM.",
+                    "El archivo ha cambiado. Elige la ROM de nuevo.",
+                    "Il file è cambiato. Seleziona di nuovo la ROM.");
             case "unreadable": return words("Cannot read the file. Choose a local file or copy it to the folder.",
                     "Datei nicht lesbar. Wähle eine lokale Datei oder kopiere sie in den Ordner.",
                     "Fichier illisible. Sélectionnez un fichier local ou copiez-le dans le dossier.",

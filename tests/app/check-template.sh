@@ -70,7 +70,7 @@ unzip -p "$APK" lib/arm64-v8a/liboot3d.so >"$OUT/launcher.so"
 "$BT/aapt2" dump xmltree --file AndroidManifest.xml "$APK" >"$OUT/launcher-manifest.txt"
 if grep -q SettingsScreen "$OUT/launcher-manifest.txt"; then fail "launcher exposes settings"; fi
 for symbol in Launcher_displaySettings Launcher_identify Launcher_paint Launcher_flashDuration \
-              Main_importGame Main_identifyDocument Main_importDocument; do
+              Main_importGame Main_identifyDocument Main_documentVersion Main_importDocument; do
   grep -aq "Java_dev_okarina_app_$symbol" "$OUT/launcher.so" || fail "missing $symbol"
 done
 
