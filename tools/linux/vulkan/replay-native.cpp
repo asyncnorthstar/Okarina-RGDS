@@ -147,7 +147,7 @@ static kept::Cache meshes;
 struct Mesh {
   pica::Attribute attr[12];
   uint32_t count, offset, length, generation, last, index;
-  bool packed;
+  bool packed, bottom;
   hud_art::Page layout;
 };
 static Mesh table[2048];
@@ -663,6 +663,7 @@ static uint32_t expand(const pica::Draw &d, const hud::Vertices &m,
   mesh.length = d.count;
   mesh.packed = packed;
   mesh.layout = page;
+  mesh.bottom = bottom;
   mesh.count = d.attributes;
   memcpy(mesh.attr, d.attr, sizeof mesh.attr);
   auto *dst = buffers->mapped + mesh.offset;
@@ -723,8 +724,7 @@ static uint32_t expand(const pica::Draw &d, const hud::Vertices &m,
   if (hud_art::packed(page)) {
     // The verified UV input is a float2 in register 3. Remap the
     // expanded triangles before flushing a staged mesh to the GPU.
-    hud_art::remap(hud_art::pages[page], hud_art::cells, dst - count * Stride + 3 * 16,
-                   count, Stride);
+    hud_art::remap_page(page, bottom, d, dst - count * Stride, Stride);
   }
 #endif
   if (buffers->shadow)
@@ -925,6 +925,8 @@ DrawResult draw(const pica::Gpu &gpu, const pica::Draw &d,
   // The same mesh can be drawn again with a different sheet or the
   // original guest texture. It then needs different UV coordinates.
   if (hit && table[held->index_at].layout != page) hit = false;
+  // Only the lower screen clears button alpha on the shared Health sheet.
+  if (hit && page == hud_art::Health && table[held->index_at].bottom != bottom) hit = false;
 #endif
   drawTime.split(Textures);
   if (!repeat) {

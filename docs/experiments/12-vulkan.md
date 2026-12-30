@@ -527,6 +527,27 @@ Their 976×1024 and 976×2016 RGBA8 uploads total 11.32 MiB.
 The options check used frame 2159. These are host observations.
 Measure first use, audio and resident memory on the Plus.
 
+#### Button transparency with vector lettering
+
+The switch to text-only HUD artwork also removed the earlier
+[button edge correction](#transparent-button-edges). The black strips
+and discs are separate triangles. Restoring transparency on the lower
+screen also required matching the BACK strip and the I, II, X and Y
+backings on the Items sheet. The heart and carrot bar kept its opacity.
+
+On 2026-12-30 the host replay compared Items, Gear, the world and dungeon
+maps, walking and riding. All six upper images matched byte for byte.
+Only the button regions changed on the lower screen.
+
+On RG DS Plus, both players loaded frame 2801 with the same input and
+guest. At frame 2860 the upper images matched. All 36,703 changed
+pixels on the lower screen were inside the button regions. On the right
+edge of I (columns 1019–1023, rows 39–128), mean brightness rose from
+30.9 to 66.3 out of 255. At the top left of MAP (columns 418–427,
+rows 648–659) it rose from 22.9 to 46.0. Both runs uploaded eight HUD
+textures. These captures skipped shader preparation and recorded audio
+underruns and guest timeouts. They measure appearance only.
+
 #### Vector minimaps
 
 The Linux player adds [vector minimaps](../architecture/12-vulkan.md#hud-at-display-resolution)

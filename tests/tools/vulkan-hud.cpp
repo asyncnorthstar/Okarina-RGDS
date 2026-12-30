@@ -6,6 +6,70 @@
 
 using namespace hud_art;
 
+// Expanded US Rev 1 triangles. The bottom tabs and status bar on the
+// Health sheet sample the same column. The inventory uses other sheets.
+static void lower_backdrops() {
+  pica::Draw d{};
+  d.attributes = 3;
+  d.attr[0] = {false, 0, 3, 3, 0, 0, {}};
+  d.attr[1] = {false, 2, 3, 4, 0, 12, {}};
+  d.attr[2] = {false, 3, 3, 2, 0, 28, {}};
+  d.count = 6;
+  Page page = Health;
+  auto check = [&](int x, int y, int width, int height, int u, int v, int w, bool clear,
+                   bool bottom = true) {
+    float vertices[6][8][4] = {};
+    for (unsigned i = 0; i < d.count; ++i) {
+      auto &a = vertices[i];
+      bool right = i == 2 || i == 3 || i == 5, lower = i == 1 || i >= 4;
+      a[0][0] = x + right * width;
+      a[0][1] = y + lower * height;
+      a[2][3] = .75f;
+      a[3][0] = float(u + right * w) / pages[page].w;
+      a[3][1] = 1 - float(v + lower * height) / pages[page].h;
+    }
+    remap_page(page, bottom, d, reinterpret_cast<uint8_t *>(vertices), sizeof vertices[0]);
+    for (const auto &a : vertices) assert(a[2][3] == (clear ? 0.f : .75f));
+  };
+  check(0, 0, 48, 56, 121, 0, 1, true);
+  check(264, 184, 8, 56, 120, 0, 8, true);
+  check(282, 65, 36, 36, 472, 136, 36, true);
+  check(264, 107, 36, 36, 472, 136, 36, true);
+  check(64, 202, 8, 38, 64, 56, 8, true);
+  check(72, 202, 176, 38, 70, 56, 1, true);
+  check(248, 202, 8, 38, 64, 56, 8, true);
+  check(64, 0, 192, 38, 70, 56, 1, false); // Hearts and carrots
+  check(64, 1, 192, 38, 70, 56, 1, false);
+  check(64, 0, 192, 38, 64, 56, 8, false);
+  check(64, 0, 192, 38, 70, 56, 1, false, false);
+  check(2, 2, 52, 52, 64, 0, 52, false); // Stone face
+  check(0, 0, 48, 56, 121, 0, 1, false, false);
+  d.attr[1].fixed = true;
+  check(0, 0, 48, 56, 121, 0, 1, false);
+  check(64, 0, 192, 38, 70, 56, 1, false);
+  d.attr[1].fixed = false;
+  page = ItemMenu;
+  check(264, 0, 8, 56, 128, 152, 8, true);
+  check(272, 184, 48, 56, 134, 152, 1, true);
+  check(272, 70, 24, 48, 168, 88, 24, true);
+  check(284, 122, 24, 48, 168, 88, 24, true);
+  check(274, 72, 44, 44, 124, 0, 44, false); // X face
+  check(266, 2, 52, 52, 140, 136, 52, false); // I face
+  struct Strip { Page sheet; int u, v, centre, back, row; };
+  for (auto s : {Strip{GearMenu, 248, 40, 254, 216, 96}, Strip{ItemMenu, 160, 48, 167, 152, 48},
+                 Strip{MapMenu, 336, 218, 342, 408, 176}, Strip{DungeonMenu, 96, 40, 102, 241, 0}}) {
+    page = s.sheet;
+    check(0, 202, 50, 38, s.back, s.row, 1, true);
+    check(50, 202, 8, 38, s.back, s.row, 8, true);
+    check(64, 202, 8, 38, s.u, s.v, 8, true);
+    check(248, 202, 8, 38, s.u, s.v, 8, true);
+    check(72, 202, 176, 38, s.centre, s.v, 1, true);
+    check(72, 202, 176, 38, s.centre, s.v, 1, false, false);
+    check(64, 0, 192, 38, s.centre, s.v, 1, false);
+    check(72, 202, 176, 38, 70, 56, 1, false);
+  }
+}
+
 static void titles() {
   auto field = area_title(0x5f636842db6b66fb);
   assert(field && !std::strcmp(field->text, "Hyrule Field"));
@@ -438,6 +502,7 @@ static void mixed_pages() {
 }
 
 int main() {
+  lower_backdrops();
   titles();
   boss_names();
   menu_art();

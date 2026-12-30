@@ -14,8 +14,9 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   into a dungeon. Measure audio and cache use across consecutive rooms.
   Earlier runs used different art for buttons, maps
   and status icons. Compare the original backgrounds with the new
-  lettering on both screens. Check the edges of the inventory labels,
-  BACK, VIEW and the ocarina buttons. Check the timestamps and all
+  lettering on both screens. The [Items replay](experiments/12-vulkan.md#button-transparency-with-vector-lettering)
+  confirmed transparent button edges at frame 2860. Check the other
+  tabs, VIEW and the ocarina buttons on the Plus. Check the timestamps and all
   four keyboards in name entry. Measure first use, memory and audio
   when opening name entry, the ocarina and the dungeon map. Check
   [serif area and boss titles](experiments/12-vulkan.md#serif-lettering)

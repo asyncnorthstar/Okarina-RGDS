@@ -155,8 +155,14 @@ ink in a bounded part of the decoded sprite. It samples the surrounding
 background underneath the new lettering. Separate bounds preserve the
 arrow and ring around B on the BACK key. The 3× grid places every
 original texel centre on an output texel centre. A one-texel gutter
-retains linear sampling at the edges. The game's own vertex colours
-and backdrop opacity apply throughout.
+retains linear sampling at the edges.
+
+On the lower screen, the game draws dark shapes behind the buttons.
+The [HUD pass](../../tools/linux/vulkan/play-hud.h) sets the vertex
+alpha of these shapes to zero before it remaps the texture coordinates.
+It checks both the source rectangle and the position on the screen.
+The heart bar uses the same texture strip as the tabs and keeps its
+original opacity. The button faces, lettering and icons keep their fades.
 
 The four [name entry layouts](../../tools/linux/vulkan/hud-keyboard.h)
 use one quad per keyboard. Per-key bounds leave arrows, punctuation
