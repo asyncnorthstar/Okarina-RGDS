@@ -237,6 +237,13 @@ namespace {
 constexpr size_t MaxDriverBytes = 64u << 20;
 std::string driver_file;
 size_t driver_bytes;
+
+// Version the driver blob independently of the app build. Mixing the old
+// and optimized RG DS pipelines can exceed the file limit and leave the
+// old cache in place on every restart. Keep seed zero on other drivers.
+uint32_t driver_crc(const uint8_t *data, size_t bytes) {
+  return png_store::crc32(play_optimize_vertices ? 1u : 0u, data, bytes);
+}
 }
 
 extern "C" VkResult android_cache_open(VkDevice device, const VkPhysicalDeviceProperties *props,
@@ -253,7 +260,7 @@ extern "C" VkResult android_cache_open(VkDevice device, const VkPhysicalDevicePr
     std::vector<uint8_t> data(n >= long(sizeof h + 4) && n <= long(MaxDriverBytes + 4) ? n - 4 : 0);
     bool ok = !data.empty() && fread(&crc, 4, 1, f) == 1 &&
               fread(data.data(), data.size(), 1, f) == 1 &&
-              png_store::crc32(0, data.data(), data.size()) == crc;
+              driver_crc(data.data(), data.size()) == crc;
     fclose(f);
     if (ok) {
       memcpy(&h, data.data(), sizeof h);
@@ -279,11 +286,15 @@ extern "C" VkResult android_cache_open(VkDevice device, const VkPhysicalDevicePr
 extern "C" void android_cache_save(VkDevice device, VkPipelineCache cache) {
   size_t n = 0;
   if (vkGetPipelineCacheData(device, cache, &n, nullptr) != VK_SUCCESS ||
-      !n || n == driver_bytes || n > MaxDriverBytes) return;
+      !n || n == driver_bytes) return;
+  if (n > MaxDriverBytes) {
+    LOG("Vulkan: driver cache too large to save (%zu bytes)", n);
+    return;
+  }
   std::vector<uint8_t> data(4 + n);
   if (vkGetPipelineCacheData(device, cache, &n, data.data() + 4) != VK_SUCCESS ||
       n + 4 != data.size()) return;
-  uint32_t crc = png_store::crc32(0, data.data() + 4, n);
+  uint32_t crc = driver_crc(data.data() + 4, n);
   memcpy(data.data(), &crc, 4);
   if (replace_file(driver_file, data)) {
     driver_bytes = n;

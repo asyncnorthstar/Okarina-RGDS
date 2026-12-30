@@ -1472,6 +1472,55 @@ Against the earlier renderer at frame 1500, 113 of 307,200 upper pixels differed
 than two channel levels. The largest lower difference was one level.
 These measurements cover the title on the RG DS with the earlier presentation path.
 
+### RG DS vertex compilation
+
+On 2026-12-30 the RG DS (Android 14, Mali-G52) ran the USA Rev 1 title
+through frame 120 over USB ADB. Use a separate developer package with the
+imported executable and RomFS in private storage, default resolution,
+`--ei vulkan 1` and a fresh process for each run. Move both `vulkan.bin`
+and `vulkan-driver.bin` aside before a cold run. Keep both on restart.
+Times end at the renderer's `states prepared` log line, before the driver
+cache write and guest startup. Each run built 3,646 jobs for 642 retained
+states. All catalogue jobs finished before play.
+
+| Build or experiment | Cold preparation (s) |
+| --- | ---: |
+| f01abb0 | 129.382 |
+| Same build with pipeline timings | 128.209 |
+| Optimize boot vertex stages with shaderc, timed | 104.261 |
+| Also schedule distinct vertex modules first, timed | 99.227 |
+| Also expand the register reset loop, timed | 70.316 |
+| Expanded reset and optimizer, original order, no tracing | 74.532 |
+| All three changes, no tracing | 69.689 |
+
+The timed control spent 4.404 s through stage compilation. With all
+three changes that part grew to 12.723 s. The driver spent less time
+building pipelines from the shared vertices. The SPIR-V snapshot shrank
+from 10,180,001 to 9,627,349 bytes. Warm preparation took 1.504 s on the
+control and 1.301 and 1.303 s after the change. All restored 1,096 stages.
+
+The 22 vertex modules shrank from 1,459,924 to 907,272 bytes. All
+passed the NDK's `spirv-val --target-env vulkan1.0`. The untraced cold
+runs logged 45 and 12 audio underruns respectively and no queue timeout.
+The warm control logged two guest timeouts and 243 underruns. The two
+warm runs with the change each logged one guest timeout and respectively
+208 and 214 underruns.
+
+**Update from f01abb0.** Reuse both files from the control. Without a
+driver cache version change, preparation took 68.595 s and the next
+start still took 61.058 s. The old 33,705,011-byte driver blob stayed on
+disk. The two independent blobs total more than the 64 MiB limit.
+With the new CRC seed, the app rejected the old blob and prepared the
+complete catalogue in 69.287 s. It saved 33,459,427 driver bytes. The next
+two processes restored both caches in runs with 1.301 and 1.300 s of
+preparation.
+
+Separate builds captured both 640×480 panels at frame 600 before and
+after the shader changes with the original job order. Both pairs had
+identical SHA-256 digests. Both capture runs logged a guest timeout and
+audio underruns. This comparison checks one picture per panel. It does
+not measure sound quality or sustained frame rate.
+
 ### What the catalogue predicted
 
 The [coverage study][coverage] used one vertex and 257 distinct observed

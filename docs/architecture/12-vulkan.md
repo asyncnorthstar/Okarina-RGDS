@@ -597,6 +597,18 @@ The separate `vulkan-driver.bin` contains a CRC and up to 64 MiB from
 `VkPipelineCache`. Its version, GPU vendor, device and pipeline cache UUID
 must match before import. Each file is replaced atomically.
 
+On Android with a Mali-G52, the boot workers expand the register reset
+loop into constant stores and run shaderc's performance optimizer on the
+shared vertex stages. The compiler can then remove calculations for unused
+outputs. When stages need compilation, the pipeline queue moves the first
+use of each shared vertex module to the front of the material order.
+This reduces concurrent driver work on the same vertex module.
+Slot allocation and learned jobs keep their original order. Fragment
+shaders and synchronous misses during play keep the default compiler
+options. The driver cache uses a different CRC seed for optimized
+vertices to keep the previous pipelines out of the new cache. Other
+drivers keep the original seed. See the [RG DS timings](../experiments/12-vulkan.md#rg-ds-vertex-compilation).
+
 ## Pace the producers
 
 A fast GPU cannot produce a missing guest pose or refill the audio device.

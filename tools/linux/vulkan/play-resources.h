@@ -202,12 +202,13 @@ static void run_boot_queue(BootQueue *queue, unsigned count) {
 
 // Group vertex modules by the address of their immutable SPIR-V. The
 // table belongs to this queue only. Overflow uses the live creation path.
-static void build_pipelines(BootQueue *queue, unsigned workers) {
+static void build_pipelines(BootQueue *queue, unsigned workers, uint16_t *vertex_order) {
   const uint32_t *code[32];
   VkShaderModule modules[32];
   unsigned count = 0;
   for (unsigned i = 0; i < queue->total && !play_cancelled(); ++i) {
-    BootJob *job = &queue->jobs[i];
+    const int promote = vertex_order && i < queue->ordered;
+    BootJob *job = &queue->jobs[promote ? vertex_order[i] : i];
     size_t bytes;
     const uint32_t *words = play_spirv(job->state.program, 0, use_instances(job->state), &bytes);
     unsigned j = 0;
@@ -216,6 +217,9 @@ static void build_pipelines(BootQueue *queue, unsigned workers) {
       if (count == sizeof code / sizeof *code) continue;
       code[j] = words;
       modules[j] = make_module(live->device, words, bytes);
+      // Start workers on different vertex modules. Only reorder the
+      // visited prefix, leaving learned jobs and slot assignments alone.
+      if (promote) promote_boot_vertex(vertex_order, count, i);
       ++count;
     }
     job->vertex = modules[j];
@@ -346,7 +350,11 @@ static void prepare_boot(void) {
       BootQueue shaders = {.total = stages};
       run_boot_queue(&shaders, count);
     }
-    if (!play_cancelled()) build_pipelines(&queue, count);
+    uint16_t *vertex_order = NULL;
+#if defined(__ANDROID__) && defined(LIVE_CATALOG) && !defined(PLAY_BOOT_ORDER)
+    if (stages && play_optimize_vertices) vertex_order = order;
+#endif
+    if (!play_cancelled()) build_pipelines(&queue, count, vertex_order);
   }
   if (resident < built && queued) {
     unsigned transient = 0;

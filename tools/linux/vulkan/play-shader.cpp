@@ -43,7 +43,7 @@ void play_cost(PlayCost cost, double start) {
 }
 
 namespace {
-void compile_stage(Stage &stage, int index) {
+void compile_stage(Stage &stage, int index, bool optimize = false) {
   PLAY_START(init);
 #ifdef __ANDROID__
   static shaderc_compiler_t compiler = shaderc_compiler_initialize();
@@ -54,12 +54,19 @@ void compile_stage(Stage &stage, int index) {
 #endif
   PLAY_END(CompileCost, init);
   PLAY_START(conversion);
-  auto body = play_glsl(stage.source.c_str(), !index);
+  auto body = play_glsl(stage.source.c_str(), !index, optimize);
   PLAY_END(ConvertCost, conversion);
   PLAY_START(parse);
 #ifdef __ANDROID__
+  shaderc_compile_options_t options = nullptr;
+  if (optimize) {
+    options = shaderc_compile_options_initialize();
+    TEST(options);
+    shaderc_compile_options_set_optimization_level(options, shaderc_optimization_level_performance);
+  }
   auto result = shaderc_compile_into_spv(compiler, body.data(), body.size(),
-      index ? shaderc_fragment_shader : shaderc_vertex_shader, "pica", "main", nullptr);
+      index ? shaderc_fragment_shader : shaderc_vertex_shader, "pica", "main", options);
+  if (options) shaderc_compile_options_release(options);
   TEST(result);
   if (shaderc_result_get_compilation_status(result) != shaderc_compilation_status_success) {
     LOG("pica: STOP Vulkan shader stage %d: %s", index, shaderc_result_get_error_message(result));
@@ -145,7 +152,14 @@ unsigned play_stage_jobs() {
 void play_compile_stage(unsigned i) {
   const int index = i >= stages[0].size();
   auto &stage = stages[index][index ? i - stages[0].size() : i];
-  if (stage.words.empty()) compile_stage(stage, index);
+  if (!stage.words.empty()) return;
+  // Only catalogue vertices amortize the optimizer across many pipelines.
+  // Never run it on a synchronous miss during play.
+  bool optimize = false;
+#ifdef __ANDROID__
+  optimize = !index && play_optimize_vertices;
+#endif
+  compile_stage(stage, index, optimize);
 }
 
 int play_shader(const char *vertex, const char *fragment) {

@@ -75,6 +75,29 @@ void main() { pica_colour = vec4(coords(), pica_o6.zw); }
   assert(play_glsl(vertex.c_str(), true).find("out vec4 pica_o0;") != std::string::npos);
   assert(play_glsl(fragment.c_str(), false).find("in vec4 pica_o0;") != std::string::npos);
 
+  // The Android boot compiler needs constant indices on both register
+  // banks, including in the instanced shader. Leave other loops alone.
+  const std::string clear =
+      "  for (int i = 0; i < 16; ++i) {\n"
+      "    r[i] = vec4(0.0);\n"
+      "    o[i] = vec4(0.0);\n"
+      "  }\n";
+  auto shader = vertex;
+  shader.insert(shader.find("  pica_o0 ="), clear);
+  std::string stores;
+  for (int i = 0; i < 16; ++i) {
+    auto n = std::to_string(i);
+    stores += "  r[" + n + "] = vec4(0.0); o[" + n + "] = vec4(0.0);\n";
+  }
+  for (const auto &source : {shader, shader + InstanceMarker}) {
+    auto expected = play_glsl(source.c_str(), true);
+    expected.replace(expected.find(clear), clear.size(), stores);
+    assert(play_glsl(source.c_str(), true, true) == expected);
+  }
+  shader.replace(shader.find("r[i]"), 4, "r[0]");
+  assert(play_glsl(shader.c_str(), true, true) == play_glsl(shader.c_str(), true));
+  assert(play_glsl(fragment.c_str(), false, true) == play_glsl(fragment.c_str(), false));
+
   // Consecutive copies go away. Preserve a buffer update and alpha scaling.
   const std::string copy =
       "  {\n"

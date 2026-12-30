@@ -54,6 +54,19 @@ static void check_intensity() {
 
 int main() {
   check_intensity();
+  // Walk the material permutation once, as the module allocator does.
+  // Jobs 3, 5 and 1 introduce vertices. The extra learned job stays put.
+  uint16_t order[] = {3, 0, 5, 2, 1, 4, 6};
+  const unsigned vertex[] = {0, 2, 1, 0, 2, 1};
+  unsigned vertices = 0, prefix = 0;
+  for (unsigned i = 0; i < 6; ++i) {
+    unsigned bit = 1u << vertex[order[i]];
+    if (!(vertices & bit)) promote_boot_vertex(order, prefix++, i);
+    vertices |= bit;
+  }
+  const uint16_t expected[] = {3, 5, 1, 0, 2, 4, 6};
+  assert(!memcmp(order, expected, sizeof order));
+
   // Six catalogue jobs followed by two learned jobs. For every choice of
   // first encounters the result must be a stable permutation of the prefix.
   for (unsigned mask = 0; mask < 64; ++mask) {

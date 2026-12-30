@@ -49,7 +49,7 @@ inline void trim_varyings(std::string &vertex, std::string &fragment) {
   }
 }
 
-inline std::string play_glsl(const char *text, bool vertex) {
+inline std::string play_glsl(const char *text, bool vertex, bool unroll_registers = false) {
   const bool sampler = !vertex && std::string_view(text).ends_with(SamplerMarker);
   const bool instanced = vertex && std::string_view(text).ends_with(InstanceMarker);
   std::string body(ShaderVersion);
@@ -125,6 +125,25 @@ inline std::string play_glsl(const char *text, bool vertex) {
     body += "void main(){ pica_record = gl_InstanceIndex == " + std::to_string(PlayInstances) +
               " ? gl_VertexIndex / " + std::to_string(PlayGroupVertices) + " : gl_InstanceIndex; ";
     body += "guest_main(); }\n";
+  }
+  // The only variable indices into the translated register banks are
+  // in vsh_glsl's reset loop. Constant stores let the SPIR-V optimizer
+  // discard work for outputs removed by trim_varyings, even after inlining.
+  if (vertex && unroll_registers) {
+    constexpr std::string_view loop =
+        "  for (int i = 0; i < 16; ++i) {\n"
+        "    r[i] = vec4(0.0);\n"
+        "    o[i] = vec4(0.0);\n"
+        "  }\n";
+    const auto pos = body.find(loop);
+    if (pos != std::string::npos) {
+      std::string stores;
+      for (int i = 0; i < 16; ++i) {
+        auto n = std::to_string(i);
+        stores += "  r[" + n + "] = vec4(0.0); o[" + n + "] = vec4(0.0);\n";
+      }
+      body.replace(pos, loop.size(), stores);
+    }
   }
   return body;
 }

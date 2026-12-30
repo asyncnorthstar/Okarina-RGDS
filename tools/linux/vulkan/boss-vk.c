@@ -36,6 +36,9 @@ typedef struct {
 static VkPipelineCache play_cache;
 static int allow_instances;
 int play_sampler_bias;
+#ifdef __ANDROID__
+int play_optimize_vertices;
+#endif
 int play_alpha;
 int play_rgba4;
 static int use_instances(State state) {
@@ -1097,6 +1100,8 @@ int main(int argc, char **argv) {
   play_rgba4 = (rgba4.optimalTilingFeatures & needed) == needed;
 #endif
 #ifdef __ANDROID__
+  // Only the RG DS driver has been measured with optimized boot shaders.
+  play_optimize_vertices = !strcmp(props.deviceName, "Mali-G52");
   VK_LOG("Vulkan: %s, attachments %dx%d and %dx%d\n", props.deviceName,
          PanelWidth(0), PanelHeight(0), PanelWidth(1), PanelHeight(1));
 #else

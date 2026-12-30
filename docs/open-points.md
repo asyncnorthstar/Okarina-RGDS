@@ -128,7 +128,8 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   eight Kokiri starts without tracing. Scheduling the first job
   for each material before its other jobs cut cold preparation by
   4.41 and 2.75 s in two more pairs on the Plus. Warm restarts
-  averaged 2.043 and 2.045 s. Measure both Android devices separately.
+  averaged 2.043 and 2.045 s. See the [Android RG DS comparison](experiments/12-vulkan.md#rg-ds-vertex-compilation).
+  Measure the RG DDS separately.
   Refresh the [automated P5 report](open-points-history.md#2-first-start), which
   still quotes an older build. The maintainer already accepted P5 manually.
 - **Check controls in play.** The menu and both evdev tests passed with simulated
@@ -141,6 +142,11 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   [voice buffer fix](open-points-history.md#20-voice-buffers) on the Plus and RG DS.
 
 ## Android
+
+- **Check longer routes on RG DS.** The [vertex compiler comparison](experiments/12-vulkan.md#rg-ds-vertex-compilation)
+  covered the title. Check first visits, lighting and instanced effects
+  in play. Measure audio underruns and guest timeouts separately from
+  pipeline preparation on cold and warm starts.
 
 - **Saves & backups on Android.** On RG DS Plus and RG DS, the files after **Restore** had the same SHA-256 checksums as the source files.
   The RG DS test used two directories in internal storage.

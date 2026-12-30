@@ -44,7 +44,18 @@ typedef struct {
 #endif
 } BootRecipe;
 
+// Move one first use ahead of repeated vertex modules, keeping the
+// relative order of the remaining jobs.
+static inline void promote_boot_vertex(uint16_t *order, unsigned prefix, unsigned i) {
+  uint16_t index = order[i];
+  memmove(order + prefix + 1, order + prefix, (i - prefix) * sizeof *order);
+  order[prefix] = index;
+}
+
 extern int play_sampler_bias;
+#ifdef __ANDROID__
+extern int play_optimize_vertices;
+#endif
 extern int play_alpha;
 extern int play_rgba4;
 #ifdef LIVE_CATALOG

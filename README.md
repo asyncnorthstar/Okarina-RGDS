@@ -77,6 +77,8 @@ The storage location is **SD card** on BananaOS and **Internal storage** or **SD
 If an in-game save is available, **Last save** shows the local date and time (`YYYY-MM-DD HH:MM`).
 When Okarina prepares the shaders, the bottom screen shows the version and the handheld model.
 
+At the initial start, this development version makes a new graphics cache for the RG DS with Android.
+
 At the first start, the launcher shows five steps on BananaOS and four on Android.
 Only BananaOS starts with a check of `Okarina.sh`.
 Each percentage is for the task on the screen.
