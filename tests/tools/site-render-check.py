@@ -111,11 +111,16 @@ check(page.count("USA, EUR or JPN") == 2 and "Rev 1" not in page
       "site-render: requirements, FAQ and older release notes omit the cartridge revision")
 check("Okarina uses interpolation in all three regions." in page
       and "2× the 3DS resolution" in page and "and 3× on RG&nbsp;DDS" in page
-      and "default frame rate for the top screen is 60 FPS" in page,
+      and "60 FPS by default on the top screen" in page and "30 FPS option" in page,
       "site-render: launcher graphics options")
 features = page.partition('id="features"')[2].partition('</section>')[0]
-check("Shoulder buttons and D-pad</dt>" in features and "change these shortcuts" in features,
-      "site-render: Features describes the configurable controls")
+check("Customizable button shortcuts" in features and "Motion aiming on RG&nbsp;DS and RG&nbsp;DDS" in features
+      and "<kbd>" not in features,
+      "site-render: Features summarizes controls without listing button assignments")
+check(page.count("<strong>Automatic start</strong> is off by default.") == 2
+      and "In <strong>Settings</strong>, select <strong>Controls</strong>" in page
+      and "<kbd>R3</kbd> or a D-pad direction" in page,
+      "site-render: both guides and the shortcut instructions match the launcher and menu")
 check("Install Okarina.apk" in page and "All files access" in page and "Install &amp; Play" in page
       and "builder" not in page.lower() and "#upgrade" not in page,
       "site-render: first-time Android installation")
@@ -133,6 +138,14 @@ for lang, name in languages.items():
           and f'lang="{lang}" aria-current="page"' in localized
           and all(f'href="{file}" hreflang="{code}"' in localized for code, file in languages.items()),
           f"site-render: {lang} links to every language and marks the current page")
+    intro = localized.partition('class="download"')[0]
+    choice = intro.partition('class="download-choice"')[2].partition('</div>')[0]
+    check(all(term in choice.replace("&nbsp;", " ") for term in ("RG DS", "Android", "BananaOS")),
+          f"site-render: {lang} explains both RG DS systems before the downloads")
+    labels = re.findall(r'class="download-title">([^<]+)</span>\s*'
+                        r'<span class="download-meta"><span [^>]+>([^<]+)</span>', localized)
+    check(labels == [("Android", GOOD["file"]), ("Linux (BananaOS)", GOOD["linux"]["file"])],
+          f"site-render: {lang} shows each file with its operating system")
     if lang == "en":
         continue
     invariant = r'(?:href|src|id)="[^"]+"|<(?:kbd|code|cite)\b[^>]*>[^<]+<'

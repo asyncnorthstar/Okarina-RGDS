@@ -60,6 +60,10 @@
     <h1 class="logo" id="hero-title"><span class="wordmark">Okarina</span> <span class="edition">RGDS</span></h1>
     <p class="lede">A native port of <cite>The Legend of Zelda: Ocarina of Time&nbsp;3D</cite> <span>for Anbernic handhelds with two screens.</span></p>
 
+    <div class="download-choice">
+      <p>Choose the file for your handheld’s operating system.</p>
+      <p>The RG&nbsp;DS can run Android or BananaOS.</p>
+    </div>
     <div class="get">
       <div class="package android">
         <a class="download" data-release-href="download" href="https://github.com/OWNER/REPO/releases/download/v0.1.0/Okarina.apk" aria-describedby="android-models">
@@ -102,31 +106,27 @@
     <dl class="needs">
       <div>
         <dt><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18a10 10 0 1 1 18 0M12 14l5-6M5 13h1m1-5 .7.7M12 6v1m6 6h1"/><circle cx="12" cy="14" r="1.2"/></svg>Frame rate</dt>
-        <dd>The default frame rate for the top screen is 60 FPS. You can select 30 FPS in the in-game menu.</dd>
+        <dd>60 FPS by default on the top screen, with a 30 FPS option.</dd>
       </div>
       <div>
         <dt><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 9 5v10l-9 5-9-5V7Zm-9 5 9 5 9-5m-9 5v10"/></svg>Vulkan graphics</dt>
-        <dd>Android and BananaOS use Vulkan at all resolutions. Okarina prepares the shaders when you first start the game.</dd>
+        <dd>Vulkan at all resolutions on Android and BananaOS.</dd>
       </div>
       <div>
         <dt><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5M4 4l5 5m6 0 5-5M4 20l5-5m6 0 5 5"/></svg>Resolution</dt>
-        <dd>The default is 2× the 3DS resolution on RG&nbsp;DS and RG&nbsp;DS&nbsp;Plus and 3× on RG&nbsp;DDS.</dd>
+        <dd>2× the 3DS resolution on RG&nbsp;DS and RG&nbsp;DS&nbsp;Plus and 3× on RG&nbsp;DDS.</dd>
       </div>
       <div>
         <dt><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="2" width="18" height="9" rx="2"/><rect x="3" y="13" width="18" height="9" rx="2"/><path d="M6 17.5h3m-1.5-1.5v3m8-1h.1m1.9-1h.1"/></svg>Two screens</dt>
-        <dd>The default view uses the full top screen. The RG&nbsp;DS and RG&nbsp;DS&nbsp;Plus use 4:3. The RG&nbsp;DDS uses 5:3. The bottom screen has touch controls.</dd>
+        <dd>Full-screen gameplay on top and touch controls below.</dd>
       </div>
       <div>
         <dt><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM7 3v6h9V3M7 21v-7h10v7"/></svg>Save states</dt>
-        <dd>Select a slot from 1 to 99 or the <strong>Quick</strong> slot. Load the state on the same model at the same resolution.</dd>
+        <dd>99 save slots and a separate quick save slot.</dd>
       </div>
       <div>
-        <dt><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/><path d="M12 1v5m11 6h-5m-6 11v-5M1 12h5"/></svg>Motion aiming</dt>
-        <dd>To aim, tilt the RG&nbsp;DS or RG&nbsp;DDS. The RG&nbsp;DS&nbsp;Plus has no gyroscope.</dd>
-      </div>
-      <div class="shortcuts">
-        <dt><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h10c3 0 4 3 5 10 1 5-2 6-5 2l-1-1H8l-1 1c-3 4-6 3-5-2C3 8 4 5 7 5Z"/><path d="M6 10.5h4M8 8.5v4m7-1h.1m2-2h.1"/></svg>Shoulder buttons and D-pad</dt>
-        <dd>Use the in-game menu to change these shortcuts.</dd>
+        <dt><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h10c3 0 4 3 5 10 1 5-2 6-5 2l-1-1H8l-1 1c-3 4-6 3-5-2C3 8 4 5 7 5Z"/><path d="M6 10.5h4M8 8.5v4m7-1h.1m2-2h.1"/></svg>Controls</dt>
+        <dd>Customizable button shortcuts on all models. Motion aiming on RG&nbsp;DS and RG&nbsp;DDS.</dd>
       </div>
     </dl>
   </section>
@@ -212,7 +212,7 @@
         </li>
         <li>
           <div><h4>Start the game again</h4>
-            <p>Open <strong>Okarina</strong>. With the default setting, the game starts after two seconds. Press <kbd>SELECT</kbd> to pause the countdown.</p>
+            <p>Open <strong>Okarina</strong> and select <strong>Play</strong>. <strong>Automatic start</strong> is off by default. If you see a countdown, press <kbd>SELECT</kbd> to pause it.</p>
             <p><strong>Play</strong> and automatic start open the game without a save state. If <strong>Continue</strong> is available, select it to see the last compatible state. Make sure that the slot and time are correct. Select <strong>Continue</strong> again to load the state.</p>
             <p>Before you go back to the shelf, save your progress. Then hold <kbd>Home</kbd> for 1.5 seconds.</p>
           </div>
@@ -226,7 +226,7 @@
       <details><summary>Launcher options and backups</summary>
         <div class="original">
           <div>
-            <p>On the start screen, select <strong>Options</strong>. Use <strong>Language</strong> to change the launcher language. To stop the countdown and automatic update checks, set <strong>Automatic start</strong> to <strong>Off</strong>.</p>
+            <p>On the start screen, select <strong>Options</strong>. Use <strong>Language</strong> to change the launcher language. Set <strong>Automatic start</strong> to <strong>On</strong> for a two-second countdown and automatic update checks.</p>
             <p>In <strong>Saves &amp; backups</strong>, select <strong>In-game saves</strong> or <strong>Save states</strong>. Select <strong>Back up</strong> or <strong>Restore</strong>.</p>
             <p>Compare the source and destination dates. <strong>Replace</strong> removes all files of this type at the destination. Select <strong>Copy</strong> or <strong>Replace</strong>. Wait for <strong>Copy verified</strong>.</p>
           </div>
@@ -249,7 +249,7 @@
       <details><summary>Uninstall Okarina on BananaOS</summary>
         <ol>
           <li>Open <strong>Okarina</strong>.</li>
-          <li>Press <kbd>SELECT</kbd>. In <strong>Options</strong>, select <strong>Uninstall</strong>.</li>
+          <li>In <strong>Options</strong>, select <strong>Uninstall</strong>.</li>
           <li>The prompt opens with <strong>Back</strong> selected. To confirm, select <strong>Uninstall</strong> again.</li>
           <li>When the launcher shows <strong>Uninstalled</strong>, delete <code>Okarina.sh</code> from the card to remove the shelf entry.</li>
         </ol>
@@ -335,7 +335,7 @@
         </li>
         <li>
           <div><h4>Start the game again</h4>
-            <p>Open <strong>Okarina</strong>. With the default setting, the game starts after two seconds. Press <kbd>SELECT</kbd> to pause the countdown.</p>
+            <p>Open <strong>Okarina</strong> and select <strong>Play</strong>. <strong>Automatic start</strong> is off by default. If you see a countdown, press <kbd>SELECT</kbd> to pause it.</p>
             <p><strong>Play</strong> and automatic start open the game without a save state. If <strong>Continue</strong> is available, select it to see the last compatible state. Make sure that the slot and time are correct. Select <strong>Continue</strong> again to load the state.</p>
           </div>
           <div class="screens">
@@ -348,7 +348,7 @@
       <details><summary>Launcher options and backups</summary>
         <div class="original">
           <div>
-            <p>On the start screen, select <strong>Options</strong>. Use <strong>Language</strong> to change the launcher language. To stop the countdown and automatic update checks, set <strong>Automatic start</strong> to <strong>Off</strong>.</p>
+            <p>On the start screen, select <strong>Options</strong>. Use <strong>Language</strong> to change the launcher language. Set <strong>Automatic start</strong> to <strong>On</strong> for a two-second countdown and automatic update checks.</p>
             <p>In <strong>Saves &amp; backups</strong>, select <strong>In-game saves</strong> or <strong>Save states</strong>. Select <strong>Back up</strong> or <strong>Restore</strong>.</p>
             <p>Compare the source and destination dates. <strong>Replace</strong> removes all files of this type at the destination. Select <strong>Copy</strong> or <strong>Replace</strong>. Wait for <strong>Copy verified</strong>.</p>
           </div>
@@ -423,8 +423,8 @@
       </details>
       <details>
         <summary><span>How do you set the buttons for Quick save and Quick load?</span><svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>
-        <p>The default shortcut for <kbd>L3</kbd> is <strong>Quick save</strong>. To change the shortcuts, press the Anbernic key. In <strong>Controls</strong>, select <strong>Quick save</strong> or <strong>Quick load</strong> for <kbd>L2</kbd>, <kbd>R2</kbd> or <kbd>L3</kbd>.</p>
-        <p>The two shortcuts use the <strong>Quick</strong> slot. After a Quick save, keep the handheld on until you see <code>Saved: quick</code>.</p>
+        <p>By default, <kbd>L3</kbd> and <kbd>R3</kbd> (if available) show or hide the frame counter. Press the Anbernic key. In <strong>Settings</strong>, select <strong>Controls</strong>. Select <strong>Quick save</strong> or <strong>Quick load</strong> for <kbd>L2</kbd>, <kbd>R2</kbd>, <kbd>L3</kbd>, <kbd>R3</kbd> or a D-pad direction.</p>
+        <p>Both shortcuts use the <strong>Quick</strong> slot. After a quick save, keep the handheld on until you see <strong>Saved: quick</strong>.</p>
         <p><strong>Load</strong> discards unsaved progress. <strong>Overwrite</strong> replaces the state in the selected slot. At the prompt, press <kbd>B</kbd> to cancel. To confirm, press Right on the D-pad and then <kbd>A</kbd>.</p>
       </details>
       <details>
