@@ -393,7 +393,9 @@ The 500 ms escape still allows underruns if the guest stalls longer.
 The host test `menu-save-audio-quick` covers the same delayed guest
 copy with Quick selected. The [earlier Quick trials](09-performance.md#a-savestate-on-the-rg-ds-plus)
 on the Plus predate this change. The measurements below used a numbered
-slot. Confirmation with the Quick shortcut on the device is still open.
+slot. The [Quick shortcut comparison on the Plus](09-performance.md#quick-save-at-frame-9779)
+also reproduced the early restart. With the hold, both stress trials
+kept playback continuous after the pause.
 
 On 2026-12-28 the Plus replayed the same input from frame 9641 through
 10740 with Vulkan, lever 1080, a 22-block target and a 40 ms ALSA buffer.

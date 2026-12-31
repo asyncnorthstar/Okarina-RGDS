@@ -7,6 +7,11 @@ refer to the [measurement history](open-points-history.md).
 
 Unless stated otherwise, measurements in this section are from RG DS Plus.
 
+- **Check the Plus data card before more writes.** The [storage check after the replays](experiments/09-performance.md#storage-check-after-the-replays)
+  found directory entries in one 512-byte block of a previously intact
+  Kokiri test log. The kernel reported an unclean exFAT unmount at boot.
+  Back up the saves and check the unmounted volume. The cause and extent
+  of the discrepancy are unknown.
 - **Check the [HUD lettering](experiments/12-vulkan.md#text-only-hud)
   and [vector minimaps](experiments/12-vulkan.md#vector-minimaps) on the Plus.**
   Check the alignment of the red and yellow arrows both separately and
@@ -21,15 +26,16 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   when opening name entry, the ocarina and the dungeon map. Check
   [serif area and boss titles](experiments/12-vulkan.md#serif-lettering)
   during fades. Trigger Jump and Drop in play.
-  Opening Items from frame 2801 with the earlier filter gave 269 ms of
-  silence even without capture. Repeat that input on the Plus with
-  the [original item icons](experiments/12-vulkan.md#original-item-icons).
-  Measure texture uploads and pipeline creation on first use and
-  when changing equipment. Check other maps, languages
+  The [Items replay from 2801](experiments/09-performance.md#inventory-audio-on-the-plus)
+  with the original icons had no silence in three warm runs. With empty
+  caches it logged 907 ms of silence, 10.44 ms of it in the windows
+  starting at 2802. Check the first opening from normal play and measure
+  uploads and pipeline creation when changing equipment. Check other maps, languages
   and cache use across area transitions. Compare
   long rides and cold starts without capture. Investigate the intermittent
   audio gaps in the separate screenshot runs.
-- **Check other resolutions and longer routes on the Plus.** On 2026-12-28 the
+- **Check other resolutions on the Plus.** The [nine full routes](experiments/09-performance.md#full-plus-replays-on-2026-12-31)
+  used 2×. On 2026-12-28 the
   [warm Kokiri comparison](../tools/linux/vulkan/README.md#vulkan-only-presentation-on-the-plus)
   covered the first 6,000 frames at 2×. The Vulkan-only `Okarina.sh` matched
   the control at 59.047 upper and 29.829 lower FPS without logged audio loss
@@ -104,7 +110,9 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   build recurs and levels off. The [Vulkan heat tests](open-points-history.md#11-heat-and-battery)
   covered about 27 minutes per power source.
 - **Reproduce the Kokiri audio gaps on battery.** Check the first 20 seconds
-  separately from steady play. The [two warm-ups](open-points-history.md#11-heat-and-battery)
+  separately from steady play. The [warm opening on external power](experiments/09-performance.md#full-plus-replays-on-2026-12-31)
+  still had 68 ms of silence in the windows at 370–429 and 549–608
+  without any pipeline creation. The [two warm-ups](open-points-history.md#11-heat-and-battery)
   had 231.8 ms and 33.5 ms of inserted silence. A [short restore](experiments/12-vulkan.md#texture-uploads-at-scene-changes)
   reproduced 10.54 ms around record 945 once in four runs on external
   power. [Guest timing](experiments/09-performance.md#kokiri-reads-between-audio-writes)
@@ -114,8 +122,6 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   [cold read of the second archive](experiments/09-performance.md#the-second-actor-archive)
   before play, 186.52 ms of silence at 3003 fell to zero twice.
   Check residence over longer routes and under memory pressure.
-  A [separate gap at the next door](experiments/09-performance.md#an-isolated-dip-in-the-audio-reserve)
-  near 3418 remains unexplained.
   A [slow first upload](experiments/12-vulkan.md#the-first-upload-and-the-sound-reserve)
   after a restore at 4300 outlasted the old ALSA startup limit.
   The longer limit covered an injected repeat. Check for further
@@ -123,12 +129,15 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   [fixed-pose readback](experiments/12-vulkan.md#package-confirmation-on-the-plus)
   the app waited 1,315 ms for the first frame. Check that delay in
   adaptive play without the readback.
-- **Check pauses while saving on the Plus.** Faster [page checks](experiments/09-performance.md#a-savestate-on-the-rg-ds-plus)
-  reduced the copy at 9779 from 319–345 to 197–217 ms. All eight Quick
-  saves lost sound in that test. Since `52c9a18`, the app also
-  [pauses audio during a Quick save](experiments/07-audio.md#resuming-after-save-state).
-  Repeat the test on the Plus. Check sound and the first picture after
-  the copy separately from the wait for the background writer on exit.
+- **Trace the second door in the boss recording.** The [replay from 2841](experiments/09-performance.md#the-second-door-near-frame-3418)
+  showed a 214 ms pipeline call at 3413 on first use. Five warm repeats
+  had no silence. The older 203.65 ms parse interval at 3418 had no
+  pipeline creation. Capture per-record renderer time if it recurs.
+- **Check an early exit during Quick save.** The [Quick shortcut on the Plus](experiments/09-performance.md#quick-save-at-frame-9779)
+  kept sound continuous after the copy at 9779. Without the audio hold
+  the two stress runs lost 122 and 128 ms. The background writer finished
+  before exit in every trial. Exit while the write is still pending and
+  check the wait and sound separately.
 - **Reduce Vulkan startup time.** Measure cold and warm starts separately and
   check for shader compilation on first visits. Cold preparation took 183.52 s
   in the [played run](open-points-history.md#19-interpolation-and-vulkan).
@@ -392,8 +401,12 @@ as USA Rev 1. Only USA has been checked on the Plus with Vulkan-only presentatio
   passed the recorded Plus comparison. Check other houses and area boundaries
   for flicker, especially transitions that use a different effect.
 
-- **Plus.** Six of the [nine release replays](../tools/linux/vulkan/README.md#full-release-replays-with-one-cache)
-  fell short of 58.8 upper FPS on `649e12e`. In [short Plus replays](experiments/12-vulkan.md#short-plus-replays-on-2026-12-27)
+- **Plus.** In the [nine full replays on 2026-12-31](experiments/09-performance.md#full-plus-replays-on-2026-12-31),
+  Ganondorf (58.431) and Boss Rush (58.760) fell short of 58.8 upper FPS.
+  The earlier build missed that target on six routes. Check first-use
+  shader compilation and pipeline creation. Inserted silence rose from
+  1.992 to 8.341 s. Start with Boss Rush at 55405–55465 and the
+  ending at 53839–53888. In [short Plus replays](experiments/12-vulkan.md#short-plus-replays-on-2026-12-27)
   the upper rate on `232821` rose from 53.4–53.6 to 59.2 FPS over
   11601–12640 with the same [audio reserve](../tools/linux/vulkan/README.md#combined-plus-check).
   With [adjacent instances](experiments/12-vulkan.md#adjacent-draws-in-free-play)
@@ -406,7 +419,7 @@ as USA Rev 1. Only USA has been checked on the Plus with Vulkan-only presentatio
   Requiring two ready steps before the dip gave 59.04 / 58.08 FPS
   at 13251–13504. [Holding an unchanged lower picture](experiments/12-vulkan.md#lower-screen-composition-after-a-framebuffer-switch)
   saved render CPU time in the short smoke replay and cost a little in
-  Hyrule Field. Check reserve and panel gaps over full routes.
+  Hyrule Field. Check the audio reserve at the long upper gaps in the full runs.
   Kokiri draws at 50, 968 and 2948 got faster but the opening still
   averaged 57.46 FPS. [Narrower DMA permission changes](experiments/09-performance.md#dma-during-the-kokiri-transition)
   cut a guest pause in the fade near 2930 to 25 ms. [Repeated-write tracking](experiments/09-performance.md#repeated-writes-during-dma)

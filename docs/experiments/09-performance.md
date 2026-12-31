@@ -8,7 +8,7 @@ see [Timing and resource use](../architecture/09-performance.md).
 
 | Question | Records |
 | --- | --- |
-| Which results cover a full route? | [Coverage](#what-the-current-measurements-show) and [release replays](../../tools/linux/vulkan/README.md#full-release-replays-with-one-cache) |
+| Which results cover a full route? | [Coverage](#what-the-current-measurements-show) and [nine Plus replays](#full-plus-replays-on-2026-12-31) |
 | What did the timing checks count? | [30 FPS criteria](#the-goal-30-fps-locked) and [Plus results](#the-result-on-the-rg-ds-plus) |
 | How can I reproduce a delay? | [Short replays](#short-replays-from-a-savestate), [tools](#the-tools) and [picture equality](#picture-equality) |
 | What delayed the guest? | [CPU profiles](#where-the-time-goes), [storage](#the-card-on-the-rg-ds-plus) and [DMA](#dma-during-the-kokiri-transition) |
@@ -29,10 +29,11 @@ FPS on average over the full encounter.
 | Test on the RG DS Plus | Result | What it covers |
 | --- | --- | --- |
 | [Nine routes from boot](../../tools/linux/vulkan/README.md#full-release-replays-with-one-cache), 2026-12-23, `649e12e` | 58.287 upper FPS over all flip intervals. Six routes fell below 58.8 FPS. | One run per route with a shared cache. Only Kokiri started cold. |
+| [Same nine routes](#full-plus-replays-on-2026-12-31), 2026-12-31 | 59.004 upper FPS. Two routes fell below 58.8 FPS. Inserted silence rose from 1.992 to 8.341 s. | Same order and cache policy, with the Vulkan-only player at 2×. |
 | [Boss Rush smoke](12-vulkan.md#constant-colour-through-smoke), records 64096–64210 | 46.61 → 53.03–53.57 upper FPS | Two paired trials per variant. Gaps over 25 ms fell from 25 to 12–13. |
 | [Vulkan-only package](../../tools/linux/vulkan/README.md#vulkan-only-presentation-on-the-plus), 2026-12-28 | 59.047 upper and 29.829 lower FPS. The longest upper gap was 133.345 ms at startup. No logged sound loss or timeouts. | First 6,000 Kokiri frames at 2× with warm caches. |
 
-The package check covered one opening. [Longer routes and other devices](../open-points.md)
+The package check covered one opening. [Other resolutions and devices](../open-points.md)
 still need confirmation. Use [short replays](#short-replays-from-a-savestate)
 to isolate a fault and [controlled Vulkan comparisons](12-vulkan.md#run-a-controlled-comparison)
 to check the change. Results and options in dated trials belong to those
@@ -1288,6 +1289,208 @@ screen. Separate fixed-pose comparisons in `024458`, Boss Rush and
 Kokiri (`ip19J`, `ip19V`, `ip19K`) matched all 516 panel images
 and both stream hashes per scene against `prLoad16`, `ipVA` and
 `ipTEK` respectively.
+
+### Full Plus replays on 2026-12-31
+
+The RG DS Plus replayed the same nine USA Rev 1 recordings in the
+[2026-12-23 order](../../tools/linux/vulkan/README.md#full-release-replays-with-one-cache).
+The Linux build used player `3933b6b6271e` and guest `8c12b22f6668`
+(SHA-256 prefixes). BananaOS launched the binaries in a private replay
+directory. Each process started from boot with the recording's own save,
+2× Vulkan, adaptive 60 FPS, lever 24, `VK_PLAY_TRACE=1` and
+`--profile 1 --profile-off 14 --measure 2600`. Kokiri started with empty
+Mesa and application caches. All later runs reused both caches. The
+batch restarted between the fourth and fifth recordings after a test
+directory name collision. The fifth run restored all 105 learned pipelines.
+
+Rates use the intervals between the first and last KMS flips on each
+panel. The earlier upper rate is from `649e12e`. The current player
+[holds an unchanged lower image](12-vulkan.md#lower-screen-composition-after-a-framebuffer-switch).
+The lower rate counts actual flips. A long interval on that panel can
+include a static scene. The gap column is the longest upper interval.
+Silence counts inserted output frames at 48 kHz. Pipeline calls exclude
+preparation. Local logs and per-second windows are in
+`build/plus-runs/check4/`.
+
+| Recording | Records | Earlier upper FPS | Upper FPS | Lower flips/s | Gap (ms) | Silence (ms) | Pipeline calls |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Kokiri | 20,172 | 59.291 | 59.020 | 17.757 | 566.67 | 1,026.42 | 46 |
+| Hyrule | 14,103 | 59.156 | 59.078 | 28.536 | 1,100.02 | 895.21 | 24 |
+| Ganondorf | 13,184 | 57.303 | 58.431 | 23.757 | 933.36 | 1,078.90 | 25 |
+| Menu and songs | 21,591 | 57.152 | 59.315 | 21.693 | 133.33 | 0 | 10 |
+| `020004` | 15,392 | 56.138 | 59.129 | 21.006 | 133.35 | 0 | 0 |
+| `232353` | 14,956 | 57.378 | 59.172 | 23.634 | 133.31 | 0 | 1 |
+| `232821` | 16,907 | 55.358 | 59.225 | 18.823 | 116.67 | 0 | 0 |
+| Boss Rush | 123,399 | 58.847 | 58.760 | 13.668 | 1,216.70 | 3,529.50 | 110 |
+| Ending | 117,590 | 58.559 | 59.186 | 15.020 | 933.37 | 1,811.00 | 66 |
+
+All 357,294 records completed. The upper rate was 59.004 FPS over
+351,781 intervals in 5,961.99 s, up from 58.287. Seven routes reached
+58.8 FPS, up from three. Hyrule and Boss Rush each had one guest queue
+timeout. No app or audio queue timed out. The app read all written audio
+blocks and logged no dropped blocks or ALSA xruns.
+
+Kokiri preparation took 126.20 s. The next eight preparations took
+2.29–3.30 s. Across the nine runs, available memory reached a low of
+264.5 MiB. Thermal zone 0 peaked at 70.56 °C. All 85 samples with
+`cooling_device0` active came before the first Kokiri flip. Sampling
+was about once a second.
+
+Silence increased from 1.992 to 8.341 s. Of this, 8.150 s fell in
+one-second reporting windows with at least 100 ms of pipeline calls.
+The logs showed 41 shader stage misses in play, up from one. The
+following windows are useful for short replays.
+
+| Recording and frames | Compile (ms) | Pipeline calls (ms) | Silence (ms) |
+| --- | ---: | ---: | ---: |
+| Kokiri 2948–2981 | 23.98 | 463.86 | 400.73 |
+| Hyrule 794–815 | 591.84 | 390.75 | 894.77 |
+| Ganondorf 3384–3414 | 642.56 | 214.36 | 750.17 |
+| Boss Rush 55405–55465 | 34.81 | 1,055.78 | 981.27 |
+| Ending 53839–53888 | 26.87 | 856.05 | 774.90 |
+
+After the ending, the player restored 256 learned pipelines. We repeated the
+opening of each recording with its initial save and the accumulated
+caches. No repeat made a pipeline call in play or timed out. The first
+pass counts use complete reporting windows. The window crossing each
+cutoff had zero silence. In the warm Kokiri run the last
+loss was already over by 608.
+
+| Recording | Last frame of repeat | First pass silence (ms) | Warm silence (ms) |
+| --- | ---: | ---: | ---: |
+| Kokiri | 3510 | 918.90 | 68.02 |
+| Hyrule | 1100 | 895.21 | 0 |
+| Ganondorf | 3510 | 755.29 | 0 |
+| Boss Rush | 1200 | 655.06 | 0 |
+
+The warm Kokiri loss was confined to 370–429 and 549–608. No shader
+stage missed in either window. These comparisons cover the openings
+only. They do not isolate a single code change or establish the timing
+of a complete warm run.
+
+#### Storage check after the replays
+
+Of 180 files checked against the host copies at the end, 179 matched.
+One 512-byte block starting at offset 2,392,064 in `kokiri/app.log`
+differed on a second transfer. It contained directory entries in place
+of trace lines. The table uses the first host copy, which has consecutive
+KMS sequence numbers on both panels, as do the other eight logs. The
+second copy lacks seven upper and four lower flips. Both copies have
+the same audio figures and final counts.
+
+The Plus kernel had reported an unclean unmount of the exFAT data
+partition at boot. The log difference alone does not identify a cause
+or establish whether any other files are affected. Verify storage
+before relying on further measurements. The device directory
+`/data/okarina/replay/plus4` was left in place for inspection.
+
+### Inventory audio on the Plus
+
+On 2026-12-31 the RG DS Plus ran the Items input from the
+[button comparison](12-vulkan.md#button-transparency-with-vector-lettering)
+without screenshots. Each process loaded the same state at 2801 and ran
+through 2895 with the original item icons, lever 1048 and 2× rendering.
+The player and guest SHA-256 prefixes were `3933b6b6271e` and
+`8c12b22f6668`. Local logs are in `build/plus-runs/check4/`.
+
+| Run | Preparation (s) | Pipeline calls in play | Longest upload (ms) | Silence at 48 kHz (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| `inv0`, empty Mesa and application caches | 123.18 | 14 | 37.14 | 907.35 |
+| `inv1` | 5.22 | 0 | 25.80 | 0 |
+| `inv2` | 3.09 | 0 | 18.98 | 0 |
+| `inv3` | 2.91 | 0 | 21.91 | 0 |
+
+All four runs read all 320 audio blocks and logged 93 texture uploads
+and eight HUD uploads. In the cold run, eleven pipeline calls completed
+before the first flip. The audio thread reached its 750 ms limit with
+13 of 22 blocks. The run logged one guest queue timeout. Of the 43,553
+silent output frames, only 501 (10.44 ms) fell in the measurement windows
+starting at 2802. The warm runs reached all 22 blocks before playback
+and had no timeouts. The earlier 269 ms gap did not recur with warm
+caches. These runs do not isolate the effect of replacing the icons.
+
+### Quick save at frame 9779
+
+On 2026-12-31 the Plus restored `024458` at 9641, using Vulkan at 2×,
+lever 1080, a 22-block target and a 40 ms ALSA buffer. A private player
+called the Quick save shortcut at 9776 with an empty slot. In each pair
+the same binary disabled the [audio hold](07-audio.md#resuming-after-save-state)
+for A and kept it for B. Each process used a fresh copy of the savedata.
+The first pair ran through 10740, the second through 10228.
+
+Times in ms start at the renderer answer for the sound and panel columns.
+Sound is the first completed ALSA write with a nonzero sample after restart.
+It excludes speaker latency. Panel times use the next KMS flip for each
+screen. Guest copy time includes the wait for the renderer.
+
+| Log | Renderer / guest copy | Sound | Upper / lower flip | Silent frames in first 3 s after resume |
+| --- | ---: | ---: | ---: | ---: |
+| `qa1` | 171 / 204 | 38.45 | 42.30 / 92.45 | 0 |
+| `qb1` | 161 / 195 | 9.10 | 74.08 / 74.21 | 0 |
+| `qb2` | 168 / 202 | 8.71 | 50.68 / 150.82 | 0 |
+| `qa2` | 163 / 196 | 24.17 | 41.26 / 74.73 | 0 |
+
+All four runs saved frame 9779 and reported success before the last
+upper flip. Even in the shorter B run the writer finished at least
+0.41 s before that flip. Both B slots loaded in the unmodified player
+through 10082. Each supplied all 1,033 blocks without underruns or
+timeouts.
+
+For a second comparison both variants paused ALSA at 9774, with two
+published frames still to consume. At 9776 all four runs had 22 blocks
+ready when the shortcut opened. Only this test pauses early. All ran
+through 10740. Negative sound times mean playback started before the
+renderer finished copying.
+
+| Log | Renderer / guest copy | Sound | Upper / lower flip | Silent frames in first 3 s after resume |
+| --- | ---: | ---: | ---: | ---: |
+| `ea1` | 166 / 200 | −207.75 | 44.37 / 61.16 | 5,875 |
+| `eb1` | 166 / 198 | 8.52 | 76.29 / 176.41 | 0 |
+| `eb2` | 165 / 197 | 8.87 | 44.14 / 77.60 | 0 |
+| `ea2` | 173 / 205 | −213.17 | 35.35 / 68.82 | 6,121 |
+
+Without the hold, playback began at menu close with 23 unread blocks.
+That reserve ran out during the copy. With the hold, playback began
+215 ms after close with 31 blocks in both runs. The writer reported
+success in all four runs at least 6.9 s before the last upper flip.
+These trials did not exercise an exit with a pending write. They also
+show that the lower panel can take another 176 ms after the renderer
+copy to flip even when the audio counters stay clean.
+
+### The second door near frame 3418
+
+The [earlier outlier](#an-isolated-dip-in-the-audio-reserve) used
+`20261213-170701-boss`. The input in the saved `door` trial matches
+that recording byte for byte. It differs from `20261213-165552-kokiri`.
+On 2026-12-31 the Plus restored the same state at 2841 and ran through
+3510 six times with lever 1080, 2×, Vulkan tracing and
+`--profile 1 --profile-off 5`. Each run read all 2,281 blocks.
+
+| Run | Pipeline calls after preparation | Longest upper gap (ms) | Silence at the second door (ms) |
+| --- | ---: | ---: | ---: |
+| Earlier `pdGD1` | 0 | 216.68 | 104.90 |
+| `door0`, no learned pipelines at start | 17 | 300.01 | 130.15 |
+| `door1` to `door5`, 17 learned pipelines | 0 | 83.34–83.39 | 0 |
+
+In `door0` a 145.86 ms pipeline call accompanied the late picture
+at 3030. The window from 3029 to 3081 contained 87.88 ms of silence.
+At the second door, a 214.05 ms pipeline call occurred in the interval
+ending at 3413. The app charged 225.39 ms to parsing. The window from
+3382 to 3434 contained 6,247 silent output frames. On the five warm
+passes the parse times for the interval ending at 3413 were 6.45–8.08 ms.
+No upload took more than 4.97 ms on those passes. None lost sound.
+
+This explains a first-use delay at 3413. It does not explain the earlier
+203.65 ms parse interval at 3418. That run had 28 learned pipelines
+and no pipeline creation in play. The trace showed a 26.79 ms upload
+before the flip at 3413. By step 3419 the guest had three outstanding
+records and no unread audio blocks. The trace does not identify what
+held the renderer for the rest of the interval.
+
+A separate Kokiri run from boot through 3510 (`kokshort`, lever 24)
+had no silence or late upper picture in the window from 3367 to 3427.
+All 608.17 ms of inserted silence occurred in earlier windows ending
+at 51, 416, 590 and 1017.
 
 ### A savestate on the RG DS Plus
 
