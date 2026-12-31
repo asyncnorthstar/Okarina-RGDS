@@ -230,6 +230,8 @@ target_link_options(app_g_blit PRIVATE -Wl,--gc-sections)
 set_target_properties(app_g_blit PROPERTIES OUTPUT_NAME g_blit
                       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/app")
 
+include(tests/tools/vulkan.cmake)
+
 # The touch mapping (app/jni/input.h touch_pixel), as build/app/t_touch.
 add_executable(app_t_touch tests/app/t_touch.cpp)
 target_include_directories(app_t_touch PRIVATE app/jni)

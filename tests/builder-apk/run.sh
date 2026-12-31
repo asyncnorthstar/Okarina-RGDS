@@ -223,27 +223,54 @@ keytool -exportcert -keystore "$BUILDER_KEYSTORE" -alias test -storepass:file "$
 pin=$(sha256sum "$S/cert.der" | cut -d' ' -f1)
 cp -R builder-apk "$S/"
 ln -s "$PWD/app" "$PWD/romtool" "$PWD/LICENSE" "$PWD/licenses" "$PWD/site" "$PWD/tools" "$S/"
-sed -i "s/^RELEASE_SHA256=.*/RELEASE_SHA256=$pin/" "$S/builder-apk/build.sh"
-release_fixture() {
-  sh "$S/builder-apk/build.sh" "$W/in/template.apk" "$(realpath -m "$1")"
-}
-certificate() {
-  "$BT/apksigner" verify --print-certs "$1" >"$W/certs.txt" 2>&1 || return 1
-  sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$W/certs.txt"
-}
-if sh builder-apk/build.sh "$W/in/template.apk" "$W/refused" >"$W/r.txt" 2>&1 ||
+# Build the code once with the unmodified script. The real pin must reject our
+# disposable key after signing, leaving only intermediate files in this run.
+rc=0
+sh builder-apk/build.sh "$W/in/template.apk" "$W/refused" >"$W/r.txt" 2>&1 || rc=$?
+if [ "$rc" -ne 1 ] ||
    ! grep -q 'FAIL release certificate SHA-256 mismatch' "$W/r.txt" ||
    [ -e "$W/refused/oot3d-builder.apk" ] || [ -e "$W/refused/signed.apk" ]; then
-  echo "FAIL: release accepted a foreign certificate or left a signed APK"; fail=1
+  echo "FAIL: expected a foreign certificate refusal without a signed APK (exit $rc)"
+  tail -n 8 "$W/r.txt"
+  fail=1
+  area_done builder-apk
 fi
-if release_fixture "$A" >"$W/ba.txt" 2>&1 &&
-   [ "$(certificate "$A/oot3d-builder.apk")" = "$pin" ] &&
-   HOME="$S/home-b" release_fixture "$S/second" >>"$W/ba.txt" 2>&1 &&
-   [ "$(certificate "$S/second/oot3d-builder.apk")" = "$pin" ] &&
+
+# Only the private copy can reuse the two outputs. Each build links its own
+# manifest, stages its template and signs and verifies a fresh package.
+if [ "$(grep -cx compile_builder "$S/builder-apk/build.sh")" != 1 ]; then
+  echo "FAIL: expected one call to compile_builder"; exit 1
+fi
+cat >"$S/reuse.sh" <<'SH'
+cp ../refused/apk/classes.dex "$OUT/apk/"
+cp ../refused/apk/lib/arm64-v8a/liboot3dbuilder.so "$OUT/apk/lib/arm64-v8a/"
+echo "$OUT/$NAME.apk" >> reused
+SH
+sed -i -e "s/^RELEASE_SHA256=.*/RELEASE_SHA256=$pin/" \
+  -e 's|^compile_builder$|. ./reuse.sh|' "$S/builder-apk/build.sh"
+build_fixture() {
+  dest=$(realpath -m "$1")
+  apk=$dest/$2.apk
+  shift 2
+  sh "$S/builder-apk/build.sh" "$@" "$dest" >"$S/last.txt" 2>&1 ||
+    { cat "$S/last.txt"; return 1; }
+  [ "$(tail -n 1 "$S/last.txt")" = "BUILDER APK: PASS $apk" ] &&
+    [ "$(tail -n 1 "$S/reused")" = "$apk" ] ||
+    { echo "unexpected build or compilation for $apk"; return 1; }
+  for file in classes.dex lib/arm64-v8a/liboot3dbuilder.so; do
+    unzip -p "$apk" "$file" | cmp -s - "$W/refused/apk/$file" ||
+      { echo "unexpected $file in $apk"; return 1; }
+  done
+  "$BT/apksigner" verify --print-certs "$apk" >"$W/certs.txt" 2>&1 || return 1
+  cert=$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' "$W/certs.txt")
+  [ "${#cert}" -eq 64 ]
+}
+if build_fixture "$A" oot3d-builder "$W/in/template.apk" >"$W/ba.txt" 2>&1 && [ "$cert" = "$pin" ] &&
+   HOME="$S/home-b" build_fixture "$S/second" oot3d-builder "$W/in/template.apk" >>"$W/ba.txt" 2>&1 &&
+   [ "$cert" = "$pin" ] &&
    [ ! -e "$S/home-a/.android/debug.keystore" ] && [ ! -e "$S/home-b/.android/debug.keystore" ] &&
-   sh builder-apk/build.sh --debug "$W/in/template-dev.apk" "$A" >>"$W/ba.txt" 2>&1 &&
-   [ "$(certificate "$A/oot3d-builder-debug.apk")" != "$pin" ] &&
-   tail -n 1 "$W/ba.txt" | grep -q '^BUILDER APK: PASS '; then
+   build_fixture "$A" oot3d-builder-debug --debug "$W/in/template-dev.apk" >>"$W/ba.txt" 2>&1 &&
+   [ "$cert" != "$pin" ] && [ "$(wc -l <"$S/reused")" = 3 ]; then
   echo "ok:   two clean release profiles use the pinned certificate, debug signs separately"
   if ! python3 -I tests/app/check-licenses.py "$A/oot3d-builder.apk" "$A/oot3d-builder-debug.apk"; then
     echo "FAIL: builder APK license bundle"; fail=1

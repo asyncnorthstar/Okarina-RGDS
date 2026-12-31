@@ -1033,117 +1033,99 @@ else
   echo "FAIL: the ctxb decode check:"; sed 's/^/      /' "$FIX/ctxb-decode.txt" | tail -n 12; fail=1
 fi
 
-if "${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -Itools/linux/vulkan -Iruntime/pica \
-    tests/tools/vulkan-readback.cpp runtime/pica/transfer.cpp runtime/pica/texture.cpp -o "$FIX/vulkan-readback" &&
-    "$FIX/vulkan-readback"; then
+# Compile on demand, then run each test even when the binaries are current.
+if ! BUILD=$BUILD sh tests/tools/build-vulkan.sh tools-vulkan; then
+  echo "FAIL: building Vulkan tools tests"
+  fail=1
+  area_done tools
+fi
+vk=$(cd "$BUILD/tools" && pwd -P)
+if "$vk/vulkan-readback"; then
   echo "ok:   Vulkan colour readback and tiled TextureCopy"
 else
   echo "FAIL: Vulkan colour readback"
   fail=1
 fi
 
-if "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -O2 -DBOSS_GAME -Iruntime/pica -Itests/pica \
-    tests/pica/t_blocks.cpp runtime/pica/pica.cpp runtime/pica/draw.cpp runtime/pica/vsh.cpp \
-    -o "$FIX/vulkan-blocks" && "$FIX/vulkan-blocks"; then
+if "$vk/vulkan-blocks"; then
   echo "ok:   Vulkan command decoder matches single register writes"
 else
   echo "FAIL: Vulkan command decoder"
   fail=1
 fi
 
-if "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -Itools/linux/vulkan -Iruntime/pica \
-    -Itests/pica tests/tools/vulkan-draw-state.cpp "$BUILD/libpica.a" -o "$FIX/vulkan-draw-state" &&
-    "$FIX/vulkan-draw-state"; then
+if "$vk/vulkan-draw-state"; then
   echo "ok:   Vulkan draw cache matches fresh PICA decoding"
 else
   echo "FAIL: Vulkan draw cache"
   fail=1
 fi
 
-if "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -O2 -ffunction-sections -fdata-sections \
-    -DBOSS_GAME -DBOSS_REPLAY -DPLUS_VULKAN -Itools/linux/vulkan \
-    -Iapp/jni -Iapp/linux -Iruntime/pica -Iruntime/pica/replay -Itests/pica \
-    tests/tools/vulkan-live-uniforms.cpp "$BUILD/libpica_vk.a" "$BUILD/libpica.a" \
-    -Wl,--gc-sections -o "$FIX/vulkan-live-uniforms" &&
-    (unset VK_COPY_VERTEX_UNIFORMS && "$FIX/vulkan-live-uniforms") &&
-    VK_COPY_VERTEX_UNIFORMS=1 "$FIX/vulkan-live-uniforms"; then
+if (unset VK_COPY_VERTEX_UNIFORMS && "$vk/vulkan-live-uniforms") &&
+    VK_COPY_VERTEX_UNIFORMS=1 "$vk/vulkan-live-uniforms"; then
   echo "ok:   Vulkan draw cache hits preserve live uniforms, HUD placement and grouping"
 else
   echo "FAIL: Vulkan live vertex uniforms"
   fail=1
 fi
 
-if "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -DBOSS_GAME -Itools/linux/vulkan \
-    -Iruntime/shared tests/tools/vulkan-steps.cpp -o "$FIX/vulkan-steps" && "$FIX/vulkan-steps"; then
+if "$vk/vulkan-steps"; then
   echo "ok:   Vulkan audio reserve and recent step times"
 else
   echo "FAIL: Vulkan pose decisions"
   fail=1
 fi
 
-if "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -Itools/linux/vulkan \
-    tests/tools/vulkan-varyings.cpp -o "$FIX/vulkan-varyings" && "$FIX/vulkan-varyings"; then
+if "$vk/vulkan-varyings"; then
   echo "ok:   Vulkan vertex outputs match fragment reads and preserve position"
 else
   echo "FAIL: Vulkan shader varyings"
   fail=1
 fi
 
-if "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -DPLUS_VULKAN -Itools/linux/vulkan \
-    -Iruntime/pica -Iruntime/pica/replay tests/tools/vulkan-vertices.cpp \
-    -o "$FIX/vulkan-vertices" && "$FIX/vulkan-vertices"; then
+if "$vk/vulkan-vertices"; then
   echo "ok:   Vulkan packed vertex attributes, sparse indices and defaults"
 else
   echo "FAIL: Vulkan packed vertex attributes"
   fail=1
 fi
 
-if "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror tools/linux/vulkan/hud-art.cpp \
-    -l:libcairo.so.2 -o "$FIX/hud-art" && "$FIX/hud-art" >"$FIX/hud-art.inc" &&
-    "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -Itools/linux/vulkan -I"$FIX" \
-    -Iruntime/pica -Iruntime/pica/replay tests/tools/vulkan-hud.cpp -o "$FIX/vulkan-hud" &&
-    "$FIX/vulkan-hud"; then
+if "$vk/vulkan-hud"; then
   echo "ok:   Vulkan HUD lettering and original 3DS artwork"
 else
   echo "FAIL: Vulkan HUD atlas"
   fail=1
 fi
 
-if "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -DPLUS_VULKAN -Itools/linux/vulkan \
-    tests/tools/vulkan-groups.c -o "$FIX/vulkan-groups" && "$FIX/vulkan-groups"; then
+if "$vk/vulkan-groups"; then
   echo "ok:   Vulkan draw grouping, material selection and pass boundaries"
 else
   echo "FAIL: Vulkan draw grouping"
   fail=1
 fi
 
-if "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Itools/linux/vulkan \
-    tests/tools/vulkan-texture-memory.c -o "$FIX/vulkan-texture-memory" && "$FIX/vulkan-texture-memory"; then
+if "$vk/vulkan-texture-memory"; then
   echo "ok:   Vulkan texture block allocation, fallback and release"
 else
   echo "FAIL: Vulkan texture memory"
   fail=1
 fi
 
-if "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -DPLUS_VULKAN -Itools/linux/vulkan \
-    tests/tools/vulkan-upload.c -o "$FIX/vulkan-upload" && "$FIX/vulkan-upload"; then
+if "$vk/vulkan-upload"; then
   echo "ok:   Vulkan texture formats, view channels and mip offsets"
 else
   echo "FAIL: Vulkan texture uploads"
   fail=1
 fi
 
-if "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -DPLUS_VULKAN -DLIVE_CATALOG -Itools/linux/vulkan \
-    tests/tools/vulkan-samplers.c -o "$FIX/vulkan-samplers" && "$FIX/vulkan-samplers"; then
+if "$vk/vulkan-samplers"; then
   echo "ok:   Vulkan sampler reuse, filter modes, mip limits and LOD bias"
 else
   echo "FAIL: Vulkan sampler cache"
   fail=1
 fi
 
-if "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -pthread -DLIVE_CATALOG -DPLUS_VULKAN \
-    -Itools/linux/vulkan -Iapp/jni tests/tools/vulkan-cache.cpp -o "$FIX/vulkan-cache" &&
-    (cd "$FIX" && ./vulkan-cache 2>vulkan-cache.log); then
+if (cd "$FIX" && "$vk/vulkan-cache" 2>vulkan-cache.log); then
   echo "ok:   Vulkan shader cache round trip and invalid job rejection"
 else
   echo "FAIL: Vulkan shader cache"
@@ -1151,10 +1133,7 @@ else
   fail=1
 fi
 
-if "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -DLIVE_CATALOG -DPLUS_VULKAN \
-    -Itools/linux/vulkan -Iruntime/pica -Iruntime/pica/replay tests/tools/vulkan-catalog.cpp \
-    runtime/pica/replay/shaderlist.cpp "$BUILD/libpica.a" -o "$FIX/vulkan-catalog" &&
-    "$FIX/vulkan-catalog" && python3 tests/tools/rom-recipes-check.py; then
+if "$vk/vulkan-catalog" && python3 tests/tools/rom-recipes-check.py; then
   echo "ok:   Vulkan device and host material recipes"
 else
   echo "FAIL: Vulkan material recipes"

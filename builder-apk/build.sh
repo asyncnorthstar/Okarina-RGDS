@@ -55,29 +55,36 @@ if [ "$DEBUG" -eq 0 ]; then
     [ -r "$BUILDER_KEY_PASS_FILE" ] || fail "release requires a readable, nonempty BUILDER_KEY_PASS_FILE"
 fi
 mkdir -p "$OUT/classes" "$OUT/dex" "$OUT/apk/assets" "$OUT/apk/lib/arm64-v8a"
-# The native half (builder-apk/jni/dump.cpp, item 155 step 4): the dump's check, code.elf and
-# icon by romtool's core, compiled as app/build.sh compiles it into the app (NDK aarch64,
-# -DROMTOOL_NO_MAIN, no exceptions or RTTI); --no-undefined: a missing source fails here.
-NDK_BIN=$SDK/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin
-"$NDK_BIN/aarch64-linux-android33-clang++" -std=c++20 -O2 -shared -fPIC -Wall -Wextra -Werror \
-  -fno-exceptions -fno-rtti -I romtool/src -DROMTOOL_NO_MAIN -Wl,--no-undefined \
-  -o "$OUT/liboot3dbuilder.unstripped.so" builder-apk/jni/dump.cpp romtool/src/romtool.cpp -static-libstdc++
-"$NDK_BIN/llvm-strip" --strip-debug -o "$OUT/apk/lib/arm64-v8a/liboot3dbuilder.so" "$OUT/liboot3dbuilder.unstripped.so"
+
+# Both variants use the same code. Package the manifest and assets separately.
+compile_builder() (
+  # The native half (builder-apk/jni/dump.cpp, item 155 step 4): the dump's check, code.elf and
+  # icon by romtool's core, compiled as app/build.sh compiles it into the app (NDK aarch64,
+  # -DROMTOOL_NO_MAIN, no exceptions or RTTI); --no-undefined: a missing source fails here.
+  NDK_BIN=$SDK/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin
+  "$NDK_BIN/aarch64-linux-android33-clang++" -std=c++20 -O2 -shared -fPIC -Wall -Wextra -Werror \
+    -fno-exceptions -fno-rtti -I romtool/src -DROMTOOL_NO_MAIN -Wl,--no-undefined \
+    -o "$OUT/liboot3dbuilder.unstripped.so" builder-apk/jni/dump.cpp romtool/src/romtool.cpp -static-libstdc++
+  "$NDK_BIN/llvm-strip" --strip-debug -o "$OUT/apk/lib/arm64-v8a/liboot3dbuilder.so" "$OUT/liboot3dbuilder.unstripped.so"
+
+  # The core (no android.*), the app layer, and the app's screen pieces the builder's screens share
+  # as they are (item 155 step 4: the look, the settings screen, the import's refusal words);
+  # -Werror as tests/builder-apk compiles the core.
+  APP_SHARED="Look Ui Settings SettingsText SettingsScreen GameImport SharedFolder"
+  # shellcheck disable=SC2046
+  javac --release 11 -Xlint:all -Xlint:-options -Werror -cp "$JAR" -d "$OUT/classes" \
+    $(find builder-apk/src builder-apk/app/src -name '*.java' | sort) \
+    $(for c in $APP_SHARED; do echo "app/src/dev/okarina/app/$c.java"; done)
+  find "$OUT/classes" -name '*.class' -print0 | xargs -0 "$BT/d8" --release --lib "$JAR" --min-api 33 --output "$OUT/dex"
+  cp "$OUT/dex/classes.dex" "$OUT/apk/"
+)
+compile_builder
+
 if [ "$DEBUG" -eq 1 ]; then
   "$BT/aapt2" link -o "$OUT/base.apk" --manifest builder-apk/AndroidManifest.xml -I "$JAR" --debug-mode
 else
   "$BT/aapt2" link -o "$OUT/base.apk" --manifest builder-apk/AndroidManifest.xml -I "$JAR"
 fi
-# The core (no android.*), the app layer, and the app's screen pieces the builder's screens share
-# as they are (item 155 step 4: the look, the settings screen, the import's refusal words);
-# -Werror as tests/builder-apk compiles the core.
-APP_SHARED="Look Ui Settings SettingsText SettingsScreen GameImport SharedFolder"
-# shellcheck disable=SC2046
-javac --release 11 -Xlint:all -Xlint:-options -Werror -cp "$JAR" -d "$OUT/classes" \
-  $(find builder-apk/src builder-apk/app/src -name '*.java' | sort) \
-  $(for c in $APP_SHARED; do echo "app/src/dev/okarina/app/$c.java"; done)
-find "$OUT/classes" -name '*.class' -print0 | xargs -0 "$BT/d8" --release --lib "$JAR" --min-api 33 --output "$OUT/dex"
-cp "$OUT/dex/classes.dex" "$OUT/apk/"
 cp "$TPL" "$OUT/apk/assets/template.apk"
 # The screens' ground, as app/build.sh carries it (Look.STONE).
 sh tools/package-licenses.sh android "$OUT/apk/assets/licenses"

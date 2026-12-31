@@ -146,17 +146,21 @@ fi
 if [ "$area" = app-android ]; then area_done "$area"; exit 0; fi
 
 # The app's host tests, using a fake adb and synthetic game data.
-if sh tests/app/check-push-game.sh "$FIX/app-push" 2>&1 | tee "$FIX/app-push.txt" | grep -qx 'PUSH-GAME CHECK: PASS'; then
+push_rc=0
+sh tests/app/check-push-game.sh "$FIX/app-push" >"$FIX/app-push.txt" 2>&1 || push_rc=$?
+if [ "$push_rc" -eq 0 ] && [ "$(tail -n 1 "$FIX/app-push.txt")" = "PUSH-GAME CHECK: PASS" ]; then
   echo "ok:   app/push-game.sh passes only on equal md5s (fake adb: fresh, repeat, stale, missing, damaged, no adb; input scripts, bad input names)"
 else
-  echo "FAIL: app/push-game.sh:"; sed 's/^/      /' "$FIX/app-push.txt"; fail=1
+  echo "FAIL: app/push-game.sh (exit $push_rc):"; sed 's/^/      /' "$FIX/app-push.txt"; fail=1
 fi
 
 # Test tools/recording.sh pull against a fake adb, its filter, a replay with no frame
-if sh tests/app/check-recording.sh "$FIX/app-recording" 2>&1 | tee "$FIX/app-recording.txt" | grep -qx 'RECORDING CHECK: PASS'; then
+recording_rc=0
+sh tests/app/check-recording.sh "$FIX/app-recording" >"$FIX/app-recording.txt" 2>&1 || recording_rc=$?
+if [ "$recording_rc" -eq 0 ] && [ "$(tail -n 1 "$FIX/app-recording.txt")" = "RECORDING CHECK: PASS" ]; then
   echo "ok:   tools/recording.sh pulls the newest recording or one by name (record, save, the compared log lines only), refuses bad names, an existing destination, no recording, no adb; a replay needs a frame"
 else
-  echo "FAIL: the recording check:"; sed 's/^/      /' "$FIX/app-recording.txt"; fail=1
+  echo "FAIL: the recording check (exit $recording_rc):"; sed 's/^/      /' "$FIX/app-recording.txt"; fail=1
 fi
 
 # The app's core (app/jni/app.cpp) compiles on the host with no

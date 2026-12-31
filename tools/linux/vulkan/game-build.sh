@@ -61,11 +61,11 @@ jobs=$(sh tools/jobs.sh)
 for file in "${files[@]}"; do
   obj="$out/obj/${file//\//_}.o"
   objects+=("$obj")
-  ${CXX:-g++} "${flags[@]}" -std=c++20 -fno-exceptions -fno-rtti -c "$file" -o "$obj" &
+  sh tools/compile.sh ${CXX:-g++} "${flags[@]}" -std=c++20 -fno-exceptions -fno-rtti -c "$file" -o "$obj" &
   pids+=("$!")
   if (( ${#pids[@]} >= jobs )); then join_batch; fi
 done
 join_batch
-${CC:-gcc} "${flags[@]}" -Wno-unused-function -c "$src/boss-vk.c" -o "$out/native.o"
+sh tools/compile.sh ${CC:-gcc} "${flags[@]}" -Wno-unused-function -c "$src/boss-vk.c" -o "$out/native.o"
 ${CXX:-g++} -o "$out/okarina-linux" "$out/native.o" "${objects[@]}" ${GAME_LDFLAGS:-} \
   -static-libstdc++ -static-libgcc -Wl,--no-undefined -ldrm -lasound -lpthread -lm -l:libvulkan.so.1

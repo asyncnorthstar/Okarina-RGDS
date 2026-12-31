@@ -212,7 +212,8 @@ mv "$P/loader" "$P/vulkan/libvulkan.so.1"
 # Give the display enough incompressible data to exercise line wrapping.
 python3 -c 'import random, sys; sys.stdout.buffer.write(random.Random(0).randbytes(4096))' >>"$P/okarina-ui"
 cp "$ROM" "$P/game.cci"; cp "$dir/code.elf" "$P/code.elf"; : >"$P/romfs.bin"
-sh tools/linux/package.sh --bin "$P" "$T/pkg" >/dev/null 2>"$T/pe"
+sh tools/linux/package.sh --bin "$P" "$T/pkg" >/dev/null 2>"$T/pe" ||
+  { no "package A (exit $?): $(cat "$T/pe")"; exit 1; }
 names=$(cd "$T/pkg" 2>/dev/null && LC_ALL=C ls -A | tr '\n' '|')
 skip() { sed -n 's/^SKIP=\([0-9]*\) *$/\1/p' "$1" | head -n 1; }
 head -c "$(skip "$T/pkg/Okarina.sh")" "$T/pkg/Okarina.sh" |
@@ -225,12 +226,16 @@ libs=$(printf 'vulkan/%s|' $vulkan_libs)
   cmp -s "$T/pkg/README.txt" tools/linux/banana/README.txt \
   && ok "package makes Okarina.sh and README.txt; exactly one player and guest with private Vulkan libraries, no game files or external shaders" || no "package: '$names' '$list' $(cat "$T/pe")"
 cp "$T/pkg/Okarina.sh" "$T/A.sh"; mkdir -p "$T/relA"; cp "$P/okarina-linux" "$P/okarina-import" "$T/relA/"; cp "$P/guest" "$T/relA/libguest.so"
-sh tools/linux/package.sh --bin "$P" --guest "$P/guest" "$T/pkg" >/dev/null 2>&1
-cmp -s "$T/A.sh" "$T/pkg/Okarina.sh" && ok "the same files packed twice give the same Okarina.sh" || no "package is not repeatable"
+if sh tools/linux/package.sh --bin "$P" --guest "$P/guest" "$T/repacked" >/dev/null 2>"$T/pe"; then
+  cmp -s "$T/A.sh" "$T/repacked/Okarina.sh" && ok "the same files packed twice give the same Okarina.sh" || no "package is not repeatable"
+else
+  no "repeat package A (exit $?): $(cat "$T/pe")"
+fi
 if sh tools/linux/package.sh --bin "$P" --guest "$P/code.elf" "$T/pkg2" >/dev/null 2>&1; then no "package took code.elf as the guest"; else ok "package refuses a guest that is not a 32-bit ARM ELF"; fi
 # Release B: another okarina-linux, so another version.
 printf 'b' >>"$P/okarina-linux"
-sh tools/linux/package.sh --bin "$P" --guest "$P/guest" "$T/pkg" >/dev/null 2>&1; cp "$T/pkg/Okarina.sh" "$T/B.sh"
+sh tools/linux/package.sh --bin "$P" --guest "$P/guest" "$T/pkg" >/dev/null 2>"$T/pe" &&
+  cp "$T/pkg/Okarina.sh" "$T/B.sh" || { no "package B (exit $?): $(cat "$T/pe")"; exit 1; }
 mkdir -p "$T/relB"; cp "$P/okarina-linux" "$P/okarina-import" "$T/relB/"; cp "$P/guest" "$T/relB/libguest.so"
 VA=$(vers "$T/A.sh"); VB=$(vers "$T/B.sh")
 [ -n "$VA" ] && [ -n "$VB" ] && [ "$VA" != "$VB" ] && ok "another program gives another version ($VA / $VB)" || no "versions '$VA' '$VB'"
