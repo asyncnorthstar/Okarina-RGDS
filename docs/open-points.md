@@ -312,6 +312,52 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   through the device language, builder and in-game menu. Check a cold start
   and Vulkan cache replacement after an update.
 
+## In-game saves on Linux and Android
+
+On 2026-12-30 the USA Rev 1 guest ran on the RG DS Plus with disposable
+saves on exFAT, without the renderer. Repeat these checks in the app on
+Android and check the file list after leaving and reopening the menu.
+
+- **Erase across two loads.** Save at frame 650 in file selection, erase
+  file 1, load with `--state-saves live` and save again at 685. Confirm
+  again after loading that second state. Previously the game erased a
+  replacement or stopped after GX checkpoint 903 with an empty slot.
+  The [slot protection](architecture/05-hle-kernel-and-services.md#fsuser)
+  kept the replacement byte for byte and left an empty slot empty.
+  Both loads reached 1160 with the same GX hashes as the first pass.
+  A second state made by an older guest may already have lost the
+  information needed to identify an obsolete prompt. Reopen file selection
+  before erasing from such a state.
+- **Uppercase save names.** With `SAVE00.BIN` the first load used to
+  stop after checkpoint 903. Both the missing and replacement cases
+  reached 1160 with matching GX hashes. The other slot and settings
+  kept their original bytes.
+- **Kokiri file copy.** In recording 20261213-165552, adding
+  `save00 (1).bin` or a 1,048,577-byte `backup.zip` used to stop the
+  guest after checkpoint 585. Both cases and a 1,048,576-byte control
+  matched the clean run through 1050 at every GX checkpoint. The two
+  slots matched the clean run and the extra files kept their bytes.
+
+Repeat the [host save checks](architecture/05-hle-kernel-and-services.md#fsuser)
+on the Plus and Android with disposable copies. The USA Rev 1 host replays
+on 2026-12-30 previously stopped with exit code 3 in all five cases.
+
+- **Erase after a live load.** Save a state at the second confirmation,
+  erase file 1, reload and confirm again. The Vulkan replay resumed at
+  frame 850 and reached 1160. It previously stopped at 904. The screen
+  checksums matched the first pass on all 214 frames from 850 to 1063.
+  The deleted slot stayed absent. The other slot and settings kept their
+  original bytes. Check the file list after reopening it, including a
+  replacement in the same slot.
+- **Short files.** With one byte missing from `system.dat` or `save00.bin`,
+  the boss input reached frame 680. The earlier stops were at frames 5
+  and 433 respectively. Check how the game presents damaged data and
+  whether the launcher detects a short file before restoring a backup.
+- **Other entries in `savedata/`.** With a hidden `.nomedia` file or a
+  `backup/` directory, the [new game input](input/new-game.input) reached
+  frame 1500 and wrote the same save bytes as the empty-folder control.
+  Check preservation across an interrupted commit on shared storage.
+
 ## European and Japanese versions
 
 The supported EUR and JPN builds produce the same Vulkan pipeline catalogue

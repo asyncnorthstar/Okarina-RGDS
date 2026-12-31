@@ -112,6 +112,12 @@ Then records: u32 type, u32 payload size, the payload. The structs are in `runti
 | 21 | NET | `StateNet` (260): the number of sites the seccomp net reported, the sites | once |
 | 22 | Y2RCONV | `StateY2rConv` (104): y2r:u's transfer-end flag and event (an object index or none), then the conversion's settings (`StateY2rSettings`: input and output format, rotation, block alignment, line width, lines, standard coefficient, alpha, then the Y, U, V and output transfers as address, size, unit, gap; 0xFFFFFFFF where no command has set it) | once; optional in older states (then: no event, flag off, nothing set) |
 | 23 | POSE | Three u32 values (camera address, model count, matrix count), 93 camera floats, the models, then twelve floats per matrix | once in 5, absent in 3 and 4 |
+| 24 | FSSTALE | `StateFsStale` (100), one byte per `saveNN.bin` from 00 to 99. A value of 1 protects the slot against an obsolete erase prompt. All other slots have value 0. | at most once, only written with pending protection |
+
+Loading an older state starts with no FSSTALE flags. A live load also compares
+the snapshot slots with the current files. A match cannot clear a saved flag.
+The stored files may already contain the replacement while the screen still
+shows the previous file. Older guests reject states containing record 24.
 
 The guest writes format 5 only when it has a valid last pose. Earlier guests cannot read
 these states. Otherwise the writer keeps format 4. A model holds five u32 values in order.
@@ -183,8 +189,8 @@ A save is refused by name, at that frame, while anything the state does not hold
   `capture_frame` has just begun it);
 - with `--boundary`, the app not writing the renderer's part (`the app did not write the
   renderer's part (renderer.bin)`);
-- a file in `<save-dir>/savedata/` that OpenFile could not have made (another name, not a
-  regular file);
+- a symlink or special file in `<save-dir>/savedata/`.
+  [Host entries](architecture/05-hle-kernel-and-services.md#fsuser) stay outside the snapshot.
 - a thread in a continuation the state cannot express, or the main thread gone;
 - an object with a reference nobody declared (`a <kind> object has <n> references, <m>
   accounted for`): handles, a running thread's own, each wait's and arbiter wait's, and those a

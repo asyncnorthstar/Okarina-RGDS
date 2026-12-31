@@ -91,6 +91,7 @@ enum Record : uint32_t {
   kRecNet = 21,      // StateNet, once
   kRecY2rConv = 22,   // StateY2rConv, once; none in a file of an older guest (no event then)
   kRecPose = 23,      // camera, models and bone matrices, once in format 5
+  kRecFsStale = 24,   // StateFsStale, only for a restored menu with obsolete slots
   kRecCount
 };
 // The payload size of each type; kRecPages: 4 + a positive multiple of the page size.
@@ -117,7 +118,8 @@ constexpr uint32_t kRecSize[kRecCount] = {0,
                                           0,
                                           sizeof(StateNet),
                                           sizeof(StateY2rConv),
-                                          0};
+                                          0,
+                                          sizeof(StateFsStale)};
 static_assert(sizeof(StateRange) % 4 == 0 && sizeof(StateObject) % 4 == 0 &&
               sizeof(StateGsp) % 4 == 0 && sizeof(StateGx) % 4 == 0 && sizeof(StateHid) % 4 == 0 &&
               sizeof(StateDsp) % 4 == 0 && sizeof(StateDspInput) % 4 == 0 &&
@@ -206,6 +208,7 @@ StateDsp g_dsp;
 StateDspInput g_dsp_inputs[kDspInputs];
 uint32_t g_dsp_input_count = 0;
 StateFs g_fs;
+StateFsStale g_fs_stale;
 StateFsFile* g_fs_files = nullptr;   // kHandleSlots, allocated on first use
 uint32_t g_fs_file_count = 0;
 StateY2r g_y2r;
@@ -292,7 +295,7 @@ const char* refusal(char* why, size_t size) {
   if (!anchors_room(hid_state_anchors())) return "out of memory";
   g_hid_anchor_count = hid_state_save(&g_hid, g_hid_anchors);
   dsp_state_save(&g_dsp, g_dsp_inputs);
-  fs_state_save(&g_fs);
+  fs_state_save(&g_fs, g_fs_stale);
   // An open save file has at most one session per handle slot: kHandleSlots bound them.
   g_fs_file_count = fs_state_files(g_fs_files, kHandleSlots);
   y2r_state_save(&g_y2r, &g_y2r_conv);
@@ -501,6 +504,8 @@ bool keep_guest(Save& save) {
   o.rec(kRecDsp, &g_dsp, sizeof g_dsp);
   for (uint32_t i = 0; i < kDspInputs; ++i) o.rec(kRecDspInput, &g_dsp_inputs[i], sizeof(StateDspInput));
   o.rec(kRecFs, &g_fs, sizeof g_fs);
+  if (memchr(g_fs_stale.slot, 1, sizeof g_fs_stale.slot))
+    o.rec(kRecFsStale, &g_fs_stale, sizeof g_fs_stale);
   for (uint32_t i = 0; i < g_fs_file_count; ++i) o.rec(kRecFsFile, &g_fs_files[i], sizeof(StateFsFile));
   o.rec(kRecY2r, &g_y2r, sizeof g_y2r);
   o.rec(kRecNet, &g_net, sizeof g_net);
@@ -707,9 +712,7 @@ bool read_file(const char* path, Kept* to) {   // false: errno says why
 }
 
 // The save files of the archive (D11: one host file per guest file in <save-dir>/savedata/) into
-// memory, when the archive's directory exists (OpenArchive made it). Only regular files with
-// names OpenFile admits are there in a run of the game; anything else is the host's and refuses
-// the save by name.
+// memory. Leave host metadata and subdirectories out of the snapshot.
 bool keep_saves(Save& save, char* why, size_t size) {
   fs_save_drain();   // the commits before it are on disk first (ipc_fs.cpp, the commit)
   const char* from = fs_savedata_dir();
@@ -735,8 +738,10 @@ bool keep_saves(Save& save, char* why, size_t size) {
     char name[260], a[4600];
     snprintf(name, sizeof name, "/%s", e->d_name);
     snprintf(a, sizeof a, "%s/%s", from, e->d_name);
-    struct stat st;
-    if (strlen(e->d_name) > 254 || !fs_save_name_ok(name) || lstat(a, &st) != 0 || !S_ISREG(st.st_mode)) {
+    struct stat64 st;
+    const bool found = lstat64(a, &st) == 0;
+    if (found && fs_host_entry(name, st.st_mode, st.st_size)) continue;
+    if (!found || strlen(e->d_name) > 254 || !fs_save_name_ok(name) || !S_ISREG(st.st_mode)) {
       snprintf(why, size, "fs:USER: %s is not a save file OpenFile could have made", a);
       ok = false;
       break;
@@ -977,6 +982,7 @@ const char* read_records(FILE* f, long size, bool preflight) {
   if (head[0] != kVersion && head[0] != kVersionOld && head[0] != kVersionPose)
     return fail("format version %u, this guest reads 3 to %u", head[0], kVersionPose);
   if (hash != g_image_hash) return "saved from another image";
+  g_fs_stale = {};   // older states and menus without pending erases
   g_hid = StateHid{};   // a format 3 record fills only its first kHidSizeOld bytes
   if (head[0] == kVersionOld) g_hid.gyro_on = 1;   // enabled at the game's init (above)
   uint32_t seen[kRecCount] = {};
@@ -1057,6 +1063,10 @@ const char* read_records(FILE* f, long size, bool preflight) {
       case kRecHid: into = &g_hid; break;
       case kRecDsp: into = &g_dsp; break;
       case kRecFs: into = &g_fs; break;
+      case kRecFsStale:
+        if (seen[type] != 1) return "duplicate stale save slots";
+        into = &g_fs_stale;
+        break;
       case kRecFsFile:
         if (g_fs_file_count == kHandleSlots) return "too many FSFILE records";
         into = &g_fs_files[g_fs_file_count++];
@@ -1078,6 +1088,8 @@ const char* read_records(FILE* f, long size, bool preflight) {
     if (into != nullptr && fread(into, 1, n, f) != n) return "the file ends early";
   }
   if (ftell(f) != size) return "bytes after the end record";
+  for (uint8_t stale : g_fs_stale.slot)
+    if (stale > 1) return "invalid stale save slot";
   if (head[0] == kVersionPose && seen[kRecPose] != 1) return "unexpected interpolation history";
   const uint32_t once[] = {kRecMemory, kRecHandles, kRecSched, kRecGsp, kRecApt, kRecGx, kRecHid, kRecDsp,
                            kRecFs, kRecY2r, kRecNet};
@@ -1213,22 +1225,29 @@ const char* save_in_check(const char* dir, bool live) {
   snprintf(from, sizeof from, "%s/savedata", dir);
   DIR* d = opendir(from);
   bool any_state = d != nullptr;
-  bool ok = true;
-  while (d != nullptr) {
+  // The next guest opens the committed files. Compare before the old
+  // guest exits as well, so an unreadable live slot can refuse the load.
+  if (live) fs_save_drain();
+  const char* error = nullptr;
+  while (d != nullptr && error == nullptr) {
+    errno = 0;
     const dirent* e = readdir(d);
-    if (e == nullptr) break;
+    if (e == nullptr) {
+      if (errno) error = "cannot list the state's save files";
+      break;
+    }
     if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
     char name[260], a[4600];
     snprintf(name, sizeof name, "/%s", e->d_name);
     snprintf(a, sizeof a, "%s/%s", from, e->d_name);
     struct stat st;
-    ok = ok && strlen(e->d_name) <= 254 && fs_save_name_ok(name) && lstat(a, &st) == 0 && S_ISREG(st.st_mode);
+    if (strlen(e->d_name) > 254 || !fs_save_name_ok(name) || lstat(a, &st) != 0 || !S_ISREG(st.st_mode))
+      error = "the state's savedata/ holds something OpenFile could not have made";
+    else if (live && !fs_compare_live_slot(name, a, g_fs_stale))
+      error = "cannot compare the live save slot";
   }
   if (d != nullptr) closedir(d);
-  if (!ok) return "the state's savedata/ holds something OpenFile could not have made";
-  // The next guest opens the last commit. Finish queued commits before checking
-  // its files, since the current guest discards savedata.work on exit.
-  if (live && g_fs_file_count != 0) fs_save_drain();
+  if (error) return error;
   for (uint32_t k = 0; k < g_fs_file_count; ++k) {
     char a[4600];
     struct stat64 st;
@@ -1623,7 +1642,8 @@ bool state_load(const char* dir, bool frames, const char** why) {
   dsp_state_load(g_dsp, g_dsp_inputs, g_made);
   y2r_state_load(g_y2r, g_y2r_conv, g_made);
   svc_net_sites_set(g_net.sites, g_net.count);
-  if (const char* why2 = fs_state_load(g_fs, g_fs_files, g_save_sizes, g_fs_file_count, g_made, g_object_count)) {
+  if (const char* why2 = fs_state_load(g_fs, g_fs_stale, g_fs_files, g_save_sizes,
+                                       g_fs_file_count, g_made, g_object_count)) {
     *why = why2;
     return false;
   }

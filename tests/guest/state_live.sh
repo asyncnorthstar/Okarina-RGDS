@@ -127,6 +127,56 @@ for name in nofile empty short notfile; do
   diff -r "$T/$name.before" "$T/$name/savedata" && ok || bad "$name: live files changed"
 done
 
+# Replaying an erase must only affect the slot version shown in the saved menu.
+erase() { sh tools/run-guest.sh "$FX/t_fs_live_erase.elf" 30 "$G" --save-dir "$T/erase" "$@"; }
+slot=$T/erase/savedata/save00.bin
+mkdir -p "$T/erase/savedata"
+printf old >"$slot"
+erase --state-save-at 1 "$T/prompt" >"$T/erase.log" 2>&1 &&
+  [ ! -e "$slot" ] && [ "$(cat "$T/prompt/savedata/save00.bin")" = old ] && ok || bad "initial erase"
+for version in absent new old; do
+  if [ "$version" != absent ]; then printf '%s' "$version" >"$slot"; fi
+  log="$T/erase-$version.log"
+  erase --state-load "$T/prompt" --state-saves live --state-save-at 2 "$T/again-$version" >"$log" 2>&1 &&
+    grep -aq '^debug: PASS fs_live_erase$' "$log" && ok || bad "erase with $version slot"
+  if [ "$version" = new ]; then
+    [ "$(cat "$slot")" = new ] && ok || bad "erased the replacement slot"
+  else
+    [ ! -e "$slot" ] && ok || bad "slot still present after erase"
+  fi
+  # The second state has today's files but still shows the original menu.
+  if [ "$version" = old ]; then printf old >"$slot"; fi
+  erase --state-load "$T/again-$version" --state-saves live >"$T/again-$version.log" 2>&1 &&
+    grep -aq '^debug: PASS fs_live_erase$' "$T/again-$version.log" && ok || bad "second load with $version slot"
+  if [ "$version" = new ]; then
+    [ "$(cat "$slot" 2>/dev/null)" = new ] && ok || bad "second load erased the replacement slot"
+  else
+    [ ! -e "$slot" ] && ok || bad "wrong slot after second erase"
+  fi
+done
+
+# An exFAT directory listing can retain the spelling used at import.
+mv "$T/prompt/savedata/save00.bin" "$T/prompt/savedata/SAVE00.BIN" || exit 1
+erase --state-load "$T/prompt" --state-saves live >"$T/upper.log" 2>&1 &&
+  grep -aq '^debug: PASS fs_live_erase$' "$T/upper.log" && [ ! -e "$slot" ] && ok ||
+  bad "upper-case snapshot, missing slot"
+printf new >"$slot"
+erase --state-load "$T/prompt" --state-saves live >"$T/upper-new.log" 2>&1 &&
+  [ "$(cat "$slot" 2>/dev/null)" = new ] && ok || bad "upper-case snapshot erased a replacement"
+
+# A host copy must never enter a commit or a snapshot, even at the first write.
+for extra in "save00 (1).bin" backup.zip; do
+  run=$T/extra-${extra##*.}
+  mkdir -p "$run/savedata"
+  printf keep >"$run/expected"
+  if [ "$extra" = backup.zip ]; then truncate -s 1048577 "$run/expected"; fi
+  cp "$run/expected" "$run/savedata/$extra"
+  guest --save-dir "$run" --state-save-at 3 "$run.state" >"$run/log" 2>&1
+  completed "$?" "$run/log" save && [ -f "$run.state/savedata/st.bin" ] &&
+    [ ! -e "$run.state/savedata/$extra" ] && cmp -s "$run/expected" "$run/savedata/$extra" &&
+    cmp -s "$T/a.sd/savedata/st.bin" "$run/savedata/st.bin" && ok || bad "host file $extra"
+done
+
 # --- usage ------------------------------------------------------------------------------------------
 guest --save-dir "$T/a.sd" --state-saves live >"$T/u1.log" 2>&1
 rc=$?

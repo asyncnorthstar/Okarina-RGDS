@@ -71,6 +71,11 @@ import struct, sys
 root = Path(sys.argv[1])
 d = (root / 'src/guest.bin').read_bytes()
 assert struct.unpack_from('<I', d, 8)[0] == 4
+assert d[-8:] == bytes(8)
+for name, flag, count in [('stale_invalid', 2, 1), ('stale_twice', 1, 2)]:
+    record = struct.pack('<II', 24, 100) + bytes(99) + bytes([flag])
+    (root / name).mkdir()
+    (root / name / 'guest.bin').write_bytes(d[:-8] + record * count + d[-8:])
 body = struct.pack('<3I', 0x08000000, 2, 258) + bytes(93*4)
 body += struct.pack('<5I', 0x08000800, 0x08000200, 0x08000300, 2, 0)
 body += struct.pack('<5I', 0x08001000, 0x08000400, 0x08000500, 256, 2) + bytes(258*12*4)
@@ -90,6 +95,8 @@ for name, count, version in [('pose', 1, 5), ('pose_missing', 0, 5), ('pose_twic
     (root / name).mkdir()
     (root / name / 'guest.bin').write_bytes(out)
 PY
+judge stale_invalid "an invalid FSSTALE flag" "invalid stale save slot"
+judge stale_twice "two FSSTALE records" "duplicate stale save slots"
 if sh tools/run-guest.sh "$img" 30 "$G" --gx-hash 1 --state-load "$T/pose" >"$T/pose.log" 2>&1 &&
    grep -aq '^guest: STATE loaded' "$T/pose.log" && grep -aq '^debug: PASS state_memory' "$T/pose.log"; then checks=$((checks + 1))
 else echo "FAIL: a valid interpolation history did not load"; fail=1; fi

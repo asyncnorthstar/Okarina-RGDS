@@ -444,6 +444,11 @@ On BananaOS, Okarina can write to the memory card for seconds after you continue
   For version 2, Okarina can load the state only at the [resolution](#frame-rate-and-resolution) you used to save it.
 - If the game had a save file open when you saved the state, keep this file.
   Okarina cannot load the state if the file is missing or smaller than at the time of the save.
+- If you load a state and see an erase prompt, go back to file selection.
+  Select the file again before you erase it.
+  In the development version, Okarina compares the save file on the handheld with the copy in the state.
+  If the files are different, the previous prompt cannot erase the file on the handheld.
+  Previous versions cannot load a state that contains this protection.
 - A save state contains game data and graphics data. Okarina examines the two parts before a load.
   If data is missing or the parts are from different frames, Okarina shows a message.
   You can continue to play.

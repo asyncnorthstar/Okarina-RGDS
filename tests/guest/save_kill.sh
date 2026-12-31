@@ -1,5 +1,5 @@
 #!/bin/sh
-# The save archive's commit under kills (runtime/hle/ipc_fs.cpp, ROADMAP item 124), synthetic:
+# The save archive's commit under kills (runtime/hle/ipc_fs.cpp), synthetic:
 # tools/save-kill.sh kills t_fs_save_kill (two commits: files made, written, one written over,
 # one deleted) at every one of its steps and checks that the next run (smoke.elf on the same
 # --save-dir) finds the files of the last commit, never a mix. Then the file sets themselves:
@@ -60,4 +60,28 @@ if [ "$f2" -ne 2 ] || ! grep -aq '^guest: FAIL save-dir: savedata.undo in --save
    [ ! -L "$T/f2/savedata.undo" ] || [ ! -d "$T/f2/savedata" ] || [ ! -d "$T/f2/elsewhere" ]; then
   echo "FAIL: a symlink at savedata.undo (exit $f2): $(grep -a 'FAIL\|STOP' "$T/f2.log" | head -n 1)"; echo "SAVE-KILL-SYNTH: FAIL"; exit 1
 fi
-echo "SAVE-KILL-SYNTH: PASS $(sed -n 's/^SAVE-KILL: PASS //p' "$T/out.txt"), S0-S2 as the program writes them, a foreign savedata.drop and savedata.undo refused and kept"
+# Host metadata and nested backups must survive both commits and interrupted recovery.
+sd=$T/mixed
+mkdir -p "$sd/savedata/backup"
+printf 'kill 270\n' >"$sd/savedata/read.bin"
+printf keep >"$sd/savedata/.nomedia"
+printf nested >"$sd/savedata/backup/read.bin"
+printf duplicate >"$sd/savedata/save00 (1).bin"
+printf archive >"$T/backup.zip"
+truncate -s 1048577 "$T/backup.zip"
+cp "$T/backup.zip" "$sd/savedata/backup.zip"
+kept() {
+  [ "$(cat "$sd/savedata/.nomedia")" = keep ] && [ "$(cat "$sd/savedata/backup/read.bin")" = nested ] &&
+    [ "$(cat "$sd/savedata/save00 (1).bin")" = duplicate ] && cmp -s "$T/backup.zip" "$sd/savedata/backup.zip"
+}
+sh tools/run-guest.sh "$FX/t_fs_save_kill.elf" 30 "$G" --save-dir "$sd" >"$T/mixed.log" 2>&1 &&
+  grep -aq '^debug: PASS fs_save_kill$' "$T/mixed.log" && kept && [ -f "$sd/savedata/a.bin" ] ||
+  { echo "FAIL: host entries during commit"; tail -3 "$T/mixed.log"; exit 1; }
+mkdir "$sd/savedata.undo"
+printf prior >"$sd/savedata.undo/read.bin"
+OOT3D_FS_KILL_AT=1 sh tools/run-guest.sh "$FX/smoke.elf" 30 "$G" --save-dir "$sd" >"$T/mixed-kill.log" 2>&1
+[ "$?" = 137 ] || { echo "FAIL: recovery was not interrupted"; exit 1; }
+sh tools/run-guest.sh "$FX/smoke.elf" 30 "$G" --save-dir "$sd" >"$T/mixed-recover.log" 2>&1 &&
+  kept && [ "$(cat "$sd/savedata/read.bin")" = prior ] && [ ! -e "$sd/savedata/a.bin" ] ||
+  { echo "FAIL: host entries during recovery"; exit 1; }
+echo "SAVE-KILL-SYNTH: PASS $(sed -n 's/^SAVE-KILL: PASS //p' "$T/out.txt"), S0-S2, foreign entries preserved"

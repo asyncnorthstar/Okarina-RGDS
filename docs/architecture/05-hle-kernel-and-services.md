@@ -295,6 +295,21 @@ A fresh start also requests read-ahead for the sound archive. Loading a state sk
 **Save data.** Each guest file has a host file under the directory that `--save-dir` names.
 The working directory is separate from the last committed copy. The game sees its own writes immediately.
 
+A read starting at or before the end of a save file returns the available bytes and their count.
+The rest of the destination buffer stays unchanged. RomFS reads must fit in the image.
+
+A [live load](08-boundary-and-app.md#savestates) can restore an erase prompt
+for a version of `saveNN.bin` that has already gone. The guest compares the
+snapshot with the live file. If it is missing or different, the first erase
+of the old version completes without changing the live archive. Opening
+the slot again selects the current version. An unrelated delete of a
+missing file still stops. The [live-load test](../../tests/guest/state_live.sh)
+checks a missing file, a replacement of the same size and the original file.
+The slot number also covers the uppercase spelling retained by exFAT.
+If the player saves again before confirming, the [FSSTALE record](../savestate.md)
+keeps the protection across further loads, even when the new snapshot
+already contains the replacement or has no file for that slot.
+
 An in-game save can contain several files. The guest must recover a complete version if the process stops between writes.
 
 1. On the first change, copy `savedata/` to `savedata.work`. Direct further reads and changes to this working copy.
@@ -302,6 +317,16 @@ An in-game save can contain several files. The guest must recover a complete ver
 3. Before replacing files, make the previous version durable as `savedata.undo`.
 4. Write and synchronize the new files. Rename the undo directory out of the way to commit the change.
 5. On the next start, restore any remaining `savedata.undo` and discard the incomplete working copy.
+
+Subdirectories and regular files with names that OpenFile cannot use
+(including hidden files and desktop duplicates with spaces) belong to the host.
+Files above the 1 MiB SetSize limit also belong to the host unless their name
+matches `saveNN.bin` or `system.dat`. The guest leaves these host entries
+out of the working copy, undo copy and savestates. In a directory with these entries,
+recovery restores the game files in place. It keeps the undo copy until the restored
+files and directory are durable. The [interruption test](../../tests/guest/save_kill.sh)
+checks a hidden file, a nonempty backup directory, a desktop duplicate and
+an oversized archive.
 
 The game can receive a reply before the helper finishes. An interruption can lose the newest commit.
 The guest waits for pending writes before making a savestate and during shutdown.

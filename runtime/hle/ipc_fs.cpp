@@ -3,7 +3,7 @@
 // Command headers:
 // docs/reference/Filesystem services - 3dbrew.html; request and reply of each command: its own
 // saved page. Only the commands the game's own run has asked for are answered.
-// HLE-STATUS [fs:USER] partial: RomFS read in place; SaveData as a host directory (D11), its changes reach a later run only through ControlArchive commit (the run works in a view, a helper thread makes each commit durable behind an undo copy, put back at start after a kill); DeleteFile of a closed existing file; savestate: stored, the save files copied, an open one reopened by its name
+// HLE-STATUS [fs:USER] partial: RomFS read in place; SaveData as a host directory (D11), its changes reach a later run only through ControlArchive commit (the run works in a view, a helper thread makes each commit durable behind an undo copy, put back at start after a kill); short reads to EOF for saves; DeleteFile of a closed file or its already erased version after a live load; savestate: stored, the save files copied, an open one reopened by its name
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/file.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -59,6 +60,19 @@ bool archive_open(uint64_t handle) {
 // A save file is at most this large: SetSize beyond it stops. The game asks for 0x14DC
 // (ledger A82); the archive's real quota is on no saved page.
 constexpr uint64_t kSaveFileMax = 0x100000;
+
+// A restored file menu still refers to the version in the state until the
+// game opens that slot again. The two decimal digits index saveNN.bin.
+StateFsStale g_stale;
+bool slot_name(const char* name) {
+  return strncasecmp(name, "/save", 5) == 0 && name[5] >= '0' && name[5] <= '9' &&
+         name[6] >= '0' && name[6] <= '9' && strcasecmp(name + 7, ".bin") == 0;
+}
+
+uint8_t* stale_slot(const char* name, StateFsStale& flags) {
+  if (!slot_name(name)) return nullptr;
+  return &flags.slot[(name[5] - '0') * 10 + name[6] - '0'];
+}
 
 // --- the commit (ControlArchive action 0, "Commits save data changes":
 // docs/reference/FS_ControlArchive - 3dbrew.html) ----------------------------------------------
@@ -190,10 +204,10 @@ bool remove_own(const char* dir) {
   return lstat64(dir, &st) != 0 && errno == ENOENT;
 }
 
-// Every entry of `dir` must be a regular file with a name OpenFile admits (it makes no other);
-// `each` gets its "/name" and host path and returns false to stop. false: *bad says why.
+// Only the live directory can contain host entries. Never follow links or
+// descend into a backup directory. Private work and undo copies stay strict.
 template <typename F>
-bool each_save_file(const char* dir, char* bad, size_t bad_size, F each) {
+bool each_save_file(const char* dir, char* bad, size_t bad_size, F each, bool* host = nullptr) {
   DIR* d = opendir(dir);
   if (d == nullptr) {
     snprintf(bad, bad_size, "cannot read %s: %s", dir, strerror(errno));
@@ -215,8 +229,12 @@ bool each_save_file(const char* dir, char* bad, size_t bad_size, F each) {
     snprintf(name, sizeof name, "/%s", e->d_name);
     snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
     struct stat64 st;
-    if (strlen(e->d_name) > 254 || !fs_save_name_ok(name) || lstat64(path, &st) != 0 ||
-        !S_ISREG(st.st_mode)) {
+    const bool found = lstat64(path, &st) == 0;
+    if (host && found && fs_host_entry(name, st.st_mode, st.st_size)) {
+      *host = true;
+      continue;
+    }
+    if (!found || strlen(e->d_name) > 254 || !fs_save_name_ok(name) || !S_ISREG(st.st_mode)) {
       snprintf(bad, bad_size, "%s is not a file OpenFile could have made", path);
       ok = false;
     } else {
@@ -340,13 +358,14 @@ bool job_run(const SaveJob& job, char* why, size_t size) {
     return false;
   }
   char bad[4600] = "";
+  bool host = false;
   bool ok = each_save_file(dir, bad, sizeof bad, [&](const char* name, const char* from) {
     char to[4600];
     snprintf(to, sizeof to, "%s%s", tmp, name);
     if (state_copy_file(from, to)) return true;
     snprintf(bad, sizeof bad, "%s cannot be copied: %s", from, strerror(errno));
     return false;
-  });
+  }, &host);
   if (!ok) return snprintf(why, size, "%s", bad), false;
   steps.step("undo copy+fsync");
   if (!state_sync_dir(tmp)) return snprintf(why, size, "cannot sync %s", tmp), false;
@@ -363,7 +382,7 @@ bool job_run(const SaveJob& job, char* why, size_t size) {
     if (unlink(path) == 0) return true;
     snprintf(bad, sizeof bad, "cannot unlink %s: %s", path, strerror(errno));
     return false;
-  });
+  }, &host);
   for (uint32_t i = 0; ok && i < job.n; ++i) {
     const SaveFile& f = job.files[i];
     char path[4600];
@@ -475,13 +494,14 @@ void before_change() {
     archive_path(work, sizeof work, ".work");
     if (!remove_own(work) || mkdir(work, 0755) != 0) hle_stop("SaveData: cannot make %s", work);
     char bad[4600] = "";
+    bool host = false;
     const bool ok = each_save_file(dir, bad, sizeof bad, [&](const char* name, const char* from) {
       char to[4600];
       snprintf(to, sizeof to, "%s%s", work, name);
       if (copy_plain(from, to)) return true;
       snprintf(bad, sizeof bad, "%s cannot be copied: %s", from, strerror(errno));
       return false;
-    });
+    }, &host);
     if (!ok) hle_stop("SaveData: %s", bad);
     g_view_work = true;
     // Every save file the game has open now refers to the view's copy, at the same descriptor.
@@ -637,6 +657,15 @@ bool fs_save_lock(const char** why) {
   }
 }
 
+bool fs_host_entry(const char* name, uint32_t mode, uint64_t size) {
+  if (!S_ISREG(mode)) return S_ISDIR(mode);   // links and special files still fail validation
+  // OpenFile cannot name a desktop duplicate such as "save00 (1).bin".
+  // SetSize cannot create a large side file. Keep checking actual game
+  // files even when damaged, so a save cannot silently drop a slot.
+  return !fs_save_name_ok(name) ||
+         (size > kSaveFileMax && !slot_name(name) && strcasecmp(name, "/system.dat") != 0);
+}
+
 bool fs_save_recover(const char** why) {
   // What a killed run left beside savedata/ (the commit, above): savedata.undo.tmp is an undo
   // copy never put in place, savedata.drop the undo of a finished commit or the changed files
@@ -661,13 +690,33 @@ bool fs_save_recover(const char** why) {
   *why = "savedata.undo in --save-dir is not a directory";
   if (!S_ISDIR(st.st_mode)) return false;
   *why = "cannot put savedata.undo back in place of savedata in --save-dir";
+  bool host = false;
   if (lstat64(dir, &st) == 0) {
-    if (rename(dir, drop) != 0) return false;
-    kill_point("recover aside");
+    char bad[4600];
+    auto check = [](const char*, const char*) { return true; };
+    if (!S_ISDIR(st.st_mode) || !each_save_file(dir, bad, sizeof bad, check, &host)) return false;
+    if (host) {
+      // Replacing the whole directory would discard host entries. Leave the
+      // undo copy intact until every restored file is durable, so a second
+      // interruption can restart this operation from the same source.
+      if (!each_save_file(undo, bad, sizeof bad, check)) return false;
+      if (!each_save_file(dir, bad, sizeof bad, [](const char*, const char* path) {
+            return unlink(path) == 0;
+          }, &host)) return false;
+      kill_point("recover files");
+      if (!each_save_file(undo, bad, sizeof bad, [&](const char* name, const char* from) {
+            char to[4600];
+            snprintf(to, sizeof to, "%s%s", dir, name);
+            return state_copy_file(from, to);
+          }) || !state_sync_dir(dir)) return false;
+    } else {
+      if (rename(dir, drop) != 0) return false;
+      kill_point("recover aside");
+    }
   } else if (errno != ENOENT) {
     return false;
   }
-  if (rename(undo, dir) != 0 || !state_sync_dir(g_save_dir)) return false;
+  if (rename(undo, host ? drop : dir) != 0 || !state_sync_dir(g_save_dir)) return false;
   kill_point("recovered");
   fprintf(stderr, "guest: FS save data put back to its last commit (a run was killed before it)\n");
   *why = "savedata.drop in --save-dir cannot be removed";
@@ -1017,6 +1066,7 @@ void fs_request(uint32_t* cmd) {
         close(fd);
         hle_stop("OpenFile: %s is not a file", path);
       }
+      if (uint8_t* stale = stale_slot(name, g_stale)) *stale = false;
       // Its name, "/" and the name, for a savestate: a load reopens the file by it (KObject::p,
       // freed by fs_file_close).
       char* kept = strdup(name);
@@ -1036,9 +1086,7 @@ void fs_request(uint32_t* cmd) {
     case 0x08040142: {  // DeleteFile (docs/reference/FS_DeleteFile - 3dbrew.html)
       // Words: 1 transaction, 2-3 the u64 archive handle, 4/5 path type/size, 6 "(Size << 14)
       // | 2", 7 the path; reply header and result. Answered: a file of the open SaveData
-      // archive, by the path form OpenFile takes. The page names no errors and no game call
-      // site settles one, so a file that does not exist, one that is still open as a file
-      // session, or anything but a regular file stops; the host file is unlinked (D11).
+      // archive, by the path form OpenFile takes. An open session or a non-file still stops.
       const uint64_t archive = cmd[2] | uint64_t(cmd[3]) << 32;
       if (!archive_open(archive))
         hle_stop("DeleteFile archive 0x%llx: not open", (unsigned long long)archive);
@@ -1051,11 +1099,20 @@ void fs_request(uint32_t* cmd) {
       char path[4400];
       view_path(path, sizeof path, name);
       struct stat64 st;
-      if (lstat64(path, &st) != 0) {
-        if (errno == ENOENT) hle_stop("DeleteFile %s: no such file", name);
-        hle_stop("DeleteFile: cannot stat %s", path);
+      const bool exists = lstat64(path, &st) == 0;
+      if (!exists && errno != ENOENT) hle_stop("DeleteFile: cannot stat %s", path);
+      if (exists && !S_ISREG(st.st_mode)) hle_stop("DeleteFile: %s is not a file", path);
+      if (uint8_t* stale = stale_slot(name, g_stale); stale && *stale) {
+        // Live-load policy: the version being erased is already gone. Consume
+        // the confirmation once, without starting a commit over a newer slot.
+        // USA Rev 1 reports a fatal error at 0x0041e824 on a lookup error here.
+        *stale = false;
+        fprintf(stderr, "guest: live save: %s already erased or replaced, keeping current saves\n", name);
+        cmd[0] = ipc_header(0x804, 1, 0);
+        cmd[1] = 0;
+        return;
       }
-      if (!S_ISREG(st.st_mode)) hle_stop("DeleteFile: %s is not a file", path);
+      if (!exists) hle_stop("DeleteFile %s: no such file", name);
       before_change();
       view_path(path, sizeof path, name);
       if (unlink(path) != 0) hle_stop("DeleteFile: cannot unlink %s", path);
@@ -1109,8 +1166,9 @@ void fs_file_request(KObject* file, uint32_t* cmd) {
         if (fstat64(fd, &st) != 0) hle_stop("FSFile Read: the save file cannot be read");
         total = uint64_t(st.st_size);
       }
-      // How the server answers a read past the end is not on a saved page: that stops.
-      if (offset > total || size > total - offset)
+      // The SaveData backend reports the bytes available up to EOF (FSFile:Read,
+      // "Total read data"). RomFS must still cover the entire request.
+      if (offset > total || (file->c == 0 && size > total - offset))
         hle_stop("FSFile Read 0x%x bytes at 0x%llx beyond the %s (0x%llx bytes)", unsigned(size),
                  (unsigned long long)offset, file->c != 0 ? "save file" : "RomFS image",
                  (unsigned long long)total);
@@ -1123,9 +1181,10 @@ void fs_file_request(KObject* file, uint32_t* cmd) {
                  unsigned(size));
       char* to = reinterpret_cast<char*>(cmd[5]);
       // --capture's write tracking: the kernel writes the bytes, so no fault marks them (A217).
-      capture_will_write(cmd[5], size);
-      for (uint32_t done = 0; done < size;) {
-        const ssize_t n = pread64(fd, to + done, size - done, off64_t(base + offset + done));
+      const uint32_t count = size > total - offset ? uint32_t(total - offset) : size;
+      if (count) capture_will_write(cmd[5], count);
+      for (uint32_t done = 0; done < count;) {
+        const ssize_t n = pread64(fd, to + done, count - done, off64_t(base + offset + done));
         if (n <= 0)
           hle_stop("FSFile Read: the %s gave no data at 0x%llx",
                    file->c != 0 ? "save file" : "RomFS file", (unsigned long long)(offset + done));
@@ -1135,7 +1194,7 @@ void fs_file_request(KObject* file, uint32_t* cmd) {
       // Reply (the page, Response): header, result, "Total read data".
       cmd[0] = ipc_header(0x802, 2, 0);
       cmd[1] = 0;   // result
-      cmd[2] = size;
+      cmd[2] = count;
       return;
     }
     case 0x08050080: {  // SetSize (docs/reference/FSFile_SetSize - 3dbrew.html)
@@ -1234,7 +1293,43 @@ const char* fs_savedata_dir() {
 
 bool fs_save_name_ok(const char* name) { return name_ok(name, 257); }
 
-void fs_state_save(StateFs* s) {
+// Compare during load while the snapshot is still available. A later quick
+// save can replace the snapshot directory before the player confirms.
+bool fs_compare_live_slot(const char* name, const char* snapshot, StateFsStale& pending) {
+  uint8_t* stale = stale_slot(name, pending);
+  // A second snapshot contains current disk bytes, even if its menu still
+  // shows the first snapshot. Matching bytes cannot clear that protection.
+  if (!stale || *stale) return true;
+  char live[4400];
+  // exFAT preserves the spelling at import. Compare the path the game
+  // actually opens, even if the snapshot came from a different filesystem.
+  snprintf(live, sizeof live, "%s/savedata/save%c%c.bin", g_save_dir, name[5], name[6]);
+  const int flags = O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK;
+  const int current = open(live, flags);
+  if (current < 0) {
+    if (errno != ENOENT) return false;
+    *stale = true;
+    return true;
+  }
+  const int saved = open(snapshot, flags);
+  struct stat64 a, b;
+  bool ok = saved >= 0 && fstat64(saved, &a) == 0 && S_ISREG(a.st_mode) &&
+            fstat64(current, &b) == 0 && S_ISREG(b.st_mode) && uint64_t(a.st_size) <= kSaveFileMax;
+  if (ok) *stale = a.st_size != b.st_size;
+  char x[4096], y[4096];
+  for (off64_t pos = 0; ok && !*stale && pos < a.st_size; pos += sizeof x) {
+    const size_t n = size_t(a.st_size - pos) < sizeof x ? size_t(a.st_size - pos) : sizeof x;
+    ok = TEMP_FAILURE_RETRY(pread64(saved, x, n, pos)) == ssize_t(n) &&
+         TEMP_FAILURE_RETRY(pread64(current, y, n, pos)) == ssize_t(n);
+    if (ok) *stale = memcmp(x, y, n) != 0;
+  }
+  if (saved >= 0) close(saved);
+  close(current);
+  return ok;
+}
+
+void fs_state_save(StateFs* s, StateFsStale& stale) {
+  stale = g_stale;
   *s = StateFs{};
   for (uint32_t i = 0; i < 16; ++i) s->archives[i] = g_archives[i];
   s->archive_next = g_archive_next;
@@ -1287,10 +1382,12 @@ const char* fs_state_check(const StateFs& s, const StateFsFile* files, uint32_t 
   return nullptr;
 }
 
-const char* fs_state_load(const StateFs& s, const StateFsFile* files, const uint64_t* sizes,
+const char* fs_state_load(const StateFs& s, const StateFsStale& stale, const StateFsFile* files,
+                          const uint64_t* sizes,
                           uint32_t files_n, KObject* const* objects, uint32_t n) {
   for (uint32_t i = 0; i < 16; ++i) g_archives[i] = s.archives[i];
   g_archive_next = s.archive_next;
+  g_stale = stale;
   // A closed save file keeps a c that is not 0 (it was a save file) and no descriptor.
   for (uint32_t i = 0; i < n; ++i) {
     KObject* o = objects[i];

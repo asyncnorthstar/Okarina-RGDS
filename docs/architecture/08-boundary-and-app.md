@@ -509,7 +509,8 @@ The following conditions can cause a refusal.
 - The current frame record already contains data.
 - The renderer could not supply its part.
 - A kernel object has a reference that no module declared.
-- The save folder contains a file that the game could not have created.
+- The save folder contains a symlink or a special file.
+  The guest skips [host entries](05-hle-kernel-and-services.md#fsuser).
 
 The app logs the reason. The message at the bottom of the upper panel lasts
 2.5 seconds and reads `Save refused. The game goes on.` or `Load refused. The game goes on.`

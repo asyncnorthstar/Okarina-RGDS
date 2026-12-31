@@ -70,6 +70,9 @@ struct StateDspInput {   // one of the DSP's 24 inputs (ipc_dsp.cpp DspInput); 2
 struct StateFs {   // ipc_fs.cpp: the open archives' handles (0: none), the next handle
   uint64_t archives[16], archive_next;
 };
+struct StateFsStale {   // one byte per saveNN.bin whose menu predates the live file
+  uint8_t slot[100];
+};
 struct StateFsFile {   // ipc_fs.cpp: an open save file's session (an object index) and its name
   uint32_t object, pad;
   char name[256];      // "/" and the name, NUL-terminated
@@ -211,12 +214,15 @@ void state_remove_files(const char* dir);
 const char* fs_save_dir();                                          // ipc_fs.cpp: --save-dir
 const char* fs_savedata_dir();
 bool fs_save_name_ok(const char* name);   // "/" and a name OpenFile admits
-void fs_state_save(StateFs* s);
+bool fs_host_entry(const char* name, uint32_t mode, uint64_t size);
+bool fs_compare_live_slot(const char* name, const char* snapshot, StateFsStale& pending);
+void fs_state_save(StateFs* s, StateFsStale& stale);
 uint32_t fs_state_files(StateFsFile* out, uint32_t max);   // the open save files (indices numbered)
 const char* fs_state_check(const StateFs& s, const StateFsFile* files, uint32_t files_n,
                            const StateObject* objects, uint32_t n);
 // After the save files are in --save-dir: every open one reopened with its flags.
-const char* fs_state_load(const StateFs& s, const StateFsFile* files, const uint64_t* sizes,
+const char* fs_state_load(const StateFs& s, const StateFsStale& stale, const StateFsFile* files,
+                          const uint64_t* sizes,
                           uint32_t files_n, KObject* const* objects, uint32_t n);
 void y2r_state_account();                                           // ipc_y2r.cpp
 void y2r_state_save(StateY2r* s, StateY2rConv* e);
