@@ -10,8 +10,12 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
 - **Check the Plus data card before more writes.** The [storage check after the replays](experiments/09-performance.md#storage-check-after-the-replays)
   found directory entries in one 512-byte block of a previously intact
   Kokiri test log. The kernel reported an unclean exFAT unmount at boot.
-  Back up the saves and check the unmounted volume. The cause and extent
-  of the discrepancy are unknown.
+  On 2026-12-31, before the Nachtlicht installation, `fsck.exfat -n` found
+  no errors in an offline copy of the metadata from `exfat2img`. The card
+  stayed mounted. Its partition write counter did not change during the copy.
+  The main save matched both backups before and after the installation.
+  Check the unmounted volume. The cause and extent of the discrepancy
+  are still unknown.
 - **Check the [HUD lettering](experiments/12-vulkan.md#text-only-hud)
   and [vector minimaps](experiments/12-vulkan.md#vector-minimaps) on the Plus.**
   Check the alignment of the red and yellow arrows both separately and
