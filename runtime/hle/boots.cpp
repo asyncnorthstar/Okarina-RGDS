@@ -31,7 +31,7 @@
 #include "ipc.h"
 
 namespace {
-constexpr uint32_t kRight = 1u << 4, kLeft = 1u << 5;   // "PAD State" (HID Shared Memory - 3dbrew)
+constexpr uint32_t kDirections[] = {1u << 5, 1u << 4, 1u << 6, 1u << 7};  // left, right, up, down
 constexpr uint32_t kAge = 0x4, kOwned = 0x8C;           // in the save block
 constexpr uint32_t kPlace[2] = {24, 25};                // in the owned items: iron, hover
 constexpr uint8_t kItem[2] = {69, 70};
@@ -61,9 +61,17 @@ void boots_title(uint32_t save_block) { g_save = save_block; }
 void boots_press(GuestCpu* cpu) {
   const uint32_t pressed = cpu->r[2], player = cpu->r[6];
   cpu->r[2] = 0;
-  const uint32_t word = capture_boots(g_word);
-  const uint32_t boots = (pressed & kLeft) != 0 ? word & 3u : 0u;
-  const uint32_t which = boots != 0 ? boots : (pressed & kRight) != 0 ? word >> 4 & 3u : 0u;
+  uint32_t which = hid_take_boots();
+  if (!which && (pressed & 0xF0)) {
+    uint32_t word = capture_boots(g_word);
+    for (const uint32_t direction : kDirections) {
+      if ((pressed & direction) && (word & 3u)) {
+        which = word & 3u;
+        break;
+      }
+      word >>= 4;
+    }
+  }
   if (which == 0 || which > 2) return;
   const uint8_t item = kItem[which - 1];
   if (word_at(g_save + kAge) != 0 || byte_at(g_save + kOwned + kPlace[which - 1]) != item) return;

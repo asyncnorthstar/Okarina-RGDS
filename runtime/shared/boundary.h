@@ -141,11 +141,13 @@ constexpr uint32_t kStarting = 0, kRunning = 1, kStopped = 2;
 constexpr uint32_t kInterpAvailable = 1, kInterpUnavailable = 2;
 // guest_boots: the guest placed the hook for the boots on the d-pad, or the title has none.
 constexpr uint32_t kBootsAvailable = 1, kBootsUnavailable = 2;
-// app_boots: which boots a press of the d-pad's left (bits 0-1) and right (bits 4-5) puts on or takes
-// off (runtime/hle/boots.cpp).
+// app_boots: one nibble per direction. The low byte keeps the original
+// left and right mapping so old settings and --boots values still work.
 constexpr uint32_t kBootsNone = 0, kBootsIron = 1, kBootsHover = 2;
-constexpr uint32_t boots_word(uint32_t left, uint32_t right) { return left | right << 4; }
-constexpr bool boots_ok(uint32_t w) { return (w & ~0x33u) == 0 && (w & 3u) != 3u && (w >> 4 & 3u) != 3u; }
+constexpr uint32_t boots_word(uint32_t left, uint32_t right, uint32_t up = 0, uint32_t down = 0) {
+  return left | right << 4 | up << 8 | down << 12;
+}
+constexpr bool boots_ok(uint32_t w) { return !(w & ~0x3333u) && !(w & (w >> 1) & 0x1111u); }
 constexpr uint32_t kRun = 0, kStop = 1;
 
 struct Control {              // offset 0, one page
@@ -172,14 +174,13 @@ struct Control {              // offset 0, one page
   // 0x100 app: the input sample (struct Input below), read by the guest once per frame
   uint32_t input_seq;         // 0x100 even: the words below are one whole sample; odd: the app
                               //       is writing them (a sequence lock, see read_input)
-  uint32_t input_pad;         // 0x104 PAD bits 0-11 as "PAD State" of docs/reference/HID Shared
-                              //       Memory - 3dbrew.html (bit set = pressed); no other bit
+  uint32_t input_pad;         // 0x104 HID PAD bits 0-11, port shortcuts in bits 12-13
   uint32_t input_touch_xy;    // 0x108 bottom-screen pixel: x (0-319) in bits 0-15, y (0-239) in
                               //       bits 16-31; 0 while not touched
   uint32_t input_touch_down;  // 0x10c 1 while the bottom screen is touched, else 0
   uint32_t input_cpad;        // 0x110 the circle pad: X (s16) in bits 0-15, Y (s16) in bits
                               //       16-31, each from -kCpadMax to kCpadMax, Y positive up
-  uint32_t input_pressed;     // 0x114 PAD bits 0-11 held in any sample the app wrote since the
+  uint32_t input_pressed;     // 0x114 input bits held in any sample the app wrote since the
                               //       sample the guest acknowledged last (the latch)
   uint32_t input_gyro_yaw;    // 0x118 the device's accumulated turn angles ("Motion" below), in
   uint32_t input_gyro_pitch;  // 0x11c kGyroUnitsPerDegree units, each wrapping modulo 2^32
@@ -342,7 +343,7 @@ inline bool wait(uint32_t& word, uint32_t seen, uint32_t ms) {
 // --- input ------------------------------------------------------------------------
 // One sample: the buttons and the touch the app saw last.
 struct Input {
-  uint32_t pad = 0;         // PAD bits 0-11
+  uint32_t pad = 0;         // PAD bits 0-11 and port-only shortcuts
   uint32_t touch_xy = 0;    // x | y << 16, 0 while not touched
   uint32_t touch_down = 0;  // 1 while touched
   uint32_t cpad = 0;        // the circle pad: X (s16) | Y (s16) << 16, 0 centred
@@ -355,6 +356,10 @@ struct Input {
   int32_t grav_z = 0;
 };
 constexpr uint32_t kPadMask = 0xFFFu;  // the twelve buttons of "PAD State", bits 0-11
+// These two bits have the same latch as buttons. The guest consumes them
+// before publishing HID, so a trigger never moves the game's D-pad.
+constexpr uint32_t kInputIron = 1u << 12, kInputHover = 1u << 13;
+constexpr uint32_t kInputMask = kPadMask | kInputIron | kInputHover;
 constexpr uint32_t kTouchWidth = 320, kTouchHeight = 240;  // the 3DS bottom screen
 // The circle pad's range: docs/reference/HID Shared Memory - 3dbrew.html, PAD entry +0xC, "The
 // range for these fields is approximately: -0x9C (bottom/left) - 0x9C(top/right)" (ledger A200).
@@ -445,7 +450,7 @@ struct Latch {
 inline void write_sample(Control& c, Latch& l, Input in) {
   const uint32_t mine = __atomic_load_n(&c.input_seq, __ATOMIC_RELAXED);  // the app's own word
   if (__atomic_load_n(&c.input_ack, __ATOMIC_ACQUIRE) == mine) l.pressed = 0;
-  l.pressed |= in.pad & kPadMask;
+  l.pressed |= in.pad & kInputMask;
   in.pressed = l.pressed;
   write_input(c, in);
 }

@@ -1,4 +1,4 @@
-// The boundary's input block (runtime/shared/boundary.h, "Input"; round 082, ledger A177/A178).
+// The boundary's input block (runtime/shared/boundary.h, "Input").
 //   t_input <dir>
 //     layout   the block's words are at 0x100-0x10f of the control page, the file size and the
 //              frame slots are where layout version 1 had them;
@@ -10,21 +10,21 @@
 //              reads overlap the writes at least 2000 times whatever the scheduler does;
 //     no wait  with input_seq held odd (a writer stopped mid-write), read_input returns false
 //              after its bounded tries instead of waiting, and leaves the old sample alone.
-//     latch    (round 096) a press and release written between two guest reads (write_sample,
+//     latch    a button or shortcut pressed and released between guest reads (write_sample,
 //              take_input) is in the buttons of the next read and not in the one after; a held
 //              button stays; a latch the guest has acknowledged starts again; a failed read
 //              acknowledges nothing; a press missed by the acknowledgement race is seen once
 //              more, never lost;
-//     stick    (round 096) the app's stick mapping (app/jni/input.h, stick_cpad): the dead zone,
+//     stick    the app's stick mapping (app/jni/input.h, stick_cpad): the dead zone,
 //              the scale, the sign of Y, the clamp by length (item 146).
-//     event    (round 138) the app_event word: at 0x180 on a cache line of its own, 0 in a new
+//     event    the app_event word: at 0x180 on a cache line of its own, 0 in a new
 //              file; each send_event gives a new word with the kind and the count, the same kind
 //              twice two different words; the count wraps within 24 bits and the word is never 0.
-//     gyro     (round 210) the three angle words at 0x118-0x123 go with the sample (written
+//     gyro     the three angle words at 0x118-0x123 go with the sample (written
 //              through the latch, read by take_input); gyro_delta takes the turn modulo 2^32,
 //              across the wrap in both directions, and a sum of the deltas of a long walk over
 //              the wrap is the walk's whole turn.
-//     gravity  (round 214) the three gravity words at 0x124-0x12f, on the sample's cache line,
+//     gravity  the three gravity words at 0x124-0x12f, on the sample's cache line,
 //              go with the sample, signed, every bit (the latch and take_input), and a failed
 //              read keeps the gravity of the sample before.
 //   t_input live <file> <pad> <touch_xy> <touch_down> [cpad=<x>,<y>] [then=<pad>]
@@ -34,13 +34,13 @@
 //                -- <command...>
 //     the app's side for a guest program: creates the boundary file, writes one input sample
 //     (with the circle pad <x>, <y>; then, with then=, a second sample with the buttons <pad>,
-//     both before the guest starts, through the latch as the app writes them; round 138: each
+//     both before the guest starts, through the latch as the app writes them; each
 //     event= written into app_event before the guest starts, in order, and later= once frame <k>
-//     has been read; round 150: each at= a sample written through the latch once frame <k> has
+//     has been read; each at= a sample written through the latch once frame <k> has
 //     been read, at most 16, in rising <k>.
 //     gyro= the first sample's accumulated angles, and
 //     an at= sample's after its circle pad, 0 when not given; each a signed or unsigned 32-bit
-//     value, written modulo 2^32; round 214: grav= the first sample's gravity, and an at= sample's
+//     value, written modulo 2^32; grav= the first sample's gravity, and an at= sample's
 //     after its angles as a fourth group :<x>,<y>,<z>, 0 when not given), runs the command
 //     (the guest with --boundary <file>), reads and frees every frame it publishes until it ends,
 //     and prints "t_input: command exit <n>"; exits 0 when it could do that, 1 otherwise.
@@ -136,6 +136,16 @@ void latch_tests(Control& c) {
   app(0x000);
   CHECK(take_input(c, r) == 0x801);
   CHECK(take_input(c, r) == 0x000);
+  // A short boot shortcut survives a release independently of the physical pad.
+  constexpr uint32_t shortcuts[] = {kInputIron, kInputHover};
+  for (uint32_t shortcut : shortcuts) {
+    app(shortcut | 0x001);
+    app(0x001);
+    CHECK(take_input(c, r) == (shortcut | 0x001));
+    CHECK(take_input(c, r) == 0x001);
+    app(0);
+    CHECK(take_input(c, r) == 0);
+  }
   // A read that meets a write (input_seq odd) takes and acknowledges nothing: the press written
   // before it is still seen at the next read that succeeds.
   app(0x010);
@@ -167,7 +177,7 @@ void latch_tests(Control& c) {
   in.cpad = 0;
 }
 
-// event (round 138): the app_event word, written as the app does and read as the guest does.
+// The app_event word, written as the app does and read as the guest does.
 void event_tests(Control& c) {
   CHECK(offsetof(Control, app_event) == 0x180 && offsetof(Control, app_event) % 64 == 0);
   CHECK(offsetof(Control, input_ack) + 64 <= 0x180 && offsetof(Control, audio_written) == 0x200);
@@ -186,7 +196,7 @@ void event_tests(Control& c) {
   CHECK(offsetof(Control, audio_written) == 0x200);  // Preserve the gap after app_event.
 }
 
-// gyro (round 210): the angles go with the sample, and the guest's difference is modulo 2^32.
+// The angles go with the sample, and the guest's difference is modulo 2^32.
 void gyro_tests(Control& c) {
   CHECK(offsetof(Control, input_gyro_yaw) == 0x118 && offsetof(Control, input_gyro_pitch) == 0x11c &&
         offsetof(Control, input_gyro_roll) == 0x120);
@@ -236,7 +246,7 @@ void gyro_tests(Control& c) {
   write_sample(c, l, in);
 }
 
-// gravity (round 214): the three words go with the sample, signed, every bit.
+// The three gravity words go with the sample, signed, every bit.
 void gravity_tests(Control& c) {
   CHECK(offsetof(Control, input_grav_x) == 0x124 && offsetof(Control, input_grav_y) == 0x128 &&
         offsetof(Control, input_grav_z) == 0x12c);
@@ -285,9 +295,8 @@ int tests(const char* dir) {
   CHECK(offsetof(Control, input_cpad) == 0x110 && offsetof(Control, input_pressed) == 0x114);
   CHECK(offsetof(Control, input_ack) == 0x140 && offsetof(Control, input_ack) % 64 == 0);
   CHECK(offsetof(Control, input_seq) % 64 == 0 && offsetof(Control, input_seq) >= 0x084 + 60);
-  // Round 103 (layout 4) adds the audio ring after the frame slots: they do not move; round 138
-  // (layout 5) adds app_event in the control page, so nothing moves either; round 210 (layout 9)
-  // the angles into the input block's own padding, round 214 (layout 10) the gravity there too.
+  // The audio ring follows the frame slots. The control page also holds
+  // app_event, the angles and gravity without moving the frame slots.
   CHECK(kLayoutVersion == 13 && sizeof(Control) == 0x1000 &&
         kFileBytes == 0x1000 + 3 * (8u << 20) + 0x5000);
   char path[4096];

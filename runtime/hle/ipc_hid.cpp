@@ -96,7 +96,9 @@ uint32_t g_script_count = 0, g_script_next = 0;
 // recording's first line does (the app's samples write it from the first frame on).
 bool g_script_touch = false;
 uint32_t g_script_touch_xy = 0, g_script_touch_down = 0;   // the touch of the line held now
-uint32_t g_pad = 0;           // the buttons held now
+uint32_t g_pad = 0;           // the twelve buttons visible in HID
+uint16_t g_shortcuts = 0;     // held app-only buttons, also in recorded input
+uint8_t g_boots_request = 0, g_boots_ticks = 0;
 uint32_t g_cpad = 0;          // the circle pad now: X in bits 0-15, Y in 16-31 (s16 each)
 uint32_t g_entry_pad = 0;     // the PAD state of the entry written last, bits 28-31 included
 uint32_t g_pad_updates = 0;   // PAD entries written so far
@@ -192,8 +194,10 @@ int32_t gyro_value_for(double pending) {
 }
 
 // HID Shared Memory, "PAD State": bits 0-11 are these buttons, in this order.
-constexpr const char* kButtons[12] = {"A",  "B",    "SELECT", "START", "RIGHT", "LEFT",
-                                      "UP", "DOWN", "R",      "L",     "X",     "Y"};
+constexpr const char* kButtons[] = {"A", "B", "SELECT", "START", "RIGHT", "LEFT",
+                                    "UP", "DOWN", "R", "L", "X", "Y", "IRON", "HOVER"};
+constexpr unsigned kButtonCount = sizeof kButtons / sizeof *kButtons;
+static_assert((1u << kButtonCount) - 1 == boundary::kInputMask);
 
 // HID Shared Memory, entry +0xC: "The range for these fields is approximately: -0x9C
 // (bottom/left) - 0x9C(top/right)"; a script value outside it is refused, and so is an app's
@@ -344,9 +348,9 @@ bool script_line(const char* p, const char* end, uint32_t* frame, uint32_t* pad,
     while (q < end && *q != '+') ++q;
     const size_t length = size_t(q - p);
     uint32_t bit = 0;
-    while (bit < 12 && (strlen(kButtons[bit]) != length || memcmp(p, kButtons[bit], length) != 0))
+    while (bit < kButtonCount && (strlen(kButtons[bit]) != length || memcmp(p, kButtons[bit], length) != 0))
       ++bit;
-    if (bit == 12 || (*pad >> bit & 1) != 0) return false;
+    if (bit == kButtonCount || (*pad >> bit & 1) != 0) return false;
     *pad |= 1u << bit;
     if (q == end) return true;
     p = q + 1;
@@ -484,9 +488,9 @@ void record_sample(uint32_t frame, uint32_t pad, uint32_t cpad, const int32_t* g
       touch_down == g_rec_down && memcmp(gyro, g_rec_gyro, sizeof g_rec_gyro) == 0 &&
       memcmp(grav, g_rec_grav, sizeof g_rec_grav) == 0)
     return;
-  char body[224];   // the longest: 12 buttons (42), CPAD (15), GYRO (39), GRAV (24), TOUCH (14)
+  char body[224];   // all buttons and shortcuts, CPAD, GYRO, GRAV and TOUCH
   size_t n = 0;
-  for (uint32_t bit = 0; bit < 12; ++bit)
+  for (uint32_t bit = 0; bit < kButtonCount; ++bit)
     if (pad >> bit & 1)
       n += size_t(snprintf(body + n, sizeof body - n, "%s%s", n != 0 ? "+" : "", kButtons[bit]));
   if (n == 0) n = size_t(snprintf(body, sizeof body, "none"));
@@ -964,6 +968,9 @@ uint32_t hid_state_save(StateHid* s, uint32_t* anchor_frames) {
   s->shared = state_index(g_shared);
   for (uint32_t i = 0; i < 5; ++i) s->events[i] = state_index(g_events[i]);
   s->pad = g_pad;
+  s->shortcuts = g_shortcuts;
+  s->boots_request = g_boots_request;
+  s->boots_ticks = g_boots_ticks;
   s->cpad = g_cpad;
   s->entry_pad = g_entry_pad;
   s->pad_updates = g_pad_updates;
@@ -999,7 +1006,10 @@ const char* hid_state_check(const StateHid& s, const uint32_t* anchor_frames, co
   // What hid_input_frame writes: the twelve buttons, a circle pad in range, a touch on the
   // bottom screen; the counters and flags; the frames no later than the state's.
   const int32_t cx = int16_t(s.cpad & 0xFFFF), cy = int16_t(s.cpad >> 16);
-  ok = ok && (s.pad & ~0xFFFu) == 0 && cx >= -kCpadMax && cx <= kCpadMax && cy >= -kCpadMax &&
+  ok = ok && (s.pad & ~boundary::kPadMask) == 0 && !(s.shortcuts & ~(boundary::kInputIron | boundary::kInputHover)) &&
+       s.boots_request <= boundary::kBootsHover && s.boots_ticks <= 2 &&
+       (s.boots_ticks == 0) == (s.boots_request == 0) &&
+       cx >= -kCpadMax && cx <= kCpadMax && cy >= -kCpadMax &&
        cy <= kCpadMax && s.accel_on <= 1 && s.gyro_on <= 1 && s.touch_down <= 1 &&
        (s.touch_down == 1 || s.touch_xy == 0) && (s.touch_xy & 0xFFFF) < 320 && (s.touch_xy >> 16) < 240 &&
        s.frame_now <= frames && s.script_next <= s.script_lines && s.anchor_next <= s.anchors;
@@ -1017,6 +1027,9 @@ void hid_state_load(const StateHid& s, const uint32_t* anchor_frames, KObject* c
   g_shared = state_object(s.shared, objects);
   for (uint32_t i = 0; i < 5; ++i) g_events[i] = state_object(s.events[i], objects);
   g_pad = s.pad;
+  g_shortcuts = s.shortcuts;
+  g_boots_request = s.boots_request;
+  g_boots_ticks = s.boots_ticks;
   g_cpad = s.cpad;
   g_entry_pad = s.entry_pad;
   g_pad_updates = s.pad_updates;
@@ -1047,6 +1060,12 @@ bool hid_input_gx_hash_set(const char* every, const char** why) {
   return true;
 }
 
+uint32_t hid_take_boots() {
+  const uint32_t request = g_boots_request;
+  g_boots_request = g_boots_ticks = 0;
+  return request;
+}
+
 uint32_t hid_input_frame(uint32_t frame, uint64_t ticks, KObject** events) {
   g_frame_now = frame;
   gx_checkpoint(frame);
@@ -1055,6 +1074,7 @@ uint32_t hid_input_frame(uint32_t frame, uint64_t ticks, KObject** events) {
   // tool, and a run with both reads nothing from the app), else the app's latest sample through
   // the boundary (round 082, ledger A177), else none: nothing is written (A66).
   uint32_t touch_xy = 0, touch_down = 0, n = 0;
+  uint32_t buttons = g_pad | g_shortcuts;
   bool app = false;
   int32_t turn[3] = {};   // the gyroscope's turn of this frame (round 210)
   memcpy(turn, g_gyro_turn, sizeof turn);
@@ -1075,7 +1095,7 @@ uint32_t hid_input_frame(uint32_t frame, uint64_t ticks, KObject** events) {
         n = put_event(events, n, apt_notify(line.event));
         continue;
       }
-      g_pad = line.pad;
+      buttons = line.pad;
       g_cpad = line.cpad;
       memcpy(turn, line.gyro, sizeof turn);
       memcpy(grav, line.grav, sizeof grav);
@@ -1106,10 +1126,9 @@ uint32_t hid_input_frame(uint32_t frame, uint64_t ticks, KObject** events) {
       turn[i] = g_gyro_angle_taken ? boundary::gyro_delta(angle[i], g_gyro_angle[i]) : 0;
     memcpy(g_gyro_angle, angle, sizeof g_gyro_angle);
     g_gyro_angle_taken = true;
-    // The app writes only the twelve buttons and a pixel of the 320x240 bottom screen
-    // (boundary.h, "Input"); anything else is a broken app, stopped by name, never passed on.
+    // Validate the complete sample, including the two port-only shortcuts.
     const uint32_t x = touch_xy & 0xFFFF, y = touch_xy >> 16;
-    if (((pad | latched) & ~0xFFFu) != 0 || touch_down > 1 || (touch_down == 0 && touch_xy != 0) ||
+    if (((pad | latched) & ~boundary::kInputMask) != 0 || touch_down > 1 || (touch_down == 0 && touch_xy != 0) ||
         x >= 320 || y >= 240)
       hle_stop("boundary input: pad 0x%08x touch %u at (%u, %u) is not a sample the app writes",
                unsigned(pad | latched), unsigned(touch_down), unsigned(x), unsigned(y));
@@ -1118,13 +1137,13 @@ uint32_t hid_input_frame(uint32_t frame, uint64_t ticks, KObject** events) {
     if (cx < -kCpadMax || cx > kCpadMax || cy < -kCpadMax || cy > kCpadMax)
       hle_stop("boundary input: circle pad (%d, %d) is not a sample the app writes", int(cx),
                int(cy));
-    if (!g_app_seen || pad != g_pad || touch_xy != g_app_touch_xy ||
+    if (!g_app_seen || pad != buttons || touch_xy != g_app_touch_xy ||
         touch_down != g_app_touch_down)
       fprintf(stderr, "guest: input frame %u pad 0x%03x touch %s %u %u\n", unsigned(frame),
               unsigned(pad), touch_down != 0 ? "down" : "up", unsigned(x), unsigned(y));
     if (cpad != g_app_cpad)   // centred from the start: a line only once the stick moves
       fprintf(stderr, "guest: input frame %u cpad %d %d\n", unsigned(frame), int(cx), int(cy));
-    g_pad = pad, g_app_touch_xy = touch_xy, g_app_touch_down = touch_down, g_app_seen = true;
+    buttons = pad, g_app_touch_xy = touch_xy, g_app_touch_down = touch_down, g_app_seen = true;
     g_app_cpad = cpad;
     // Round 138: the app's HOME or SLEEP goes where a script's HOME or SLEEP line goes (round
     // 132, above): queued with APT, its event first in events[]; held while APT cannot take it.
@@ -1137,6 +1156,17 @@ uint32_t hid_input_frame(uint32_t frame, uint64_t ticks, KObject** events) {
     // The app's circle pad goes where the script's CPAD goes (round 096): one path below.
     g_cpad = cpad;
     app = true;
+  }
+  // The game updates at 30 Hz, HID at 60 Hz. Keep a new click for one
+  // game update at most. A menu or cutscene cannot queue it for later play.
+  const uint32_t pressed = buttons & ~g_shortcuts & (boundary::kInputIron | boundary::kInputHover);
+  g_shortcuts = uint16_t(buttons & ~boundary::kPadMask);
+  g_pad = buttons & boundary::kPadMask;
+  if (pressed) {
+    g_boots_request = pressed & boundary::kInputIron ? boundary::kBootsIron : boundary::kBootsHover;
+    g_boots_ticks = 2;
+  } else if (g_boots_ticks && !--g_boots_ticks) {
+    g_boots_request = 0;
   }
   gyro_take(frame, turn);
   grav_take(frame, grav);

@@ -47,7 +47,9 @@ struct StateApt {   // ipc_apt.cpp: its lock, Initialize's events, its flags and
 };
 struct StateHid {   // ipc_hid.cpp: block, events, pad, counters, the script's cursors
   uint32_t shared, events[5], pad, cpad, entry_pad, pad_updates, accel_on, accel_updates;
-  uint32_t script_lines, script_next, anchors, anchor_next, frame_now, touch_xy, touch_down, pad2;
+  uint32_t script_lines, script_next, anchors, anchor_next, frame_now, touch_xy, touch_down;
+  uint16_t shortcuts;  // Formerly zero padding. Old snapshots have no pending button.
+  uint8_t boots_request, boots_ticks;
   uint64_t script_hash;   // of the --input-script (ipc_hid.cpp script_hash); one HIDANCHOR each
   uint32_t gyro_on, gyro_entries;   // the gyroscope enabled, its ring entries so far
   int32_t gyro_turn[3], pad3;       // the frame's turn (yaw, pitch, roll)

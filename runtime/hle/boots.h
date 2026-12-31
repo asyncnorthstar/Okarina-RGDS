@@ -1,4 +1,4 @@
-// The boots on the d-pad (--boots, the app's menu): left and right put the Iron or Hover Boots on,
+// The boots shortcuts (--boots, the app's menu) put the Iron or Hover Boots on,
 // and the same key takes them off again. boots.cpp says how; runtime/guest/main.cpp boots_patch
 // places the call.
 #ifndef RUNTIME_HLE_BOOTS_H

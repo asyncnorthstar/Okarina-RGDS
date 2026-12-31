@@ -463,8 +463,8 @@ bool interp_patch(const Image& image, const Title* title, uint64_t image_hash, u
 }
 
 // --boots: the d-pad's boots (runtime/hle/boots.cpp says what was found). The player's routine asks
-// for the item of button r4 with one `bl`; with r4 = 6, no item button pressed, and the d-pad's left
-// or right newly down, the stub asks boots_press for an item and hands it to the game's own use of an
+// for the item of button r4 with one `bl`. With r4 = 6, no item button pressed,
+// the stub checks D-pad and app-only presses and hands the item to the game's own use of an
 // item, the `bl` 0xE0 further on. Then it answers 255, "no item", as a press of an empty button does.
 // Nothing here waits for a VBlank, so no savestate holds an address of the stub.
 constexpr uint32_t kBootsStub = kStubBase + kStubSize - kPage + 0x400;   // after the interp stubs' 128 words
@@ -509,8 +509,7 @@ bool boots_patch(const Image& image, const Title* title, uint64_t image_hash, un
   s.op(0xE2862A02u);                                       // add r2, r6, #0x2000
   s.op(0xE59229C8u);                                       // ldr r2, [r2, #0x9c8]
   s.op(0xE5922004u);                                       // ldr r2, [r2, #4]
-  s.op(0xE3120030u);                                       // tst r2, #0x30
-  s.branch(kBeq, item_of);
+  // Triggers and stick clicks are never injected into the game's PAD bits.
   s.call(kSvcBoots);
   s.op(0xE3520000u);                                       // cmp r2, #0
   s.branch(kBeq, item_of);

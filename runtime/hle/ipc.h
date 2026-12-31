@@ -86,6 +86,8 @@ bool dsp_audio_out_set(const char* path, const char** why);
 // gyroscope's event after it, so up to kHidFrameEvents; one more stops by name, never overruns.
 constexpr uint32_t kHidFrameEvents = 5;
 uint32_t hid_input_frame(uint32_t frame, uint64_t ticks, KObject** events);
+// Take the pending mapped trigger or stick click at most once.
+uint32_t hid_take_boots();
 // The system's notification for the application (docs/reference/NS and APT Services -
 // 3dbrew.html, "Notification": 1 HOME_BUTTON_1, 3 SLEEP_QUERY) is queued for InquireNotification
 // and the notification event of Initialize is returned for the caller to signal (the caller

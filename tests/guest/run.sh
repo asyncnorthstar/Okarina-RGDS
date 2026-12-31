@@ -258,8 +258,10 @@ if [ -x "$GUEST_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ] &&
     fi
     # --boots (boots_patch, runtime/hle/boots.cpp): boots.c presses the d-pad and checks what is used.
     bt_ok=1
-    for w in "none:boots: none" "33:boots: iron left, hover right" "2:boots: hover left, right off" "0:boots: none"; do
+    for w in "none:boots: none" "33:boots: iron left, hover right" "2:boots: hover left, right off" \
+             "0:boots: none" "8448:boots: iron up, hover down"; do
       opt=""; [ "${w%%:*}" = none ] || opt="--boots ${w%%:*}"
+      if [ "${w%%:*}" = 8448 ]; then opt="$opt --input-script tests/guest/boots.input"; fi
       set +e
       # shellcheck disable=SC2086
       sh tools/run-guest.sh "$FIX/guest/boots.elf" 30 "$FIX/guest/guest" --title usa $opt >"$FIX/guest-boots.txt" 2>&1; gb=$?
@@ -277,7 +279,7 @@ if [ -x "$GUEST_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ] &&
        grep -q "^guest: boots not offered: boots: the player's item call is not known for EUR$" "$FIX/guest-boots-eur.txt" &&
        grep -q "^guest: boots not offered: boots: the player's words are not this image's" "$FIX/guest-boots-other.txt" &&
        grep -q '^guest: FAIL boots: 3 is not a word' "$FIX/guest-boots-3.txt"; then
-      echo "ok:   --boots puts the boots on the d-pad's left and right, not for a child, without them or where the game bars them (boots.c); as EUR or on other words the run goes on without, named; a wrong word refused"
+      echo "ok:   --boots supports all D-pad directions, consumes each trigger press once, keeps shortcuts out of HID and checks age, ownership, player state, title and mapping (boots.c)"
     else
       echo "FAIL: --boots (as eur $gbe, other words $gbo, word 3 $gb3)"; grep -a -h -e '^guest: FAIL' -e '^guest: boots' "$FIX/guest-boots-eur.txt" "$FIX/guest-boots-other.txt" "$FIX/guest-boots-3.txt"; fail=1
     fi
@@ -1260,14 +1262,14 @@ EOF
     # --- the other guards of a bad input sample ---------
     # Each sample breaks one rule of the boundary's input block (boundary.h, "Input") and nothing
     # else, so it kills the mutation that drops that one condition of ipc_hid.cpp's stop: (e) a
-    # touch at y 240 (x in range); (f) "not down" that still carries a position; (g) pad bit 12;
+    # touch at y 240 (x in range); (f) "not down" that still carries a position; (g) pad bit 14;
     # (h) touch_down 2; (k) a gravity word past +32767, (l) one past -32767.
     in88_ok=1
     for c in e f g h k l; do
       case $c in
         e) smp="0x009 0x00F00010 1"; want_exit=3; want_stop="guest: STOP boundary input: pad 0x00000009 touch 1 at (16, 240) is not a sample the app writes"; want_in="" ;;
         f) smp="0x009 0x00C9007B 0"; want_exit=3; want_stop="guest: STOP boundary input: pad 0x00000009 touch 0 at (123, 201) is not a sample the app writes"; want_in="" ;;
-        g) smp="0x1000 0 0"; want_exit=3; want_stop="guest: STOP boundary input: pad 0x00001000 touch 0 at (0, 0) is not a sample the app writes"; want_in="" ;;
+        g) smp="0x4000 0 0"; want_exit=3; want_stop="guest: STOP boundary input: pad 0x00004000 touch 0 at (0, 0) is not a sample the app writes"; want_in="" ;;
         h) smp="0x009 0x00C9007B 2"; want_exit=3; want_stop="guest: STOP boundary input: pad 0x00000009 touch 2 at (123, 201) is not a sample the app writes"; want_in="" ;;
         k) smp="0x009 0 0 grav=0,32768,0"; want_exit=3; want_stop="guest: STOP boundary input: gravity 0 32768 0 is not a sample the app writes"; want_in="" ;;
         l) smp="0x009 0 0 grav=1,2,-32768"; want_exit=3; want_stop="guest: STOP boundary input: gravity 1 2 -32768 is not a sample the app writes"; want_in="" ;;
@@ -1287,7 +1289,7 @@ EOF
       fi
     done
     if [ "$in88_ok" -eq 1 ]; then
-      echo "ok:   each rule of a bad input sample stops by name (y 240, a position while up, pad bit 12, touch_down 2, a gravity word past +-32767)"
+      echo "ok:   each rule of a bad input sample stops by name (y 240, a position while up, pad bit 14, touch_down 2, a gravity word past +-32767)"
     fi
     # --- the app's circle pad and the latch of short presses -------
     # (i) B held, circle pad (-100, 120): the PAD entries hold the pad and its direction bits
@@ -1383,8 +1385,11 @@ EOF
     # --input-script is refused.
     rec_ok=1
     RC=$LV/rec; rm -rf "$RC"; mkdir -p "$RC"
-    for c in touch plain home gyro grav; do
+    for c in touch plain boots home gyro grav; do
       case $c in
+        # Only the shortcut changes. The recorder must see it while the game's
+        # PAD reads LEFT+DOWN (b_hid_boundary sample B) on every frame.
+        boots) prog=b_hid_boundary; n=10; smp="0x10a0 0 0 at=2:0x20a0:0:0:0,0" ;;
         touch) prog=b_hid_record; n=40; smp="0x001 0 0 at=2:0x003:0x00640032:1:0,0 at=7:0x003:0x00780032:1:0,0 at=12:0x002:0:0:-100,120 at=17:0x002:0:0:50,-60 at=22:0:0:0:0,0" ;;
         plain) prog=b_hid_record; n=40; smp="0x001 0 0 at=5:0x002:0:0:-100,120 at=11:0x002:0:0:156,-156 at=16:0:0:0:0,0" ;;
         home) prog=b_apt_boundary; n=30; smp="0 0 0 event=home" ;;
@@ -1407,6 +1412,9 @@ EOF
       apt_r=$(grep -a '^guest: APT \|^guest: input frame [0-9]* gyro \|^guest: input frame [0-9]* gravity ' "$RC/$c-rep.txt" | tr '\n' '|')
       form=1
       case $c in
+        boots) grep -qx '1 LEFT+DOWN+IRON TOUCH up' "$RC/$c.input" &&
+               grep -q ' LEFT+DOWN+HOVER$' "$RC/$c.input" &&
+               [ "$dbg_a" = "debug: PASS hid_boundary|" ] || form=0 ;;
         touch) [ "$(sed -n 2p "$RC/$c.input")" = "1 A TOUCH up" ] || form=0
                [ "$(grep -c '^@ open /rec.bin$' "$RC/$c.input")" -eq 2 ] && grep -q '^+[0-9]* none$' "$RC/$c.input" &&
                grep -q ' A+B TOUCH 50 100$' "$RC/$c.input" && grep -q ' A+B TOUCH 50 120$' "$RC/$c.input" &&
