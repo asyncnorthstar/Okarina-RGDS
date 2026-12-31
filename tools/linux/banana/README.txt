@@ -46,8 +46,8 @@ Keep using the game's own save function as well.
 If no game appears, check the folder, file format and region. Encrypted
 files, .cia and .cxi are unsupported. Leave the game file on the card.
 
-During automatic start Okarina checks GitHub for newer Linux releases,
-including pre-releases. If the check is slow or offline, play continues.
+During automatic start, Okarina searches GitHub for stable releases only.
+If the check is slow or offline, play continues.
 For a manual check, open Options. Select Check for updates and press A.
 The manual check includes versions that you skipped.
 At the prompt, select Update now, Later or Skip version. Press A to

@@ -62,7 +62,8 @@ final class Updates {
         for (int i = 0; i < releases.length(); i++) {
             JSONObject item = releases.getJSONObject(i);
             String tag = item.getString("tag_name");
-            if (item.getBoolean("draft") || !Release.newer(tag, best == null ? current : best.tag)) continue;
+            if (!Release.isUpdate(tag, best == null ? current : best.tag,
+                    item.optBoolean("draft", true), item.optBoolean("prerelease", true))) continue;
             JSONArray assets = item.getJSONArray("assets");
             for (int j = 0; j < assets.length(); j++) {
                 JSONObject asset = assets.getJSONObject(j);

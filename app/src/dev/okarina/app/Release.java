@@ -25,7 +25,8 @@ final class Release {
         notes = text.length() <= 160 ? text : text.substring(0, 157) + "...";
     }
 
-    static boolean newer(String tag, String installed) {
+    static boolean isUpdate(String tag, String installed, boolean draft, boolean prerelease) {
+        if (draft || prerelease) return false;
         if (!tag.matches(TAG) || !installed.matches(TAG)) return false;
         String[] a = tag.substring(1).split("\\."), b = installed.substring(1).split("\\.");
         for (int i = 0; i < 3; i++) {

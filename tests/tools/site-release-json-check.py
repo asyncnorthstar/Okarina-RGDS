@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Checks tools/site-release-json.py on synthetic GitHub release lists: drafts are skipped, the
-newest published release's APK and Okarina.sh give file, size and hash, the notes come from
+"""Checks tools/site-release-json.py on synthetic GitHub release lists. Only stable versions
+qualify. The highest version's APK and Okarina.sh give file, size and hash, the notes come from
 "## Notes", and a release without exactly one APK or Okarina.sh, or an --apk or --linux that is not
 its asset, stops with exit 1.
 
@@ -19,15 +19,22 @@ linux = work / "linux" / "Okarina.sh"; linux.parent.mkdir(exist_ok=True); linux.
 LINUX_SIZE = linux.stat().st_size
 
 
-def rel(tag, date, assets, body="", draft=False):
-    return {"tag_name": tag, "published_at": f"{date}T10:00:00Z", "prerelease": True, "draft": draft,
+def rel(tag, date, assets, body="", draft=False, prerelease=False):
+    return {"tag_name": tag, "published_at": f"{date}T10:00:00Z", "prerelease": prerelease, "draft": draft,
             "body": body, "assets": [{"name": n, "size": s} for n, s in assets]}
 
 
 GOOD = [rel("v0.3.0", "2026-12-30", [("b-v0.3.0.apk", 1)], draft=True),
+        rel("v0.2.1", "2026-12-29", [("b-v0.2.1.apk", 1)], prerelease=True),
         rel("v0.2.0", "2026-12-20", [("b-v0.2.0.apk", SIZE), ("Okarina.sh", LINUX_SIZE), ("SHA256SUMS", 9)],
             "Intro.\n\n## Notes\n\n- Second one.\n- Also this.\n\n## Other\n\n- not a note\n"),
         rel("v0.1.0", "2026-12-10", [("b-v0.1.0.apk", 5)], "No notes heading.\n- loose bullet\n")]
+
+
+def latest_tag(releases):
+    p = work / "releases.json"; p.write_text(json.dumps(releases))
+    return subprocess.run([sys.executable, str(ROOT / "tools/site-release-json.py"),
+                           "--releases", str(p), "--latest-tag"], capture_output=True, text=True)
 
 
 def run(releases, apk_path, linux_path=linux):
@@ -46,10 +53,15 @@ def check(ok, label):
     fail |= not ok
 
 
+r = latest_tag(GOOD)
+check(r.returncode == 0 and r.stdout.strip() == "v0.2.0", "Pages downloads the stable tag")
+r = latest_tag([rel("v0.0.9", "2026-12-30", []), rel("v0.0.10", "2026-12-29", [])])
+check(r.returncode == 0 and r.stdout.strip() == "v0.0.10", "Pages compares version numbers")
 r, j = run(GOOD, apk)
 check(r.returncode == 0 and j is not None, "site-release-json: a good release list gives a release.json")
 j = j or {}
-check([x["tag"] for x in j.get("releases", [])] == ["v0.2.0", "v0.1.0"], "site-release-json: drafts are skipped")
+check([x["tag"] for x in j.get("releases", [])] == ["v0.2.0", "v0.1.0"]
+      and all(x["prerelease"] is False for x in j["releases"]), "only stable versions enter the history")
 check(j.get("file") == "b-v0.2.0.apk" and j.get("size") == SIZE
       and j.get("sha256") == hashlib.sha256(apk.read_bytes()).hexdigest(),
       "site-release-json: file, size and hash are the newest release's APK")
@@ -77,7 +89,9 @@ wrong = work / "wrong" / "Okarina.sh"; wrong.parent.mkdir(exist_ok=True); wrong.
 r, j = run(GOOD, apk, wrong)
 check(r.returncode == 1 and j is None, "site-release-json: a --linux that is not the newest asset stops")
 
-r, j = run([GOOD[0]], apk)
-check(r.returncode == 1 and j is None, "site-release-json: only drafts stop")
+r = latest_tag(GOOD[:2])
+check(r.returncode == 1 and not r.stdout, "no download tag without a stable release")
+r, j = run(GOOD[:2], apk)
+check(r.returncode == 1 and j is None, "drafts and pre-releases alone produce no release.json")
 
 sys.exit(1 if fail else 0)

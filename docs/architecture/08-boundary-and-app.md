@@ -643,6 +643,11 @@ preference. BananaOS uses `launcher-autostart`.
 With **Off**, the launcher waits for input and does not start the
 automatic update check.
 
+On Android and BananaOS, Okarina searches GitHub for stable releases only.
+The launchers ignore drafts and pre-releases. They compare the numbers in
+each tag and select the highest version with a package for the device.
+The launcher shows an update only for a higher version.
+
 The launcher shows the step number and instructions in the selected language.
 
 | Step | BananaOS | Android |
@@ -712,8 +717,7 @@ at the end of the countdown can interrupt play. Initial setup and developer
 launches skip the check. **Check for updates** in **Options** starts
 the check in the foreground.
 
-It compares numeric release tags, including published pre-releases with a
-Linux package. It gets the size and SHA-256 digest from the release API
+It gets the size and SHA-256 digest from the release API
 over HTTPS. There is no separate publisher signature.
 
 The check requires a single uploaded `Okarina.sh` asset of at most 128 MiB

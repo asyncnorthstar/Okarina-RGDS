@@ -57,8 +57,9 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   downloaded the published v0.0.6 from GitHub and restarted it from an
   isolated launcher build labelled v0.0.5. Scripted controls covered
   automatic detection, skip, manual retry, offline start and an interrupted
-  download. Verify the physical buttons, text layout and return to gameplay
-  with the next release. The test used a simulated game launch.
+  download. The test used a simulated game launch. With the next stable release,
+  do a check of the physical buttons and text layout. Make sure that play
+  continues after the update.
 - **Check the physical SELECT key.** The [launcher tests on 2026-12-30](experiments/08-boundary-and-app.md#launcher-controls-and-warm-starts)
   covered simulated input, the save time and the automatic start setting.
   Repeat on the RG DS with BananaOS. Check that **Play** stays selected
@@ -259,7 +260,7 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   Do the tests again without wireless ADB.
 
 - **Android updates on RG DS and RG DDS.** Do a test with the next
-  Android release from GitHub. On 2026-12-28, the RG DS did an
+  stable Android release from GitHub. On 2026-12-28, the RG DS did an
   automatic search and a manual search. After the download of v0.0.6,
   the launcher rejected a different APK signature. Android installed
   a local test update from v0.0.5 to v0.0.6. The SHA-256 values for

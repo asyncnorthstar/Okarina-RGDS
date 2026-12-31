@@ -213,8 +213,10 @@ To change the launcher language, press **X** in the launcher.
 <details>
 <summary>Online updates on Android</summary>
 
-During automatic start, Okarina searches GitHub for releases and pre-releases.
+In the development version, Okarina searches GitHub for stable releases only.
+For a manual check, select **Check for updates** in **Options**.
 
+In v0.0.7, the automatic check also includes pre-releases.
 For a manual check, press **SELECT** and then **START**.
 Press **B** for **Later** or **X** for **Skip version**.
 
@@ -324,9 +326,11 @@ Manual and online updates keep your saves in `/data/okarina`.
 <details>
 <summary>Online updates on BananaOS</summary>
 
-During automatic start, the updater searches GitHub for new releases and pre-releases.
+In the development version, Okarina searches GitHub for stable releases only.
+For a manual check, select **Check for updates** in **Options**.
 If Wi-Fi is slow or not available, the game does not wait for the result.
 
+In v0.0.7, the automatic check also includes pre-releases.
 To do a manual check, press **SELECT** and then **START**.
 A manual check also shows versions that you skipped.
 

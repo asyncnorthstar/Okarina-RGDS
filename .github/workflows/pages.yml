@@ -1,9 +1,7 @@
 name: pages
 
-# The download page (site/) on GitHub Pages, filled with the facts of the newest published
-# release: tools/site-release-json.py reads the releases and hashes the Android APK and the
-# Linux installer Okarina.sh, tools/site-render.py writes the page. A missing fact stops the job, so nothing is published
-# rather than a page with sample values. Runs on every published release, and by hand.
+# Use the same stable release for downloads, hashes and source links.
+# A missing stable release or asset stops publication.
 
 on:
   release:
@@ -21,6 +19,7 @@ concurrency:
 
 jobs:
   build:
+    if: github.event_name == 'workflow_dispatch' || github.event.release.prerelease == false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -31,8 +30,9 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           mkdir -p build/pages/apk build/pages/linux
-          gh api "repos/$REPO/releases" > build/pages/releases.json
-          tag=$(python3 -c 'import json,sys; print(next(r["tag_name"] for r in json.load(open(sys.argv[1])) if not r.get("draft")))' build/pages/releases.json)
+          set -o pipefail
+          gh api --paginate "repos/$REPO/releases" | jq -s 'add // []' > build/pages/releases.json
+          tag=$(python3 tools/site-release-json.py --releases build/pages/releases.json --latest-tag)
           # A manual deployment can run from a newer checkout than the binaries.
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           git fetch --depth=1 origin "refs/tags/$tag"

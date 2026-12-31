@@ -31,8 +31,10 @@ def check(current, result):
         raise ValueError("unknown local version")
     offer = None
     for release in releases:
+        if release.get("draft") is not False or release.get("prerelease") is not False:
+            continue
         tag = release["tag_name"]
-        if release["draft"] or version(tag) <= best:
+        if version(tag) <= best:
             continue
         assets = [a for a in release["assets"] if a["name"] == "Okarina.sh"]
         if not assets:

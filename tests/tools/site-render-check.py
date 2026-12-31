@@ -14,9 +14,9 @@ fail = 0
 GOOD = {"repo": "someone/okarina-rgds", "file": "Okarina.apk", "size": 11534336,
         "sha256": "ab" * 32,
         "linux": {"file": "Okarina.sh", "size": 9437184, "sha256": "cd" * 32},
-        "releases": [{"tag": "v0.2.0", "date": "2026-12-20", "prerelease": True,
+        "releases": [{"tag": "v0.2.0", "date": "2026-12-20", "prerelease": False,
                       "notes": ["Second <one>.", "Android and BananaOS now check GitHub for updates."]},
-                     {"tag": "v0.1.0", "date": "2026-12-10", "prerelease": True,
+                     {"tag": "v0.1.0", "date": "2026-12-10", "prerelease": False,
                       "notes": ["US Rev 1 adds a mode.", "First launch of US Rev 1."]}]}
 
 
@@ -39,7 +39,7 @@ check(r.returncode == 0, "site-render: a good release renders")
 check("OWNER/REPO" not in page and "Sample entry" not in page and "0" * 64 not in page,
       "site-render: no sample value is left in the page")
 check('href="https://github.com/someone/okarina-rgds/releases/download/v0.2.0/Okarina.apk"' in page,
-      "site-render: the download points at the newest release's asset by its tag (not /latest, which skips pre-releases)")
+      "site-render: the download points at the stable release's asset by its tag")
 check('data-release="version">v0.2.0<' in page and 'data-release="size">11 MB<' in page
       and f'data-release="sha256">{"ab" * 32}<' in page, "site-render: version, size and hash come from the release")
 check('href="https://github.com/someone/okarina-rgds/releases/download/v0.2.0/Okarina.sh"' in page
@@ -71,7 +71,7 @@ check(all(word in page for word in ("Select a storage location", "Search again",
       "site-render: Android storage, import and original file choices")
 android = page.partition('id="install-android"')[2].partition('</section>')[0]
 linux = page.partition('id="install-linux"')[2].partition('id="install-android"')[0]
-check(all("searches GitHub" in guide and "<kbd>SELECT</kbd> and then <kbd>START</kbd>" in guide
+check(all("stable releases only" in guide and "Check for updates" in guide
           and "Skip version" in guide for guide in (linux, android))
       and "Okarina.sh.bak" in linux and "Allow from this source" in android,
       "site-render: both guides cover online updates and platform-specific steps")
@@ -152,7 +152,9 @@ for release in GOOD["releases"]:
 bad_cases = {
     "a short hash": {**GOOD, "sha256": "ab"},
     "no releases": {**GOOD, "releases": []},
-    "a tag that is not vX.Y.Z": {**GOOD, "releases": [{"tag": "latest", "date": "2026-12-10", "notes": []}]},
+    "a pre-release download": {**GOOD, "releases": [{**GOOD["releases"][0], "prerelease": True}]},
+    "a pre-release in the history": {**GOOD, "releases": [GOOD["releases"][0], {**GOOD["releases"][1], "prerelease": True}]},
+    "a tag that is not vX.Y.Z": {**GOOD, "releases": [{**GOOD["releases"][0], "tag": "latest"}]},
     "a repo that is not owner/name": {**GOOD, "repo": "javascript:alert(1)"},
     "a file that is not an .apk": {**GOOD, "file": "game.cci"},
     "no Linux file": {k: v for k, v in GOOD.items() if k != "linux"},

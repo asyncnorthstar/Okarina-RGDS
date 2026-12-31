@@ -949,7 +949,9 @@ for url; do :; done
 case "$url" in
   https://api.github.com/repos/asyncnorthstar/Okarina-RGDS/releases*)
     echo check >>"$W/requests"
-    printf '[{"draft":true,"tag_name":"v9.0.0"},{"draft":false,"prerelease":true,"tag_name":"v0.0.10","body":"## Notes - Release note","assets":[{"name":"Okarina.sh","state":"uploaded","size":%s,"digest":"sha256:%s"}]}]' \
+    printf '[{"draft":true,"prerelease":false,"tag_name":"v9.0.0"},{"draft":false,"prerelease":true,"tag_name":"v0.0.11"}'
+    if [ -f "$W/no-stable" ]; then echo ']'; exit 0; fi
+    printf ',{"draft":false,"prerelease":false,"tag_name":"v0.0.10","body":"## Notes - Release note","assets":[{"name":"Okarina.sh","state":"uploaded","size":%s,"digest":"sha256:%s"}]}]' \
       "$(wc -c <"$W/asset")" "$(sha256sum <"$W/asset" | cut -d' ' -f1)" ;;
   https://github.com/asyncnorthstar/Okarina-RGDS/releases/download/v0.0.10/Okarina.sh)
     cat "$W/download" ;;
@@ -957,6 +959,11 @@ case "$url" in
 esac
 CURL
 start "$T/local/Okarina.sh" --install-only || no "install update fixture"
+touch "$W/no-stable"
+STUB_ACTIONS='updates back back' start "$T/local/Okarina.sh" &&
+  grep -q 'Up to date' "$W/said" && ! grep -q '^update,later,skip ' "$W/menus" &&
+  ok "drafts and pre-releases alone give no offer" || no "no stable update: $(cat "$W/said")"
+rm "$W/no-stable"
 start "$T/newer/Okarina.sh" && grep -Fq 'OKARINA v0.0.9   /   BananaOS' "$W/said" &&
   ok "a replacement script shows the installed version before confirmation" || no "version before replacement"
 STUB_ACTIONS='updates back back' start "$T/local/Okarina.sh" &&
@@ -985,7 +992,7 @@ STUB_ACTIONS='none later' start "$T/local/Okarina.sh" &&
 rm -f "$W/update.cci" "$O/launcher-game"
 cp tools/linux/banana/run.sh "$O/run.sh"
 STUB_ACTIONS='updates skip back' start "$T/local/Okarina.sh" && grep -q 'Release note' "$W/said" &&
-  grep -qx 'v0.0.10' "$O/launcher-skip" && ok "skip a newer numeric pre-release" || no "skip: $(cat "$W/said")"
+  grep -qx 'v0.0.10' "$O/launcher-skip" && ok "skip the newest stable release" || no "skip: $(cat "$W/said")"
 cp "$W/asset" "$W/download"
 printf Z | dd of="$W/download" conv=notrunc 2>/dev/null
 STUB_ACTIONS='updates update back back' start "$T/local/Okarina.sh" && grep -q 'Download failed' "$W/said" &&

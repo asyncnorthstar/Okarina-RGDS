@@ -11,7 +11,7 @@ release.json (written by the release workflow from the GitHub release):
       "sha256": "<64 hex>",
       "linux": {"file": "Okarina.sh", "size": 9437184, "sha256": "<64 hex>"},   # Linux installer
       "releases": [                      # newest first
-        {"tag": "v0.1.0", "date": "2026-12-09", "prerelease": true, "notes": ["...", "..."]}
+        {"tag": "v0.1.0", "date": "2026-12-09", "prerelease": false, "notes": ["...", "..."]}
       ]
     }
 
@@ -127,21 +127,21 @@ def render(page, rel, lang="en"):
     if not releases:
         fail("releases is empty")
     for r in releases:
+        if r.get("prerelease") is not False or r.get("draft", False) is not False:
+            fail("only published stable releases can appear on the page")
         if not re.fullmatch(r"v\d+\.\d+\.\d+", r.get("tag", "")):
             fail(f"tag must be vX.Y.Z, got {r.get('tag')!r}")
         datetime.date.fromisoformat(r.get("date", ""))
     latest = releases[0]
     gh = f"https://github.com/{repo}"
-    channel, translations = "pre-release", {}
+    translations = {}
     if lang != "en":
         catalog = json.loads((SITE / "locales" / f"{lang}.json").read_text())
         page = localize(page, lang, catalog["messages"])
-        channel = catalog["messages"]["pre-release"]
         translations = catalog["notes"]
 
     text = {
         "version": latest["tag"],
-        "channel": channel if latest.get("prerelease") else "",
         "size": size_text(rel["size"], lang),
         "file": rel["file"],
         "sha256": rel["sha256"],
@@ -150,8 +150,7 @@ def render(page, rel, lang="en"):
         "linuxsha256": linux["sha256"],
     }
     hrefs = {
-        # The tag's own asset URL: /releases/latest skips pre-releases and answers 404 while
-        # every release is one (observed 2026-12-10: 404 on /latest, 302 on the tag URL of v0.0.1).
+        # Pin the downloads to the tag used to calculate the displayed hashes.
         "download": f"{gh}/releases/download/{latest['tag']}/{rel['file']}",
         "linuxdownload": f"{gh}/releases/download/{latest['tag']}/{linux['file']}",
         "notes": f"{gh}/releases/tag/{latest['tag']}",
@@ -201,7 +200,6 @@ def render(page, rel, lang="en"):
     if re.search(r'data-release="[a-z0-9]+">0{64}<', page):
         fail("the sample hash is left in the page")
     page = re.sub(r"<!-- Values marked data-release.*?-->\n", "", page, flags=re.S)
-    page = page.replace(" <span data-release=\"channel\"></span>", "")
     return page
 
 
