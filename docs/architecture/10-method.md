@@ -1,6 +1,6 @@
 # Clean-room method and implementation rules
 
-[Porting wiki](README.md) · [Test procedures and experiments](../experiments/10-method.md)
+[Porting wiki](README.md) · [Test procedures and experiments](../experiments/index.md#find-a-procedure)
 
 Use this method when adding an instruction, kernel call, service, graphics operation or platform interface.
 Identify the contract first. Keep each assumption close to the code that depends on it.
@@ -171,7 +171,7 @@ Use the same game state and input on both systems. Compare the same moment on th
 Identify the guest frame, camera, scale and orientation. Retain the original reference separately from the port's output.
 A reference made with the oracle belongs under `build/reference/`.
 An accepted picture of the port can become a local regression reference under `build/golden/`.
-Keep both sets out of Git. The [comparison procedure](../experiments/10-method.md#reference-frames)
+Keep both sets out of Git. The [comparison procedure](../experiments/index.md#reference-frames)
 describes the tools and the acceptance rules.
 
 ## The STOP line

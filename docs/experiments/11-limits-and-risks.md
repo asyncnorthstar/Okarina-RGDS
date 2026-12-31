@@ -1,6 +1,6 @@
 # Compatibility checks and unresolved observations
 
-[Experiment index](index.md) · [Technical reference](../architecture/11-limits-and-risks.md)
+[Experiment index](index.md) · [Technical reference](../architecture/03-rg-ds.md#compatibility-and-implementation-limits)
 
 These observations describe the builds available through 2026-12-30.
 Use [open points](../open-points.md) to check which follow-up work remains.
@@ -15,7 +15,7 @@ A scene sweep, an ending replay and a playthrough exercise different paths.
 - The three images have the same Vulkan pipeline catalogue. The Plus comparison with Vulkan-only presentation used USA Rev 1.
   [EUR and JPN](../open-points.md#european-and-japanese-versions) still need first-start, restart and gameplay checks.
   The D-pad boots hook has verified addresses only for USA Rev 1.
-- The RG DS Plus has no motion sensor. The [sensor correction](08-boundary-and-app.md#aiming-by-motion)
+- The RG DS Plus has no motion sensor. The [sensor correction](03-rg-ds.md#aiming-by-motion)
   was verified on the RG DS with BananaOS.
 - A [savestate](../savestate.md) needs a matching image identity. A state from the native guest cannot load in the translated guest.
   Formats 3 and 4 lack the previous pose. Format 5 preserves it when one is available.
@@ -295,7 +295,7 @@ intervals under `SCHED_IDLE` with memory, CPU and temperature checks.
 
 - The scheduler has room for 16 guest threads, including the main thread.
 - The USA Rev 1 scan found sites for `UnmapMemoryBlock` and `Break`.
-  [Neither has a handler](05-hle-kernel-and-services.md#the-kernel-calls-of-the-game). The guest stops if it reaches one.
+  [Neither has a handler](../architecture/05-hle-kernel-and-services.md#the-kernel-calls-of-the-game). The guest stops if it reaches one.
 - The [64-bit translator](04-native-execution.md#the-64-bit-guest-translated-code) needs FlagM.
   It stops when execution reaches an unsupported instruction.
 - The [mixer](../architecture/07-audio.md#what-stops) handles effects that the game computes through the auxiliary buses.

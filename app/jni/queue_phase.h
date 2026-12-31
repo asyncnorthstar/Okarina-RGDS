@@ -1,7 +1,7 @@
 #pragma once
 #include <stdint.h>
 
-// ROADMAP item 111 (a): where a screen's queued pictures land against the refresh they were
+// Compare the display times of queued pictures with the refresh they were
 // queued for, in a measured run (--ei profile >= 1; DisplayClock::poll). For each queued picture
 // shown, in its screen's order: add(target, given, shown) with the refresh picture_refresh chose,
 // the presentation time given to its swap (target less half the compositor's interval) and its
@@ -18,10 +18,11 @@
 //   pairs: a late picture directly followed by an early one, and an early one directly followed
 //   by a late one, on this screen.
 // Vulkan presentation timestamps and KMS flip times mark a panel refresh.
-// ASSUMPTION: the panel's refresh period is `period` (kRefresh, 60 Hz, docs/device-rgds.md) to
-// well under a tenth of a period over kPhaseReach periods; flips if the WINDOW lines' measured
-// refresh period differs from 16.667 ms by more than 0.04 ms (a hundredth of a period over 4
-// periods).
+// The RG DS panels run at 60 Hz (docs/experiments/03-rg-ds.md#the-two-panels).
+// ASSUMPTION: over kPhaseReach periods, using `period` (kRefresh) introduces well
+// under a tenth of a period of error. This flips if the refresh period measured in
+// the WINDOW lines differs from 16.667 ms by more than 0.04 ms (a hundredth of a
+// period over 4 periods).
 // A header of its own so that tests/app/t_app.cpp checks it case by case (queue-phase).
 struct QueuePhase {
   static constexpr int kOffsetMin = -30, kOffsetMax = 40;  // tenths of a period: -3.0 .. +4.0

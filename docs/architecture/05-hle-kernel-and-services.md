@@ -1,6 +1,6 @@
 # Kernel calls, services and virtual time
 
-[Porting wiki](README.md) · [Kernel and service experiments](../experiments/05-hle-kernel-and-services.md)
+[Porting wiki](README.md) · [Kernel and service experiments](../hle-services.md#kernel-and-service-experiments)
 
 The 3DS game calls its kernel through `svc` instructions. A kernel call can act on a thread or forward a request to a service.
 Okarina implements both interfaces inside the guest process. This technique is called high-level emulation (HLE).

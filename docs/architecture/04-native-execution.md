@@ -341,10 +341,10 @@ With `--interp-offer 1` or `--boots`, the guest reports an unavailable hook and 
 
 This optional patch sends a boots shortcut to the game's item-use function.
 The game still checks whether the player owns the item, whether the character can wear it and whether the current state permits it.
-The four low nibbles of `app_boots` give the D-pad mapping for left, right, up and down, in this sequence.
+The app supplies the mapping for left, right, up and down in successive nibbles of `app_boots`.
 For triggers and stick clicks, input bits 12 and 13 select Iron Boots and Hover Boots.
 The input service records these as `IRON` and `HOVER` and removes them before it writes the HID block.
-The [handler](../../runtime/hle/boots.cpp) has two HID updates to process each new press. It processes each press one time.
+The [handler](../../runtime/hle/boots.cpp) can take each new press once during the next two HID updates.
 Only the USA Rev 1 image has verified hook addresses. The other builds can continue without this feature.
 
 ### Poll yield

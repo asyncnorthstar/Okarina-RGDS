@@ -2,16 +2,74 @@
 
 [Experiment index](index.md) · [Technical reference](../architecture/04-native-execution.md)
 
+[Execution model](#choosing-an-execution-model) · [Native instructions](#native-instruction-counts) · [64-bit guest](#the-64-bit-guest-translated-code) · [Title patches](#title-specific-checks) · [Host tests](#running-on-the-host)
+
+## Choosing an execution model
+
+The [architecture overview](../architecture/README.md#overview) describes how the app and guest divide the work.
 The native execution measurements use the RG DS unless a section specifies another device.
 The [RG DDS comparison](#the-64-bit-guest-translated-code) explains why that device requires translation.
 
+### History: from a recompiler to native execution
+
+We first planned a static recompiler. It was to translate the ARM11 code into C and compile the C
+for ARM64. The first phase built instruction decoders, a block-recovery tool (`romtool cfg`) and
+an oracle harness. Its gate asked for 10 000 generated blocks that match QEMU. When we stopped,
+it had generated none.
+
+On 2026-11-25 we tested whether the RG DS could run the game code directly. The kernel
+configuration showed `CONFIG_COMPAT=y`. A 16 KiB test program in hand-written assembly, loaded at
+`0x00100000`, matched `qemu-arm -cpu arm11mpcore` on all [32 CPU result words](#differences-between-the-arm11-and-the-device-cpu).
+The test also showed that all 3DS regions map at their own addresses and that the guest can catch a `svc`.
+
+The test ran from a root shell. A second spike, on the same day, started the same program from an
+installed, unprivileged app. It also exchanged 2000 requests with the app through a shared file.
+
+We chose native execution for the RG DS.
+The static recompiler and `romtool cfg` left the tree on 2026-12-13. Commit `5a2bb03` contains the old tools.
+
+The [shared memory trial](03-rg-ds.md#what-a-crossing-costs) measured about 65 µs per one-way handover on 2026-11-26.
+The [Android process checks](03-rg-ds.md#starting-the-guest-process) explain why the empty 32-bit ABI lists on 2026-12-17 could not identify which device could run the native guest.
+
+### Versions and measurements
+
+Okarina RGDS v0.1.0 is the first public release. The v0.0.x tags in the test records identify internal builds.
+The v0.0.6 test packages used Vulkan. The default frame rate was 60 FPS.
+The source tree at `9ea6fe0` also included
+[BananaOS update checks](03-rg-ds.md#bananaos-launcher-updates) and a
+[fix for the circular door wipe](#picture-in-between-lever).
+
+The dated tests identify the build, route and settings where available.
+Some build identifiers in the original logs have no matching commit in this repository.
+Use the linked measurements to identify those runs.
+
 ## Native instruction counts
 
-The native guest printed these counts for the complete USA Rev 1 code segment on 2026-11-25.
+On 2026-11-25 the USA Rev 1 code segment (`.text`) measured `0x3C99A8` bytes, or 992,874 ARM words.
+The native guest printed the following counts for the complete segment.
 
 ```
 guest: patch svc=326 tls=221 barrier=61 cond_svc_like=1261 stub_bytes=10484
 ```
+
+### How much of the game code we change
+
+The native loader found 608 words for the three instruction rewrites.
+
+| Instruction | Words | Reason for the change |
+| --- | --- | --- |
+| Kernel call `svc N` | 326, including 4 conditional | Linux would use the call number in `r7`. A stub sends the request to the 3DS handler. |
+| Thread-register read | 221, including 53 conditional | A stub supplies the game's thread-local address. The host C library owns the hardware register. |
+| CP15 barrier | 61, including 1 conditional | The CPU can execute `DSB` or `DMB` directly. The old instruction would trap into the kernel. |
+
+The loader leaves 1,261 words that resemble a conditional `svc 0` unchanged. They include floating-point constants.
+[Native execution](../architecture/04-native-execution.md) describes the tests and the stubs at `0x01000000`.
+
+Title patches are a separate step. The early count of 612 includes the 608 rewrites, one yield in the movie loop and three camera words.
+The total depends on the build and settings. The 64-bit translator handles the three instruction classes during translation.
+Both guests apply the relevant title patches.
+
+### Identifying instructions in the image
 
 The patcher trusts a pattern only when enough bits are fixed that a data word cannot match by
 chance. An unconditional `svc` has 25 fixed bits, a conditional one 21, a thread-register read
@@ -26,7 +84,6 @@ The synthetic test program `tests/guest/smoke.s` has one instruction of each kin
 results itself. `tests/guest/run.sh` checks the counts `svc=7 tls=3 barrier=2 cond_svc_like=1`.
 
 The [barrier test](03-rg-ds.md#deprecated-instruction-emulation) measured 359 ns (about 0.4 µs) for an emulated CP15 barrier.
-The project retained native rewrites and removed its static recompiler after `5a2bb03`.
 
 ## Register preservation and call overhead
 
@@ -244,8 +301,8 @@ Adaptive play also depends on the load on the device.
 
 ## Output contract
 
-The tests read these lines, so their wording is fixed. `docs/guest-process.md` §3 has the full
-contract. The most important lines:
+The tests read these lines, so their wording is fixed.
+See the [full output contract](../guest-process.md#3-output-contract) for details.
 
 | Line | Meaning |
 | --- | --- |
@@ -278,3 +335,9 @@ next STOP line.
 
 For a bounded host run of the game, pass `--frames <n>`. A normal end then gives exit code 4.
 The player can run without this limit. A host timeout gives 137 and no named end line.
+
+## Related investigations
+
+- [Firmware, native execution and process startup](03-rg-ds.md)
+- [Image layout and call sites](../rom-layout.md#usa-rev-1-image-analysis)
+- [Kernel calls and service traces](../hle-services.md#kernel-and-service-experiments)

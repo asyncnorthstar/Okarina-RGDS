@@ -239,14 +239,14 @@ filters keep the full backdrop. See the [device comparison](../experiments/12-vu
 ### Menu canvas allocations
 
 The [menu painter](08-boundary-and-app.md#the-menu) draws at the resolution
-of each panel. The upload buffer and RGBA8 image have the same dimensions as the panel.
-During play, notifications use half the width and height of the top panel.
-They use the same Vulkan resources as the menu on this panel.
-When the menu closes, the app frees the CPU drawing buffers.
-Vulkan keeps its upload buffers and images.
-When the canvas dimensions change, the renderer drains the graphics queue.
-It then replaces the image and updates its descriptor.
-Other display slots can sample the image after the upload fence signals.
+of each panel. The upload buffer and RGBA8 image match the panel size.
+Notifications during play still use half the upper panel's width and
+height. They share the full-size Vulkan resources with the upper menu.
+Closing the menu frees the CPU drawing buffers. Vulkan keeps its upload
+buffers and images for reuse.
+Resizing a canvas drains the graphics queue before replacing the
+image and updating its descriptor. Other display slots can still sample
+the image after the upload fence signals.
 
 ### Lower screen composition after a framebuffer switch
 

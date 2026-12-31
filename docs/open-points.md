@@ -57,16 +57,16 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   Verify both 640×480 panels, touch, buttons, sound and save loading.
   The maintainer confirmed bow aiming on the RG DS with BananaOS on 2026-12-28
   after applying the [same rotation to both sensors](architecture/08-boundary-and-app.md#aiming-by-motion).
-- **Check the update dialog on both panels.** In the [update test on 2026-12-28](experiments/08-boundary-and-app.md#bananaos-launcher-updates),
+- **Check the update dialog on both panels.** In the [update test on 2026-12-28](experiments/03-rg-ds.md#bananaos-launcher-updates),
   the Plus downloaded and started an internal build from GitHub. Scripted controls covered
   automatic detection, skip, manual retry, offline start and an interrupted
   download. The test used a simulated game launch. With the next stable release,
   do a check of the physical buttons and text layout. Make sure that play
   continues after the update.
-- **Check the physical SELECT key.** The [launcher tests on 2026-12-30](experiments/08-boundary-and-app.md#launcher-controls-and-warm-starts)
+- **Check the physical SELECT key.** The [launcher tests on 2026-12-30](experiments/03-rg-ds.md#launcher-controls-and-warm-starts)
   covered simulated input, the save time and the automatic start setting.
-  Do the same test on the RG DS with BananaOS. Make sure that the launcher waits for input by default.
-  Set **Automatic start** to **On**. Make sure that **Play** stays selected
+  Repeat on the RG DS with BananaOS. Make sure that the launcher waits for input by default.
+  Set **Automatic start** to **On**. Check that **Play** stays selected
   when you press **SELECT** during the countdown.
 - **Check the physical launcher buttons and the smaller panels.** On the
   Plus the countdown took 2.01 s with the input device open and 2.11 s
@@ -78,7 +78,7 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   The start screen stayed paused. B cancelled a simulated uninstall
   prompt and returned to Options. B on the start screen returned to
   the BananaOS shelf.
-  The [launcher animation](experiments/08-boundary-and-app.md#launcher-animation)
+  The [launcher animation](experiments/03-rg-ds.md#launcher-animation)
   test on the Plus gave 30 FPS.
   A recording showed the arrow moving 16 pixels horizontally on each
   row. The preview did not start a game. Repeat on the RG DS
@@ -88,7 +88,7 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   isolated US installation on the Plus reached the first frame both after
   Install & Play and on automatic restart. SELECT paused automatic start,
   X switched to German and B returned to the shelf. Vulkan preparation
-  took 120.38 s cold and 2.11 s warm. The [2026-12-30 launcher tests](experiments/08-boundary-and-app.md#first-start-and-restart)
+  took 120.38 s cold and 2.11 s warm. The [2026-12-30 launcher tests](experiments/03-rg-ds.md#first-start-and-restart)
   covered both screens in English and German on the Plus and Android
   RG DS, including cancellation and restart on the Plus. Repeat with
   the physical **Home** key on BananaOS. Make sure that the progress bar
@@ -160,27 +160,27 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   Measure the RG DDS separately.
   Refresh the [automated P5 report](open-points-history.md#2-first-start), which
   still quotes an older build. The maintainer already accepted P5 manually.
-- **Controls during play.** Simulated input on the RG DS Plus gave the correct results
-  for the previous menu and the two evdev tests. Host tests include the [Nachtlicht menu](architecture/08-boundary-and-app.md#the-menu)
-  at all three bottom panel resolutions. Examine the text, touch targets and slot
-  previews on the two BananaOS handhelds. Measure available memory before you open
-  the menu, while it is open and after you close it.
-  Press D-pad up (View / Navi) and down (Ocarina) in
+- **Check controls in play.** The previous menu and both evdev tests passed with simulated
+  input on the RG DS Plus. Host tests cover the [Nachtlicht menu](architecture/08-boundary-and-app.md#the-menu)
+  at all three lower panel sizes. Check legibility, touch targets and slot
+  previews on both BananaOS handhelds. Measure available memory before opening
+  the menu, while it is open and after closing it.
+  Check D-pad up (View / Navi) and down (Ocarina) in
   play, on the file screen and in the inventory. Equip and remove both pairs of
   boots. With the default settings, press L3 to show the frame counter.
   Press L3 again to hide it. If R3 is available, do the same test with R3.
   Change the [button mappings](architecture/08-boundary-and-app.md#keys-of-the-port)
-  for L2, R2, L3, R3 and all four D-pad directions. Use **Quick save** and cancel an overwrite.
-  Use **Quick load** and tap **Load**. Examine the same prompts on Android.
-  With a test save, use **Save and quit** with **Quick** empty and with a state in **Quick**.
+  for L2, R2, L3, R3 and all four D-pad directions. Try Quick save and Quick load,
+  cancel an overwrite, then confirm a load by touch. Check the same prompts on Android.
+  With a separate test save, check **Save and quit** with Quick empty and occupied.
   Check that the saving message stays visible until **Quitting game...** appears on the top screen.
-  Make sure that **Back to launcher** pauses automatic start and that you can start the game again.
-  Make sure that a second press of **A** cancels **Quit game**. Select **Screenshot** in **Settings**.
-  Examine the menu path, the last slot marker and the transition back to play.
-  Compare the slot and time below **Continue** with the state after the compatibility check.
-  Load a previous state. Start the game again. Examine the selection and the date and time for **Quick**
-  on the **Save and quit** row. Hold the D-pad in **Controls** and the slot grid.
-  When you go back to **Options**, examine the selection. Compare the clock and battery colors in the two menus.
+  Check that **Back to launcher** pauses automatic start and that the next game starts normally.
+  Verify that a second press of **A** cancels **Quit game**. Check **Settings** >
+  **Screenshot**, the menu path, the last slot marker and the transition back to play.
+  Compare the slot and time below **Continue** with the state shown after the compatibility check.
+  Restart after you load an older slot. Check the selection and the Quick time next to
+  **Save and quit**. Hold the D-pad in **Controls** and the slot grid. Check the focus when
+  you return to **Options**. Compare the clock and battery colours in both menus.
   Listen for sounds that end early after the
   [voice buffer fix](open-points-history.md#20-voice-buffers) on the Plus and RG DS.
 
@@ -207,13 +207,13 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   Do a test of **Continue** on RG DDS. Do the test again with an SD card on each Android device.
   Use a different display resolution for the compatibility check.
 
-- **Installation repairs.** Do the [repair and graphics cache tests](experiments/08-boundary-and-app.md#installation-checks-and-repairs)
+- **Installation repairs.** Do the [repair and graphics cache tests](experiments/03-rg-ds.md#installation-checks-and-repairs)
   on RG DDS with internal storage. Use an SD card on RG DS and RG DDS.
   Remove the card before the check. Put the same card back and select **Refresh**.
 
 - **Check the new launcher controls on RG DS and RG DDS.** The APK builds
   and host tests cover selection, confirmation and B. On each device,
-  use Up, Down, A and touch. Examine the arrow movement. Make sure that the launcher
+  check the moving arrow, Up and Down, A and touch. Make sure that the launcher
   waits for input by default. Set **Automatic start** to **On**. During the game check,
   tap **Cancel** below the progress bar. Use B to go from
   Storage to Options and then to the start screen. Check that Back is
@@ -223,7 +223,7 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   With `setFocusable(false)` on the launcher panel, the first event
   moved the selection in two tests. Do the test with the D-pad
   (`HAT_Y`) on the handheld.
-  The [2026-12-30 tests](experiments/08-boundary-and-app.md#launcher-controls-and-warm-starts)
+  The [2026-12-30 tests](experiments/03-rg-ds.md#launcher-controls-and-warm-starts)
   covered the RG DS with internal storage. On RG DDS, check the storage
   label, **Last save**, **SELECT** and **Automatic start** on both panels.
   Repeat with an SD card and confirm that the time changes with the volume.
@@ -273,10 +273,10 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   The six SHA-256 values did not change.
   We changed seven bytes in a copy of `romfs.bin` without a change in file size.
   The launcher showed the repair menu.
-  In the [host gesture test](../tests/app/LauncherTest.java), a finger moved off the
-  panel before release. This started the replacement. The launcher cancels the gesture
-  if the finger moves out of the row or panel. Do the same test on the
-  handheld with a ROM from the folder and a file from **Choose ROM**.
+  In the [host gesture test](../tests/app/LauncherTest.java), releasing a
+  touch outside the side of the panel started the replacement. The launcher
+  now cancels the gesture when it leaves the row or panel. Repeat on the
+  handheld with both a folder ROM and a file from **Choose ROM**.
   Do these tests on RG DDS and with an SD card on each handheld.
   Make sure that the installation on the other volume does not change.
 
@@ -286,7 +286,7 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   time was 8.270 s. The log showed one guest timeout and 185 audio underruns.
   Each cold start used wireless ADB (`--ei frames 120`) and a new process.
   Each log showed `END ok` after 121 frames.
-  The [warm start after repair](experiments/08-boundary-and-app.md#installation-checks-and-repairs)
+  The [warm start after repair](experiments/03-rg-ds.md#installation-checks-and-repairs)
   also showed two guest timeouts and 244 audio underruns with wireless ADB.
   Do the tests again without wireless ADB.
 
@@ -300,7 +300,7 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
 - **Check both Vulkan swapchains on hardware.** The new presentation path has
   build and host simulation coverage only. On RG DS and RG DDS check orientation,
   the Nachtlicht menu at panel resolution, pause and resume, and frame pacing
-  on the two displays. Examine the touch targets after a resize. Record
+  on both displays. Check the touch targets after a resize. Record
   whether the counter uses display timing or counts submissions.
 
 - **Test the standalone Okarina.apk on both handhelds.** On 2026-12-26

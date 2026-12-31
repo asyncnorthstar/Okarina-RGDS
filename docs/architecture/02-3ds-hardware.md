@@ -1,6 +1,6 @@
 # Nintendo 3DS hardware and program format
 
-[Porting wiki](README.md) · [Game image analysis](../experiments/02-3ds-hardware.md)
+[Porting wiki](README.md) · [Game image analysis](../rom-layout.md#usa-rev-1-image-analysis)
 
 The game runs on the ARM11 application processor and communicates with the rest of the 3DS through kernel calls,
 service requests and shared memory. The port must reproduce the parts of each interface that the game uses.
@@ -301,7 +301,7 @@ Read the partition header relative to the start of the partition. The following 
 | `0x1B0` | RomFS offset and size in media units |
 
 Check the digest of the extended header before using its fields.
-Identify the [game build](01-overview.md#from-the-card-image-to-the-running-game) before applying any title-specific address.
+Identify the [game build](README.md#from-the-card-image-to-the-running-game) before applying any title-specific address.
 The importer requires decrypted input.
 
 ### ExeFS

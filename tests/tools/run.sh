@@ -57,12 +57,12 @@ ta_case() { # ta_case <want> <path...>
 }
 ta_case "$ALLA" "nowhere/new-file.txt"
 ta_case "$ALLA" "runtime/hle/svc.cpp" "nowhere/new-file.txt"
-ta_case "$ALLA" "nowhere/new-file.txt" "docs/development.md"
+ta_case "$ALLA" "nowhere/new-file.txt" "docs/toolchain.md"
 ta_case "$ALLA" "tests/lib.sh"
 ta_case "$ALLA" "tools/preflight.sh"
 ta_case "$ALLA" "tools/test-areas.sh"
 ta_case "$ALLA" "CMakeLists.txt"
-ta_case "docs" "docs/development.md" "AGENTS.md"
+ta_case "docs" "docs/toolchain.md" "AGENTS.md"
 ta_case "docs" ""
 ta_case "docs site" "README.md"
 ta_case "docs site" "tests/site/run.sh"
@@ -246,7 +246,7 @@ else
 fi
 # (4c) The fast stage takes its areas from the mapping: preflight --fast over a docs-only change
 # (FAST_PATHS) runs the docs area alone and names every other area as not run.
-printf 'docs/development.md\n' >"$FIX/fast-docs.paths"
+printf 'docs/toolchain.md\n' >"$FIX/fast-docs.paths"
 expect 0 "preflight --fast over a docs-only change" env FAST_PATHS="$FIX/fast-docs.paths" sh tools/preflight.sh --fast
 case "$LAST_OUT" in
   *"ok:   fixture tests, areas: docs"*"time  fast stage: "*"PREFLIGHT: PASS (skipped: test areas romtool pica app builder builder-apk guest guest64 boundary tools site;"*"the full stage's APK and ROM stage"*)

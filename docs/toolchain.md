@@ -1,4 +1,19 @@
-# Host toolchain: what a host needs, and how each tool must be invoked
+# Build and test Okarina RGDS
+
+| Task | Instructions |
+| --- | --- |
+| Prepare the host | [Host tools](#host-tools) and [Android SDK and NDK](#android-tools) |
+| Build and run the guest | [Host build and ROM import](#try-it), [guest commands](#guest-commands) and [ARM11 instruction checks](#arm11-instruction-checks) |
+| Check a change | [Preflight](#checking-your-work), [CPU limits](#local-preflight-cpu-use), [compiler cache](#compiler-cache) and [shader cache](#host-shader-cache) |
+| Build for Android | [Standalone launcher](#standalone-android-launcher), [game APK](#build-the-game-apk-with-the-cli) and [builder signing](#signing-the-android-builder) |
+| Build for BananaOS | [Linux package](#linux-bananaos), [RG DS Plus tests](#tests-on-the-rg-ds-plus) and [acceptance runs](#acceptance-runs) |
+| Check the design or a result | [Technical references](#where-to-read-next) and [test procedures](experiments/index.md) |
+
+Use the [installation instructions](../README.md#install) to play a release.
+The [porting wiki](architecture/README.md#overview) describes how the guest and app run on each handheld.
+Follow the [clean-room rules](architecture/10-method.md#the-clean-room) for all development.
+
+## Host tools
 
 Set up on Fedora 45 on 2026-12-13. Versions are what the tool prints.
 
@@ -36,35 +51,86 @@ Optional, each a named skip or one failing check without it: `strace` (three sav
 `tests/guest`), the address sanitizer's runtime `libasan`/`libubsan` (one run of `tests/pica`),
 `PySide6` for python3 (the builder's window, `tests/builder`).
 
-## Linux (BananaOS)
+## Try it
 
-Install `glslangValidator`, `curl`, GNU tar, xz, binutils, `libcairo.so.2` and Nimbus Sans
-on the host. On Debian the last two packages are `libcairo2` and `fonts-urw-base35`.
-The host C++ compiler (`HOSTCXX`, default `c++`) builds the HUD artwork generator.
-Only the generated artwork goes into the Linux player. Use the same font for repeatable button labels.
-Build the arm64 image once with `sh tools/linux/build.sh --image`.
-From the repository root run
+Run the commands from the repository root. The host build needs a C++20 compiler, CMake and Ninja.
+Install the [Android tools](#android-tools) for the guests and app.
 
-```sh
-sh tools/linux/package.sh
+```bash
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build
+sh tools/build-guest.sh
 ```
 
-This builds the Vulkan player and its guest and writes one installer for RG DS and RG DS Plus,
-`build/linux-release/Okarina.sh`.
-Use `sh tools/linux/package.sh --bin build/linux-arm64` after a separate
-`sh tools/linux/build.sh`. The installer draws directly through DRM.
-The player links Vulkan, DRM and ALSA. Vulkan writes linear DMA-BUFs for DRM/KMS.
+For the game test, set `ROM` to your decrypted USA Rev 1, EUR or JPN image (`.cci` or `.3ds`).
+Keep the image, extracted files and save data out of Git.
 
-For Vulkan, the NDK's host Clang targets Linux using the arm64 image's
-headers. The first build fetches pinned Debian arm64 archives under
-`build/linux-vulkan/deb/`. For an offline build put the filenames listed
-in [arm64.sha256](../tools/linux/vulkan/arm64.sha256) there first. The
-build checks each digest before extraction. PanVK 26.1.6 and its private
-loader are scoped to the Vulkan player. The package includes the Debian
-copyright notices. The player embeds the composition shaders and builds without a
-ROM catalogue. The Linux player [generates its catalogue](architecture/12-vulkan.md#preparation-in-the-linux-package)
-from the imported game (USA, EUR or JPN) before play and learns additional variants on the device. See the
-[Vulkan measurements](../tools/linux/vulkan/README.md#savestates-on-the-plus-2026-12-23).
+```bash
+ROM="Legend of Zelda, …(Rev 1).cci"
+./build/romtool verif   "$ROM"                       # container + hash verification
+./build/romtool list    "$ROM"                       # partitions, ExeFS, RomFS inventory
+./build/romtool extract "$ROM" --out build/import    # .code/.banner/.icon/.logo + manifest
+./build/romtool elf     "$ROM" --out build/import    # build/import/code.elf, the guest's program
+./build/romtool romfs-range "$ROM"                   # <rom>:<offset>:<size>, the guest's --romfs
+./build/romtool tree    "$ROM"                       # RomFS FST walk + its acceptance checks
+./build/romtool get     "$ROM" CmbVShader.shbin --out build/import/CmbVShader.shbin
+
+# the real program on the host (under qemu-arm), 60 frames:
+sh tools/run-guest.sh build/import/code.elf 60 build/guest/guest \
+  --romfs "$(./build/romtool romfs-range "$ROM")" --save-dir "$(mktemp -d)" --frames 60
+```
+
+The guest stops after 60 frames. See the [output contract](guest-process.md#3-output-contract) for exit codes.
+
+## Checking your work
+
+```sh
+sh tools/preflight.sh --fast       # before a commit
+sh tools/preflight.sh              # before a push or merge
+sh tools/install-hooks.sh          # optional: the fast stage on commit, the full stage on push
+```
+
+**Fast** (`sh tools/preflight.sh --fast`) builds the working tree, checks the repository
+and runs the test areas selected by the staged paths. It always runs `docs`, even with
+an empty index diff. Unknown paths select every area. A failed Git command or an unreadable
+`FAST_PATHS` file stops the run.
+
+The `site` area checks the download page, README images and release metadata.
+For app changes, Fast can run a smaller set of tests. For example, a change to
+`LauncherTest.java` selects `app-launcher`. A change to `Launcher.java` selects
+`app-android`, which also checks the APK template. Linux build scripts select
+`app-linux-build`. A change to `app/jni/app.cpp` runs the whole `app` area and
+`app-save-quit`. The latter runs as part of `guest` when that area is already selected.
+
+To preview the selection or check a change before staging it, list one repository-relative
+path per line. These commands include untracked files and both paths of a rename.
+
+```sh
+git diff --name-only --no-renames HEAD >build/paths &&
+git ls-files --others --exclude-standard >>build/paths &&
+sh tools/test-areas.sh --each <build/paths &&
+FAST_PATHS=build/paths sh tools/preflight.sh --fast
+```
+
+**Full** (`sh tools/preflight.sh`) runs every fixture area, the working-tree and history
+guards, the development APK build and the ROM stage. The ROM stage looks for the USA
+dump in `romfile/`. The final line names any skipped checks, including a missing ROM.
+The APK, ROM and fixture tests overlap, so their times can add up to more than the total.
+See [local CPU limits](#local-preflight-cpu-use) and the
+[host shader cache](#host-shader-cache) for the defaults and overrides.
+To limit the number of compilers per build separately, set `OKARINA_JOBS` to a positive integer.
+
+The same files need no second run. The full level covers the fast one, so leave the fast one out
+when the full one runs right before or after the commit. After a merge, `git diff --quiet BRANCH main`
+tells whether `main` now equals the branch's tip; if it does and the full level passed there, the
+merge is checked. If `main` had moved, run the full level again. A release always gets its own run.
+
+Preflight stops if the build fails or a required executable is missing. It checks each
+test and guard script's exit code and final verdict line. `.github/workflows/ci.yml` calls
+the full stage on pushes to `main`, pull requests and manual runs, including Markdown-only
+changes. CI fetches the full history for the [history guard](architecture/10-method.md#game-data-stays-out).
+
+Use the [device tests](experiments/index.md#host-first-then-the-device) to check playback, controls and performance.
 
 ## Compiler cache
 
@@ -112,7 +178,95 @@ run every time.
 Use `PREFLIGHT_SHADER_CACHE=0 sh tools/preflight.sh` for a fresh compilation.
 CI always compiles the shaders. The cache is safe to remove between runs.
 
-## The Android tools: where they are and how they are driven
+## Linux (BananaOS)
+
+Install `glslangValidator`, `curl`, GNU tar, xz, binutils, `libcairo.so.2` and Nimbus Sans
+on the host. On Debian the last two packages are `libcairo2` and `fonts-urw-base35`.
+The host C++ compiler (`HOSTCXX`, default `c++`) builds the HUD artwork generator.
+Only the generated artwork goes into the Linux player. Use the same font for repeatable button labels.
+Build the arm64 image once with `sh tools/linux/build.sh --image`.
+From the repository root run
+
+```sh
+sh tools/linux/package.sh
+```
+
+This builds the Vulkan player and its guest and writes one installer for RG DS and RG DS Plus,
+`build/linux-release/Okarina.sh`.
+Use `sh tools/linux/package.sh --bin build/linux-arm64` after a separate
+`sh tools/linux/build.sh`. The installer draws directly through DRM.
+The player links Vulkan, DRM and ALSA. Vulkan writes linear DMA-BUFs for DRM/KMS.
+
+For Vulkan, the NDK's host Clang targets Linux using the arm64 image's
+headers. The first build fetches pinned Debian arm64 archives under
+`build/linux-vulkan/deb/`. For an offline build put the filenames listed
+in [arm64.sha256](../tools/linux/vulkan/arm64.sha256) there first. The
+build checks each digest before extraction. PanVK 26.1.6 and its private
+loader are scoped to the Vulkan player. The package includes the Debian
+copyright notices. The player embeds the composition shaders and builds without a
+ROM catalogue. The Linux player [generates its catalogue](architecture/12-vulkan.md#preparation-in-the-linux-package)
+from the imported game (USA, EUR or JPN) before play and learns additional variants on the device. See the
+[Vulkan measurements](../tools/linux/vulkan/README.md#savestates-on-the-plus-2026-12-23).
+
+### Tests on the RG DS Plus
+
+On the RG DS Plus, keep the [main save and its backups](../AGENTS.md#rules-that-do-not-bend)
+read-only. Run tests only in `/data/okarina/replay/<tag>/` with a separate copy of the
+save and isolated caches. Check the target before writing.
+
+The default SSH host is `banana`. Set `PLUS` to select a different host.
+Check the installed version with `sh tools/linux/play.sh status`.
+To install a new package, use `sh tools/linux/play.sh install`.
+
+Replace `RUN` with the recording directory name and `NAME` with a label for this replay.
+
+```bash
+sh tools/linux/play.sh replay build/plus-runs/RUN NAME
+```
+
+`replay` runs a fetched recording in `/data/okarina/replay/<tag>/` without anyone at the device. It accepts extra
+options for an A/B comparison and reports the exit message, game speed and memory use.
+
+For a slowdown or sound dropout at a known point, use
+[short replays from a savestate](architecture/09-performance.md#short-replays-from-a-savestate)
+by default. [Save the approach once](savestate.md#replaying-recorded-input-from-a-savestate-on-the-plus)
+and replay the same critical frames for each change.
+
+### Acceptance runs
+
+The [acceptance tests](experiments/09-performance.md#the-ship-gate-on-the-rg-ds-plus) use the installed version.
+The maintainer plays the P6 run. The other tests use replays.
+
+```bash
+sh tools/linux/accept.sh rate --room 21     # P1: 12 replays, about an hour
+sh tools/linux/accept.sh first --room 21    # P5: a first start with empty shader caches
+sh tools/linux/accept.sh heat --room 21     # P2, P3, P7: about 26 minutes; run it once on the
+                                            # charger and once on battery
+sh tools/linux/accept.sh report             # report the available results
+```
+
+`--room` is the room's temperature in °C; leave it out when nobody read it. The runs are kept in
+`build/plus-runs/accept/<time>-<kind>/`, with the conditions in `conditions.txt`. `first` saves
+pictures of the panels there; look at them and write `yes` or `no` into `text-seen.txt`. From
+another worktree, set `PLAY_OUT` to the folder that holds the recordings.
+
+### Record a session with the maintainer
+
+**`start` uses the active player profile, including its saves and caches.**
+Use `replay` for isolated tests. Tell the maintainer before a played session.
+The maintainer must be at the device.
+
+`sh tools/linux/play.sh start NAME` starts the game through the BananaOS menu with the player's clock profile.
+The script leaves the menu running and records memory use every 10 seconds.
+Hold Home for 1.5 seconds to end the session.
+The script copies `play.input`, the initial save, `guest.log`, the game log and memory samples to
+`build/plus-runs/<time>-NAME/`. Keep this directory out of Git.
+
+For P6, the maintainer plays for about 20 minutes with the session name `accept-played`.
+Only after the maintainer confirms the result, record it with
+`sh tools/linux/accept.sh report --played ok` or replace `ok` with a quoted description of the problem.
+
+## Android tools
 
 Everything is under `~/Tools/android-sdk` (not on `PATH`; `adb` is
 `~/Tools/android-sdk/platform-tools/adb`). Installed without root:
@@ -136,6 +290,8 @@ Build the app with `sh app/build.sh <out-dir>`. The script uses the NDK's
 in `build/android-shaderc/`. It then invokes Clang directly and links the app
 against the Android Vulkan loader. The first build takes longer. The developer APK
 and game template share the shaderc build.
+
+For the development APK, use `sh app/build.sh build/app` and [the device script](../app/push-game.sh).
 
 ### Standalone Android launcher
 
@@ -186,7 +342,37 @@ debug keystore. Test on a device without the release builder since both use the 
 builder package. `sh tests/run.sh builder-apk tools` uses disposable credentials and
 a temporary copy of the script with a test certificate pin.
 
-## The guest process: build, run, test
+## Build the game APK with the CLI
+
+Follow the [CLI build steps](../README.md#build-the-android-game-apk-with-the-cli).
+This section covers options and the signing key.
+
+### Settings
+
+Add these options to the `build` command. Use `--help` to see all options.
+
+| Option | Values | Default |
+| --- | --- | --- |
+| `--resolution` | `2x`, `native`, `1x` | `2x` |
+| `--aspect-4-3` / `--no-aspect-4-3` | top screen on the full panel, or the 3DS shape | on |
+| `--gyro` / `--no-gyro` | aim by motion | on |
+| `--gyro-sens` | sensitivity in percent, 1 to 1000 | `100` |
+| `--gyro-invert` | `none`, `yaw`, `pitch`, `both` | `none` |
+| `--counter` / `--no-counter` | frame counter at startup | off |
+
+### Signing key
+
+The first CLI build creates a signing key in `~/.config/oot3d-builder/` by default. Keep this key. A new build with the same key installs as an update.
+
+Only uninstall the game if its signing key differs from the CLI key, for example when
+switching from the Android builder. Back up `Okarina-RGDS` first and keep it in place.
+Saves and save states stay there. This command removes the game and its private settings.
+
+```bash
+adb uninstall dev.okarina.game
+```
+
+## Guest commands
 
 | Command | What it does | Verdict line |
 | --- | --- | --- |
@@ -197,7 +383,7 @@ a temporary copy of the script with a test certificate pin.
 | `sh tests/guest/build.sh <out-dir> --save-quit` | builds the two programs for the save-on-quit test | `GUEST FIXTURES: PASS <path>` |
 | `sh tools/run-guest.sh <image.elf> [seconds] [guest]` | runs the guest process on this host under `qemu-arm` (the 64-bit guest under `qemu-aarch64`), in a pid namespace, with a time limit | the guest's exit code; 137 if the limit killed it |
 
-Three things about this that cost time once and need not again:
+The runner handles three host requirements.
 
 1. **`unshare` is not optional.** The 32-bit C library aborts when its process id is above
    65535 ("32 bit bionic libc only accepts pid <= 65535"), and a desktop is past that.
@@ -207,18 +393,18 @@ Three things about this that cost time once and need not again:
    The script has the working form.
 3. **`qemu-arm` here is not the oracle and takes no `-cpu`.** The guest process itself is
    ARMv7 code from the NDK, so it runs under `qemu-arm`'s default CPU. `-cpu arm11mpcore`
-   is only for programs that must be pure ARMv6K (next section, and spike S7).
+   is only for programs that must be pure ARMv6K (see [ARM11 instruction checks](#arm11-instruction-checks)).
 
 A guest program that crashes through `tools/run-guest.sh` writes no core file (`ulimit -c 0`); a
 bare `qemu-arm` run would leave a `qemu_*.core` file in the current directory, which is gitignored.
 
-## The oracle: how to invoke it
+## ARM11 instruction checks
 
 ```
 qemu-arm -cpu arm11mpcore ./prog.arm
 ```
 
-Two things are load-bearing, and both were measured rather than assumed:
+Use these settings to reproduce the original instruction checks.
 
 1. **Pin `-cpu`.** The default CPU accepts instruction encodings the 3DS's ARM11
    MPCore must fault on. A hand-encoded `udiv` — ARMv7-A only, absent from
@@ -240,3 +426,25 @@ history up to commit `5a2bb03`); nothing in the tree calls it today.
 What the oracle does **not** settle: it emulates a Linux ARM user process, so its
 syscall surface is Linux, not the 3DS's. It is an oracle for instruction
 semantics and for register/branch behaviour, not for HLE (`svc`) results.
+
+## Where to read next
+
+| File | What it gives you |
+| --- | --- |
+| [Porting wiki](architecture/README.md) | 3DS interfaces and the port for RG DS and RG DS Plus |
+| [Experiments](experiments/index.md) | Test procedures, measurements and device comparisons |
+| [Method](architecture/10-method.md) | Clean-room rules, game data and STOP lines |
+| [Guest process](guest-process.md) | Loader, instruction rewriting, memory map and threads |
+| [Kernel calls and services](hle-services.md) | Game requests and call sites. Run `python3 tools/hle-status.py` for handler status. |
+| [PICA capture](pica-capture.md) | Command recordings for `pica-replay` |
+| [Savestates](savestate.md) | File formats and the load procedure |
+| [APK builder](builder.md) | APK packaging and import on the device |
+| [Handheld measurements](experiments/03-rg-ds.md) | RG DS, RG DDS and RG DS Plus hardware, firmware and ADB checks |
+| [Panel layout](architecture/08-boundary-and-app.md#the-two-panels) | Render sizes and display scaling on RG DS and RG DS Plus |
+| [ROM layout](rom-layout.md) | Verified `.cci` offsets and ExeFS, RomFS and FST structures |
+
+For playthrough coverage and unresolved issues, see [open points](open-points.md).
+The [RG DS trials](experiments/09-performance.md#the-result) reached 30 FPS in three scenes on 2026-12-02.
+The [RG DDS tests](savestate.md#checked-on-the-rg-dds) covered savestates on 2026-12-19.
+
+See the [license](../LICENSE) and [game data requirements](../README.md#legal).

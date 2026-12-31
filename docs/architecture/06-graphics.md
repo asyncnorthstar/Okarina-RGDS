@@ -1,6 +1,6 @@
 # Graphics on the RG DS and RG DS Plus
 
-[Porting wiki](README.md) · [Graphics experiments](../experiments/06-graphics.md)
+[Porting wiki](README.md) · [Graphics experiments](../pica-capture.md#completeness-of-the-frame-record)
 
 The 3DS game submits drawing commands to a PICA200. The RG DS and RG DS Plus have a Mali GPU with a different instruction set and memory layout.
 The port preserves the command order, register state and memory that each draw sees.

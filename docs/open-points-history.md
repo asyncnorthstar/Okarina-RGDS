@@ -94,7 +94,7 @@ belongs to the build described there. See [Open points](open-points.md) for curr
 
 ## 7. Menu and touch
 
-7. The in-game menu (`docs/experiments/08-boundary-and-app.md`, "The menu") was checked on the
+7. The in-game menu ([menu tests](experiments/03-rg-ds.md#the-menu)) was checked on the
    Plus on 2026-12-14 with replays and injected key presses: opening, the settings, a screenshot,
    a save to a slot, a load from it and the quit. The maintainer used it at the device the same
    day and found nothing wrong; the counter switched on from the menu showed at once, the
@@ -307,9 +307,8 @@ belongs to the build described there. See [Open points](open-points.md) for curr
     There each screen is on its panel, a touch on the lower panel reaches the game and one on the
     upper does not, and `Display.getRotation()` is 0, so the sensors' axes stay as they were.
     Aiming by hand with this build was not tried on the RG DS.
-    The RG DDS renders at 3x without options since 2026-12-17 (`docs/experiments/06-graphics.md`,
-    "Internal resolution"), and its instanced effects no longer stall the render thread (there,
-    "Vertex fetch and draws"). The maintainer played that for six minutes and found it smooth.
+    Since 2026-12-17 the RG DDS uses [3× by default](pica-capture.md#internal-resolution).
+    Its [instanced draws](architecture/06-graphics.md#vertex-fetch-and-draws) no longer stalled the render thread. The maintainer played that for six minutes and found it smooth.
     Savestates work in the app there since 2026-12-19 without a change to the code: the developer app
     and a built game, with the stick clicks and the menu's slots (`docs/savestate.md`, "Checked on the
     RG DDS"). The settings screen offers 3x and 3DS there and no 4:3, and the builder's window names
@@ -649,7 +648,7 @@ belongs to the build described there. See [Open points](open-points.md) for curr
 
 21. L2, R2 and the d-pad's left and right have work since 2026-12-18 (branch `button-map`): item slots
     I and II, the Iron and the Hover Boots, changed on the menu's page "Controls"
-    (`docs/experiments/08-boundary-and-app.md`, "Keys of the port"). Checked on the host with the
+    ([key mapping](experiments/03-rg-ds.md#keys-of-the-port)). Checked on the host with the
     100 % save on both guests (`docs/experiments/04-native-execution.md`, "The boots on the d-pad").
     On the RG DS (2026-12-18, the developer app, presses put into the joypad's event device with
     `sendevent`): the boots on, changed and off, L2 and R2 on their slots and L2 on the Ocarina,

@@ -668,7 +668,7 @@ struct DisplayClock {
   static constexpr platform::Stamp kDisplayPresentTime = platform::kDisplayPresentTime,
                                    kRenderingComplete = platform::kRenderingComplete;
   static constexpr int64_t kUnsupported = -3;  // late_cause's "not supported"
-  // ROADMAP item 109: the compositor's times read per picture (compose()), in late_cause's order
+  // Compositor times per picture (compose()), in late_cause's order
   // with the last composition start after it.
   static constexpr platform::Stamp kComposeNames[6] = {
       platform::kRenderingComplete, platform::kLatch, platform::kFirstCompositionStart,
@@ -676,7 +676,7 @@ struct DisplayClock {
       platform::kLastCompositionStart};
   static constexpr int kCauseBins = 500;  // late_cause's delays: 0.1 ms steps up to 50 ms
   static constexpr int64_t kPending = platform::kStampPending, kInvalid = platform::kStampInvalid;
-  static constexpr int64_t kRefresh = 16666667;  // the RG DS's displays: 60 Hz (docs/device-rgds.md)
+  static constexpr int64_t kRefresh = 16666667;  // 60 Hz on RG DS (docs/experiments/03-rg-ds.md#the-two-panels)
   static constexpr int kRing = 32;  // pictures of a screen whose present time is not known yet
   // The GPU's completion after the swap (Screen::done_hist): 0.1 ms steps up to 100 ms, the last
   // step holding everything beyond.

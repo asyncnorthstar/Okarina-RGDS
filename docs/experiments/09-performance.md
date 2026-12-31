@@ -119,8 +119,8 @@ scaling (`--smooth 0`), sound on and the device's brightness and volume.
 | P6 played run | the maintainer plays freely for about 20 minutes and finds nothing wrong; P3's floor and P4 hold |
 | P7 battery | a measurement without a limit: the power, and the hours it gives |
 
-`sh tools/linux/accept.sh` makes the runs, and its `report` judges them (`docs/development.md`,
-"The RG DS Plus"). A criterion that asks for a run nobody made is "not measured", never a pass.
+`sh tools/linux/accept.sh` starts the [acceptance runs](../toolchain.md#acceptance-runs).
+The `report` command evaluates them. A criterion that asks for a run nobody made is "not measured", never a pass.
 
 **Record the mode.** `accept.sh` sets the measurement windows and leaves
 the frame rate to the player. For a 30 FPS control, check for `fps=30` in
@@ -735,7 +735,7 @@ read the kernel stack of every thread that waited for the disk. The build before
 `boundary.bin` was 24 MB on the card, and the game changed it all the time. So the port kept the card
 busy by itself: 238 MB written in the 331 s of a replay without other load.
 
-What changed is in [The boundary](08-boundary-and-app.md#nothing-waits-for-the-card). The same replay
+What changed is in [The boundary](03-rg-ds.md#nothing-waits-for-the-card). The same replay
 before and after:
 
 | Build | Card load | Game files in memory | Worst picture | Silence in the window | Written by the port |
@@ -920,7 +920,7 @@ The same Kokiri restore on the Plus still spent 9.37 / 9.39 ms in
 heap comparisons between publishing 2930 and writing the next audio
 block. That includes copying the differences. With the destination
 permission change above in both builds, compare protecting all pages
-again (A) to [retaining the first repeatedly changed page](06-graphics.md#write-tracking)
+again (A) to [retaining the first repeatedly changed page](../pica-capture.md#write-tracking)
 within each frame (B). Use A B B A order (`short27/dtyW`, 2026-12-27).
 
 | Published record | Until next audio write A → B (ms) | Write faults A → B | Protection calls after comparison A → B |
@@ -2266,7 +2266,7 @@ and read `mem.txt` for the clock; switch `profiling` back to 0 after a run that 
 
 ## Sources
 
-- `docs/device-rgds.md`: governor, frequencies, thermal trip points
+- RG DS on Android, [clock frequencies and governors](03-rg-ds.md#clocks) and [thermal trip points](03-rg-ds.md#thermal-zones)
 - `tools/device-measure.sh`: the measured device run
 - `tools/perf-attribute.py`: the `perf: LOAD`, `perf: SLOW` and `perf: END` lines, silence and underrun counts
 - [Vulkan](12-vulkan.md): draw grouping, pipeline preparation and frame pacing

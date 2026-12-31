@@ -140,7 +140,7 @@ REFRESH_MS = 1000.0 / 60.0
 # longer a load (it excused 2-refresh-late pictures).
 STANDIN_FRAMES = 45
 
-# Round 153: the late pictures' classes.
+# Thresholds for classifying late pictures.
 # Two refreshes at 60 Hz: the time one picture of a game that draws every second VBlank has. An
 # interval in which the render thread's own work is longer cannot keep the two-refresh cadence.
 APP_MS = 33.3
@@ -149,9 +149,9 @@ APP_MS = 33.3
 # its refresh.
 SCHED_MS = 4.0
 QUERY_MS = 4.0
-# Round 153: the rates a drift is computed from. The RG DS's panels refresh at about 60 Hz
-# (docs/device-rgds.md) and the 3DS's VBlank is about 60 Hz; a rate outside this range is a
-# miscount (both screens' VBlanks, a broken period), not a clock.
+# The RG DS panels refresh at about 60 Hz (docs/experiments/03-rg-ds.md#the-two-panels).
+# The 3DS VBlank rate is also about 60 Hz. A rate outside this range indicates a
+# miscount, such as counting both screens' VBlanks, or an invalid period.
 RATE_HZ = (55.0, 65.0)
 
 NUM = r"([0-9]+(?:\.[0-9]+)?)"

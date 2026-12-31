@@ -1,6 +1,6 @@
 # Boundary and app
 
-[Porting wiki](README.md) · [App experiments](../experiments/08-boundary-and-app.md)
+[Porting wiki](README.md) · [App experiments](../experiments/03-rg-ds.md#app-and-boundary-experiments)
 
 The app runs one guest process at a time. The guest runs the game,
 kernel, services and DSP. The 64-bit app runs the Vulkan renderer, presents both
@@ -372,18 +372,18 @@ The default bindings are as follows. The RG DS Plus has no R3.
 These eight rows have the same options. The last two rows are **Stick dead zone** and **Back**.
 You can set each button to **Item slot I**, **Item slot II**, **Ocarina**, **View / Navi**,
 **Quick save**, **Quick load** or **Frame counter**.
-For the last three shortcuts, each press starts one operation.
+The last three shortcuts operate once per press.
 On USA Rev 1, each button can also operate the **Iron Boots** or **Hover Boots**.
 **Off** disables the shortcut.
 The app keeps the settings in `settings.txt`. If `r_three` is missing, R3 controls the frame counter.
-For compatibility, `pad_left` and `pad_right` keep values 1 and 2 for the Iron Boots and Hover Boots.
-Values 3 to 9 on these two keys have the same functions as values 1 to 7 on the other keys.
+For compatibility, `pad_left` and `pad_right` retain values 1 and 2 for the Iron Boots and Hover Boots.
+Values 3 through 9 on these two keys correspond to values 1 through 7 on the other keys.
 The app sends SELECT to the game.
 
 The RG DS can report L2 and R2 as both trigger axes and keys. The app
 combines them into one press per trigger.
 
-The app puts a mapped touch at the center
+A mapped touch lands at the centre
 of the chosen button on the bottom screen. The most recent held binding wins until released.
 A real finger takes priority over all bindings. These coordinates apply on other game
 screens too. Opening the port menu clears the touches until a fresh press.
@@ -408,7 +408,7 @@ The tables in this section use the English menu labels.
 
 The render thread stops consuming frames. The guest blocks when the frame
 queue fills. Sound pauses. Vulkan blends the menu over the last picture
-using textures that the CPU updates when the menu changes. The two panels
+using textures that the CPU updates when the menu changes. Both panels
 use the launcher's Geist type at [display resolution](12-vulkan.md#menu-canvas-allocations).
 The top screen shows the pause indicator, menu path, time, battery, available previews and messages.
 The bottom screen shows groups of actions, settings and system entries. The button guide changes immediately with the selection.
@@ -428,7 +428,7 @@ In the grid, you can hold a direction to move through a row or column.
 | Save state, Load state | Choose Quick or a numbered slot. Left and Right step by one, L and R by ten. X opens the grid |
 | Settings | Open the [Settings](#settings) menu |
 | Save and quit | If Quick contains a state, show its date and time and the confirmation prompt. Close the game only after the guest saves to Quick |
-| Back to launcher | Show the confirmation prompt. Go back to the Okarina launcher without a save. Pause automatic start |
+| Back to launcher | Ask for confirmation and return to the Okarina launcher without saving. Pause automatic start for this visit |
 | Quit game | Ask for confirmation and [stop the run](#quitting-during-a-save). Android removes the task from recents |
 
 For **Save and quit**, the top screen shows **Saving Quick before exit...** until the guest
@@ -441,11 +441,11 @@ Press **Right** and then **A** to select **Quit** or **Return**.
 Android stops the run and scans the game folder again in the same activity.
 On BananaOS, the player returns status 42 after it releases the displays.
 `Okarina.sh` then starts the launcher with `--from-game`.
-The launcher keeps the **Automatic start** setting.
+The regular automatic start setting does not change.
 
-The finger can move between rows before release. The menu uses the
+The finger can slide between rows before release. The menu uses the
 same panel coordinates for drawing and touch. For a value between
-arrows, tap the left half for the previous value or the right half for the next value.
+arrows, the left half steps back and the right half steps forward.
 Tapping an unselected state row selects it. A second tap requests the
 action. Switching between play and the menu cancels the current touch
 and suppresses held buttons until release.
@@ -567,15 +567,16 @@ stored addresses.
 ### Save and load over the boundary
 
 The menu lists [slots](../../app/jni/state_slot.h) under `states/quick` and
-`states/slot1` through `states/slot99`. The grid identifies Quick with Q and each
+`states/slot1` through `states/slot99`. The grid marks Quick with Q and each
 occupied slot with a dot. Empty slots have lower contrast.
 When the app completes a save or load without errors, it keeps the slot number in `<files>/last-slot`.
 The number for Quick is 0. At the next start, the app selects this slot if it contains a state.
 A short line in the grid identifies this slot. If the slot is empty or unknown, the app selects slot 1.
 The line then identifies the last save state, if available.
 The slot preview shows the local date and time.
-The grid reads metadata for all slots and loads only the selected preview.
-For an empty slot, no confirmation is necessary. Before a load or overwrite, the menu shows a prompt with
+The grid reads metadata for all slots and loads
+only the selected preview. Saving to an empty slot needs no
+confirmation. Loading or overwriting a slot requires confirmation with
 **Cancel** selected by default. Quick shortcuts follow the same rules.
 The app rechecks the directory identity before dispatch and closes the
 menu so the guest can answer.

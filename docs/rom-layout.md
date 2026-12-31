@@ -1,13 +1,66 @@
-# ROM layout — verified against the user's dump
+# ROM layout and image analysis
 
-File: `Legend of Zelda, The - Ocarina of Time 3D (USA) (En,Fr,Es) (Rev 1).cci`
-Size: 536 870 912 bytes (512 MiB, power-of-two padded media size).
-`sha256 = a12d30e6c2c2e81618ac595ead12d02abe59b0725e1ef788cf74cf02091554cb`
+[Experiment index](experiments/index.md) · [3DS hardware](architecture/02-3ds-hardware.md) · [Supported builds](architecture/README.md#from-the-card-image-to-the-running-game)
 
-All multi-byte fields are little-endian. NCSD offsets/sizes are in **media units
-of 0x200 bytes**.
+| Task | Section |
+| --- | --- |
+| Identify a dump | [Regions](#regions) and [USA Rev 1 image analysis](#usa-rev-1-image-analysis) |
+| Check the decoded program | [CPU instructions](#what-the-game-code-needs-from-the-cpu) and [kernel calls](#the-kernel-calls-that-the-game-makes) |
+| Locate a partition or a file | [NCSD](#ncsd), [NCCH](#ncch), [ExeFS](#exefs) and [RomFS](#romfs) |
+| Inspect the executable | [Decompression](#the-compressed-code) and [function seeds](#function-seeds-in-the-analysis-elf) |
+| Verify or import an image | [Tooling rules](#tooling-rules) |
 
-## NCSD header (file offset 0x000)
+## USA Rev 1 image analysis
+
+These measurements apply to the following card image unless a comparison names another build.
+Check the product code and program hash before comparing offsets, instruction counts or file sizes.
+
+| Field | Value |
+| --- | --- |
+| Image | `Legend of Zelda, The - Ocarina of Time 3D (USA) (En,Fr,Es) (Rev 1).cci` |
+| Size | 536 870 912 bytes (512 MiB, padded to the media size) |
+| Image SHA-256 | `a12d30e6c2c2e81618ac595ead12d02abe59b0725e1ef788cf74cf02091554cb` |
+
+### What the game code needs from the CPU
+
+The scan on 2026-11-25 covered the entire decoded `.text` segment.
+
+| Instruction kind | Sites | Why it matters |
+| --- | --- | --- |
+| `svc N`, the kernel call | 326 (322 unconditional with 23 distinct numbers, 4 conditional) | The kernel of the RG DS reads `svc` differently. |
+| `mrc p15, 0, Rt, c13, c0, 3`, the thread-register read | 221 (53 conditional) | The game finds its thread-local block through it. |
+| CP15 barriers `mcr p15, 0, Rt, c7, c10, 4` or `5` | 61 (1 conditional) | ARMv6 barriers. Later CPUs trap them. |
+| Writes to the floating-point control register `FPSCR` | 1 | It sets flush-to-zero and default-NaN, with vector length zero. |
+| `SWP`, Thumb kernel calls | none | |
+
+ARMv8 CPUs lack the VFPv2 short-vector mode. The game leaves `FPSCR.LEN` at zero.
+See the [instruction rewrites](architecture/04-native-execution.md#rewritten-instructions)
+and [native instruction counts](experiments/04-native-execution.md#native-instruction-counts).
+
+### The kernel calls that the game makes
+
+The [call-site table](hle-services.md#the-kernel-calls-of-the-game) lists the 322 unconditional sites by call number
+with register evidence. Three more `CloseHandle` calls and one `ExitProcess` are conditional.
+The [handler table](architecture/05-hle-kernel-and-services.md#the-kernel-calls-of-the-game)
+describes the implementation of each call. A site in the image does not establish that the game reaches it.
+
+The scan found 21 `ReleaseMutex` sites and no `CreateMutex` site. The game obtains mutex handles
+from service replies. It uses a single `WaitSynchronizationN` wrapper and has no `WaitSynchronization1` site.
+The first eleven calls matched on the host and the device. The [startup trace](hle-services.md#first-calls-during-startup)
+records the sequence and the first thread's priority (`0x18`) and processor ID (−2).
+Those runs showed no requests to `ptm`, `mic`, `ir`, `cam`, `soc`, `ssl`, `cecd`,
+`boss`, `news`, `ac` or `am`.
+
+## The ROM container
+
+The importer accepts decrypted NCSD card images with a `.cci` or `.3ds` extension.
+The port never handles keys. All multi-byte fields are little-endian. NCSD offsets and
+sizes use media units of 0x200 bytes. The [format reference](architecture/02-3ds-hardware.md#the-rom-container)
+describes how to locate each structure.
+
+### NCSD
+
+The NCSD header starts at file offset `0x000`. The first 0x100 bytes contain the signature.
 
 | Offset | Field | This dump |
 | --- | --- | --- |
@@ -24,15 +77,14 @@ of 0x200 bytes**.
 | 1 | `0x0E349C` | `0x0410` | 0.5 MiB | manual NCCH |
 | 7 | `0x0E38AC` | `0xF0E9` | 30.1 MiB | update partition |
 
-Confirmed on a second card image of the same title (`ROMFILE/… (Europe).3ds`,
-`CTR-P-AQEP`): same field offsets, media size `0x00100000`, game partition at
-`0x4000` (460.0 MiB), manual at `0x1CC0B800` (1.2 MiB), update at `0x1CD43800`
-(33.9 MiB). Two independent card images reproducing the offsets is what promotes
-this table from "read once" to `verified` (`docs/assumptions.md` A27). Note the
-magic sits at **0x100**, not 0 — byte 0 is the header signature, so a parser that
-tests `"NCSD"` at 0 reports every card image as unknown.
+A second card image (Europe, `CTR-P-AQEP`) confirmed the field offsets and media size
+`0x00100000`. Its game partition starts at `0x4000` (460.0 MiB), the manual at
+`0x1CC0B800` (1.2 MiB) and the update at `0x1CD43800` (33.9 MiB).
 
-## Game NCCH (file offset 0x4000)
+### NCCH
+
+The game partition starts at file offset `0x4000`. The exheader starts at `0x4200`
+and describes the code segments, stack size, flags and access rights.
 
 | Offset | Field | Value |
 | --- | --- | --- |
@@ -51,19 +103,20 @@ tests `"NCSD"` at 0 reports every card image as unknown.
 | 0x1C0 | ExeFS superblock hash | — |
 | 0x1E0 | RomFS superblock hash | — |
 
-**Decryption check** (use this as the import gate):
-`sha256(bytes[0x4200 .. 0x45FF]) == header[0x160 .. 0x17F]` -> true.
+#### Decryption check
 
-## ExeFS (file offset 0x4C00)
+The importer compares the SHA-256 digest of bytes `0x4200`–`0x45FF`
+with the 32 bytes at NCCH offset `0x160`. The two match in this image. Encrypted images fail this check.
 
-Header at 0x4C00, 10 entries of **`{ char name[8], offset u32, size u32 }`** (name FIRST —
-this is verified against the dump and contradicts the common `{offset,size,name}`
-assumption; a parser using the latter silently reports every name one slot off);
-file data starts at header + 0x200.
+### ExeFS
+
+The header at file offset `0x4C00` has 10 entries of the form
+`{ char name[8], offset u32, size u32 }`. Reading the offset first shifts every name
+by one slot. File data starts at header offset `0x200`.
 
 | File | Offset in data | Size | Notes |
 | --- | --- | --- | --- |
-| `.code` | 0x000000 | **2 784 928 B** (2.66 MiB) | sha256 `53d792af…`. **LZrev-compressed**; it decodes to the 4 567 040 B program image — see "The `.code` payload" below |
+| `.code` | 0x000000 | **2 784 928 B** (2.66 MiB) | SHA-256 `53d792af…`. [LZrev decompression](#the-compressed-code) produces 4 567 040 B. |
 | `banner` | 0x2A8000 | 303 392 B | CBMD |
 | `icon` | 0x2F2200 | 14 016 B | |
 | `logo` | 0x2F5A00 | 8 192 B | |
@@ -79,12 +132,10 @@ corresponds to the first ExeFS section."* So entry `i` owns `0x200 - 32*(i+1)` �
 now checks all of them (4/4 match on this dump), which is what makes "the bytes
 we extracted are Nintendo's" a fact rather than an assumption.
 
-The decoded `.code` is a flat program image: `.text` at the segment base (ARM), then
-`.rodata`/`.data`, with the CRT startup at the exheader's entry point. The stored bytes
-are that image compressed — see below. Analyse the decoded image (`romtool elf`), never
-the stored bytes.
+The decoded program starts with the ARM `.text` segment, followed by `.rodata` and `.data`.
+Use the decoded image for analysis.
 
-## The `.code` payload — LZrev-compressed
+### The compressed `.code`
 
 The stored `.code` (2 784 928 B) is compressed. ExHeader+`0x0D` bit 0 is the documented
 "compressed `.code`" flag and it is set on this dump; the scheme is GBATEK's "LZrev - Reverse
@@ -104,11 +155,9 @@ VERDICT: .code looks like an ARM program image
 It exits 1 when the decoded `.code` is not a program image (gate: AL at least 60 %, at least
 1000 prologues per MiB), so a dump that is not fine is refused by name.
 
-Until 2026-11-25 this section argued that the payload was neither code nor a known codec: every
-measurement in it had been made on the compressed bytes. That misreading and its numbers are
-history: `docs/reviews/001-payload-r10.md`, `docs/reviews/007-codec-resolved.md`,
-`docs/spikes/S5-code-payload-codec.md`, the retro `docs/retros/P0.5-compressed-payload-misread.md`
-and the ledger rows A2, A17, A21 and A28 (invalidated).
+Before 2026-11-25 we measured the compressed bytes because we had read the field at
+`+0x008` as a block and missed the flag at `+0x0D`. The measurements described the stored
+payload. `romtool payload` now decodes compressed programs before measuring them.
 
 **Same-build containers agree byte for byte (2026-11-25).** A third container, an
 NCSD card image of the EUR build, holds a `.code` identical to the decrypted EUR
@@ -129,8 +178,12 @@ never the raw ExeFS blob as a unit.
 So the encoding is deterministic and container-independent: the decoder needs no key and no
 per-container state.
 
-
 ## Function seeds in the analysis ELF
+
+For this image, `romtool elf` writes an ELF32 ARM file with a `PT_LOAD` header for
+each of the three segments at its address in the exheader. The `PT_GNU_STACK` header
+carries the 0x4000-byte stack size. The [guest loader](architecture/04-native-execution.md#loading-the-game-image)
+reads the program from `code.elf`.
 
 `romtool elf` writes `.symtab` + `.strtab` + `.shstrtab` after the `PT_LOAD`
 segments: one `STT_FUNC` symbol per prologue decoded **in the executable
@@ -148,11 +201,9 @@ that happens to decode. A **seed** is an address where a function begins:
   A Thumb seed sets bit 0 of `st_value`, the Arm ELF ABI's "decode as Thumb";
   without it an analyser reads the bytes as ARM.
 
-The entry point stays at the image base, and that is not a gap being papered over:
-the ExHeader carries code-set **extents** (the `{address, page count, size}` triples
-at `+0x010`/`+0x020`/`+0x030` above) and no entry field, and neither the NCCH header
-nor the ExeFS entry table names one. If a real entry is ever found, name its offset
-here; do not infer one from the base.
+The tool uses the image base as the entry point. The exheader gives each segment's
+address, page count and size at `+0x010`, `+0x020` and `+0x030`.
+We found no separate entry field in the exheader, NCCH header or ExeFS entry table.
 
 `romtool elf` applies the split only when the NCCH header's exheader `sha256`
 authenticates the exheader it was read from, because an unverified split is a guess
@@ -181,18 +232,14 @@ in those bytes; it is not an inference about the flat segment, where nothing her
 separates the two populations — which is why the seed is refused rather than
 filtered.
 
-The one measurement of the *cost* of refusing is ledger A31, and it is about
-discovery, not density: with the real three-segment split Ghidra reported
-9 592 procedures against 9 589 for the flat RWX layout (+3, +0.03 %), so mapping
-`.rodata` as code did not manufacture procedures there. Nothing promises a
-procedure density in the flat path either way.
+With the three-segment split Ghidra reported 9 592 procedures, against 9 589 for
+the flat RWX layout (+3, +0.03 %). This comparison measures procedure discovery on this image.
 
+## RomFS
 
-## RomFS (file offset 0x2FC800, 451.6 MiB)
-
-Header `IVFC` at `0x2FC800`. Names are **UTF-16LE with a u32 byte-length field**
-(an 8-bit-name parser produces garbage, the first trap here), and every node
-length is padded to 4 bytes.
+The `IVFC` header starts at file offset `0x2FC800`. The 451.6 MiB RomFS holds
+models, textures, sounds and text. Names use UTF-16LE with a u32 byte length.
+Each node is padded to a multiple of 4 bytes.
 
 The IVFC header's *level-3 offset* (`+0x3C`, `0x389000` here) is **not** where the
 tree starts — it describes level-3 hash data. The Level-3 partition begins at
@@ -231,10 +278,9 @@ undiscovered and made every second file unreadable. 3dbrew's RomFS page has the
 layout; the tell is that `+0x08` holds a small ascending offset for the first
 directory's files while `+0x04` chains them.
 
-**The tree is now walked, not guessed.** `romtool tree` traverses from the root
-directory (offset 0) through `firstChild`/`nextSibling` and each directory's
-`firstFile`/`nextSibling` chain, and asserts the acceptance tests of queue item 2 (closed;
-`docs/roadmap-archive.md`):
+`romtool tree` traverses from the root directory (offset 0) through `firstChild` and
+`nextSibling`, then follows each directory's `firstFile` and `nextSibling` links.
+The USA Rev 1 run produced the following results.
 
 ```
 build/romtool tree <rom.cci>
@@ -246,14 +292,10 @@ build/romtool tree <rom.cci>
   ok    data extents                       469654431 of 469667584 B, all inside
 ```
 
-So: **50 directory entries (root included, so 49 subdirectories), 1944 files,
-every entry reachable, no cycles, no dangling links, and every `(offset, size)`
-inside the file-data region.** Independently re-checked: 0 files whose `+0x00`
-parent disagrees with the directory that reaches them, 0 duplicate names
-(case-insensitive), 0 overlapping extents, all data offsets 16-byte aligned, and
-Nintendo's own IVFC hash tree verifies on all 114 701 + 897 + 8 blocks — so this
-metadata describes the real payload, not our reading of it. Paths are real —
-`/sound/stream/STRM_QUEEN_ROLL.bcstm`, `/scene/bdan.zar`, `/CmbVShader.shbin`.
+The root counts as one of the 50 directories. Independent checks found no inconsistent
+parent fields, duplicate names (case-insensitive) or overlapping extents. Every data offset
+was 16-byte aligned. Sample paths include `/sound/stream/STRM_QUEEN_ROLL.bcstm`,
+`/scene/bdan.zar` and `/CmbVShader.shbin`.
 Composition by extension: 724 `.zsi`, 576 `.ctxb`, 461 `.zar`, 136 `.moflex`,
 15 `.qly`, 8 `.qan`, 8 `.qsp`, 2 `.shbin`.
 
@@ -312,14 +354,12 @@ The real tree (50 directories, walked — the previous "124 subdirectories,
 /sound    2 files + /sound/stream (bcstm streams)
 ```
 
-Asset notes for later milestones:
+### Asset formats
 
-* `*.zar` — Zelda archive, 461 files, e.g. `dk_board.zar`; extracts to a `ZAR1`
-  header, so it is a container with its own compression inside, not raw LZ data.
-* `*.shbin` — **precompiled PICA200 vertex shaders**, 2 files
-  (`CmbVShader.shbin` 3144 B, `profile.shbin` 664 B), both starting with `DVLB`.
-  These are static, so they get AOT-translated to GLSL at import time — the
-  single biggest GPU-side win.
+* `*.zar` — 461 Zelda archives. For example, `dk_board.zar` has a `ZAR1` header.
+* `*.shbin` — two PICA200 vertex shader files, `CmbVShader.shbin` (3144 B) and
+  `profile.shbin` (664 B). Both start with `DVLB`. The [renderer](architecture/06-graphics.md#vertex-shaders-translated-at-run-time)
+  translates the programs that the game uploads at run time.
 * `*.ctxb` — one PICA texture each, all 576 of them HUD, menu, map-screen, message and
   title textures (`/menu`, `/menu/map`, `/misc`, `/message`, `/ending`; the menu atlases once per
   language under `/menu/NN_LANG/`). Header and format map: `tools/ctxb-decode.cpp`. Formats on
@@ -327,13 +367,12 @@ Asset notes for later milestones:
   `python3 tools/extract-ui-assets.py <rom.cci>` writes them as PNGs to `build/assets/ui/`
   (one language by default, `--all-langs` for all) with a `manifest.json` (path, sha256, size,
   format) — the starting point for upscaled HUD textures.
-* `*.zsi` (724) and `*.ctxb` (576) dominate by count; `*.moflex` (136) under
-  `/misc/hint/movie` plus the exheader's `Mobiclip Debocker/Dec/Demuxer` strings
-  mean cutscene video is Mobiclip — a separate subsystem (risk R3).
+* `*.moflex` — 136 Mobiclip videos under `/misc/hint/movie`. The exheader also
+  contains the strings `Mobiclip Debocker/Dec/Demuxer`.
 
 ## Regions
 
-Three builds are accepted (ROADMAP D52); the tables above are the US Rev 1's.
+The importer accepts three builds.
 
 | Region | Product code (NCCH +0x150) | Program id (NCCH +0x118) |
 | --- | --- | --- |
@@ -343,14 +382,13 @@ Three builds are accepted (ROADMAP D52); the tables above are the US Rev 1's.
 
 * The three builds share one segment layout (`.text`, `.rodata`, `.data` and the stack have the
   same addresses and sizes in the exheader), the same RomFS structure, and the same data
-  addresses; only the code differs, moved in a few bands of a few dozen bytes up to about 1.2 KiB
-  (`docs/spikes/S38-regions.md`). Every address the port patches or reads is therefore a row of
-  `runtime/guest/title.cpp` per build, not a second port.
+  addresses. Groups of instructions move by a few dozen bytes to about 1.2 KiB between builds.
+  [The title table](../runtime/guest/title.cpp) gives each build's patch addresses.
 * The card's title version is 16 in the US and European dumps and 0 in a converted Japanese
   `.3ds`, and the program id does not tell two revisions of one region apart. A build is
-  therefore named by the SHA-256 of its ExeFS `.code` (D62); `romtool` and the builder hold
+  therefore named by the SHA-256 of its ExeFS `.code`. `romtool` and the builder hold
   those hashes as identifiers, never content.
-* Accepted containers: NCSD (`.3ds`, `.cci`), decrypted. `.cia` and `.cxi` are refused by name.
+* The importer refuses `.cia` and `.cxi` files by name.
 * Language: the guest answers cfg:u's language block from the build's row and the language the
   app passes (US en/fr/es, Europe en/fr/de/it/es, Japan Japanese; otherwise English): the
   in-game menu's choice, else the builder's, else the device's (`docs/builder.md`).
@@ -369,13 +407,14 @@ Three builds are accepted (ROADMAP D52); the tables above are the US Rev 1's.
   `0x3` with an all-zero binary file path (`docs/reference/Filesystem services - 3dbrew.html`,
   RomFS). It prints only after the RomFS superblock hash and the whole IVFC chain verify; on
   this dump the range is `0x2fd800:0x1c00c3f0` (469 812 208 B). The line is the guest's
-  `--romfs` argument. NCSD only, like every other subcommand.
+  `--romfs` argument on BananaOS. The Android importer copies the same range to
+  `romfs.bin`. See [Boundary and app](architecture/08-boundary-and-app.md).
 * `romtool decode <rom.cci> --out DIR` writes the decoded program image (`code.image`);
   `romtool elf` wraps it as `code.elf`, which is what the guest and the analysis read.
-* `romtool check <rom.cci>` and `romtool import <rom.cci> --out DIR` are the import (ROADMAP
-  D50, D51): `check` prints `CHECK: <kind> …` and refuses anything but a decrypted, intact dump
-  of the accepted title, `import` writes `romfs.bin` and `code.elf`. The app compiles the same
-  core in (`romtool/src/romcore.h`).
+* `romtool check <rom.cci>` and `romtool import <rom.cci> --out DIR` handle imports.
+  `check` prints `CHECK: <kind> …` and refuses anything but a decrypted, intact dump
+  of the accepted title. `import` writes `romfs.bin` and `code.elf`. The app uses the
+  [same import code](../romtool/src/romcore.h).
 * `romtool selftest` checks the sha256 against FIPS 180-4's examples.
 * `romtool raw <blob> [--scan]` measures a file that has no container at all —
   a memory dump, an extracted region — and, with `--scan`, reports the longest

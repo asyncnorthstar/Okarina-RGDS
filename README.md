@@ -596,7 +596,7 @@ This project has no affiliation with Nintendo. Nintendo does not endorse it.
 | [Porting wiki](docs/architecture/README.md) | Nintendo 3DS hardware and the port for the RG DS and RG DS Plus |
 | [Experiments and test results](docs/experiments/index.md) | Test procedures, device measurements and performance comparisons |
 | [Vulkan on Linux and Android](docs/architecture/12-vulkan.md) | Screen presentation, pipeline preparation and frame pacing |
-| [Development](docs/development.md) | Build and test procedures |
+| [Development](docs/toolchain.md) | Host tools, build instructions and tests |
 
 To build [Okarina.apk](docs/toolchain.md#standalone-android-launcher) or [Okarina.sh](docs/toolchain.md#linux-bananaos), install Cairo, FreeType and HarfBuzz on the build computer.
 For the BananaOS package, also install the Nimbus Sans font.
@@ -609,7 +609,7 @@ Do not distribute this APK. The release downloads contain only the Android launc
 
 <a id="what-you-need-1"></a>
 
-Use a Linux computer with the [host and Android tools](docs/toolchain.md).
+Use a Linux computer with the [host and Android tools](docs/toolchain.md#host-tools).
 
 - `cmake`, `ninja`, `glslangValidator` and a C++20 compiler
 - Python 3.11 or newer with `cryptography`
@@ -647,7 +647,7 @@ Run the commands from the repository root.
 
 4. If the installed `dev.okarina.game` APK has a different signing key, do these two steps.
    1. Make a backup of `Okarina-RGDS`.
-   2. [Uninstall the game APK](docs/development.md#signing-key). Keep the shared folder for your saves and save states.
+   2. [Uninstall the game APK](docs/toolchain.md#signing-key). Keep the shared folder for your saves and save states.
 5. Install the game APK on the handheld.
 
    ```bash
@@ -655,7 +655,7 @@ Run the commands from the repository root.
    ```
 
 At the initial start, Vulkan prepares shaders for the GPU on the handheld.
-For `build` options and signing keys, refer to the [CLI instructions](docs/development.md#build-the-game-apk-with-the-cli).
+For `build` options and signing keys, refer to the [CLI instructions](docs/toolchain.md#build-the-game-apk-with-the-cli).
 
 ### Tests
 
