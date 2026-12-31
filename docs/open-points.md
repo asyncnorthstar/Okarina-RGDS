@@ -84,8 +84,20 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   confirm the storage reserve after a cold start with empty Vulkan caches.
 - **Play through the game.** No one has played from start to finish on the port.
   Check first visits, boss fights, inventory and song effects. Keep the recording
-  and logs for any missing draw, pause or audio gap. The [boss room tests](open-points-history.md#13-boss-rooms)
-  covered several entrances without the fights.
+  and logs for any missing draw, pause or audio gap. The [dungeon checks](experiments/11-limits-and-risks.md#dungeon-checks-on-2026-12-30)
+  covered entrances and short sections. The [room lighting replays](experiments/11-limits-and-risks.md#room-lighting-on-the-rg-ds-plus)
+  exercised the six materials flagged by the static check. The
+  [effect replays](experiments/11-limits-and-risks.md#enemy-item-and-puzzle-effects-on-the-rg-ds-plus)
+  covered selected encounters, magic, bombs, the fire column and rising
+  water. The [overlap tests](experiments/11-limits-and-risks.md#overlapping-effects-on-the-rg-ds-plus)
+  covered eight combinations in the Fire and Water Temples. The
+  [puzzle replays](experiments/11-limits-and-risks.md#dungeon-puzzle-activation-on-the-rg-ds-plus)
+  covered pressure switches, the hammer, a crystal and two torches.
+  [Further puzzle tests](experiments/11-limits-and-risks.md#eye-switches-blocks-reflections-and-ocarina-puzzles)
+  covered an eye switch, a block, the Mirror Shield and a recorded
+  ocarina input in the Spirit Temple. Check the Water Temple symbols
+  with recorded song inputs and follow the routes between puzzles
+  during a full playthrough.
 - **Check long sessions.** Track available memory, app RSS, temperature and
   throttling over several hours, including in a warm room. Find out whether
   the [RSS increase](open-points-history.md#12-memory-growth) seen on an older
