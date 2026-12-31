@@ -24,11 +24,13 @@ def rel(tag, date, assets, body="", draft=False, prerelease=False):
             "body": body, "assets": [{"name": n, "size": s} for n, s in assets]}
 
 
+INTERNAL = rel("v0.0.10", "2026-12-01", [], "## Notes\n- Internal test build.")
 GOOD = [rel("v0.3.0", "2026-12-30", [("b-v0.3.0.apk", 1)], draft=True),
         rel("v0.2.1", "2026-12-29", [("b-v0.2.1.apk", 1)], prerelease=True),
         rel("v0.2.0", "2026-12-20", [("b-v0.2.0.apk", SIZE), ("Okarina.sh", LINUX_SIZE), ("SHA256SUMS", 9)],
             "Intro.\n\n## Notes\n\n- Second one.\n- Also this.\n\n## Other\n\n- not a note\n"),
-        rel("v0.1.0", "2026-12-10", [("b-v0.1.0.apk", 5)], "No notes heading.\n- loose bullet\n")]
+        rel("v0.1.0", "2026-12-10", [("b-v0.1.0.apk", 5)], "No notes heading.\n- loose bullet\n"),
+        INTERNAL]
 
 
 def latest_tag(releases):
@@ -55,13 +57,15 @@ def check(ok, label):
 
 r = latest_tag(GOOD)
 check(r.returncode == 0 and r.stdout.strip() == "v0.2.0", "Pages downloads the stable tag")
-r = latest_tag([rel("v0.0.9", "2026-12-30", []), rel("v0.0.10", "2026-12-29", [])])
-check(r.returncode == 0 and r.stdout.strip() == "v0.0.10", "Pages compares version numbers")
+r = latest_tag([rel("v0.1.9", "2026-12-30", []), rel("v0.1.10", "2026-12-29", [])])
+check(r.returncode == 0 and r.stdout.strip() == "v0.1.10", "Pages compares version numbers")
+r = latest_tag([INTERNAL])
+check(r.returncode == 1 and not r.stdout, "Pages never selects a build before v0.1.0 for download")
 r, j = run(GOOD, apk)
 check(r.returncode == 0 and j is not None, "site-release-json: a good release list gives a release.json")
 j = j or {}
 check([x["tag"] for x in j.get("releases", [])] == ["v0.2.0", "v0.1.0"]
-      and all(x["prerelease"] is False for x in j["releases"]), "only stable versions enter the history")
+      and all(x["prerelease"] is False for x in j["releases"]), "the public history starts at v0.1.0")
 check(j.get("file") == "b-v0.2.0.apk" and j.get("size") == SIZE
       and j.get("sha256") == hashlib.sha256(apk.read_bytes()).hexdigest(),
       "site-release-json: file, size and hash are the newest release's APK")

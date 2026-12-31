@@ -21,6 +21,7 @@ with exit 1, so sample values in site/index.html can never be published.
 """
 import argparse, datetime, html, json, re, shutil, sys
 from pathlib import Path
+from site_versions import public_version
 
 ROOT = Path(__file__).resolve().parent.parent
 SITE = ROOT / "site"
@@ -129,8 +130,8 @@ def render(page, rel, lang="en"):
     for r in releases:
         if r.get("prerelease") is not False or r.get("draft", False) is not False:
             fail("only published stable releases can appear on the page")
-        if not re.fullmatch(r"v\d+\.\d+\.\d+", r.get("tag", "")):
-            fail(f"tag must be vX.Y.Z, got {r.get('tag')!r}")
+        if public_version(r.get("tag")) is None:
+            fail(f"expected a vX.Y.Z tag at or above v0.1.0, got {r.get('tag')!r}")
         datetime.date.fromisoformat(r.get("date", ""))
     latest = releases[0]
     gh = f"https://github.com/{repo}"
@@ -154,7 +155,6 @@ def render(page, rel, lang="en"):
         "download": f"{gh}/releases/download/{latest['tag']}/{rel['file']}",
         "linuxdownload": f"{gh}/releases/download/{latest['tag']}/{linux['file']}",
         "notes": f"{gh}/releases/tag/{latest['tag']}",
-        "all": f"{gh}/releases",
         "issues": f"{gh}/issues",
         "source": f"{gh}/tree/{latest['tag']}",
         "license": f"{gh}/blob/{latest['tag']}/LICENSE",
@@ -186,7 +186,7 @@ def render(page, rel, lang="en"):
                 content = translations.get(note, note_text(note))
                 notes.append(f"<li{fallback}>{html.escape(content)}</li>")
         items.append(
-            f'<li class="release"><h3><span>{html.escape(r["tag"])}</span> '
+            f'<li class="release"><h3><span><a href="{gh}/releases/tag/{r["tag"]}">{r["tag"]}</a></span> '
             f'<time datetime="{r["date"]}">{date_text(r["date"], lang)}</time></h3>'
             + (f"<ul>{''.join(notes)}</ul>" if notes else "") + "</li>")
     page, n = re.subn(r"(<ol class=\"releases\" data-release-list>).*?(</ol>)",

@@ -715,12 +715,12 @@ belongs to the build described there. See [Open points](open-points.md) for curr
 
 ## 25. Android signing
 
-25. Closed on 2026-12-20 (issue #11). The v0.0.2 builder key was unavailable locally.
-    The maintainer chose a dedicated release signer from v0.0.3 onward. On the RG DS,
-    Android refused an update from the published v0.0.2 with INSTALL_FAILED_UPDATE_INCOMPATIBLE.
+25. Closed on 2026-12-20 (issue #11). The key for internal builder v0.0.2 was not available locally.
+    The maintainer selected a dedicated signing key for v0.0.3. On the RG DS,
+    Android rejected the update from v0.0.2 with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`.
     After a fresh install, a second clean v0.0.3 build updated the first in place with
-    unchanged first install time and data directory inode. See the README for migration
-    and `docs/toolchain.md` for the public fingerprints and release procedure.
+    unchanged first install time and data directory inode.
+    See [Signing the Android builder](toolchain.md#signing-the-android-builder) for the certificate fingerprint and procedure.
 
 ## 26. Android Vulkan
 

@@ -50,6 +50,11 @@ Talk to the maintainer in German. Code, comments, commit messages and docs are E
 
 Always use the `$ste-docs-en` skill when you change `README.md`.
 
+**v0.1.0 is the first public release.** Start the public release history at v0.1.0.
+Treat earlier tags as internal builds. Keep their identifiers in test records.
+Omit migration instructions and update warnings for those builds from the README,
+website, screenshots and release notes.
+
 Before every merge into `main`, compare `README.md` with all changes on the branch.
 Check the downloads, supported devices, installation, controls, settings, saves and build instructions.
 If anything is missing or out of date, update the affected sections on the branch before the full preflight.

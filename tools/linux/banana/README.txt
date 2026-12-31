@@ -55,7 +55,7 @@ confirm. Keep the handheld on until Okarina restarts. The previous
 file stays beside the new one as Okarina.sh.bak. To restore it, replace
 Okarina.sh with that backup and open Okarina again.
 
-You can still replace Okarina.sh in roms/3ds by hand and confirm with A.
+For a manual update, replace Okarina.sh in roms/3ds and confirm with A.
 Both methods keep your saves.
 
 To uninstall, open Options. Select Uninstall and press A.
@@ -63,8 +63,6 @@ The prompt starts on Back. Press A to cancel.
 To confirm, select Uninstall again and press A.
 After removal, delete Okarina.sh to remove the shelf entry.
 Your saves stay in /data/okarina. Back them up before deleting that folder.
-On older installations, BananaOS may still show the old shelf entries
-until the next reboot.
 
 Files in /data/okarina
   LICENSE and THIRD-PARTY.txt   license and runtime library notices

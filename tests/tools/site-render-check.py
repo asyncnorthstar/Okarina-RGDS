@@ -15,9 +15,9 @@ GOOD = {"repo": "someone/okarina-rgds", "file": "Okarina.apk", "size": 11534336,
         "sha256": "ab" * 32,
         "linux": {"file": "Okarina.sh", "size": 9437184, "sha256": "cd" * 32},
         "releases": [{"tag": "v0.2.0", "date": "2026-12-20", "prerelease": False,
-                      "notes": ["Second <one>.", "Android and BananaOS now check GitHub for updates."]},
+                      "notes": ["Second <one>."]},
                      {"tag": "v0.1.0", "date": "2026-12-10", "prerelease": False,
-                      "notes": ["US Rev 1 adds a mode.", "First launch of US Rev 1."]}]}
+                      "notes": ["First public release.", "US Rev 1 adds a mode.", "First launch of US Rev 1."]}]}
 
 
 def run(rel, out):
@@ -60,6 +60,10 @@ screens = {
                 "keep-top", "keep-bottom", "confirm-top", "confirm-bottom"),
 }
 readme = (ROOT / "README.md").read_text()
+release = re.search(r"/releases/tag/(v\d+\.\d+\.\d+)", readme)
+check(release and "v0.0." not in readme and "pre-release" not in readme
+      and all(f"/releases/download/{release[1]}/{file}" in readme for file in ("Okarina.apk", "Okarina.sh")),
+      "README: both downloads match the public release")
 for platform, parts in screens.items():
     paths = [f"images/{platform}-{part}.png" for part in parts]
     check(re.findall(rf'<img [^>]*src="(images/{platform}-[a-z-]+\.png)"', page) == paths
@@ -110,6 +114,8 @@ check('<html lang="en">' in page and not (out / "locales").exists(),
       "site-render: English is the default and no translation files are needed at runtime")
 for lang, name in languages.items():
     localized = (out / name).read_text() if (out / name).exists() else ""
+    check("v0.0." not in localized and all(f'/releases/tag/{r["tag"]}"' in localized for r in GOOD["releases"]),
+          f"site-render: {lang} links to the public releases only")
     check(f'<html lang="{lang}">' in localized and f'class="language-code">{lang.upper()}<' in localized
           and localized.count('aria-current="page"') == 1
           and f'lang="{lang}" aria-current="page"' in localized
@@ -128,7 +134,7 @@ for lang, name in languages.items():
           and "Select a storage location" not in localized
           and "How do you send a bug report?" not in localized,
           f"site-render: {lang} translates the guides, FAQ, image viewer and clipboard controls")
-    check(catalog["notes"][GOOD["releases"][0]["notes"][1]] in localized
+    check(catalog["notes"]["First public release."] in localized
           and '<li lang="en">Second &lt;one&gt;.</li>' in localized and "Rev 1" not in localized
           and "20 December 2026" not in localized and "pre-release" not in localized,
           f"site-render: {lang} translates release data and escapes new English notes")
@@ -152,6 +158,7 @@ for release in GOOD["releases"]:
 bad_cases = {
     "a short hash": {**GOOD, "sha256": "ab"},
     "no releases": {**GOOD, "releases": []},
+    "an internal build": {**GOOD, "releases": [{**GOOD["releases"][1], "tag": "v0.0.7"}]},
     "a pre-release download": {**GOOD, "releases": [{**GOOD["releases"][0], "prerelease": True}]},
     "a pre-release in the history": {**GOOD, "releases": [GOOD["releases"][0], {**GOOD["releases"][1], "prerelease": True}]},
     "a tag that is not vX.Y.Z": {**GOOD, "releases": [{**GOOD["releases"][0], "tag": "latest"}]},

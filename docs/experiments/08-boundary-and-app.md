@@ -375,19 +375,16 @@ cold and 2.11 s warm. SELECT, X and B worked. See the [remaining checks](../open
 
 ### BananaOS launcher updates
 
-The [v0.0.6 release](../../README.md#update-on-bananaos) uses manual updates.
-Replace the shelf script and confirm **Replace version**. The online updater
-entered development after this release (`834fae1`).
-
-On 2026-12-28 a Plus running an isolated development launcher labelled
-v0.0.5 downloaded and restarted the published v0.0.6. Scripted controls
+Commit `834fae1` added the [online updater](../architecture/08-boundary-and-app.md#bananaos-launcher-updates).
+On 2026-12-28, the Plus ran an isolated test launcher with the version number v0.0.5.
+It downloaded internal build v0.0.6 from GitHub and started it. Scripted controls
 covered detection, skip, retry, offline start and an interrupted download.
 The test simulated game launch. Physical controls, layout on both panels
 and return to play still need a device check.
 
 ### Standalone Android launcher
 
-The v0.0.5 to v0.0.6 upgrade installed `Okarina.apk` over the existing app.
+In the Android update test, `Okarina.apk` from internal build v0.0.6 replaced v0.0.5.
 
 On 2026-12-26 the RG DDS imported USA Rev 1 from SD in 18.296 s on `0902ddd`.
 The installed RomFS matched the source range. That earlier 2× build reached
