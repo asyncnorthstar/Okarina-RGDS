@@ -336,8 +336,9 @@ for its syncs holds the game for 4.3 to 6.4 s there, against 0.36 to 0.42 s with
   After confirmation, the launcher examines the directory, `guest.bin` and `renderer.bin` again.
   A change to the file identity, size or modification time cancels the load.
   The game uses `--state-saves live` to keep the in-game saves.
-- **Shortcuts**. L3 defaults to Quick save. Assign Quick load or Quick save to L2, R2
-  or L3 in Controls. Each acts once per press. After a stop the menu button can load
+- **Shortcuts**. In **Settings**, select **Controls**.
+  You can set each D-pad direction, L2, R2, L3 or R3 (if available) to **Quick save** or **Quick load**.
+  Each press starts one operation. After a stop the menu button can load
   Quick when there is no live session to lose.
 - **Confirmation**. During play both the menu and the shortcuts ask before loading or
   replacing a state. Cancel is selected first. Right then A or a tap on the action
@@ -394,7 +395,7 @@ for its syncs holds the game for 4.3 to 6.4 s there, against 0.36 to 0.42 s with
 Commands (set `ANDROID_SERIAL` to the target device; `$APP` = `dev.okarina.app`):
 
 ```
-# play from the owner's save; L3 in the village saves states/quick (confirm a replacement)
+# In Settings > Controls, set L3 to Quick save. In the village, press L3 to save to states/quick.
 adb shell am start -n $APP/.Main --es image code.elf --es romfs oot3d.cci:0x2fd800:0x1c00c3f0 \
   --es save owner --ei frames 2000000
 adb logcat -s OOT3D | grep 'state: '

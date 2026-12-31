@@ -183,7 +183,7 @@ Add these options to the `build` command. Use `--help` to see all options.
 | `--gyro` / `--no-gyro` | aim by motion | on |
 | `--gyro-sens` | sensitivity in percent, 1 to 1000 | `100` |
 | `--gyro-invert` | `none`, `yaw`, `pitch`, `both` | `none` |
-| `--counter` / `--no-counter` | frame counter at start (R3 toggles it) | off |
+| `--counter` / `--no-counter` | frame counter at startup | off |
 
 ### Signing key
 

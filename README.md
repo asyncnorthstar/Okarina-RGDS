@@ -72,24 +72,43 @@ The screenshots show the English launcher with example data.
 
 ### Launcher controls
 
+The menu labels in these instructions are in English.
+The screenshots can show a previous version of the menu.
+The in-game menu, submenus, messages and confirmation prompts use the launcher language.
+
 Use **Up** or **Down** on the D-pad to move the triangle to a row.
+In lists with five or more rows, hold **Up** or **Down** to move through the rows.
 Press **A** to select the row. On Android, you can also tap the row.
 Press **B** or select **Back** to go back.
-On the start screen, **B** or **Back** closes the launcher.
+On the start screen, **B** or **Exit** closes the launcher.
+
+In **Options**, arrows identify the settings you can change with the D-pad.
+For **Game**, **Language** and **Automatic start**, press **Left** for the previous value.
+Press **Right** or **A** for the next value.
+On Android, tap the left arrow for the previous value.
+The **Language** row shows the name of the selected language.
+When you go back, the triangle points to the row you selected.
+
+The default setting for **Automatic start** is **Off**.
+The screenshots show the **On** setting.
+A thin line shows the countdown.
 
 | Task | Instructions |
 | --- | --- |
 | Start immediately | Select **Play**. A network connection is not necessary. |
+| Automatic start and update checks | In **Options**, set **Automatic start** to **On**. |
 | Pause the two-second countdown | Press **SELECT** to keep **Play** selected. To pause the countdown and change the selection, press **Up** or **Down**. |
 | Load a [save state](#save-states) | If **Continue** is available, select it. Make sure that the slot, date and time are correct. Examine the picture if available. Select **Continue** again to load the state. |
-| Change the launcher language | In **Options**, select **Language**. This does not change the [game language](#game-language). |
-| Stop automatic starts and update checks | In **Options**, set **Automatic start** to **Off**. The default is **On**. |
-| Select the next game file | If the launcher shows more than one file, select **Game**. |
+| Change the launcher and menu language | In **Options**, select **Language**. You can select English, German, French, Spanish or Italian. This does not change the [game language](#game-language). |
+| Select a game file | If the launcher shows more than one file, use **Game** in **Options**. |
+| Check for updates | In **Options**, select **Check for updates** below **Check installation**. |
 
-**Continue** searches **Quick** and slots **1 to 99** for the last compatible state.
+The start screen shows the slot, date and time of the last save state below **Continue**, if available.
+When you select **Continue**, Okarina examines **Quick** and slots **1 to 99** for the last compatible state.
+This state can be in a different slot.
 **Play** and automatic start always start the game without a state.
 When you go back from **Options**, the countdown stays paused.
-If you set **Automatic start** to **On** again, the countdown starts the next time you open Okarina.
+If you set **Automatic start** to **On**, the countdown starts the next time you open Okarina.
 
 ### First start
 
@@ -118,7 +137,15 @@ If the menu shows the previous picture, restart the handheld.
 
 On Android and BananaOS, the start screen shows the handheld model, installed Okarina version and game region.
 The storage location is **SD card** on BananaOS and **Internal storage** or **SD card** on Android.
-If an in-game save is available, **Last save** shows the local date and time (`YYYY-MM-DD HH:MM`).
+The top screen shows the free space in GiB, if available.
+If less than 1 GiB is available, the unit is MiB.
+If an in-game save is available, **Last save** shows the local date and time.
+The date format is `YYYY-MM-DD` in English, `DD.MM.YYYY` in German and `DD/MM/YYYY` in French, Spanish and Italian.
+All languages use `HH:MM` for the time.
+
+The start screen, **Options** and the in-game menu show the time and battery level, if available.
+The battery level is red from 0% to 9% and orange from 10% to 19%.
+At 20% or more, the battery level is light green during charging.
 
 ### Saves and backups
 
@@ -289,7 +316,7 @@ Select **Skip version** to stop automatic prompts for this version.
 
 #### Start and stop the game
 
-Open **Okarina**. To pause the countdown, press **SELECT**. Refer to [Launcher controls](#launcher-controls).
+Open **Okarina** and select **Play**. Refer to [Launcher controls](#launcher-controls).
 
 Before you go back to the shelf, save your progress.
 Then hold **Home** for **1.5 seconds**.
@@ -335,7 +362,7 @@ The updater saves the previous launcher as `Okarina.sh.bak` in the same folder.
 <summary>Uninstall Okarina on BananaOS</summary>
 
 1. Open **Okarina**.
-2. In **Options**, select **Uninstall**. The prompt opens with **Back** selected.
+2. In **Options**, select **Uninstall** above **Back**. The prompt opens with **Back** selected.
    To confirm, select **Uninstall** again.
 3. When the launcher shows **Uninstalled**, delete `Okarina.sh` from the card to remove the shelf entry.
 
@@ -356,7 +383,7 @@ To open the in-game menu, press the **Anbernic key**.
 | --- | --- |
 | **L2** | Item slot I |
 | **R2** | Item slot II |
-| **L3** (press the left stick) | Quick save |
+| **L3** (press the left stick) | Show or hide the frame counter |
 | **R3** (if available) | Show or hide the frame counter |
 | **D-pad up** | View / Navi |
 | **D-pad down** | Ocarina |
@@ -373,14 +400,17 @@ Before you use the input again, lift your finger or release the shortcut button.
 <details>
 <summary>Change the shortcuts</summary>
 
-In the in-game menu, select **Controls**.
-On the RG DS Plus, for example, set **L3** to **Quick save** and **R2** to **Quick load**.
+In the in-game menu, select [**Settings**](#settings). Then select **Controls**.
+**L2**, **R2**, **L3**, **R3** (if available) and all four directions on the **D-pad** have the same options.
+The rows have the same sequence as the buttons in the table. The last two rows are **Stick dead zone** and **Back**.
+Use **Left** or **Right** to change a shortcut. Okarina keeps your shortcuts after an update.
 
-| Button | Available settings |
+| Game version | Shortcut options |
 | --- | --- |
-| **L2**, **R2**, **L3** | Item slot I, Item slot II, Ocarina, View / Navi, Quick save, Quick load, Frame counter, off |
-| **D-pad up**, **D-pad down** | Item slot I, Item slot II, Ocarina, View / Navi, off |
-| **D-pad left**, **D-pad right** (USA Rev 1) | Iron Boots, Hover Boots, off |
+| All versions | Off, Item slot I, Item slot II, Ocarina, View / Navi, Quick save, Quick load, Frame counter |
+| USA Rev 1 only | Iron Boots, Hover Boots |
+
+For example, set **D-pad up** to **Quick save**.
 
 </details>
 
@@ -388,13 +418,17 @@ On the RG DS Plus, for example, set **L3** to **Quick save** and **R2** to **Qui
 
 A save state lets you continue from the same point in the game.
 When you load a state, Okarina keeps your in-game saves.
-**Quick save** and **Quick load** always use **Quick**. They do not change the numbered slot selection.
+**Quick save** and **Quick load** always use **Quick**.
+These shortcuts do not change the numbered slot selection while you play.
+When you start the game again, Okarina selects the last slot you used to save or load a state.
+If this slot is empty, the selection starts at **Slot 1**.
 
 1. Press the **Anbernic key**.
 2. Select **Save state** or **Load state**.
 3. Select **Quick** or a slot from **1 to 99**.
    On the D-pad, press **Left** or **Right** to move one slot. Press **L** or **R** to move ten slots.
-   The top screen shows the picture and time for the slot if available.
+   Hold **Left** or **Right** to move through the slots.
+   The top screen shows the slot preview and local date and time, if available.
 4. To save or load, press **A** or tap the label of the selected row.
    If you tap a different row, the initial tap selects it. Tap the label again to save or load.
 
@@ -414,9 +448,12 @@ On BananaOS, Okarina can write to the memory card for seconds after you continue
 <details>
 <summary>Select a slot from the grid</summary>
 
-1. On the **Save state** or **Load state** row, press **X** or tap **all slots**.
-   An asterisk identifies a slot with a save state.
+1. On the **Save state** or **Load state** row, press **X** or tap **All slots**.
+   A green dot identifies each slot with a save state.
+   A short line identifies the last slot you used to save or load a state.
+   If this slot is empty or unknown, the line identifies the last save state.
 2. Select a slot with the D-pad and **A**, or tap the slot.
+   Hold a direction on the D-pad to move through the grid.
    To go back without a change, press **B**.
 3. On the selected row, press **A** to save or load.
 
@@ -448,10 +485,13 @@ While Okarina writes a state, one more request can wait.
 You cannot overwrite the same slot during the write.
 If Okarina cannot replace a state, you can load the state in the slot.
 
-1. Save your progress in the game.
-2. In the in-game menu, select **Quit game**.
-3. Press **A** again to confirm.
-4. **Keep the handheld on until the game closes.**
+**Keep the handheld on until the game closes.**
+
+| In-game menu | Instructions |
+| --- | --- |
+| **Save and quit** | Okarina always saves to **Quick**. If **Quick** contains a state, the menu shows its date and time. To replace it, select **Overwrite** at the prompt. The game closes only after Okarina saves the state. |
+| **Back to launcher** | This option is available only if you started the game from the Okarina launcher. Save in the game first. At the prompt, select **Return**. The launcher opens without the countdown. |
+| **Quit game** | Save in the game first. At the prompt, press **Right** and then **A**, or tap **Quit**. |
 
 Okarina cancels the request in the queue.
 It waits a maximum of 30 seconds for an in-game save or a save state in progress.
@@ -460,6 +500,17 @@ If you see an in-game save warning, examine your progress at the next start.
 ## Settings
 
 While you play, press the **Anbernic key** to open the in-game menu.
+Select **Settings** between **Load state** and **Save and quit**.
+The top screen shows the menu path.
+To save a picture of the two screens without the menu, select **Screenshot** below **Game Language**.
+To change the [shortcuts](#controls), select **Controls** below **Screenshot**.
+**Info** is between **Controls** and **Back**.
+
+| Page | To go back | Selected row |
+| --- | --- | --- |
+| **Controls** | Press **B** or select **Back**. | **Controls** in **Settings** |
+| **Info** | Press **B** or **A**, or tap the page. | **Info** in **Settings** |
+| **Settings** | Press **B** or select **Back**. | **Settings** in the in-game menu |
 
 ### Frame rate and resolution
 
@@ -496,10 +547,10 @@ Item icons, hearts and the large maps in the menu keep their 3DS graphics.
 For USA Rev 1 and EUR, Android uses the device language if it is available in the game.
 If it is not available, the game uses English. On BananaOS, the default is English for these versions.
 
-To change the game language in USA Rev 1 or EUR, use the in-game menu.
+For USA Rev 1 and EUR, you can change the game language in [**Settings**](#settings).
 
-1. Select the language in **Game language**.
-2. Start the game again. The launcher language does not change.
+1. On the **Game Language** row, select the language.
+2. Start the game again. The launcher and the in-game menu keep their language.
 
 ### Motion aiming
 

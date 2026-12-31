@@ -335,13 +335,16 @@ With `--interp-offer 1` or `--boots`, the guest reports an unavailable hook and 
 | Frame divider (lever 4) | `0x0041AF74`, `0x003FD3C4` | `--lever 4` | The game draws at each VBlank instead of each second one |
 | Full panel (lever 8) | `0x00478F30`, `0x00478FD8`, `0x0047905C` | `--lever 8` | The camera shows more of the scene above and below |
 | Picture in between (lever 1024) | `0x00416398` and four places in the draw `0x00418B88` | `--interp-offer 1` or `--lever 1024` | An optional extra picture per step in all three regions |
-| Boots on the d-pad | `0x0034D1F4` | `--boots <n>` when available | A d-pad press uses the Iron or Hover Boots; USA Rev 1 only |
+| Boots shortcuts | `0x0034D1F4` | `--boots <n>` when available | Use the Iron Boots or Hover Boots (USA Rev 1 only) |
 
 ### The boots on the d-pad
 
-This optional patch redirects a D-pad press through the game's item-use function.
+This optional patch sends a boots shortcut to the game's item-use function.
 The game still checks whether the player owns the item, whether the character can wear it and whether the current state permits it.
-The app supplies the mapping in `app_boots`. The [handler](../../runtime/hle/boots.cpp) reads the mapping on each press.
+The four low nibbles of `app_boots` give the D-pad mapping for left, right, up and down, in this sequence.
+For triggers and stick clicks, input bits 12 and 13 select Iron Boots and Hover Boots.
+The input service records these as `IRON` and `HOVER` and removes them before it writes the HID block.
+The [handler](../../runtime/hle/boots.cpp) has two HID updates to process each new press. It processes each press one time.
 Only the USA Rev 1 image has verified hook addresses. The other builds can continue without this feature.
 
 ### Poll yield

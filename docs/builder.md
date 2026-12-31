@@ -40,7 +40,7 @@ rom.cci  ─► romtool verif / elf / romfs-range ─► assets/game/code.elf   
    | Resolution | 2x, native, 1x (the window says 2x/3x, Panel, 3DS) | `native` = 2 / 1 / 0 |
    | 4:3 aspect ratio (the top picture on the whole panel, the HUD at 1:1 with it) | on, off | `lever` 24 / 0 |
    | Aim by motion | on, off; sensitivity; inverted | `gyro`, `gyrosens`, `gyroinvert` |
-   | Frame counter on R3 | off, on | `counter` |
+   | Frame counter at startup | off, on | `counter` |
    | Game language (if the version has it, else English) | the device's, English, French, German, Italian, Spanish | `lang` = 0 / 1-5 (cfg:u's byte) |
 
    `native` 2 and `lever` 24 mean the device's default to the app (`Settings.java`, `forStart`): 2x

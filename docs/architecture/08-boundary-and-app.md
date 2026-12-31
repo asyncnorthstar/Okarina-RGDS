@@ -111,7 +111,7 @@ version 13. When changing this interface, keep the following properties.
 | --- | --- | --- | --- |
 | control | both, word by word | both | run state, exit code, stop request, frame counters, wait timeout, timeout counters |
 | frame queue | guest process | app process | frame records with optional LIST references for live playback |
-| input | app process | guest process | the twelve buttons, the circle pad, touch, the latch, gyroscope angles, gravity |
+| input | app process | guest process | the twelve buttons, two boots shortcuts, the circle pad, touch, the latch, gyroscope angles, gravity |
 | audio ring | guest process | app process | mixed stereo PCM16 audio frames, 160 samples each, at 32728 samples in one second |
 | events | app process | guest process | HOME, SLEEP |
 | savestates | both | both | requests, answers and paths for [saving and loading](#save-and-load-over-the-boundary) |
@@ -364,19 +364,26 @@ The default bindings are as follows. The RG DS Plus has no R3.
 | Keys | Action |
 | --- | --- |
 | L2, R2 | Hold a touch on item slot I or II |
-| L3 | Quick save |
-| R3, where fitted | Toggle the frame counter |
+| L3 and R3 (if available) | Show or hide the frame counter |
 | D-pad up, down | View / Navi, Ocarina |
 | D-pad left, right | Toggle Iron Boots or Hover Boots respectively (USA Rev 1 only) |
 
-The Controls page lets each of L2, R2 and L3 choose off, item I or II, Ocarina, View / Navi,
-Quick save, Quick load or the frame counter. The last three act once per press. The app
-treats the stick clicks independently and passes SELECT to the game.
+**Controls** shows L2, R2, L3, R3 and the D-pad directions (up, down, left, right).
+These eight rows have the same options. The last two rows are **Stick dead zone** and **Back**.
+You can set each button to **Item slot I**, **Item slot II**, **Ocarina**, **View / Navi**,
+**Quick save**, **Quick load** or **Frame counter**.
+For the last three shortcuts, each press starts one operation.
+On USA Rev 1, each button can also operate the **Iron Boots** or **Hover Boots**.
+**Off** disables the shortcut.
+The app keeps the settings in `settings.txt`. If `r_three` is missing, R3 controls the frame counter.
+For compatibility, `pad_left` and `pad_right` keep values 1 and 2 for the Iron Boots and Hover Boots.
+Values 3 to 9 on these two keys have the same functions as values 1 to 7 on the other keys.
+The app sends SELECT to the game.
 
 The RG DS can report L2 and R2 as both trigger axes and keys. The app
 combines them into one press per trigger.
 
-D-pad up and down have the same touch choices and off. A mapped touch lands at the centre
+The app puts a mapped touch at the center
 of the chosen button on the bottom screen. The most recent held binding wins until released.
 A real finger takes priority over all bindings. These coordinates apply on other game
 screens too. Opening the port menu clears the touches until a fresh press.
@@ -393,26 +400,48 @@ On Android, `KEYCODE_F10` can move focus to the other display. The second
 window forwards keys and joystick events to the Activity, so either
 window can receive input.
 
+On Android and BananaOS, the in-game menu, submenus, messages and
+confirmation prompts use the launcher language.
+The available languages are English, German, French, Spanish and Italian.
+**Game Language** in **Settings** changes only the language of the game.
+The tables in this section use the English menu labels.
+
 The render thread stops consuming frames. The guest blocks when the frame
 queue fills. Sound pauses. Vulkan blends the menu over the last picture
-using textures that the CPU updates when the menu changes. The upper panel
-shows the time, battery and available previews. The lower panel shows
-the menu entries.
+using textures that the CPU updates when the menu changes. The two panels
+use the launcher's Geist type at [display resolution](12-vulkan.md#menu-canvas-allocations).
+The top screen shows the pause indicator, menu path, time, battery, available previews and messages.
+The bottom screen shows groups of actions, settings and system entries. The button guide changes immediately with the selection.
+
+The menu fades in on the two panels. After **Resume**, it fades out while the game runs.
+The maximum time for each transition is 100 ms. The compositor uses the menu textures. No new full-screen buffers are necessary.
+After the menu opens, only the bottom screen shows the selection animation.
+The **Settings**, **Controls** and **Info** pages move horizontally by a maximum of 18 layout pixels.
+The menu updates a value immediately. The new value moves up by a maximum of 6 layout pixels and changes to the accent color.
+Hold **Up** or **Down** to move through a list.
+On the **Save state** and **Load state** rows, hold **Left** or **Right** to move through the slots.
+In the grid, you can hold a direction to move through a row or column.
 
 | Entry | Action |
 | --- | --- |
 | Resume | Close the menu with A, B or the menu key |
 | Save state, Load state | Choose Quick or a numbered slot. Left and Right step by one, L and R by ten. X opens the grid |
-| Frames per Second | Select 30 or 60 FPS during play. The default is 60 FPS in all regions on Android and BananaOS |
-| Frame counter | Toggle the counter immediately |
-| Controls | Change the bindings and stick dead zone immediately |
-| Game language | Choose Auto or one of the game's languages for the next start |
-| Screenshot | Store both panels without the menu in `screenshots/` |
-| Info | Show the build, render sizes and run directory |
+| Settings | Open the [Settings](#settings) menu |
+| Save and quit | If Quick contains a state, show its date and time and the confirmation prompt. Close the game only after the guest saves to Quick |
+| Back to launcher | Show the confirmation prompt. Go back to the Okarina launcher without a save. Pause automatic start |
 | Quit game | Ask for confirmation and [stop the run](#quitting-during-a-save). Android removes the task from recents |
 
-The finger can slide between rows before release. On a value in angle
-brackets, the left half steps back and the right half steps forward.
+For **Quit game** and **Back to launcher**, the initial selection is **Cancel**.
+Press **Right** and then **A** to select **Quit** or **Return**.
+**Back to launcher** is available when the Okarina launcher starts the game.
+Android stops the run and scans the game folder again in the same activity.
+On BananaOS, the player returns status 42 after it releases the displays.
+`Okarina.sh` then starts the launcher with `--from-game`.
+The launcher keeps the **Automatic start** setting.
+
+The finger can move between rows before release. The menu uses the
+same panel coordinates for drawing and touch. For a value between
+arrows, tap the left half for the previous value or the right half for the next value.
 Tapping an unselected state row selects it. A second tap requests the
 action. Switching between play and the menu cancels the current touch
 and suppresses held buttons until release.
@@ -422,6 +451,19 @@ and centres the narrower panel with black margins. It holds one RGB row
 plus its filter byte and renames the temporary file after a successful close.
 
 ### Settings
+
+| Settings | Function |
+| --- | --- |
+| Frames per Second | Select 30 or 60 FPS for the top screen. The default is 60 FPS in all regions on Android and BananaOS |
+| Frame counter | Show or hide the counter immediately |
+| Game Language | Select Auto or a language for the next start |
+| Screenshot | Save a picture of the two screens without the menu in `screenshots/` |
+| Controls | Change the button shortcuts and the stick dead zone immediately |
+| Info | Show the build, render sizes and run directory |
+| Back | Go back to the Settings row in the in-game menu. B has the same function |
+
+In **Controls**, **B** and **Back** select the **Controls** row in **Settings**.
+To go back to the **Info** row in **Settings**, press **B** or **A**, or tap the **Info** page.
 
 The menu writes `settings.txt` in the run's folder. An absent `fps` line
 selects 60 FPS. An explicit `fps=30` or `fps=60` persists across starts.
@@ -521,9 +563,15 @@ stored addresses.
 ### Save and load over the boundary
 
 The menu lists [slots](../../app/jni/state_slot.h) under `states/quick` and
-`states/slot1` through `states/slot99`. It reads metadata for all slots
-and loads only the selected preview. Saving to an empty slot needs no
-confirmation. Loading or overwriting a slot requires confirmation with
+`states/slot1` through `states/slot99`. The grid identifies Quick with Q and each
+occupied slot with a dot. Empty slots have lower contrast.
+When the app completes a save or load without errors, it keeps the slot number in `<files>/last-slot`.
+The number for Quick is 0. At the next start, the app selects this slot if it contains a state.
+A short line in the grid identifies this slot. If the slot is empty or unknown, the app selects slot 1.
+The line then identifies the last save state, if available.
+The slot preview shows the local date and time.
+The grid reads metadata for all slots and loads only the selected preview.
+For an empty slot, no confirmation is necessary. Before a load or overwrite, the menu shows a prompt with
 **Cancel** selected by default. Quick shortcuts follow the same rules.
 The app rechecks the directory identity before dispatch and closes the
 menu so the guest can answer.
@@ -607,33 +655,60 @@ on Android and BananaOS. The host build converts the website's Cinzel
 wordmark and Geist letters into alpha masks. The installer can draw them
 before it unpacks the game or starts Vulkan. The upper screen uses the
 flight paths from the website to light the wordmark. The lower screen
-shows Play, Options and Back. Android uses the same row positions for
-touch input and text.
+shows Play, Continue (if available), Options and Exit.
+Android uses the same row positions for touch input and text.
+
+The top screen shows the free space on the selected volume in GiB, if available.
+If less than 1 GiB is available, the unit is MiB.
+The launcher and the in-game menu use local time (`HH:MM`).
+Dates use `YYYY-MM-DD` in English, `DD.MM.YYYY` in German and `DD/MM/YYYY` in French, Spanish and Italian.
+
+The start screen, **Options** and the in-game menu use the same [clock and battery data](../../app/jni/panel_status.h).
+If the battery level is available, the display shows the percentage.
+The value is red from 0% to 9% and orange from 10% to 19%.
+At 20% or more, the display uses the accent color during charging.
+
+In **Options**, lines identify groups of related actions.
+**Check for updates** is below **Check installation**.
+On BananaOS, **Uninstall** is the only row in the group above **Back**.
+A tab before an action label starts a group. A tab after the label adds a second line to the same touch target.
+For a destructive confirmation, the launcher puts two tabs before the second of two actions.
+The initial selection is the safe action. Only the selected destructive action is red.
 
 A triangle on the left side of the selected row points to the text.
-It moves in the same direction.
+When the selection changes, the triangle moves to the selected row in 100 ms.
 D-pad Up and Down move the selection between rows. Up on the top row
 selects the bottom row. Down on the bottom row selects the top row.
 A confirms the selection. On Android, you can also tap the row.
+In lists with five or more rows, hold **Up** or **Down** to move through the list.
+Arrows identify the values for **Game**, **Language** and **Automatic start**.
+**Left** selects the previous value. **Right** and **A** select the next value.
+The **Language** row shows the name of the selected language.
 
 To go back to the previous menu, press B or select **Back** and press A.
-On the start screen, B or **Back** closes the launcher.
+The triangle points to the row you selected.
+On the start screen, B or **Exit** closes the launcher.
 
 For **Last save**, the launcher compares file modification times in the
 [savedata folder](#where-saves-live) for the selected Android volume
 or BananaOS build. It uses only `saveNN.bin` files that contain data.
 It does not use save state timestamps.
 
-The start screen opens with **Play** selected. **SELECT** pauses the
-two-second countdown without a change of selection. **Up** and **Down**
-also pause the countdown. **Back** is the last row in **Options**.
-When you go back from **Options**, automatic start stays paused.
-On Android, this also cancels the selection of a replacement ROM.
+The start screen opens with **Play** selected. **Automatic start** is off by default.
+If it is on, a thin line shows the two-second countdown.
+**SELECT** pauses the countdown without a change of selection.
+**Up** and **Down** also pause the countdown. **Back** is the last row in **Options**.
+**Options** has no **Play** or **Continue** row. Go back to the start screen to start the game.
+Automatic start stays paused. On BananaOS, the start screen uses the game selected in **Options**.
+On Android, going back cancels the selection of a replacement ROM.
 
 If the launcher finds a slot directory, it shows **Continue**.
-[State selection](../../app/jni/resume.h) starts when the player selects **Continue**.
+The start screen shows the last slot with `guest.bin` and `renderer.bin`, if available.
+The launcher uses the modification time of the slot directory for the date and time.
+The [compatibility check](../../app/jni/resume.h) starts when the player selects **Continue**.
 The launcher first examines the slot that changed last.
 It uses the guest for the device and the selected display resolution.
+The last compatible state can be in a different slot.
 Before a load, the launcher examines the same slot again.
 If the state is not compatible, the player can select **Play** or **Back**.
 See [Save states](../savestate.md#in-the-app-appjniappcpp-appjnimenuh).
@@ -705,8 +780,9 @@ the extension. A missing icon or a write error does not block play.
 The script keeps the selected file name in `launcher-game`.
 If **Automatic start** is on and the installed game is available,
 the launcher starts the countdown.
-**Play** starts the game immediately. **Back** on the start screen goes
-to the shelf. In **Options**, **Language** changes the launcher language.
+**Play** starts the game immediately. **Exit** on the start screen goes
+to the shelf. In **Options**, **Language** changes the language of the launcher
+and the [in-game menu](#the-menu).
 The **Uninstall** prompt starts on **Back**. To remove the installed
 program and launcher preferences, select **Uninstall** again and press A.
 The build directories and saves remain. Removing the shelf entry also

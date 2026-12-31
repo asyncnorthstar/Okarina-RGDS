@@ -62,7 +62,8 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   continues after the update.
 - **Check the physical SELECT key.** The [launcher tests on 2026-12-30](experiments/08-boundary-and-app.md#launcher-controls-and-warm-starts)
   covered simulated input, the save time and the automatic start setting.
-  Repeat on the RG DS with BananaOS. Check that **Play** stays selected
+  Do the same test on the RG DS with BananaOS. Make sure that the launcher waits for input by default.
+  Set **Automatic start** to **On**. Make sure that **Play** stays selected
   when you press **SELECT** during the countdown.
 - **Check the physical launcher buttons and the smaller panels.** On the
   Plus the countdown took 2.01 s with the input device open and 2.11 s
@@ -156,12 +157,26 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   Measure the RG DDS separately.
   Refresh the [automated P5 report](open-points-history.md#2-first-start), which
   still quotes an older build. The maintainer already accepted P5 manually.
-- **Check controls in play.** The menu and both evdev tests passed with simulated
-  input on the RG DS Plus. Check D-pad up (View / Navi) and down (Ocarina) in
+- **Controls during play.** Simulated input on the RG DS Plus gave the correct results
+  for the previous menu and the two evdev tests. Host tests include the [Nachtlicht menu](architecture/08-boundary-and-app.md#the-menu)
+  at all three bottom panel resolutions. Examine the text, touch targets and slot
+  previews on the two BananaOS handhelds. Measure available memory before you open
+  the menu, while it is open and after you close it.
+  Press D-pad up (View / Navi) and down (Ocarina) in
   play, on the file screen and in the inventory. Equip and remove both pairs of
-  boots. Change the [button mappings](open-points-history.md#21-button-mappings)
-  for L2, R2 and L3. Try Quick save and Quick load, cancel an overwrite, then
-  confirm a load by touch. Check the same prompts on Android.
+  boots. With the default settings, press L3 to show the frame counter.
+  Press L3 again to hide it. If R3 is available, do the same test with R3.
+  Change the [button mappings](architecture/08-boundary-and-app.md#keys-of-the-port)
+  for L2, R2, L3, R3 and all four D-pad directions. Use **Quick save** and cancel an overwrite.
+  Use **Quick load** and tap **Load**. Examine the same prompts on Android.
+  With a test save, use **Save and quit** with **Quick** empty and with a state in **Quick**.
+  Make sure that **Back to launcher** pauses automatic start and that you can start the game again.
+  Make sure that a second press of **A** cancels **Quit game**. Select **Screenshot** in **Settings**.
+  Examine the menu path, the last slot marker and the transition back to play.
+  Compare the slot and time below **Continue** with the state after the compatibility check.
+  Load a previous state. Start the game again. Examine the selection and the date and time for **Quick**
+  on the **Save and quit** row. Hold the D-pad in **Controls** and the slot grid.
+  When you go back to **Options**, examine the selection. Compare the clock and battery colors in the two menus.
   Listen for sounds that end early after the
   [voice buffer fix](open-points-history.md#20-voice-buffers) on the Plus and RG DS.
 
@@ -189,7 +204,8 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
 
 - **Check the new launcher controls on RG DS and RG DDS.** The APK builds
   and host tests cover selection, confirmation and B. On each device,
-  check the moving arrow, Up and Down, A and touch. During the game check,
+  use Up, Down, A and touch. Examine the arrow movement. Make sure that the launcher
+  waits for input by default. Set **Automatic start** to **On**. During the game check,
   tap **Cancel** below the progress bar. Use B to go from
   Storage to Options and then to the start screen. Check that Back is
   last in Options and that both ways back keep automatic start paused.
@@ -248,6 +264,10 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   The six SHA-256 values did not change.
   We changed seven bytes in a copy of `romfs.bin` without a change in file size.
   The launcher showed the repair menu.
+  In the [host gesture test](../tests/app/LauncherTest.java), a finger moved off the
+  panel before release. This started the replacement. The launcher cancels the gesture
+  if the finger moves out of the row or panel. Do the same test on the
+  handheld with a ROM from the folder and a file from **Choose ROM**.
   Do these tests on RG DDS and with an SD card on each handheld.
   Make sure that the installation on the other volume does not change.
 
@@ -270,7 +290,8 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
 
 - **Check both Vulkan swapchains on hardware.** The new presentation path has
   build and host simulation coverage only. On RG DS and RG DDS check orientation,
-  menu overlays, pause and resume, and frame pacing on both displays. Record
+  the Nachtlicht menu at panel resolution, pause and resume, and frame pacing
+  on the two displays. Examine the touch targets after a resize. Record
   whether the counter uses display timing or counts submissions.
 
 - **Test the standalone Okarina.apk on both handhelds.** On 2026-12-26
