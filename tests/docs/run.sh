@@ -59,6 +59,12 @@ else
   echo "FAIL: preflight CPU limits"; fail=1
 fi
 
+if python3 tests/docs/sanitizer-probe.py; then
+  echo "ok:   PICA distinguishes an unavailable sanitizer from a runtime failure"
+else
+  echo "FAIL: PICA sanitizer probe"; fail=1
+fi
+
 # HLE status lives at the handler: every SVC() line of runtime/hle/svc_list.inc ends
 # with its status, every service srv: hands out has one `// HLE-STATUS [<name>]` line, and every
 # kernel call of docs/hle-services.md is in svc_list.inc. tools/hle-status.py prints the table.

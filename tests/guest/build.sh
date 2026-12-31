@@ -9,9 +9,15 @@
 #   f_*.c                C programs that never end by themselves: --frames must end them (exit 4)
 #   b_*.c                f_ programs that need the boundary's input block: tests/run.sh runs them
 #                        only under tests/boundary/t_input
-# Usage: sh tests/guest/build.sh <out-dir>
+# Usage: sh tests/guest/build.sh <out-dir> [--apk|--save-quit]
 set -eu
 OUT=$(mkdir -p "${1:?usage: build.sh <out-dir>}" && cd "$1" && pwd)
+case ${2:-} in
+  "") single= ;;
+  --apk) single=f_boundary_draw.c ;;
+  --save-quit) single=f_fs_save_go.c ;;
+  *) echo "unknown guest fixture selection: $2" >&2; exit 2 ;;
+esac
 cd "$(dirname "$0")"
 NDK=${ANDROID_NDK:-$HOME/Tools/android-sdk/ndk/27.2.12479018}
 CC=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang
@@ -20,13 +26,15 @@ LINK="-nostdlib -static -fuse-ld=lld -Wl,-Ttext=0x100000,-n,--build-id=none"
 asm() {  # <source.s> <out-name> <stack-size> [assembler flag]
   $CC $TARGET $LINK -Wl,-z,stack-size="$3" ${4:+"$4"} -o "$OUT/$2.elf" "$1"
 }
-asm smoke.s smoke 0x4000
-asm stop.s stop 0x4000
-asm smoke.s smoke-nostack 0     # the same program without a stack size: the loader must refuse it
-asm panel.s panel 0x4000        # --lever 8's three sites (runtime/guest/main.cpp panel_patch)
-# The same at the EUR and JPN rows' sites (runtime/guest/title.cpp: USA's +32 and -40).
-asm panel.s panel-eur 0x4000 -Wa,-defsym,PANEL_SHIFT=32
-asm panel.s panel-jpn 0x4000 -Wa,-defsym,PANEL_SHIFT=-40
+if [ "${2:-}" != --apk ]; then asm smoke.s smoke 0x4000; fi
+if [ -z "$single" ]; then
+  asm stop.s stop 0x4000
+  asm smoke.s smoke-nostack 0     # the loader must refuse a program without a stack size
+  asm panel.s panel 0x4000
+  # The same at the EUR and JPN rows' sites (runtime/guest/title.cpp: USA's +32 and -40).
+  asm panel.s panel-eur 0x4000 -Wa,-defsym,PANEL_SHIFT=32
+  asm panel.s panel-jpn 0x4000 -Wa,-defsym,PANEL_SHIFT=-40
+fi
 # The C programs are independent of each other: one compile each, as many at once as
 # tools/jobs.sh says (one after the other they were ~30 s of the guest area, the fixture stage's floor).
 # rt.s first: its _start must be the first bytes of .text, at the entry address.
@@ -37,11 +45,18 @@ CFLAGS="-O1 -ffreestanding -fno-builtin -Wall -Wextra -Werror"
 OBJ=$OUT/obj
 mkdir -p "$OBJ"
 "$CC" $TARGET -c rt.s -o "$OBJ/rt.o"
-for src in rt_mem.c interp.c boots.c; do
+set -- rt_mem.c
+if [ -z "$single" ]; then set -- "$@" interp.c boots.c; fi
+for src do
   sh ../../tools/compile.sh "$CC" $TARGET $CFLAGS -c "$src" -o "$OBJ/${src%.c}.o"
 done
 export CC TARGET LINK OUT CFLAGS OBJ
-for src in t_*.c s_*.c x_*.c c_*.c f_*.c b_*.c; do
+set -- t_*.c s_*.c x_*.c c_*.c f_*.c b_*.c
+if [ -n "$single" ]; then
+  [ -f "$single" ] || { echo "missing guest fixture: $single" >&2; exit 1; }
+  set -- "$single"
+fi
+for src do
   [ -e "$src" ] && printf '%s\n' "$src"
 done | xargs -P "$(sh ../../tools/jobs.sh)" -n 1 sh -c '
   src=$1
@@ -50,6 +65,11 @@ done | xargs -P "$(sh ../../tools/jobs.sh)" -n 1 sh -c '
   exec "$CC" $TARGET $LINK -Wl,-N $extra -Wl,-z,stack-size=0x4000 \
     -o "$OUT/${src%.c}.elf" "$OBJ/rt.o" "$OBJ/${src%.c}.o" "$OBJ/rt_mem.o"
 ' sh
+if [ -n "$single" ]; then
+  test -s "$OUT/${single%.c}.elf"
+  echo "GUEST FIXTURES: PASS $OUT"
+  exit 0
+fi
 # t_poll_yield with its loop at the EUR and JPN rows' poll sites (runtime/guest/title.cpp: the
 # resume 0x004946F8 and 0x004946B0, the branch 0x50C on as in USA's).
 for row in eur:0x4946f8 jpn:0x4946b0; do

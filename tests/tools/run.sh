@@ -38,9 +38,6 @@ bgstart play-save python3 tests/tools/play-save-check.py
 bgstart boss python3 tests/tools/boss-check.py "$FIX/boss"
 bgstart material-sweep python3 tests/tools/material-sweep-check.py "$FIX/material-sweep"
 bgstart ctxb-decode python3 tests/tools/ctxb-decode-check.py "$FIX/ctxb-decode"
-bgstart site-render python3 tests/tools/site-render-check.py "$FIX/site-render"
-bgstart site-release-json python3 tests/tools/site-release-json-check.py "$FIX/site-release-json"
-
 
 sh tests/tools/guard-repo-check.sh
 
@@ -67,14 +64,30 @@ ta_case "$ALLA" "tools/test-areas.sh"
 ta_case "$ALLA" "CMakeLists.txt"
 ta_case "docs" "docs/development.md" "AGENTS.md"
 ta_case "docs" ""
-ta_case "docs tools" "README.md"
-ta_case "docs tools" "site/index.html"
-ta_case "docs app tools" "site/fonts/cinzel-700-latin.woff2"
-ta_case "docs app builder-apk tools" "site/fonts/OFL-geist.txt"
+ta_case "docs site" "README.md"
+ta_case "docs site" "tests/site/run.sh"
+ta_case "docs site" "tests/tools/site-render-check.py" "tests/tools/site-release-json-check.py"
+ta_case "docs site app-android" "app/src/dev/okarina/app/Launcher.java" "README.md"
+ta_case "docs app-launcher" "tests/app/LauncherTest.java" "tests/app/check-launcher.sh"
+ta_case "docs app-android" "tests/app/LauncherTest.java" "app/src/dev/okarina/app/Launcher.java"
+ta_case "docs app-linux-build" "tools/linux/vulkan/game-build.sh" "tools/linux/build.sh"
+ta_case "docs app-android app-linux-build" "tools/linux/vulkan/release.sh" "app/build.sh"
+ta_case "docs app" "tools/linux/build.sh" "tests/app/LauncherTest.java" "tests/app/run.sh" "app/build.sh"
+ta_case "docs guest guest64 boundary" "tests/boundary/t_input.cpp"
+ta_case "$ALLA" "tests/app/t_app.cpp" "app/build.sh" "CMakeLists.txt"
+ta_case "$ALLA" "CMakeLists.txt" "tests/app/t_app.cpp" "app/build.sh"
+ta_case "docs site" "site/index.html"
+ta_case "docs app tools site" "site/fonts/cinzel-700-latin.woff2"
+ta_case "docs app builder-apk tools site" "site/fonts/OFL-geist.txt"
 ta_case "docs app" "tools/launcher-fonts.cpp" "tools/launcher-fonts.sh"
-ta_case "docs tools" "tools/site-render.py" "tools/site-release-json.py"
+ta_case "docs site" "tools/site-render.py" "tools/site-release-json.py"
 ta_case "docs tools" "tests/rom/run.sh"
+ta_case "docs tools" "tests/rom/lib.sh"
 ta_case "docs tools" "tests/rom/checks/state-same-frames.sh"
+ta_case "docs tools" "tools/state-same.sh"
+for check in state-same state-same-menu save-kill record-replay title-screens shader-list; do
+  ta_case "docs tools" "tests/rom/checks/$check.sh"
+done
 ta_case "docs app guest tools" "docs/input/load-file1.input"
 ta_case "docs guest guest64" "runtime/hle/svc.cpp"
 ta_case "docs app guest guest64" "runtime/guest/title.cpp"
@@ -88,7 +101,7 @@ ta_case "docs guest guest64 tools" "tests/guest/vblank_test.h"
 ta_case "docs guest guest64 tools" "runtime/guest/main.cpp"
 ta_case "pica docs guest guest64" "tests/capture-check.py"
 ta_case "docs guest guest64" "tests/guest/t_threads_other.c"
-ta_case "docs guest" "tools/save-kill.sh"
+ta_case "docs guest tools" "tools/save-kill.sh"
 ta_case "docs tools" "tools/device-suite.sh" "tools/device-runall.sh"
 ta_case "docs tools" "tools/linux-measure.sh" "tools/linux-state.py" "tools/device-measure.sh"
 ta_case "docs tools" "tools/device-profile.sh" "tools/device-profile.py"
@@ -109,10 +122,16 @@ ta_case "pica docs app guest tools" "tools/linux/vulkan/play-glsl.h"
 ta_case "pica docs app guest tools" "tools/linux/vulkan/panel-size.h"
 ta_case "pica docs app guest tools" "tools/linux/vulkan/scene.h"
 ta_case "docs app" "tools/linux/package.sh"
-ta_case "docs app tools" "tools/linux/package.sh" "site/index.html"
+ta_case "docs app site" "tools/linux/package.sh" "site/index.html"
 ta_case "docs app tools" "tools/recording.sh"
 ta_case "docs app tools" "tests/tools/vulkan-offscreen.h"
-ta_case "docs app guest" "app/jni/app.cpp"
+ta_case "docs app app-save-quit" "app/jni/app.cpp"
+ta_case "docs app app-save-quit" "app/jni/app_android.cpp"
+ta_case "docs app app-save-quit" "app/jni/menu.h"
+ta_case "docs guest guest64 tools" "tests/guest/state-chain.sh"
+ta_case "pica docs tools" "tests/pica/jobs.sh"
+ta_case "docs app guest guest64" "tests/app/t_app.cpp" "runtime/hle/svc.cpp"
+ta_case "romtool pica docs app builder builder-apk guest tools" "romtool/src/sha256.h"
 ta_case "docs tools" "tools/material-sweep.py" "tools/material-judge.cpp"
 ta_case "romtool docs app builder builder-apk" "romtool/src/romtool.cpp"
 ta_case "romtool docs app builder builder-apk" "romtool/src/romcore.h"
@@ -120,7 +139,7 @@ ta_case "romtool pica docs app builder builder-apk tools" "romtool/src/romtool.c
 ta_case "romtool docs app builder builder-apk" "tests/fixtures/make_fixture.py"
 ta_case "romtool docs app builder builder-apk" "builder/oot3d_builder/rom.py"
 ta_case "docs app builder builder-apk" "builder/oot3d_builder/gui.py"
-ta_case "docs app builder-apk" "app/src/dev/okarina/app/SharedFolder.java"
+ta_case "docs builder-apk app-android" "app/src/dev/okarina/app/SharedFolder.java"
 ta_case "docs app builder-apk" "builder-apk/app/src/dev/okarina/app/BuilderScreen.java"
 ta_case "docs app builder-apk" "LICENSE"
 ta_case "docs app builder builder-apk" "builder/oot3d_builder/sign.py" "tests/builder/run.sh"
@@ -230,7 +249,7 @@ fi
 printf 'docs/development.md\n' >"$FIX/fast-docs.paths"
 expect 0 "preflight --fast over a docs-only change" env FAST_PATHS="$FIX/fast-docs.paths" sh tools/preflight.sh --fast
 case "$LAST_OUT" in
-  *"ok:   fixture tests, areas: docs"*"time  fast stage: "*"PREFLIGHT: PASS (skipped: test areas romtool pica app builder builder-apk guest guest64 boundary tools;"*"the full stage's APK and ROM stage"*)
+  *"ok:   fixture tests, areas: docs"*"time  fast stage: "*"PREFLIGHT: PASS (skipped: test areas romtool pica app builder builder-apk guest guest64 boundary tools site;"*"the full stage's APK and ROM stage"*)
     echo "ok:   the fast stage runs the mapped areas and names the rest as not run" ;;
   *) echo "FAIL: preflight --fast over a docs-only change:"; printf '%s\n' "$LAST_OUT" | grep -v '^ok:' | sed 's/^/      /'; fail=1 ;;
 esac
@@ -290,6 +309,15 @@ fi
 
 expect 0 "state-same-frames runs each region's routes and rejects incomplete results" python3 tests/tools/state-same-frames-check.py
 [ "$LAST_OUT" = "STATE-SAME-FRAMES CHECK: PASS" ] || { echo "FAIL: missing state-same-frames check verdict"; fail=1; }
+
+expect 0 "state comparisons require complete sound and successful guest checks" python3 tests/tools/state-same-check.py
+[ "$LAST_OUT" = "STATE-SAME CHECK: PASS" ] || { echo "FAIL: missing state-same check verdict"; fail=1; }
+
+expect 0 "save interruptions check startup, recovery and reader exits" python3 tests/tools/save-kill-check.py
+[ "$LAST_OUT" = "SAVE-KILL CHECK: PASS" ] || { echo "FAIL: missing save-kill check verdict"; fail=1; }
+
+expect 0 "ROM replays, screen records and shader counts reject incomplete evidence" python3 tests/tools/rom-verdict-check.py
+[ "$LAST_OUT" = "ROM VERDICT CHECK: PASS" ] || { echo "FAIL: missing ROM verdict check verdict"; fail=1; }
 
 # (6) The picture comparison (tools/route-compare.sh), on synthetic images only:
 # no ROM, no build/reference; Python's standard library only, so it always runs.
@@ -1003,22 +1031,6 @@ if bgwait ctxb-decode &&
   echo "ok:   tools/ctxb-decode: $(tail -n 1 "$FIX/ctxb-decode.txt" | sed 's/.*PASS //')"
 else
   echo "FAIL: the ctxb decode check:"; sed 's/^/      /' "$FIX/ctxb-decode.txt" | tail -n 12; fail=1
-fi
-
-# tools/site-render.py (the download page): a good release fills every value of
-# site/index.html; a bad fact or a left-over sample value stops the render with nothing written.
-if bgwait site-render; then
-  cat "$FIX/site-render.txt"
-else
-  echo "FAIL: tests/tools/site-render-check.py:"; sed 's/^/      /' "$FIX/site-render.txt" | tail -n 12; fail=1
-fi
-
-# tools/site-release-json.py (the Pages workflow): the newest published release's APK gives the
-# page's file, size and hash; a missing or ambiguous fact stops with nothing written.
-if bgwait site-release-json; then
-  cat "$FIX/site-release-json.txt"
-else
-  echo "FAIL: tests/tools/site-release-json-check.py:"; sed 's/^/      /' "$FIX/site-release-json.txt" | tail -n 12; fail=1
 fi
 
 if "${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -Itools/linux/vulkan -Iruntime/pica \

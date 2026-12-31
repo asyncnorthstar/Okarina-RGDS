@@ -8,6 +8,17 @@ if [ "${1:-}" != --workers ]; then
 fi
 . "$(dirname "$0")/../lib.sh"
 
+# Standalone runs need the same check as preflight before starting any jobs.
+if ! sanitizer=$(sh tests/pica/sanitizer-probe.sh); then
+  fail=1
+  area_done pica
+fi
+case "$sanitizer" in
+  "ok:   PICA sanitizer runtime") run_sanitizers=1 ;;
+  "skip  pica sanitizer run: "?*) run_sanitizers=0 ;;
+  *) echo "FAIL: unexpected sanitizer probe result [$sanitizer]"; fail=1; area_done pica ;;
+esac
+
 # Prefer Mesa's CPU driver for reproducible headless draws. Respect an explicit ICD.
 if [ -z "${VK_DRIVER_FILES:-}${VK_ICD_FILENAMES:-}" ]; then
   for driver in "/usr/share/vulkan/icd.d/lvp_icd.$(uname -m).json" /usr/share/vulkan/icd.d/lvp_icd.json; do
@@ -724,7 +735,7 @@ fi
 exit "$fail" ) >"$J/tail-lint.out" 2>&1 &
 pj_track tail-lint "$!"
 ( fail=0  # job asan
-if echo 'int main() { return 0; }' | c++ -x c++ -fsanitize=address,undefined - -o "$FIX/asan-probe" >/dev/null 2>&1; then
+if [ "$run_sanitizers" = 1 ]; then
   # Start with an empty output tree. Only compiler outputs can come from ccache.
   rm -rf "$FIX/asan"; mkdir -p "$FIX/asan/obj"; nsan=0; bsan=""
   # runtime/pica/replay/shaderlist.cpp reads RomFS bytes: t_shaderlist runs it
@@ -761,7 +772,7 @@ if echo 'int main() { return 0; }' | c++ -x c++ -fsanitize=address,undefined - -
     echo "FAIL: pica tests under the sanitizers:$bsan"; fail=1
   fi
 else
-  echo "skip  pica sanitizer run: this compiler has no -fsanitize=address,undefined runtime"
+  echo "$sanitizer"
 fi
 # --- End of host checks ---------------------------------------------------------------
 # --- Regression checks ---------------------------

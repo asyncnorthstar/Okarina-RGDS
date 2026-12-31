@@ -5,13 +5,14 @@
 # boundary: the three runs under pica-live as the app runs the guest, the save asking it for the
 # renderer's part, the loaded run's pictures (a digest of both screens per frame) the
 # uninterrupted run's from frame N on. The title route at 30 and the sword route at 4000 (after
-# the first save file and five anchors, the circle pad in motion), as tests/rom/checks/state-same.sh.
+# the first save file and five anchors, during the opening), as tests/rom/checks/state-same.sh.
 # expect: state-same-frames: title 30/60 capture SAME, title 30/60 boundary SAME, sword 4000/4600 capture SAME, sword 4000/4600 boundary SAME
 # expect-eur: state-same-frames: title 30/60 capture SAME, title 30/60 boundary SAME
 # expect-jpn: state-same-frames: title 30/60 capture SAME, title 30/60 boundary SAME
 # Other regions: docs/input/sword.input is a frame-timed recording of the USA title, so
 # the sword case runs for USA only; the title route has no input and runs in every region.
 set -eu
+. tests/rom/lib.sh
 build=$(dirname "$(dirname "$GUEST")")
 out=
 
@@ -21,15 +22,9 @@ run_mode() {
 }
 
 check_mode() {
-  mode=$1 rc=$2 count=$((m - n + 1))
-  last=$(tail -n 1 "$OUT/$r-$n-$mode.txt")
-  records=
-  [ "$mode" != capture ] || records=", $count frame records equal"
-  case "$rc:$last" in
-    "0:STATE: SAME $r $mode saved at $n, loaded to $m: $m GX fingerprints, "*"$records, $count pictures from frame $n equal")
-      out="$out${out:+, }$r $n/$m $mode SAME" ;;
-    *) echo "$r $n/$m $mode (exit $rc): $last"; exit 1 ;;
-  esac
+  mode=$1
+  state_result "$OUT/$r-$n-$mode.txt" "$2" "$r" "$n" "$m" "$mode"
+  out="$out${out:+, }$r $n/$m $mode SAME"
   rm -rf "$OUT/$r-$n-$mode"
 }
 

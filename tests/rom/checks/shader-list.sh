@@ -1,14 +1,13 @@
-# The program list of ROADMAP item 141 (runtime/pica/replay/shaderlist.h, tools/shader-list.cpp)
+# The program list (runtime/pica/replay/shaderlist.h, tools/shader-list.cpp)
 # on the real RomFS. Facts the ROM shows, each failing when the C++ decode or the list is wrong:
 #   words  the C++ walk and decode give every row's register words exactly as
 #          tools/material-sweep.py does (both variants, the same order, byte for byte): 22346
 #          variants of 11173 materials, none UNDECODED;
 #   N      1048 programs: spike S29's 1032 (516 with the fog off and the same 516 with it on, the
 #          override variants included), 2 (one combiner, fog off and on) of the six materials
-#          whose blend equations stopped before ROADMAP item 137, 14 (fog off and on) of lit
-#          materials that read the lighting's secondary colour, which stopped at it before ROADMAP
-#          item 136's slice 2 (the count measured, its split not); the 4 count programs of
-#          zero_factor() materials (the sweep's MAYBE) are gone since round 238, sources 1 and
+#          whose blend equations previously stopped, 14 (fog off and on) of lit
+#          materials that read the lighting's secondary colour (the count measured, its split
+#          not); the 4 count programs of zero_factor() materials (the sweep's MAYBE) are gone, sources 1 and
 #          2 with lighting off being (0, 0, 0, 0) (1052 before; the total measured, its split
 #          not);
 #   map    a 300-frame --capture of the real program: at every draw the output map and the vertex
@@ -60,9 +59,19 @@ rc=0
 cap=$("$BUILD/shader-list" "$ROM" --capture "$OUT/cap") || rc=$?
 # A miss line names register words of the game's material: only its frame and draw are printed.
 echo "$cap" | sed 's/^\(miss [0-9a-f]* frame [0-9]* draw [0-9]*\) .*/\1/'
-draws=$(echo "$cap" | sed -n 's/.* draws \([0-9]*\);.*/\1/p')
-[ "$rc" -eq 0 ] && [ "${draws:-0}" -gt 0 ] || { echo "the capture check: exit $rc"; exit 1; }
-frames=$(echo "$cap" | sed -n 's/^capture: frames \([0-9]*\) .*/\1/p')
+# Frame zero is recorded too. A STOP or an empty walk can still exit 0.
+capture_counts() {
+  printf '%s\n' "$1" | awk '
+    /^pica: STOP/ { bad=1 }
+    /^capture:/ {
+      if ($0 !~ /^capture: frames 301 draws [1-9][0-9]*; /) bad=1
+      n++; frames=$3; draws=$5
+    }
+    END { if (bad || n != 1) exit 1; print frames, draws+0 }'
+}
+[ "$rc" -eq 0 ] && counts=$(capture_counts "$cap") ||
+  { echo "the capture check: exit $rc, expected 301 frames with draws and no STOP"; exit 1; }
+frames=${counts% *}
 # The code's materials: the list with code.elf, and the same capture held against it.
 "$BUILD/shader-list" "$ROM" --code "$ELF" >"$OUT/code.txt"
 code=$(grep '^code: ' "$OUT/code.txt")
@@ -79,8 +88,10 @@ echo "$capc" | sed 's/^\(miss [0-9a-f]* frame [0-9]* draw [0-9]*\) .*/\1/'
 miss=$(echo "$cap" | grep -c '^miss ' || true)
 missc=$(echo "$capc" | grep -c '^miss ' || true)
 title=$(echo "$cap" | grep '^miss ' | grep -c ' draw 5606 ' || true)
-[ "$rc" -eq 0 ] && [ "$miss" -eq 1 ] && [ "$title" -eq 1 ] && [ "$missc" -eq 0 ] ||
-  { echo "the capture with code.elf: exit $rc, misses $miss without (the title's: $title), $missc with"; exit 1; }
+[ "$rc" -eq 0 ] && counts_c=$(capture_counts "$capc") && [ "$counts_c" = "$counts" ] ||
+  { echo "the capture with code.elf: exit $rc, expected $frames frames and ${counts#* } draws with no STOP"; exit 1; }
+[ "$miss" -eq 1 ] && [ "$title" -eq 1 ] && [ "$missc" -eq 0 ] ||
+  { echo "the capture with code.elf: misses $miss without (the title's: $title), $missc with"; exit 1; }
 python3 - "$BUILD/shader-list" "$ROM" "$ELF" "$OUT/code.txt" <<'PYTHON'
 import subprocess
 import sys

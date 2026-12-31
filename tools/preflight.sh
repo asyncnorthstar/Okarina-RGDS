@@ -49,6 +49,7 @@ report_time() { say "time  $MODE stage: $(( $(date +%s) - t_stage )) s (${times#
 failed() { report_time; say "PREFLIGHT: FAIL"; exit 1; }
 
 # An empty diff selects docs. A failed diff must never look like an empty one.
+pica=1
 if [ "$MODE" = fast ]; then
   if [ -n "${FAST_PATHS:-}" ]; then
     cat -- "$FAST_PATHS" >"$tmp/paths" || die "cannot read FAST_PATHS ($FAST_PATHS)"
@@ -58,6 +59,7 @@ if [ "$MODE" = fast ]; then
   areas=$(sh tools/test-areas.sh <"$tmp/paths") || die "cannot select test areas"
   all=$(sh tools/test-areas.sh --all) || die "cannot list test areas"
   case " $areas " in *" docs "*) ;; *) die "test selection omitted docs" ;; esac
+  case " $areas " in *" pica "*) ;; *) pica=0 ;; esac
   [ -n "$all" ] || die "empty test area list"
 fi
 
@@ -105,9 +107,23 @@ gate() { # <label> <expected final line> <command...>
   gate_eval "$tmp/gate" "$label" "$want" "$code"
 }
 
-# Build before testing. A failed build can leave stale executables in the build tree.
 command -v cmake >/dev/null 2>&1 || die "cmake is not installed"
 jobs=$(sh tools/jobs.sh) || die "cannot determine build parallelism"
+
+# Detect a broken runtime before spending time on the build, APK or ROM.
+# The PICA area reports the skip when the compiler lacks sanitizer support.
+if [ "$pica" = 1 ]; then
+  probe_start=$(date +%s)
+  probe_code=0
+  probe=$(sh tests/pica/sanitizer-probe.sh) || probe_code=$?
+  times=", sanitizer probe $(( $(date +%s) - probe_start )) s"
+  case "$probe_code:$probe" in
+    "0:ok:   PICA sanitizer runtime"|"0:skip  pica sanitizer run: "?*) ;;
+    *) say "FAIL: PICA sanitizer probe (exit $probe_code, result: ${probe:-none})"; failed ;;
+  esac
+fi
+
+# Build before testing. A failed build can leave stale executables in the build tree.
 build_start=$(date +%s)
 build() {
   if [ ! -f "$BUILD/CMakeCache.txt" ]; then
@@ -116,10 +132,10 @@ build() {
   cmake --build "$BUILD" --parallel "$jobs"
 }
 build_code=0
-# Lock only the build. The tools area starts its own docs-only preflight.
 mkdir -p "$BUILD" build || die "cannot create build directories"
+# Lock only the build. The tools area starts its own docs-only preflight.
 ( flock 9 && build ) 9>"$BUILD/.preflight.lock" >"$tmp/build" 2>&1 || build_code=$?
-times=", build $(( $(date +%s) - build_start )) s"
+times="$times, build $(( $(date +%s) - build_start )) s"
 if [ "$build_code" -ne 0 ]; then
   say "FAIL: build ($BUILD)"
   sed 's/^/      /' "$tmp/build"
@@ -140,6 +156,19 @@ elif [ ! -x "$BUILD/guest/guest" ]; then
   failed
 fi
 say "ok:   build ($BUILD)"
+
+# Only the host renderer reads these. A compiler or library update must
+# invalidate warm entries even when the GLSL source has not changed.
+cache_setting=${PREFLIGHT_SHADER_CACHE:-}
+unset PREFLIGHT_SHADER_CACHE PREFLIGHT_GLSLANG_ID
+if [ "$pica" = 1 ] && [ -z "${CI:-}" ] && [ "$cache_setting" != 0 ]; then
+  if compiler=$(python3 tools/preflight-shaders.py "$BUILD") && [ -n "$compiler" ] &&
+     mkdir -p "$BUILD/preflight-shaders" && cache_dir=$(CDPATH= cd "$BUILD/preflight-shaders" && pwd -P); then
+    export PREFLIGHT_SHADER_CACHE="$cache_dir" PREFLIGHT_GLSLANG_ID="$compiler"
+  else
+    say "warning: continuing without a shader cache" >&2
+  fi
+fi
 
 # The APK and ROM stage run alongside the fixtures. The APK and template
 # builds share build/android-shaderc even with different output directories.

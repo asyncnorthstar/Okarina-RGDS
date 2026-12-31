@@ -1,42 +1,165 @@
 #!/bin/sh
-# tests/app: the app's host tests (app/jni over the stand-ins of tests/app/fake.h; app/push-game.sh).
-# Run by tests/run.sh, or alone: sh tests/app/run.sh
+# sh tests/app/run.sh runs the complete app area. The fast driver can also
+# select an individual build, Java checks or the guest's save-on-quit test.
 . "$(dirname "$0")/../lib.sh"
 
-# --- round 092 (ROADMAP item 73): the device path's host tests, no device and no NDK ------------
-# The app's extras checks (cut out of app/jni/app.cpp) and app/push-game.sh against a fake adb.
-if sh tests/app/check-extras.sh "$FIX/app-extras" 2>&1 | tee "$FIX/app-extras.txt" | grep -qx 'EXTRAS CHECK: PASS 55 cases'; then
+area=${1-app}
+case "$area" in
+  app|app-android|app-linux-build) ;;
+  app-launcher)
+    if sh tests/app/check-launcher.sh >"$FIX/launcher.txt" 2>&1 &&
+       [ "$(tail -n 1 "$FIX/launcher.txt")" = "PASS launcher gestures" ]; then
+      echo "ok:   Android launcher gestures and ROM selection"
+    else
+      echo "FAIL: Android launcher"; cat "$FIX/launcher.txt"; fail=1
+    fi
+    area_done "$area"
+    exit 0 ;;
+  app-save-quit)
+    # The full guest area already runs this test in tests/guest/state-chain.sh.
+    ndk=${ANDROID_NDK:-$HOME/Tools/android-sdk/ndk/27.2.12479018}
+    if [ ! -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ] ||
+       ! command -v qemu-arm >/dev/null 2>&1 || ! unshare -Urpf true 2>/dev/null; then
+      if [ -n "${CI:-}" ]; then
+        echo "skip  save on quit: no NDK, qemu-arm or user namespaces on this runner"
+      else
+        echo "FAIL: save on quit needs the NDK, qemu-arm and unshare (docs/toolchain.md)"; fail=1
+      fi
+    elif ! command -v strace >/dev/null 2>&1; then
+      echo "skip  save on quit: no strace"
+    elif sh tools/build-guest.sh "$FIX/guest" >"$FIX/save-quit.txt" 2>&1 &&
+         sh tests/guest/build.sh "$FIX/guest" --save-quit >>"$FIX/save-quit.txt" 2>&1 &&
+         sh tests/guest/save_quit.sh "$FIX/save-quit" "$FIX/guest" "$BUILD/app/t_app" >>"$FIX/save-quit.txt" 2>&1 &&
+         tail -n 1 "$FIX/save-quit.txt" | grep -q '^SAVE-QUIT: PASS '; then
+      tail -n 1 "$FIX/save-quit.txt"
+    else
+      echo "FAIL: save on quit"; cat "$FIX/save-quit.txt"; fail=1
+    fi
+    area_done "$area"
+    exit 0 ;;
+  *) echo "FAIL: unknown app area '$area'"; exit 2 ;;
+esac
+
+if [ "$area" != app-android ]; then
+  # Build with the cached Debian sysroot or extract it from the arm64 image.
+  # QEMU runs the Vulkan player with the packaged loader and a non-KMS device.
+  probe=0
+  sh tools/linux/build.sh --check >"$FIX/linux-check.txt" 2>&1 || probe=$?
+  if [ "$probe" -eq 3 ]; then
+    echo "skip: okarina-linux cross-build: missing cross-build tools or Debian sysroot and image"
+  elif [ "$probe" -ne 0 ]; then
+    echo "FAIL: Linux cross-build probe (exit $probe)"; cat "$FIX/linux-check.txt"; fail=1
+  elif sh tools/linux/build.sh build/linux-arm64 >"$FIX/app-linux-build.txt" 2>&1 &&
+       grep -q '^usage: okarina-linux ' "$FIX/app-linux-build.txt" &&
+       grep -q '^FAIL kms: /dev/null has no KMS resources' "$FIX/app-linux-build.txt" &&
+       [ "$(python3 -c 'import sys; d=open(sys.argv[1],"rb").read(20); print(d[:4]==b"\x7fELF" and d[4]==2 and int.from_bytes(d[18:20],"little")==183)' build/linux-arm64/okarina-linux)" = True ]; then
+    echo "ok:   okarina-linux cross-built for aarch64 glibc (Debian 12 sysroot): an AArch64 ELF that runs under QEMU, prints its usage and refuses a device without KMS by name"
+  else
+    echo "FAIL: okarina-linux cross-build:"; sed 's/^/      /' "$FIX/app-linux-build.txt" | tail -n 12; fail=1
+  fi
+  if [ "$area" = app-linux-build ]; then area_done "$area"; exit 0; fi
+fi
+
+# Android source checks, Java tests and APK packaging.
+if sh tests/app/check-extras.sh "$FIX/app-extras" >"$FIX/app-extras.txt" 2>&1 &&
+   [ "$(tail -n 1 "$FIX/app-extras.txt")" = "EXTRAS CHECK: PASS 55 cases" ]; then
   echo "ok:   the app's extras checks refuse each bad name and accept the good ones (55 cases, input script, state and the packaged RomFS included)"
 else
   echo "FAIL: the app's extras checks:"; sed 's/^/      /' "$FIX/app-extras.txt"; fail=1
 fi
+# BACK during a run moves the task to the back (source check; Java is not run here)
+if sh tests/app/check-back.sh >"$FIX/app-back.txt" 2>&1 &&
+   [ "$(tail -n 1 "$FIX/app-back.txt")" = "BACK CHECK: PASS" ]; then
+  echo "ok:   BACK during a run is HOME (moveTaskToBack), reached by the API 33 callback, the manifest opt-in and onBackPressed"
+else
+  echo "FAIL: the BACK check:"; sed 's/^/      /' "$FIX/app-back.txt"; fail=1
+fi
+# Check that start() has the same parameters in Main.java, app_android.cpp and t_app.cpp.
+# JNI binds by name, so a missing argument shifts the rest.
+if python3 tests/app/check-jni-start.py >"$FIX/app-jni-start.txt" 2>&1 && grep -q '^JNI START CHECK: PASS' "$FIX/app-jni-start.txt"; then
+  echo "ok:   start() across the JNI line: Main.java, app_android.cpp and t_app.cpp take the same $(sed -n 's/^JNI START CHECK: PASS \([0-9]*\) parameters$/\1/p' "$FIX/app-jni-start.txt") parameters, the last two the intent's --ei stop_frame and pica_stop_frame (default 0)"
+else
+  echo "FAIL: the JNI start check:"; sed 's/^/      /' "$FIX/app-jni-start.txt"; fail=1
+fi
+# The game and the builder settle the shared folder before they touch or make
+# Okarina-RGDS/, and stop on its refusal (source check; SharedFolderTest checks the rule itself)
+if python3 tests/app/check-shared-folder-order.py >"$FIX/app-shared-order.txt" 2>&1 &&
+   [ "$(tail -n 1 "$FIX/app-shared-order.txt")" = "SHARED FOLDER ORDER: PASS" ]; then
+  echo "ok:   the shared folder settled first: Main.startRun settles (and returns on a refusal) before sharedSaveDir/importedRomfs/showImport, settleFolder refuses with the words, BuilderScreen.env settles before it lists the dumps and hands the refusal to Flow"
+else
+  echo "FAIL: the shared folder order check:"; sed 's/^/      /' "$FIX/app-shared-order.txt"; fail=1
+fi
+
+# Compile the host tests together. Keep the shared folder's stricter lint
+# settings and run each test in a separate JVM with its own verdict.
+classes=$FIX/classes
+src=app/src/dev/okarina/app
+mkdir -p "$classes" "$FIX/roots"
+javac --release 11 -Xlint:all -Xlint:-options -Werror -d "$classes" \
+  "$src/SharedFolder.java" "$src/GameImport.java" tests/app/SharedFolderTest.java
+javac --release 11 -Xlint:-options -cp "$classes" -d "$classes" \
+  "$src/Settings.java" "$src/Shaders.java" "$src/SettingsText.java" \
+  "$src/Look.java" "$src/Pad.java" "$src/Volume.java" \
+  tests/app/SettingsTest.java tests/app/ShadersTest.java tests/app/GameImportTest.java \
+  tests/app/SettingsTextTest.java tests/app/LookTest.java tests/app/PadTest.java tests/app/VolumeTest.java
+
+java_test() {
+  test_name=$1 expected=$2
+  shift 2
+  if java -cp "$classes" "dev.okarina.app.$test_name" "$@" >"$FIX/$test_name.txt" 2>&1 &&
+     [ "$(tail -n 1 "$FIX/$test_name.txt")" = "PASS $expected" ]; then
+    echo "ok:   $test_name"
+  else
+    echo "FAIL: $test_name"; tail -n 12 "$FIX/$test_name.txt"; fail=1
+  fi
+}
+java_test SettingsTest settings
+java_test ShadersTest shaders
+java_test GameImportTest game-import
+java_test SharedFolderTest shared-folder "$FIX/roots"
+java_test SettingsTextTest settings-text
+java_test LookTest look app/ui/stone-light.jpg
+java_test PadTest pad
+java_test VolumeTest volume
+
+# The builder and the app share import messages and setting labels.
+for pair in GameImportTest:import SettingsTextTest:settings; do
+  java -cp "$classes" "dev.okarina.app.${pair%:*}" dump >"$FIX/words.txt"
+  python3 -I "tests/app/check-${pair#*:}-words.py" builder/oot3d_builder/gui.py <"$FIX/words.txt"
+done
+if sh tests/app/check-volume-keys.sh >"$FIX/volume-keys.txt" 2>&1 &&
+   [ "$(tail -n 1 "$FIX/volume-keys.txt")" = "VOLUME KEYS CHECK: PASS" ]; then
+  echo "ok:   Main takes the volume keys before the guest's buttons and Android and steps STREAM_MUSIC with flags 0 off the UI thread, reading the volume before and after; the panel only for a refused step up, once per press, then returning (check-volume-keys.sh)"
+else
+  echo "FAIL: the volume keys' source check:"; sed 's/^/      /' "$FIX/volume-keys.txt"; fail=1
+fi
+
+if ! sh tests/app/check-template.sh "$FIX/app-template" >"$FIX/app-template.txt" 2>&1; then
+  echo "FAIL: the template check:"; tail -n 12 "$FIX/app-template.txt"; fail=1
+else
+  case "$(tail -n 1 "$FIX/app-template.txt")" in
+    "TEMPLATE CHECK: PASS") echo "ok:   standalone launcher, template, release shell and hand-built APK" ;;
+    "TEMPLATE CHECK: SKIP "*) echo "skip  the APK template check: $(tail -n 1 "$FIX/app-template.txt")" ;;
+    *) echo "FAIL: missing template check verdict"; fail=1 ;;
+  esac
+fi
+if [ "$area" = app-android ]; then area_done "$area"; exit 0; fi
+
+# The app's host tests, using a fake adb and synthetic game data.
 if sh tests/app/check-push-game.sh "$FIX/app-push" 2>&1 | tee "$FIX/app-push.txt" | grep -qx 'PUSH-GAME CHECK: PASS'; then
   echo "ok:   app/push-game.sh passes only on equal md5s (fake adb: fresh, repeat, stale, missing, damaged, no adb; input scripts, bad input names)"
 else
   echo "FAIL: app/push-game.sh:"; sed 's/^/      /' "$FIX/app-push.txt"; fail=1
 fi
 
-# --- round 150 (ROADMAP item 104): tools/recording.sh pull against a fake adb, its filter, a replay with no frame
+# Test tools/recording.sh pull against a fake adb, its filter, a replay with no frame
 if sh tests/app/check-recording.sh "$FIX/app-recording" 2>&1 | tee "$FIX/app-recording.txt" | grep -qx 'RECORDING CHECK: PASS'; then
   echo "ok:   tools/recording.sh pulls the newest recording or one by name (record, save, the compared log lines only), refuses bad names, an existing destination, no recording, no adb; a replay needs a frame"
 else
   echo "FAIL: the recording check:"; sed 's/^/      /' "$FIX/app-recording.txt"; fail=1
 fi
 
-# --- round 143: BACK during a run moves the task to the back (source check; Java is not run here)
-if sh tests/app/check-back.sh 2>&1 | tee "$FIX/app-back.txt" | grep -qx 'BACK CHECK: PASS'; then
-  echo "ok:   BACK during a run is HOME (moveTaskToBack), reached by the API 33 callback, the manifest opt-in and onBackPressed"
-else
-  echo "FAIL: the BACK check:"; sed 's/^/      /' "$FIX/app-back.txt"; fail=1
-fi
-# --- item 126: start() has the same parameters in Main.java, app_android.cpp and t_app.cpp, the last the
-# intent's stop_frame (source check; JNI binds by name, a missing argument shifts the rest)
-if python3 tests/app/check-jni-start.py >"$FIX/app-jni-start.txt" 2>&1 && grep -q '^JNI START CHECK: PASS' "$FIX/app-jni-start.txt"; then
-  echo "ok:   start() across the JNI line: Main.java, app_android.cpp and t_app.cpp take the same $(sed -n 's/^JNI START CHECK: PASS \([0-9]*\) parameters$/\1/p' "$FIX/app-jni-start.txt") parameters, the last two the intent's --ei stop_frame and pica_stop_frame (default 0)"
-else
-  echo "FAIL: the JNI start check:"; sed 's/^/      /' "$FIX/app-jni-start.txt"; fail=1
-fi
-# --- item 147 slice 2a (D63): the app's core (app/jni/app.cpp) compiles on the host with no
+# The app's core (app/jni/app.cpp) compiles on the host with no
 # Android include path and pulls in no Android header (a Linux host program reuses it)
 if sh tests/app/check-core-portable.sh "$FIX/app-core-portable" >"$FIX/app-core-portable.txt" 2>&1 &&
    grep -q '^CORE PORTABLE CHECK: PASS' "$FIX/app-core-portable.txt"; then
@@ -47,28 +170,8 @@ fi
 if ! sh tests/app/check-android-redraw.sh "$FIX/app-android-redraw"; then
   echo "FAIL: Android Vulkan panel retries and menu resize"; fail=1
 fi
-# Build with the cached Debian sysroot or extract it from the arm64 image.
-# QEMU runs the Vulkan player with the packaged loader and a non-KMS device.
-if ! sh tools/linux/build.sh --check >/dev/null 2>&1; then
-  echo "skip: okarina-linux cross-build: missing cross-build tools or Debian sysroot and image"
-elif sh tools/linux/build.sh build/linux-arm64 >"$FIX/app-linux-build.txt" 2>&1 &&
-     grep -q '^usage: okarina-linux ' "$FIX/app-linux-build.txt" &&
-     grep -q '^FAIL kms: /dev/null has no KMS resources' "$FIX/app-linux-build.txt" &&
-     [ "$(python3 -c 'import sys; d=open(sys.argv[1],"rb").read(20); print(d[:4]==b"\x7fELF" and d[4]==2 and int.from_bytes(d[18:20],"little")==183)' build/linux-arm64/okarina-linux)" = True ]; then
-  echo "ok:   okarina-linux cross-built for aarch64 glibc (Debian 12 sysroot): an AArch64 ELF that runs under QEMU, prints its usage and refuses a device without KMS by name"
-else
-  echo "FAIL: okarina-linux cross-build:"; sed 's/^/      /' "$FIX/app-linux-build.txt" | tail -n 12; fail=1
-fi
-# --- item 160 (D61): the game and the builder settle the shared folder before they touch or make
-# Okarina-RGDS/, and stop on its refusal (source check; SharedFolderTest checks the rule itself)
-if python3 tests/app/check-shared-folder-order.py >"$FIX/app-shared-order.txt" 2>&1 &&
-   [ "$(tail -n 1 "$FIX/app-shared-order.txt")" = "SHARED FOLDER ORDER: PASS" ]; then
-  echo "ok:   the shared folder settled first: Main.startRun settles (and returns on a refusal) before sharedSaveDir/importedRomfs/showImport, settleFolder refuses with the words, BuilderScreen.env settles before it lists the dumps and hands the refusal to Flow"
-else
-  echo "FAIL: the shared folder order check:"; sed 's/^/      /' "$FIX/app-shared-order.txt"; fail=1
-fi
 
-# --- round 104 (docs/reviews/196): the app's audio resampler, 32728 -> 48000 Hz -------------------
+# The app's audio resampler, 32728 -> 48000 Hz
 # (tests/app/t_resample.cpp over app/jni/resample.h, the header the app's AAudio callback runs):
 # refused rates, equal rates, every frame against linear interpolation at its exact position,
 # a stream cut into calls equal to one call, exact rate over 10 s, a 1000 Hz tone kept at 1000 Hz.
@@ -81,7 +184,7 @@ else
   echo "FAIL: t_resample (exit $trs):"; sed 's/^/      /' "$FIX/t_resample.txt"; fail=1
 fi
 
-# --- round 105 (docs/reviews/197): the app's audio sink on the host ----------------------------
+# The app's audio sink on the host
 # (tests/app/t_audio_sink.cpp over app/jni/audio.cpp with the AAudio stand-in, tests/app/fake.h):
 # one process per case, each with its own boundary file.
 AS=$FIX/audio-sink; rm -rf "$AS"; mkdir -p "$AS"
@@ -97,17 +200,17 @@ if [ -z "$bas" ]; then
 else
   echo "FAIL: t_audio_sink:$bas"; for c in $bas; do sed 's/^/      /' "$AS/$c.txt" | tail -n 8; done; fail=1
 fi
-# --- round 128 (blocker 94): the app's own directories are 0700 and its own (private_dir.h) ------
+# The app's own directories are 0700 and its own (private_dir.h)
 set +e
 timeout -s KILL 60 "$BUILD/app/t_private_dir" "$FIX" >"$FIX/t_private_dir.txt" 2>&1; tpd=$?
 set -e
 if [ "$tpd" -eq 0 ] && [ "$(tail -n 1 "$FIX/t_private_dir.txt")" = "PASS private_dir" ]; then
-  echo "ok:   the app's private directories: made 0700, six wider modes repaired to 0700, a symlink / dangling link / file / foreign uid / missing parent refused (t_private_dir); in the app's run: a 0777 save dir repaired with one log line, a symlinked save dir stops the start by name; item 140: the shared save folder only in the shape Main.java makes (2 taken, 14 refused), made when missing, any mode taken, a symlink / file / missing parent refused; the states folder Okarina-RGDS/states beside it, a path too long refused; item 126: the logs folder Okarina-RGDS/logs beside it, the end log's name, the guest log's last 64 KiB and the END line, a second log in a second past a planted symlink, the ten newest kept (a clock set back too), a symlinked or missing logs folder refused"
+  echo "ok:   the app's private directories: made 0700, six wider modes repaired to 0700, a symlink / dangling link / file / foreign uid / missing parent refused (t_private_dir); in the app's run: a 0777 save dir repaired with one log line, a symlinked save dir stops the start by name; the shared save folder only in the shape Main.java makes (2 taken, 14 refused), made when missing, any mode taken, a symlink / file / missing parent refused; the states folder Okarina-RGDS/states beside it, a path too long refused; the logs folder Okarina-RGDS/logs beside it, the end log's name, the guest log's last 64 KiB and the END line, a second log in a second past a planted symlink, the ten newest kept (a clock set back too), a symlinked or missing logs folder refused"
 else
   echo "FAIL: t_private_dir (exit $tpd):"; sed 's/^/      /' "$FIX/t_private_dir.txt"; fail=1
 fi
 
-# --- round 150 (ROADMAP item 104): the recording's files (tests/app/t_record.cpp over app/jni/record.h)
+# The recording's files (tests/app/t_record.cpp over app/jni/record.h)
 set +e
 timeout -s KILL 60 "$BUILD/app/t_record" "$FIX" >"$FIX/t_record.txt" 2>&1; trc=$?
 set -e
@@ -117,7 +220,7 @@ else
   echo "FAIL: t_record (exit $trc):"; sed 's/^/      /' "$FIX/t_record.txt" | tail -n 12; fail=1
 fi
 
-# --- round 150 (ROADMAP item 110): R3's counter on a synthetic display clock (tests/app/t_counter.cpp over app/jni/counter.h)
+# R3's counter on a synthetic display clock (tests/app/t_counter.cpp over app/jni/counter.h)
 set +e
 timeout -s KILL 60 "$BUILD/app/t_counter" >"$FIX/t_counter.txt" 2>&1; tco=$?
 set -e
@@ -147,17 +250,17 @@ else
   echo "FAIL: t_menu (exit $tmn):"; sed 's/^/      /' "$FIX/t_menu.txt" | tail -n 12; fail=1
 fi
 
-# --- ROADMAP item 128 (D42): aiming by motion's pure half (tests/app/t_motion.cpp over app/jni/motion_core.cpp)
+# Aiming by motion's pure half (tests/app/t_motion.cpp over app/jni/motion_core.cpp)
 set +e
 timeout -s KILL 60 "$BUILD/app/t_motion" >"$FIX/t_motion.txt" 2>&1; tmo=$?
 set -e
 if [ "$tmo" -eq 0 ] && [ "$(tail -n 1 "$FIX/t_motion.txt")" = "PASS motion" ]; then
-  echo "ok:   aiming by motion: 90 degrees about each axis within 2^-16 degree on jittered timestamps (yaw +Z, pitch +X, roll +Y), a biased noisy device at rest drifting under 0.5 degree in 60 s, a slow turn in the first still window refused or replaced by the windows at rest (never locked), a gap over 50 ms not integrated, the fraction carried, the wrap, sensitivity, inversion, enable; falsify round 211: a linear ramp of rate exact (the trapezoid), a slow yaw after the bias's estimate a turn, not bias; re-review: an offset step after 150 s at rest re-estimated within 60 s, a slow turn broken by short holds and disagreeing slow pans never made a bias; item 133: the gravity none before an event, 1 g as 512 in the sensor's own axes, low-passed with tau 50 ms on the events' times, a reanchor taking the next event as is, clamped, none with enable off (t_motion)"
+  echo "ok:   aiming by motion: 90 degrees about each axis within 2^-16 degree on jittered timestamps (yaw +Z, pitch +X, roll +Y), a biased noisy device at rest drifting under 0.5 degree in 60 s, a slow turn in the first still window refused or replaced by the windows at rest (never locked), a gap over 50 ms not integrated, the fraction carried, the wrap, sensitivity, inversion, enable; a linear ramp of rate exact (the trapezoid), a slow yaw after the bias's estimate a turn, not bias; an offset step after 150 s at rest re-estimated within 60 s, a slow turn broken by short holds and disagreeing slow pans never made a bias; the gravity none before an event, 1 g as 512 in the sensor's own axes, low-passed with tau 50 ms on the events' times, a reanchor taking the next event as is, clamped, none with enable off (t_motion)"
 else
   echo "FAIL: t_motion (exit $tmo):"; sed 's/^/      /' "$FIX/t_motion.txt" | tail -n 12; fail=1
 fi
 
-# --- round 151 (ROADMAP item 106, D31 part 1): the on-time count (tests/app/t_ontime.cpp over app/jni/ontime.h)
+# The on-time count (tests/app/t_ontime.cpp over app/jni/ontime.h)
 set +e
 timeout -s KILL 60 "$BUILD/app/t_ontime" >"$FIX/t_ontime.txt" 2>&1; tot=$?
 set -e
@@ -172,40 +275,32 @@ if ! "$BUILD/app/t_vulkan_android" "$FIX/vulkan-android"; then
   echo "FAIL: Android Vulkan cache, progress and presentation clock"; fail=1
 fi
 
-# The app's blit on software Vulkan (tests/app/g_blit.cpp
-# over app/jni/blit.h): the placement, and every pixel at 1.6x and 2.0x (sharp, ROADMAP H10).
-set +e
-timeout -s KILL 60 "$BUILD/app/g_blit" >"$FIX/g_blit.txt" 2>&1; tgb=$?
-set -e
-if [ "$tgb" -eq 0 ] && [ "$(tail -n 1 "$FIX/g_blit.txt")" = "PASS blit" ]; then
-  echo "ok:   the app's blit: top 640x384 at y=48 and bottom 640x480 on 640x480 surfaces (and other sizes), every pixel sharp (nearest, ROADMAP H10) at 1.6x and exact pixel doubling at 2.0x, and the panels' 640x384 and 640x480 images (native resolution) drawn 1:1 there, and the 2x top's 800x480 box-filtered onto its 640x384 place; with the panel lever (S23) the top filling its surface, each axis by the same rule, also the 2x top box-filtered along x (g_blit)"
-else
-  echo "FAIL: g_blit (exit $tgb):"; sed 's/^/      /' "$FIX/g_blit.txt" | tail -n 12; fail=1
-fi
-
-if sh tests/app/check-screen.sh "$BUILD/app/g_blit" "$FIX/app-screen" 2>&1 | tee "$FIX/app-screen.txt" | grep -qx 'SCREEN-CHECK CHECK: PASS'; then
+# check-screen runs the complete g_blit test and reuses its output images.
+if sh tests/app/check-screen.sh "$BUILD/app/g_blit" "$FIX/app-screen" >"$FIX/app-screen.txt" 2>&1 &&
+   [ "$(tail -n 1 "$FIX/app-screen.txt")" = "SCREEN-CHECK CHECK: PASS" ]; then
+  echo "ok:   Vulkan blit placement, sharp scaling and area filtering on both panels (g_blit)"
   echo "ok:   app/screen-check.py --size scales the host image as the blit does, exactly at 1.6x and 2.0x; 1:1, a row off, a wrong or bad size refused"
 else
   echo "FAIL: the screen-check check:"; sed 's/^/      /' "$FIX/app-screen.txt" | tail -n 12; fail=1
 fi
 
-# --- round 149: the touch mapping under the ship layout (tests/app/t_touch.cpp over app/jni/input.h)
+# The touch mapping under the ship layout (tests/app/t_touch.cpp over app/jni/input.h)
 set +e
 timeout -s KILL 60 "$BUILD/app/t_touch" >"$FIX/t_touch.txt" 2>&1; ttc=$?
 set -e
 if [ "$ttc" -eq 0 ] && [ "$(tail -n 1 "$FIX/t_touch.txt")" = "PASS touch" ]; then
-  echo "ok:   the touch mapping: every point of the 640x480 lower panel at 2.0x is bottom-screen pixel (x/2, y/2), the last row and column included, a point off it no touch; other placements exact against an oracle; item 146: the stick clamped by length, a full diagonal at radius 156, never (156, 156) (t_touch)"
+  echo "ok:   the touch mapping: every point of the 640x480 lower panel at 2.0x is bottom-screen pixel (x/2, y/2), the last row and column included, a point off it no touch; other placements exact against an oracle; the stick clamped by length, a full diagonal at radius 156, never (156, 156) (t_touch)"
 else
   echo "FAIL: t_touch (exit $ttc):"; sed 's/^/      /' "$FIX/t_touch.txt" | tail -n 12; fail=1
 fi
 
-# --- item 147 slices 5-6 (D64): the BananaOS launch - okarina-import, pick.sh, install.sh, package.sh
+# The BananaOS launch - okarina-import, pick.sh, install.sh, package.sh
 if sh tests/app/check-banana.sh "$BUILD/app/okarina-import" "$FIX/banana" >"$FIX/banana.txt" 2>&1; then
   grep '^ok:' "$FIX/banana.txt"
 else
   echo "FAIL: tests/app/check-banana.sh:"; grep -v '^ok:' "$FIX/banana.txt" | sed 's/^/      /' | tail -n 12; fail=1
 fi
-# --- item 147 slice 2b (D63): okarina-linux's panels and command line (tests/app/t_linux_kms.cpp
+# Test okarina-linux's panels and command line (tests/app/t_linux_kms.cpp
 # over app/linux/kms.cpp with a fake device, tests/app/t_linux_cli.cpp over app/linux/cli.cpp)
 set +e
 timeout -s KILL 60 "$BUILD/app/t_linux_kms" >"$FIX/t_linux_kms.txt" 2>&1; tlk=$?
@@ -233,11 +328,10 @@ linux_core() {
   timeout -s KILL 60 "$BUILD/app/t_linux_core" "$FIX/$lcd" "$BUILD/app/fake_guest" "$@" >"$lco" 2>&1; lcr=$?
 }
 linux_core linux-core "$FIX/t_linux_core.txt"; tlr=$lcr
-# ROADMAP item 147 (the RG DS Plus's p5-scene2 at 12 fps): native 2, both held flips together
+# RG DS Plus p5-scene2 at 12 fps, native 2, both held flips together
 # (--flip 1), the bottom's vblanks 3.9 ms after the top's, 6 ms of work a replayed frame.
 linux_core linux-core-pair "$FIX/t_linux_core_pair.txt" 2 1 3900000 6; tlp=$lcr
-# Falsify round 299 (core::Start::pace 1, okarina-linux's): the same, the game drawing every third
-# guest VBlank with one load pause.
+# Repeat with core::Start::pace 1, drawing every third guest VBlank with one load pause.
 linux_core linux-core-pace3 "$FIX/t_linux_core_pace3.txt" 2 1 3900000 6 3; tl3=$lcr
 set -e
 if [ "$tlk" -eq 0 ] && [ "$(tail -n 1 "$FIX/t_linux_kms.txt")" = "PASS linux_kms" ]; then
@@ -301,93 +395,6 @@ if [ "$tlt" -eq 0 ] && [ "$(tail -n 1 "$FIX/t_linux_text.txt")" = "PASS linux_te
 else
   echo "FAIL: t_linux_text (exit $tlt):"; sed 's/^/      /' "$FIX/t_linux_text.txt" | tail -n 12; fail=1
 fi
-# --- ROADMAP item 138 (docs/builder.md): the settings file's precedence and refusals (Settings.java,
-# run on the host JVM), the template APK and the hand-built player's APK.
-SJ=$FIX/app-settings; rm -rf "$SJ"; mkdir -p "$SJ"
-if javac --release 11 -Xlint:-options -d "$SJ" app/src/dev/okarina/app/Settings.java tests/app/SettingsTest.java >"$SJ/javac.txt" 2>&1 &&
-   java -cp "$SJ" dev.okarina.app.SettingsTest >"$SJ/run.txt" 2>&1 && [ "$(tail -n 1 "$SJ/run.txt")" = "PASS settings" ]; then
-  echo "ok:   the app's settings file: extra > settings.properties > constant per key, a value out of range, not a whole number or of an unknown name refused by name (also under an extra), an extra of another type refused, the unpacked code.elf current only for its stamp; the settings screen's reading of a file (2x/Panel/3DS, 4:3 by bit 3, the sensitivity clamped and snapped) and its file, all seven keys read back to its values; the step rules its rows use (left/right stop at the ends, A wraps, the resolution's segments 2x/Panel/3DS, the bar 5 % a press within 10-300; the key handling itself is checked on the device only); item 155 step 5: a built game's override file over the builder's values (extra > override > file > constant), kept over a rebuild that leaves its key, dropped by one that sets it anew, written only for changed keys (a reset removes it), a malformed one refused by name with the start on the builder's values, the shell reads none (SettingsTest)"
-else
-  echo "FAIL: SettingsTest:"; cat "$SJ/javac.txt" "$SJ/run.txt" 2>/dev/null | sed 's/^/      /' | tail -n 12; fail=1
-fi
-# Vulkan startup and preparation progress on the host JVM.
-HJ=$FIX/app-shaders; rm -rf "$HJ"; mkdir -p "$HJ"
-if javac --release 11 -Xlint:-options -d "$HJ" app/src/dev/okarina/app/Shaders.java tests/app/ShadersTest.java >"$HJ/javac.txt" 2>&1 &&
-   java -cp "$HJ" dev.okarina.app.ShadersTest >"$HJ/run.txt" 2>&1 && [ "$(tail -n 1 "$HJ/run.txt")" = "PASS shaders" ]; then
-  echo "ok:   Vulkan launch modes, preparation phases, progress and labels (ShadersTest)"
-else
-  echo "FAIL: ShadersTest:"; cat "$HJ/javac.txt" "$HJ/run.txt" 2>/dev/null | sed 's/^/      /' | tail -n 12; fail=1
-fi
-# ROADMAP item 144: the import screen's logic (GameImport.java on the host JVM) and its refusals
-# against the builder window's words (builder/oot3d_builder/gui.py).
-GJ=$FIX/app-game-import; rm -rf "$GJ"; mkdir -p "$GJ"
-if javac --release 11 -Xlint:-options -d "$GJ" app/src/dev/okarina/app/GameImport.java app/src/dev/okarina/app/SharedFolder.java tests/app/GameImportTest.java >"$GJ/javac.txt" 2>&1 &&
-   java -cp "$GJ" dev.okarina.app.GameImportTest >"$GJ/run.txt" 2>&1 && [ "$(tail -n 1 "$GJ/run.txt")" = "PASS game-import" ] &&
-   java -cp "$GJ" dev.okarina.app.GameImportTest dump >"$GJ/dump.txt" 2>&1 &&
-   python3 -I tests/app/check-import-words.py builder/oot3d_builder/gui.py <"$GJ/dump.txt" >"$GJ/words.txt" 2>&1; then
-  echo "ok:   the import screen: .cci/.3ds in any case (no hidden or .part file) sorted, the stamp counting only for the files as they are, import.cpp's result parsed (no result is no ok), German for de; each refusal in gui.py's words, English and German, a ROM's refusal titled with gui.py's rejected_title (a write failure or a cancel not) ($(tail -n 1 "$GJ/words.txt")) (GameImportTest)"
-else
-  echo "FAIL: GameImportTest:"; cat "$GJ/javac.txt" "$GJ/run.txt" "$GJ/words.txt" 2>/dev/null | sed 's/^/      /' | tail -n 12; fail=1
-fi
-# ROADMAP item 160 (D61): the shared folder OoT3D-Native/ moved once to Okarina-RGDS/ by a rename,
-# refused by name when both exist or the rename fails (SharedFolder.java on real host directories).
-FJ=$FIX/app-shared-folder; rm -rf "$FJ"; mkdir -p "$FJ/classes" "$FJ/roots"
-if javac --release 11 -Xlint:all -Xlint:-options -Werror -d "$FJ/classes" app/src/dev/okarina/app/SharedFolder.java \
-     app/src/dev/okarina/app/GameImport.java tests/app/SharedFolderTest.java >"$FJ/javac.txt" 2>&1 &&
-   java -cp "$FJ/classes" dev.okarina.app.SharedFolderTest "$FJ/roots" >"$FJ/run.txt" 2>&1 &&
-   [ "$(tail -n 1 "$FJ/run.txt")" = "PASS shared-folder" ]; then
-  echo "ok:   the shared folder (item 160): only OoT3D-Native/ renamed to Okarina-RGDS/ (every file there, the same inode, the old name gone, a second start nothing to do), neither nothing made, both (also an empty or a file new one) refused naming both paths in English and German with nothing moved or deleted, a failed rename (read-only root) and a file under the old name refused with the old one whole (SharedFolderTest)"
-else
-  echo "FAIL: SharedFolderTest:"; cat "$FJ/javac.txt" "$FJ/run.txt" 2>/dev/null | sed "s/^/      /" | tail -n 12; fail=1
-fi
-# ROADMAP item 144 slice 4: the settings screen's words, both languages, and those that are the
-# builder window's compared with builder/oot3d_builder/gui.py.
-TJ=$FIX/app-settings-text; rm -rf "$TJ"; mkdir -p "$TJ"
-if javac --release 11 -Xlint:-options -d "$TJ" app/src/dev/okarina/app/SettingsText.java tests/app/SettingsTextTest.java >"$TJ/javac.txt" 2>&1 &&
-   java -cp "$TJ" dev.okarina.app.SettingsTextTest >"$TJ/run.txt" 2>&1 && [ "$(tail -n 1 "$TJ/run.txt")" = "PASS settings-text" ] &&
-   java -cp "$TJ" dev.okarina.app.SettingsTextTest dump >"$TJ/dump.txt" 2>&1 &&
-   python3 -I tests/app/check-settings-words.py builder/oot3d_builder/gui.py <"$TJ/dump.txt" >"$TJ/words.txt" 2>&1; then
-  echo "ok:   the settings screen's words: every word in English and German, the window's resolution and invert labels, the settings' names and help lines gui.py's ($(tail -n 1 "$TJ/words.txt")) (SettingsTextTest)"
-else
-  echo "FAIL: SettingsTextTest:"; cat "$TJ/javac.txt" "$TJ/run.txt" "$TJ/words.txt" 2>/dev/null | sed 's/^/      /' | tail -n 12; fail=1
-fi
-# The device screens' look (item 144, docs/builder.md "The look on the device"): every text colour
-# readable on each panel over the darkest and lightest pixel of the stone the app ships.
-LJ=$FIX/app-look; rm -rf "$LJ"; mkdir -p "$LJ"
-if javac --release 11 -Xlint:-options -d "$LJ" app/src/dev/okarina/app/Look.java tests/app/LookTest.java >"$LJ/javac.txt" 2>&1 &&
-   java -cp "$LJ" dev.okarina.app.LookTest app/ui/stone-light.jpg >"$LJ/run.txt" 2>&1 && [ "$(tail -n 1 "$LJ/run.txt")" = "PASS look" ]; then
-  echo "ok:   the device screens' look: text, accent text (arrows, chosen segment, also on a focused row) and the refusal's red at 4.5:1 or more, the focus ring and the bar at 3:1, on every panel over the light stone's darkest and lightest pixel, white on the accent 4.5:1 (LookTest)"
-else
-  echo "FAIL: LookTest:"; cat "$LJ/javac.txt" "$LJ/run.txt" 2>/dev/null | sed 's/^/      /' | tail -n 12; fail=1
-fi
-# --- ROADMAP item 146: the PAD words of the d-pad's hat and the keys (Pad.java, run on the host JVM)
-PJ=$FIX/app-pad; rm -rf "$PJ"; mkdir -p "$PJ"
-if javac --release 11 -Xlint:-options -d "$PJ" app/src/dev/okarina/app/Pad.java tests/app/PadTest.java >"$PJ/javac.txt" 2>&1 &&
-   java -cp "$PJ" dev.okarina.app.PadTest >"$PJ/run.txt" 2>&1 && [ "$(tail -n 1 "$PJ/run.txt")" = "PASS pad" ]; then
-  echo "ok:   the d-pad: a hat press and release batched in one motion event both reach the native half, in order; unchanged samples add nothing; keys and hat OR together; a focus loss leaves nothing held (PadTest)"
-else
-  echo "FAIL: PadTest:"; cat "$PJ/javac.txt" "$PJ/run.txt" 2>/dev/null | sed 's/^/      /' | tail -n 12; fail=1
-fi
-# --- ROADMAP item 142: the volume keys the app takes (Volume.java, run on the host JVM) --------------
-VJ=$FIX/app-volume; rm -rf "$VJ"; mkdir -p "$VJ"
-if javac --release 11 -Xlint:-options -d "$VJ" app/src/dev/okarina/app/Volume.java tests/app/VolumeTest.java >"$VJ/javac.txt" 2>&1 &&
-   java -cp "$VJ" dev.okarina.app.VolumeTest >"$VJ/run.txt" 2>&1 && [ "$(tail -n 1 "$VJ/run.txt")" = "PASS volume" ]; then
-  echo "ok:   the volume keys: UP/DOWN (not MUTE) step once per press, never on release or another key, a held key at most once per REPEAT_MS, a refused step up, the panel once per press, held or not (VolumeTest)"
-else
-  echo "FAIL: VolumeTest:"; cat "$VJ/javac.txt" "$VJ/run.txt" 2>/dev/null | sed 's/^/      /' | tail -n 12; fail=1
-fi
-if sh tests/app/check-volume-keys.sh 2>&1 | tee "$VJ/check.txt" | grep -qx 'VOLUME KEYS CHECK: PASS'; then
-  echo "ok:   Main takes the volume keys before the guest's buttons and Android and steps STREAM_MUSIC with flags 0 off the UI thread, reading the volume before and after; the panel only for a refused step up, once per press, then returning (check-volume-keys.sh)"
-else
-  echo "FAIL: the volume keys' source check:"; sed 's/^/      /' "$VJ/check.txt"; fail=1
-fi
-if sh tests/app/check-template.sh "$FIX/app-template" 2>&1 | tee "$FIX/app-template.txt" | grep -qx 'TEMPLATE CHECK: PASS'; then
-  echo "ok:   app/build.sh --template: package dev.okarina.game, not debuggable, assets/template.json, no libf_boundary_draw.so, unsigned and aligned; the release shell signed from it verifies; a hand-built APK with synthetic game data (romfs.bin STORED at a 4-byte aligned offset) passes apksigner verify; the developer manifest unchanged"
-elif grep -qx 'TEMPLATE CHECK: SKIP.*' "$FIX/app-template.txt"; then
-  echo "skip  the APK template check: $(tail -n 1 "$FIX/app-template.txt")"
-else
-  echo "FAIL: the template check:"; sed 's/^/      /' "$FIX/app-template.txt" | tail -n 12; fail=1
-fi
 
 # The app's run (tests/app/t_app.cpp over app/jni/app.cpp, app_android.cpp, audio.cpp and input.cpp with the
 # stand-ins of tests/app/fake.h; the guest is build/app/fake_guest): one process per case.
@@ -395,9 +402,10 @@ TA=$FIX/app-run; rm -rf "$TA"; mkdir -p "$TA"
 nta=0; bta=""
 # Run timing cases separately from the main batch. The timing-grow cases must
 # outgrow the sample buffer within one second, and the success case must also
-# read the last guest frame in that window.
-TA_SERIAL="state-behind state-behind-menu state-behind-quit measure-pictures measure-display measure-ontime measure-late measure-refresh measure-partial late-unmeasured present-queue present-queue-run present-queue-run-60 measure-gpu-done measure-gpu-margin measure-gpu-margin-1x measure-compositor measure-compositor-gpu measure-compositor-display measure-phase measure-phase-off timing-grow timing-grow-fails"
-TA_ALL="normal timing-first timing-second timing-grow timing-grow-fails lever exit session-fails session-fault spawn-fails guest64 guest64-foreign guest64-missing spawn-fault boundary-fails quiet quiet-stubborn slow restart activity-end pause pause-quiet pause-stop pause-early takeover takeover-paused missing-panel swapchain-retry swapchain-lost stop-in-startup present-newest present-cap present-all skip-rules present-changed present-changed-behind pause-changed wake-audio wake-ring wake-held wake-nice wake-held-screen wake-held-late wake-nice-values place-nice place-cores place-both place-order place-mask skip-low skip-high skip-1 skip-2 skip-3 measure-pictures measure-display present-queue present-queue-run present-queue-run-60 measure-gpu-done measure-gpu-margin measure-gpu-margin-1x late-cause measure-compositor measure-compositor-gpu measure-compositor-display measure-compositor-off queue-phase measure-phase measure-phase-off refused-extra resume-unpaused present-queue-early present-queue-late present-queue-no-timing present-queue-interval0 measure-ontime measure-late measure-refresh late-unmeasured measure-partial ship-layout defaults native-layout native-twice native-first-small native-small native-off panel-layout touch-placed-panel touch-scaled touch-lift touch-placed end-text guest-stop end-log-text stop-frame language left-out pica-stop-frame end-log-refused end-log-file save-repair save-symlink record record-prune record-scripted record-nolink menu-quick focus-lost counter counter-measure counter-scripted counter-restart counter-forced measure-present state-save menu-save menu-quit state-load state-load-clock state-refused state-renderer state-unasked state-path state-behind state-behind-menu state-behind-quit state-start state-start-bad state-load-busy state-load-input state-stale-shortcut state-load-exit3 state-load-bad-renderer state-load-after-stop state-load-after-end-none gyro gyro-none gyro-options gyro-bounds gyro-stop-busy gyro-race packaged shared-save imported import-stop"
+# read the last guest frame in that window. measure-ontime includes the
+# per-picture checks of its alias measure-late.
+TA_SERIAL="state-behind state-behind-menu state-behind-quit measure-pictures measure-display measure-ontime measure-refresh measure-partial late-unmeasured present-queue present-queue-run present-queue-run-60 measure-gpu-done measure-gpu-margin measure-gpu-margin-1x measure-compositor measure-compositor-gpu measure-compositor-display measure-phase measure-phase-off timing-grow timing-grow-fails"
+TA_ALL="normal timing-first timing-second timing-grow timing-grow-fails lever exit session-fails session-fault spawn-fails guest64 guest64-foreign guest64-missing spawn-fault boundary-fails quiet quiet-stubborn slow restart activity-end pause pause-quiet pause-stop pause-early takeover takeover-paused missing-panel swapchain-retry swapchain-lost stop-in-startup present-newest present-cap present-all skip-rules present-changed present-changed-behind pause-changed wake-audio wake-ring wake-held wake-nice wake-held-screen wake-held-late wake-nice-values place-nice place-cores place-both place-order place-mask skip-low skip-high skip-1 skip-2 skip-3 measure-pictures measure-display present-queue present-queue-run present-queue-run-60 measure-gpu-done measure-gpu-margin measure-gpu-margin-1x late-cause measure-compositor measure-compositor-gpu measure-compositor-display measure-compositor-off queue-phase measure-phase measure-phase-off refused-extra resume-unpaused present-queue-early present-queue-late present-queue-no-timing present-queue-interval0 measure-ontime measure-refresh late-unmeasured measure-partial ship-layout defaults native-layout native-twice native-first-small native-small native-off panel-layout touch-placed-panel touch-scaled touch-lift touch-placed end-text guest-stop end-log-text stop-frame language left-out pica-stop-frame end-log-refused end-log-file save-repair save-symlink record record-prune record-scripted record-nolink menu-quick focus-lost counter counter-measure counter-scripted counter-restart counter-forced measure-present state-save menu-save menu-quit state-load state-load-clock state-refused state-renderer state-unasked state-path state-behind state-behind-menu state-behind-quit state-start state-start-bad state-load-busy state-load-input state-stale-shortcut state-load-exit3 state-load-bad-renderer state-load-after-stop state-load-after-end-none gyro gyro-none gyro-options gyro-bounds gyro-stop-busy gyro-race packaged shared-save imported import-stop"
 TA_ALL="$TA_ALL menu-save-audio menu-save-audio-guest menu-save-audio-quick menu-save-audio-packed menu-save-audio-full menu-save-audio-refuse menu-save-audio-fail menu-save-audio-timeout menu-save-audio-stop"
 TA_PAR=""
 for c in $TA_ALL; do case " $TA_SERIAL " in *" $c "*) ;; *) TA_PAR="$TA_PAR $c" ;; esac; done
@@ -407,7 +415,7 @@ printf '%s\n' $TA_PAR | xargs -P "${APP_JOBS:-$(($(nproc) * 2))}" -I{} sh tests/
 # this gate (another worktree's build, a device run); a case that fails twice is a failure. The retry
 # is named in the output, so a case that needs it often shows.
 TA_RETRIED=""
-# Round 291: the three cases that measure the display's own pictures and the on-time count stay
+# The three cases that measure the display's own pictures and the on-time count stay
 # alone; the other timing cases run TA_GROUP (default 4) at a time, and one that fails in the group
 # runs again alone, as before.
 TA_ALONE="measure-pictures measure-display measure-ontime"
@@ -439,7 +447,7 @@ if [ -z "$bta" ]; then
 else
   echo "FAIL: t_app:$bta"; for c in $bta; do sed 's/^/      /' "$TA/$c.txt" | tail -n 8; done; fail=1
 fi
-# ROADMAP item 158 (D59): the same cases in the release build's mode (build/app/t_app_player,
+# The same cases in the release build's mode (build/app/t_app_player,
 # OOT3D_PLAYER_MODE): a draw that stops is left out, told once per kind, and the run plays on.
 TP=$FIX/app-run-player; rm -rf "$TP"; mkdir -p "$TP"
 btp=""
@@ -455,15 +463,13 @@ else
   echo "FAIL: t_app_player:$btp"; for c in $btp; do sed 's/^/      /' "$TP/$c.txt" | tail -n 8; done; fail=1
 fi
 
-# --- round 151 (ROADMAP item 106): tools/perf-attribute.py reads the app's own lines (round 153:
-# the WINDOW lines' refresh periods and the LATE lines too): the
-# measure-ontime run's log above (every 20th picture two refreshes late) gives a SLOW verdict with
-# no field named as missing, so the tool and app.cpp's line formats cannot drift apart.
+# Check tools/perf-attribute.py against the WINDOW and LATE lines from measure-ontime.
+# The guest log is absent, but the tool must recognise every field in the app log.
 sed -n 's/^log: //p' "$TA/measure-ontime.txt" >"$TA/measure-ontime.log"
 set +e
 python3 tools/perf-attribute.py sword-route-audio "$TA/measure-ontime.log" >"$TA/perf-attribute.txt" 2>&1; rpa=$?
 set -e
-# Round 160 (item 117): the fake run has no guest.log, so the verdict is the base load's ERROR
+# The fake run has no guest.log, so the verdict is the base load's ERROR
 # (never a LOAD line), and it is the only thing missing; the app's lines are all read.
 if [ "$rpa" -eq 2 ] && tail -n 1 "$TA/perf-attribute.txt" | grep -q "^perf: ERROR sword-route-audio missing the base load's guest.log's MEASURE blocks (item 117)$" &&
    [ "$(grep -c 'missing' "$TA/perf-attribute.txt")" -eq 1 ] &&
@@ -471,7 +477,7 @@ if [ "$rpa" -eq 2 ] && tail -n 1 "$TA/perf-attribute.txt" | grep -q "^perf: ERRO
    grep -q '^attribute: drift [+-][0-9]* ppm, \(slip every [0-9.]* s\|no slip\), [0-9]* slips predicted in the window (guest [0-9.]* VBlanks a second, top display [0-9.]* Hz' "$TA/perf-attribute.txt" &&
    grep -q '^attribute: unknown [0-9]* late pictures against [0-9]* predicted slips$' "$TA/perf-attribute.txt" &&
    grep -q '^attribute: late pictures \([0-9]*\) (LATE lines \1): app ' "$TA/perf-attribute.txt"; then
-  echo "ok:   tools/perf-attribute.py reads the app's own WINDOW, MEASURE and LATE lines (a run with late pictures: no app field missing, the base load's ERROR for want of a guest.log, the drift, every late picture classed; round 153)"
+  echo "ok:   tools/perf-attribute.py reads the app's own WINDOW, MEASURE and LATE lines (a run with late pictures: no app field missing, the base load's ERROR for want of a guest.log, the drift, every late picture classed)"
 else
   echo "FAIL: tools/perf-attribute.py on the app's lines (exit $rpa):"; sed 's/^/      /' "$TA/perf-attribute.txt"; fail=1
 fi

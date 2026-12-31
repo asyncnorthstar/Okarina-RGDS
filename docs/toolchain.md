@@ -90,6 +90,23 @@ a larger one. Export the variable in the shell that runs Git to apply it to hook
 `PREFLIGHT_CPUS=0` or a nonempty `CI` leaves affinity, priority and parallelism unchanged.
 A busy host can extend elapsed time because other work has priority.
 
+When the selection includes PICA, preflight builds and runs a small program with
+the address and undefined behavior sanitizers before the main build. Missing sanitizer
+support is a named skip. A runtime failure stops the run. If LeakSanitizer reports
+that it cannot run under ptrace, run preflight on a host without that restriction.
+
+## Host shader cache
+
+Local preflight runs that include PICA store compiled SPIR-V in
+`$BUILD/preflight-shaders/` (default `build/preflight-shaders/`). Preflight identifies the
+compiler and its linked libraries with `ldd` and SHA-256. If that fails, it disables reuse.
+The host renderer also checks the arguments, shader stage and complete GLSL source.
+A damaged entry causes a fresh compile. The Vulkan draws and output comparisons still
+run every time.
+
+Use `PREFLIGHT_SHADER_CACHE=0 sh tools/preflight.sh` for a fresh compilation.
+CI always compiles the shaders. The cache is safe to remove between runs.
+
 ## The Android tools: where they are and how they are driven
 
 Everything is under `~/Tools/android-sdk` (not on `PATH`; `adb` is
@@ -179,6 +196,8 @@ a temporary copy of the script with a test certificate pin.
 | `sh tools/build-guest.sh [out-dir]` | builds the 32-bit guest process (`runtime/guest` + `runtime/hle`) with the NDK | `GUEST BUILD: PASS <path>` |
 | `sh tools/build-guest64.sh [out-dir]` | builds the 64-bit guest process, which translates the game's code (`runtime/guest64` + `runtime/guest` + `runtime/hle`) | `GUEST64 BUILD: PASS <path>` |
 | `sh tests/guest/build.sh <out-dir>` | builds the synthetic ARMv6K test programs | `GUEST FIXTURES: PASS <path>` |
+| `sh tests/guest/build.sh <out-dir> --apk` | builds only the boundary drawing program for the development APK | `GUEST FIXTURES: PASS <path>` |
+| `sh tests/guest/build.sh <out-dir> --save-quit` | builds the two programs for the save-on-quit test | `GUEST FIXTURES: PASS <path>` |
 | `sh tools/run-guest.sh <image.elf> [seconds] [guest]` | runs the guest process on this host under `qemu-arm` (the 64-bit guest under `qemu-aarch64`), in a pid namespace, with a time limit | the guest's exit code; 137 if the limit killed it |
 
 Three things about this that cost time once and need not again:

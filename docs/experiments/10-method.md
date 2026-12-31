@@ -118,12 +118,22 @@ The [synthetic guest programs](../../tests/guest/) use the real loader.
 Most use `guest_test.h`. Assembly tests cover instruction rewrites.
 The programs report results through `OutputDebugString`. They exercise successful calls and invalid arguments.
 Use `sh tests/run.sh guest guest64` to check both execution paths on the host.
+The driver builds the programs once per run. Each area gets its own copies and
+private saves. The comparison supplies the declared save files, input and frame
+limit. It checks the expected outcome on each path, so a shared failure or timeout
+cannot pass as a match.
 
 ### The ROM stage
 
 [The ROM tests](../../tests/rom/run.sh) use the local USA Rev 1 image by default.
 Other regions need a matching game image. The driver reports checks that apply only to USA.
 The checks cover the container, RomFS, title patches, recorded input and savestates.
+The divider and panel tests share the unmodified title recording and its digest
+within a single run. Each still records and checks its own patched version.
+On hosts with at least four available CPUs, `setsid` and `pkill`, the driver starts
+the graphics comparisons after the panel test. It runs the remaining checks in order while
+the graphics tests use a private directory. It waits for the worker and checks
+its exit status and final line. Set `AREA_SERIAL=1` to run every check in sequence.
 
 [The savestate comparison](../../tests/rom/checks/state-same-frames.sh) runs an uninterrupted route,
 a run that saves at frame N and a new process that loads the state and continues to frame M.
@@ -134,10 +144,24 @@ It checks the title at frames 30–60 for all regions. The sword route at 4000�
 | `capture` | The frame records byte for byte and the pictures from the restored renderer |
 | `boundary` | The digests of both screens from `pica-live` as the guest supplies the records |
 
-Each mode has its own guest processes and working directory. With at least two CPUs and no `AREA_SERIAL`,
-the two modes run concurrently. The capture check compares the records as a stream.
-The driver checks both exit codes, the GX fingerprint counts and all `M − N + 1` pictures.
-A partial comparison cannot pass. See [Savestates](../savestate.md) for the state files.
+Each mode has its own guest processes and working directory. With at least two CPUs and
+no `AREA_SERIAL`, the two modes run concurrently. The capture check compares the records
+as a stream. The driver checks both exit codes, the GX fingerprint counts and all
+`M − N + 1` pictures. The audio comparison uses the DSP block count in the saved state
+and the final count from the guest. The resumed WAV file must contain the entire interval.
+See [Savestates](../savestate.md) for the state files.
+
+The [USA save test](../../tests/rom/checks/save-kill.sh) creates a checkpoint at frame 900
+in the first writer. The test verifies that the checkpoint has an empty save archive
+and precedes the first interrupted write. Writers 2 through 9 load it into separate
+fresh saves. Every reader and the final uninterrupted writer start from the game image.
+The test checks the exit status and named step for all nine write interruptions
+and all six recovery interruptions.
+
+CMake builds `rom-vulkan-catalog` with the host tools. Each run still derives the
+pipeline keys from the local game and compares both vertex input layouts.
+The [tools tests](../../tests/tools/run.sh) use synthetic input to exercise the ROM
+checks even on hosts without a game image.
 
 ### Assumptions
 

@@ -1,29 +1,145 @@
 #!/bin/sh
-# One synthetic program of tests/guest under both guests: the same exit code and the same log but
-# for the lines about the process itself (patches, the seccomp net, times).
+# Compare a synthetic program on both guests. Matching errors do not prove that
+# the program reached its check. Require the outcome declared by tests/guest.
 # Usage: sh tests/guest64/compare.sh <name> <fixture dir> <32-bit guest> <64-bit guest> <work dir>
 # Prints "SAME <name> <exit>" or "DIFF <name> ...".
-t=$1; fx=$2; g32=$3; g64=$4; w=$5/$1
-rm -rf "$w"; mkdir -p "$w/a" "$w/b"
+set -eu
+. tests/guest/save_dir.sh
+t=$1 fx=$2 g32=$3 g64=$4 w=$5/$1
+src=tests/guest/$t.c
+fail() { echo "DIFF $t: $*"; exit 0; }  # run.sh counts the verdicts after xargs
+rm -rf "$w"
+mkdir -p "$w/a" "$w/b"
+
+title=usa
+case $t in *-eur|*-jpn) title=${t##*-} ;; esac
+set -- --title "$title"
 case $t in
-  interp-eur|interp-jpn) set -- --title "${t#interp-}" --lever 1024 ;;
-  interp) set -- --title usa --lever 1024 ;;
-  *) set -- --title usa ;;
+  interp|interp-eur|interp-jpn) set -- "$@" --lever 1024 ;;
+  boots) set -- "$@" --boots 33 ;;
+  t_fs_save_handles) ulimit -n 64 ;;
 esac
-[ -e "tests/guest/$t.input" ] && set -- "$@" --input-script "tests/guest/$t.input"
-[ "$t" = boots ] && set -- "$@" --boots 33
-case $t in f_*) set -- "$@" --frames 200 ;; esac
+[ ! -e "tests/guest/$t.input" ] || set -- "$@" --input-script "tests/guest/$t.input"
 romfs="$fx/romfs.bin:0x1000:0x1800"
-head -n 3 "tests/guest/$t.c" 2>/dev/null | grep -q "romfs: tree" &&
-  romfs="$fx/romfs-tree.bin:$(cat "$fx/romfs-tree.range")"
-sh tools/run-guest.sh "$fx/$t.elf" 60 "$g32" "$@" --romfs "$romfs" --save-dir "$w/a" >"$w/a.log" 2>&1; ra=$?
-sh tools/run-guest.sh "$fx/$t.elf" 60 "$g64" "$@" --romfs "$romfs" --save-dir "$w/b" >"$w/b.log" 2>&1; rb=$?
-# qemu's own words, and the shell's about the signal, name their process.
-not='^guest: (patch|net|record|MEASURE|SAVE)|qemu|core dumped|^Segmentation|^Speicher'
-grep -avE "$not" "$w/a.log" >"$w/a.txt"; grep -avE "$not" "$w/b.log" >"$w/b.txt"
-# The one program in Thumb code: the 32-bit guest runs it to its return, the translator stops first.
-if [ "$t" = s_thread_return_thumb ] && [ "$rb" -eq 3 ] && grep -aq '^guest: STOP jit: Thumb code at ' "$w/b.txt"; then
-  echo "SAME $t $rb (Thumb, by name)"; exit 0
+seed=
+if [ -f "$src" ]; then
+  if grep -q '^// romfs: tree$' "$src"; then
+    romfs="$fx/romfs-tree.bin:$(cat "$fx/romfs-tree.range")"
+  fi
+  if grep -q '^// save-' "$src"; then seed=1; fi
 fi
-if [ "$ra" -eq "$rb" ] && cmp -s "$w/a.txt" "$w/b.txt"; then echo "SAME $t $ra"
-else echo "DIFF $t: exits $ra $rb, $(diff "$w/a.txt" "$w/b.txt" | grep '^>' | head -n 1 | cut -c1-160)"; fi
+set -- "$@" --romfs "$romfs"
+
+expected=0
+name=${t#?_}
+sample=
+case $t in
+  b_*|f_*)
+    frames=$(sed -n '1s|^// frames: \([0-9][0-9]*\)$|\1|p' "$src")
+    [ -n "$frames" ] || fail "missing frame limit in $src"
+    set -- "$@" --frames "$frames"
+    expected=4
+    # Give both guests the same sample before the first frame.
+    case $t in
+      b_apt_boundary) sample="0 0 0 event=home" ;;
+      b_apt_boundary_sleep) sample="0 0 0 event=sleep"; name=apt_boundary ;;
+      b_hid_boundary) sample="0x009 0x00C9007B 1" ;;
+      b_hid_record) sample="0x001 0 0 cpad=0,80" ;;
+      b_*) fail "missing boundary sample" ;;
+    esac ;;
+  t_poll_yield-eur|t_poll_yield-jpn) name=poll_yield ;;
+  interp-eur|interp-jpn) name=interp ;;
+  s_*|c_*)
+    reason=$(sed -n '1s|^// expect-stop: ||p' "$src")
+    case $t in
+      s_*) expected=3; [ -n "$reason" ] || fail "missing STOP reason in $src" ;;
+      c_*) expected=139 ;;
+    esac ;;
+  stop) expected=3; reason="unimplemented svc 0x02 QueryMemory at site 0x00100000" ;;
+  smoke-nostack) expected=2 ;;
+esac
+
+run() {
+  side=$1 guest=$2
+  shift 2
+  d=$w/$side
+  save=$d/save
+  if [ -n "$seed" ]; then save=$(FIX="$d" save_dir "$t" "$src"); fi
+  set -- sh tools/run-guest.sh "$fx/$t.elf" 60 "$guest" "$@" --save-dir "$save"
+  if [ -n "$sample" ]; then
+    # shellcheck disable=SC2086
+    set -- timeout -s KILL 120 "${BUILD:-build}/boundary/t_input" live "$d/input.bin" \
+      $sample -- "$@" --boundary "$d/input.bin"
+  fi
+  rc=0
+  "$@" >"$d/log" 2>&1 || rc=$?
+  if [ -n "$sample" ]; then
+    [ "$rc" -eq 0 ] && grep -aqx 't_input: command exit 4' "$d/log" ||
+      fail "$guest: boundary reader exited $rc: $(tail -n 1 "$d/log")"
+    rc=4
+  fi
+  [ "$rc" -eq "$expected" ] || fail "$guest: exit $rc, expected $expected: $(tail -n 1 "$d/log")"
+  # Keep the relative file name in OpenFile errors. Only the two private roots differ.
+  LC_ALL=C awk -v root="$d/" '
+    /^guest: (patch|net|record|MEASURE|SAVE)|^qemu|^Segmentation|^Speicher/ { next }
+    /^guest: (boundary |STOP OpenFile: )/ && (at = index($0, root)) {
+      $0 = substr($0, 1, at-1) substr($0, at+length(root))
+    }
+    { print }
+  ' "$d/log" >"$d/lines"
+}
+
+a=$w/a/lines b=$w/b/lines
+compare() {
+  run a "$g32" "$@"
+  run b "$g64" "$@"
+  # Native Thumb reaches the thread return. The translator stops at the entry.
+  if [ "$t" = s_thread_return_thumb ]; then
+    grep -aq '^guest: STOP jit: Thumb code at ' "$b" || fail "missing Thumb STOP"
+  elif ! cmp -s "$a" "$b"; then
+    fail "logs differ: $(diff "$a" "$b" | grep '^[<>]' | head -n 2 | cut -c1-160 | tr '\n' ' ')"
+  fi
+}
+
+case $t in
+  t_poll_yield-eur|t_poll_yield-jpn)
+    # Check the refusal separately, then exercise the actual regional poll loop.
+    expected=2
+    compare --title usa --romfs "$romfs"
+    grep -aFxq "guest: FAIL patch: poll yield: the movie thread's branch is not this image's (USA Rev 1's code.elf only)" "$a" &&
+      ! grep -aq '^guest: enter' "$a" || fail "wrong-region poll loop was not refused before entry"
+    expected=0 ;;
+esac
+compare "$@"
+# The exits and logs now agree, apart from the named Thumb STOP above.
+case $t in
+  stop|s_*|c_*)
+    stop=$(grep -a '^guest: STOP ' "$a" | head -n 1)
+    case $stop in *"$reason"*) ;; *) fail "wanted STOP containing '$reason', got '$stop'" ;; esac
+    if [ "$expected" -eq 139 ]; then
+      case $stop in
+        "guest: STOP data abort at pc "*" (guest code), address "*" (SIGSEGV)") ;;
+        *) fail "expected a guest data abort, got '$stop'" ;;
+      esac
+    fi
+    ! grep -aqE '^debug: (PASS|FAIL)' "$a" "$b" || fail "unexpected test verdict before STOP" ;;
+  smoke-nostack)
+    grep -aq '^guest: FAIL load: no usable PT_GNU_STACK' "$a" || fail "missing stack error" ;;
+  x_fail)
+    grep -aq '^debug: FAIL x_fail.c:' "$a" && ! grep -aq '^debug: PASS' "$a" ||
+      fail "negative control did not fail as expected" ;;
+  *)
+    if grep -aqE '^(debug: FAIL|guest: (FAIL|STOP))' "$a"; then
+      fail "unexpected failure: $(grep -aE 'FAIL|STOP' "$a" | head -n 1)"
+    fi
+    case $t in
+      smoke) want='debug: smoke: ok' ;;
+      panel|panel-eur|panel-jpn) want='debug: panel: site 2 y' ;;
+      *) want="debug: PASS $name" ;;
+    esac
+    grep -aFxq "$want" "$a" || fail "missing '$want'"
+    if [ "$expected" -eq 4 ]; then
+      grep -aFxq "guest: END after $frames frames" "$a" || fail "did not reach frame $frames"
+    fi ;;
+esac
+echo "SAME $t $expected"

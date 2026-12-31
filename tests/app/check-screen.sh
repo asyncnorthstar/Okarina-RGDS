@@ -1,11 +1,7 @@
 #!/bin/sh
-# Host test of app/screen-check.py's scaled compare (round 149): the device run compares a
-# screencap of a screen the app drew at its ship size with the host PNG of the same frame
-# (briefs/device.md step 4). Here the "screencap" is the 640x480 buffer the app's own blit drew on
-# the host's software Vulkan device (tests/app/g_blit writes it and the image it drew), so the script's scaling must
-# agree with the real blit (sharp, ROADMAP H10) exactly, tolerance 0, at 1.6x (top, at y=48) and
-# 2.0x (bottom). And it must refuse what is wrong: the 1.6x picture compared 1:1 or one row off, a
-# size the picture was not drawn at, a size that is not <w>x<h>.
+# Run every blit assertion and save the sharp frames for app/screen-check.py.
+# The scaled comparison must match the host Vulkan output exactly at 1.6x
+# (top, y=48) and 2.0x (bottom), and reject the wrong size or position.
 # Usage: sh tests/app/check-screen.sh <g_blit> <scratch dir>    Prints "SCREEN-CHECK CHECK: PASS".
 set -eu
 cd "$(dirname "$0")/../.."
@@ -13,7 +9,12 @@ G=${1:?usage: check-screen.sh <g_blit> <scratch dir>}
 OUT=${2:?usage: check-screen.sh <g_blit> <scratch dir>}
 mkdir -p "$OUT"
 rm -f "$OUT"/sharp-*.png "$OUT"/host-*.png
-"$G" "$OUT" >"$OUT/g_blit.txt" 2>&1 || { echo "SCREEN-CHECK CHECK: FAIL g_blit:"; cat "$OUT/g_blit.txt"; exit 1; }
+if ! timeout -s KILL 60 "$G" "$OUT" >"$OUT/g_blit.txt" 2>&1 ||
+   [ "$(tail -n 1 "$OUT/g_blit.txt")" != "PASS blit" ]; then
+  echo "SCREEN-CHECK CHECK: FAIL g_blit"
+  cat "$OUT/g_blit.txt"
+  exit 1
+fi
 bad=0
 want() {  # want PASS|FAIL <screen-check arguments...>
   w=$1; shift

@@ -5,12 +5,11 @@ file=${ROM%:*:*}
 build=${BUILD:-build}
 if [ ! -f "$file" ]; then echo "skip no ROM at $file"; exit 0; fi
 if [ ! -f "$ELF" ]; then echo "skip no imported image at $ELF"; exit 0; fi
+check="$build/rom-vulkan-catalog"
+[ -x "$check" ] || { echo "missing $check (build the rom-vulkan-catalog target)"; exit 1; }
 python3 tools/linux/vulkan/rom-recipes.py "$file" "$OUT" --build "$build" --code "$ELF"
-"${CXX:-c++}" -std=c++20 -O2 -Wall -Wextra -Werror -DLIVE_CATALOG -DPLUS_VULKAN \
-  -Itools/linux/vulkan -Iruntime/pica -Iruntime/pica/replay tests/rom/vulkan-catalog.cpp \
-  tools/linux/vulkan/live-catalog.cpp runtime/pica/replay/shaderlist.cpp "$build/libpica.a" -o "$OUT/check"
-OKARINA_ROMFS="$ROM" XDG_CACHE_HOME="$(dirname "$ELF")" "$OUT/check" >"$OUT/device.txt"
-OKARINA_ROMFS="$ROM" XDG_CACHE_HOME="$(dirname "$ELF")" "$OUT/check" float >"$OUT/float.txt"
+OKARINA_ROMFS="$ROM" XDG_CACHE_HOME="$(dirname "$ELF")" "$check" >"$OUT/device.txt"
+OKARINA_ROMFS="$ROM" XDG_CACHE_HOME="$(dirname "$ELF")" "$check" float >"$OUT/float.txt"
 python3 - "$OUT" <<'PY'
 import json
 from pathlib import Path

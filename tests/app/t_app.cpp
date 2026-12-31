@@ -134,19 +134,12 @@
 //   measure-phase-off  the same run without --ei profile: no MEASURE phase line, no frame
 //                 timestamp other than the present time asked, the presentation times still half
 //                 a period before a refresh
-// The on-time count (round 151, D31 part 1; app/jni/ontime.h):
-//   measure-ontime  the queued display of present-queue-run with every 20th picture of a surface
-//                 two refreshes late and the game drawing nothing for 20 frames: per screen the
-//                 MEASURE line counts every interval once (on time + late + early + pauses =
-//                 intervals + same refresh), one load pause, at least 3 pictures 2+ refreshes
-//                 late and 3 early (the ones after), at least 80 % on time, the share on time /
-//                 (on time + late + early); the WINDOW lines' counts add up to the MEASURE line's
-//   measure-late  round 153 (ROADMAP item 113 (d)): the run of measure-ontime; one LATE line per
-//                 late picture of each screen (as many as its MEASURE line's late count), each
-//                 with every field: its frame published before the app's receive (falsify round
-//                 153: at least one strictly), shown after it was due by at least its refreshes
-//                 late, the run-queue waits read (when the
-//                 host has schedstat files) with the guest's thread counted
+// The on-time count (app/jni/ontime.h):
+//   measure-ontime (alias measure-late)
+//                 Every 20th picture arrives two refreshes late. The fake guest also pauses
+//                 for 20 frames. On both screens, check that the WINDOW counts add up to
+//                 MEASURE, the pause is separate, and each late picture has exactly one
+//                 LATE line with the expected timestamps and run-queue waits.
 //   measure-refresh  round 153 (ROADMAP item 113 (e)): a measured run on the fake 60 Hz display
 //                 (present times on whole periods of 16.666667 ms) with a guest that publishes a
 //                 frame every refresh: each whole second's WINDOW line gives both displays'
@@ -3839,10 +3832,8 @@ int main(int argc, char** argv) {
                                        "earlier");
       }
     }
-  } else if (strcmp(g_case, "measure-ontime") == 0) {
-    // Round 151 (D31 part 1, ontime.h): the queued display of present-queue-run, but every 20th
-    // picture of a surface two refreshes late, and the game drawing nothing for 20 frames (a load
-    // pause) in the window.
+  } else if (strcmp(g_case, "measure-ontime") == 0 || strcmp(g_case, "measure-late") == 0) {
+    // Both names check the counts and per-frame diagnostics from the same run.
     fake::frame_timestamps(1);
     fake::present_queue(5);
     fake::screen_change_every(2);
@@ -3877,7 +3868,7 @@ int main(int argc, char** argv) {
         for (int f = 0; f < 5; ++f) sum[s][f] += v[s][f];
     }
     printf("%s: %d WINDOW lines\n", g_case, windows);
-    // Round 151 (cbtime.h): the sink's callback times on every WINDOW line and over the window.
+    // The sink's callback times on every WINDOW line and over the window.
     int with_cb = 0;
     for (int i = 0; fake::log_line(i) != nullptr; ++i)
       if (strncmp(fake::log_line(i), "WINDOW ", 7) == 0 &&
@@ -3924,33 +3915,19 @@ int main(int argc, char** argv) {
       for (int f = 0; f < 5; ++f)
         check(sum[s][f] == v[f], "the WINDOW lines' counts do not add up to the MEASURE line's");
     }
-  } else if (strcmp(g_case, "measure-late") == 0) {
-    fake::frame_timestamps(1);
-    fake::present_queue(5);
-    fake::screen_change_every(2);
-    fake::screen_pause(150, 20);
-    Args a;
-    a.image = "paced";
-    a.frames = 400;
-    a.skip = 4;
-    a.profile = 1;
-    a.warmup = 1;
-    a.measure = 3;
-    start(a);
-    const char* end = fake::log_wait("END ", 20000);
-    check(end != nullptr && strncmp(end, "END ok", 6) == 0, "the run did not end ok");
+
+    // Each late picture counted in MEASURE needs a matching LATE diagnostic.
     const bool schedstat = access("/proc/self/schedstat", R_OK) == 0;
     check(fake::log_wait(schedstat ? "LATE: run-queue waits read from schedstat"
                                    : "LATE: run-queue waits not readable", 0) != nullptr,
           "no line saying whether the run-queue waits are read");
-    {  // round 155: the window's origin on CLOCK_MONOTONIC, for lining up a system trace
+    {  // The window's origin on CLOCK_MONOTONIC aligns the log with a system trace.
       const char* o = fake::log_wait("LATE: window origin ", 0);
       unsigned long long ns = 0;
       check(o != nullptr && sscanf(o, "LATE: window origin %llu ns CLOCK_MONOTONIC", &ns) == 1 &&
                 ns > 0,
             "no LATE line with the window's origin on CLOCK_MONOTONIC");
     }
-    static const char* const kScreens[]= {"top", "bottom"};
     for (int sc = 0; sc < 2; ++sc) {
       char prefix[80];
       snprintf(prefix, sizeof prefix, "MEASURE pictures on the display, %s: ", kScreens[sc]);
@@ -3981,8 +3958,8 @@ int main(int argc, char** argv) {
         bool ok = n == 17 && at >= 0 && at < 5 && by >= 1 && pub <= 0 && pub > -1000 &&
                   shown - due >= double(by) * 16.6 && present >= 0 && swap >= 0 &&
                   buffer >= 0;
-        if (n == 17 && pub < 0) ++before;  // falsify round 153: the guest's time, not the receive
-        // ROADMAP item 147: each LATE line ends with when its refresh was chosen, the margin, the
+        if (n == 17 && pub < 0) ++before;
+        // Each LATE line ends with when its refresh was chosen, the margin, the
         // refresh against its due one and the cause (ontime.h why_late), the margin the run's.
         {
           const char* q = strstr(l, "threads); queued ");
@@ -4007,8 +3984,7 @@ int main(int argc, char** argv) {
       check(late >= 3, "fewer than 3 late pictures on a screen");
       check(lines == late, "not one LATE line per late picture");
       check(bad == 0, "a LATE line without its fields or with values off");
-      // Falsify round 153: a publish 0.000 ms from the receive on every line is the receive's own
-      // time (a frame is published before the app's wait for it returns, most by far more than 1 us).
+      // Reusing the receive timestamp for publication would make every offset zero.
       check(before >= 1, "no LATE line's publish before the app's receive");
     }
   } else if (strcmp(g_case, "measure-refresh") == 0) {

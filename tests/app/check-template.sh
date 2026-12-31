@@ -8,7 +8,7 @@
 #     that apksigner verifies, with romfs.bin STORED at a 4-byte aligned data offset, code.elf and
 #     settings.properties inside, the template's entries kept (the screens' stone included) and the
 #     developer package unchanged.
-# Builds the template itself when it is missing or older than the app's sources (about 30 s).
+# Rebuild the template when it is missing or older than the app's sources.
 # Usage: sh tests/app/check-template.sh <scratch dir>
 # Prints "TEMPLATE CHECK: PASS", "TEMPLATE CHECK: SKIP <why>" (no SDK/NDK here) or "TEMPLATE CHECK: FAIL ...".
 set -eu
@@ -16,13 +16,21 @@ cd "$(dirname "$0")/../.."
 OUT=${1:?usage: check-template.sh <scratch dir>}
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
-javac --release 11 -Xlint:-options -d "$OUT" app/src/dev/okarina/app/GameStore.java tests/app/GameStoreTest.java
+fail() { echo "TEMPLATE CHECK: FAIL $*"; exit 1; }
+# These host checks must run even on machines without the Android toolchain.
+src=app/src/dev/okarina/app
+javac --release 11 -Xlint:-options -d "$OUT" \
+  "$src/GameStore.java" "$src/Installation.java" "$src/Release.java" \
+  tests/app/GameStoreTest.java tests/app/InstallationTest.java tests/app/ReleaseTest.java
 java -cp "$OUT" dev.okarina.app.GameStoreTest "$OUT"
-javac --release 11 -Xlint:-options -d "$OUT" app/src/dev/okarina/app/Installation.java tests/app/InstallationTest.java
 java -cp "$OUT" dev.okarina.app.InstallationTest "$OUT"
-javac --release 11 -Xlint:-options -d "$OUT" app/src/dev/okarina/app/Release.java tests/app/ReleaseTest.java
 java -cp "$OUT" dev.okarina.app.ReleaseTest
-sh tests/app/check-launcher.sh
+if ! sh tests/app/check-launcher.sh >"$OUT/host-launcher.txt" 2>&1 ||
+   [ "$(tail -n 1 "$OUT/host-launcher.txt")" != "PASS launcher gestures" ]; then
+  cat "$OUT/host-launcher.txt"
+  fail "host launcher"
+fi
+cat "$OUT/host-launcher.txt"
 SDK=${ANDROID_SDK:-$HOME/Tools/android-sdk}
 BT=$SDK/build-tools/35.0.0
 if [ ! -x "$SDK/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android34-clang++" ] ||
@@ -30,7 +38,6 @@ if [ ! -x "$SDK/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarc
   echo "TEMPLATE CHECK: SKIP no NDK/SDK under $SDK"
   exit 0
 fi
-fail() { echo "TEMPLATE CHECK: FAIL $*"; exit 1; }
 
 # Serialize updates to the cached template and the APK build's shaderc tree.
 mkdir -p build
@@ -38,12 +45,15 @@ exec 9>build/.apk.lock
 flock 9
 TPL_DIR=${BUILD:-build}/app-template
 TPL=$TPL_DIR/oot3d-template.apk
-stale=0
-[ -f "$TPL" ] || stale=1
-if [ "$stale" -eq 0 ] && [ -n "$(find LICENSE licenses tools/package-licenses.sh site/fonts tools/launcher-fonts.* \
-      tools/linux/vulkan app runtime/pica runtime/guest runtime/hle runtime/shared tools/build-guest.sh tools/build-guest64.sh tools/ndk-link.sh builder/oot3d_builder/icon.py \
-      -type f -newer "$TPL" -print -quit)" ]; then stale=1; fi
-if [ "$stale" -eq 1 ]; then
+# A directory timestamp also catches removal of a source file.
+newer=
+if [ -f "$TPL" ]; then
+  newer=$(find LICENSE licenses tools/package-licenses.sh site/fonts tools/launcher-fonts.* \
+      tools/linux/vulkan app runtime/pica runtime/guest runtime/guest64 runtime/hle runtime/shared romtool/src \
+      tools/build-guest.sh tools/build-guest64.sh tools/compile.sh tools/ndk-link.sh builder/oot3d_builder/icon.py \
+      -name __pycache__ -prune -o -newer "$TPL" -print -quit) || fail "cannot check template inputs"
+fi
+if [ ! -f "$TPL" ] || [ -n "$newer" ]; then
   sh app/build.sh --template "$TPL_DIR" >"$OUT/template-build.txt" 2>&1 ||
     { sed 's/^/      /' "$OUT/template-build.txt" | tail -n 12; fail "app/build.sh --template failed"; }
   grep -qx "APP TEMPLATE: PASS $(cd "$TPL_DIR" && pwd)/oot3d-template.apk" "$OUT/template-build.txt" ||
@@ -99,8 +109,8 @@ grep -q "launchable-activity: name='dev.okarina.app.Main'" "$OUT/badging.txt" ||
 grep -q "application: label='Okarina RGDS' icon='res/mipmap-mdpi-v4/ic_launcher.png'" "$OUT/badging.txt" ||
   fail "the template's application has no launcher icon"
 unzip -lv "$TPL" | grep -q " Stored .* res/mipmap-mdpi-v4/ic_launcher.png$" || fail "the template's icon is not STORED"
-# The settings screen (item 144 slice 4) is not a launcher entry (D58): exactly one, Main; the
-# builder opens SettingsScreen by class name, so it stays in the manifest and exported.
+# Only Main has a launcher entry. The builder opens SettingsScreen by class
+# name, so it stays in the manifest and exported.
 grep -q "dev.okarina.app.SettingsScreen" "$OUT/manifest.txt" || fail "the template has no settings screen"
 [ "$(grep -c 'android.intent.category.LAUNCHER' "$OUT/manifest.txt")" -eq 1 ] ||
   fail "the template does not have exactly one launcher entry (the game)"
@@ -132,8 +142,8 @@ cmp -s "$OUT/stone-light.jpg" app/ui/stone-light.jpg || fail "the template's sto
 grep -q 'package="dev.okarina.app"' app/AndroidManifest.xml && grep -q 'android:debuggable="true"' app/AndroidManifest.xml &&
   grep -q 'android:name=".Main"' app/AndroidManifest.xml || fail "app/AndroidManifest.xml (the developer build) was changed"
 
-# --- 1b. the release shell (item 144 slice 5): the template signed as it is, here with a key made
-# for this check (never the owner's); it verifies, stays aligned and is the same package.
+# Sign the release shell with a disposable key. Verify the signature,
+# alignment and package name.
 SK=$OUT/shell-keys
 rm -rf "$SK"; mkdir -p "$SK"
 PYTHONPATH=builder python3 -c "import sys; from pathlib import Path; from oot3d_builder import keys; keys.load_or_create(Path(sys.argv[1]))" "$SK" ||

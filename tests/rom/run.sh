@@ -55,13 +55,60 @@ CHECKS=${ROM_CHECKS:-tests/rom/checks}
 stage=${ROM_STAGE_DIR:-$BUILD/rom-stage}
 mkdir -p "$stage"
 W=$(mktemp -d "$stage/run.XXXXXX")
-trap 'rm -rf "$W"' EXIT
+frames_pid=
+cleanup() {
+  if [ -n "$frames_pid" ]; then
+    # timeout creates another process group for pica-live. Stop the worker's
+    # private session, or just the child if it has yet to exec setsid.
+    pkill -TERM -s "$frames_pid" || kill -TERM "$frames_pid" 2>/dev/null || :
+    wait "$frames_pid" 2>/dev/null || :
+  fi
+  rm -rf "$W"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
 fail=0
+
+check_result() {
+  name=$1 want=$2 rc=$3 elapsed=$4
+  out=$W/check-$name
+  if [ "$elapsed" -gt "$longest" ]; then
+    longest=$elapsed slowest=$name
+  fi
+  last=$(tail -n 1 "$out.txt")
+  if [ -z "$want" ]; then
+    echo "FAIL: ROM check $name has no '# expect: <line>' comment"; fail=1
+  elif [ "$rc" -eq 0 ] && [ "$last" != "${last#skip }" ]; then
+    case ${last#skip } in
+      *[![:space:]]*) skipped=$((skipped + 1)); echo "skip  ROM check $name: ${last#skip }" ;;
+      *) echo "FAIL: ROM check $name skipped without a reason"; fail=1 ;;
+    esac
+  elif [ "$rc" -eq 0 ] && [ "$last" = "$want" ]; then
+    echo "ok:   ROM check $name: $want"
+  else
+    echo "FAIL: ROM check $name (exit $rc): last line [$last], want [$want]"; fail=1
+  fi
+}
 
 run_checks() {
   discovered=0 executed=0 skipped=0 longest=0 slowest=
+  # Start the two graphics modes after the last lever replay. The remaining
+  # queue still has a single writer for each shared romtool cache entry.
+  early=
+  if [ -z "${AREA_SERIAL:-}" ] && [ "$(nproc)" -ge 4 ] &&
+     command -v setsid >/dev/null && command -v pkill >/dev/null &&
+     [ -f "$CHECKS/panel-lever.sh" ] && [ -f "$CHECKS/state-same-frames.sh" ]; then
+    early=$CHECKS/state-same-frames.sh
+  fi
+  set --
   for c in "$CHECKS"/*.sh; do
-    [ -f "$c" ] || continue
+    [ -f "$c" ] && [ "$c" != "$early" ] || continue
+    set -- "$@" "$c"
+    if [ "$c" = "$CHECKS/panel-lever.sh" ] && [ -n "$early" ]; then
+      set -- "$@" "$early"
+    fi
+  done
+  for c do
     name=$(basename "$c" .sh); discovered=$((discovered + 1))
     want=$(sed -n 's/^# expect: //p' "$c" | head -n 1)
     own=$(sed -n "s/^# expect-$REGION: //p" "$c" | head -n 1)
@@ -74,26 +121,36 @@ run_checks() {
     out="$W/check-$name"; mkdir "$out"
     executed=$((executed + 1))
     started=$(date +%s)
+    set -- env --default-signal=HUP,INT,QUIT IMAGE="$IMPORT/code.elf" ELF="$IMPORT/code.elf" \
+      GUEST="$BUILD/guest/guest" ROM="$ROM" OUT="$out" ROM_LEVER_CONTROL="$W/lever-control"
+    if [ "$c" = "$early" ]; then
+      frames_want=$want
+      # Record the finish time in the worker. A title-only run can end
+      # long before the queue reaches wait.
+      "$@" setsid sh -c '
+        rc=0
+        sh "$1" || rc=$?
+        echo "$(( $(date +%s) - $2 ))" >"$OUT.seconds"
+        exit "$rc"
+      ' sh "$c" "$started" >"$out.txt" 2>&1 </dev/null &
+      frames_pid=$!
+      continue
+    fi
     rc=0
-    IMAGE=$IMPORT/code.elf ELF=$IMPORT/code.elf GUEST=$BUILD/guest/guest ROM=$ROM OUT=$out sh "$c" >"$out.txt" 2>&1 || rc=$?
-    elapsed=$(( $(date +%s) - started ))
-    if [ "$elapsed" -gt "$longest" ]; then
-      longest=$elapsed slowest=$name
-    fi
-    last=$(tail -n 1 "$out.txt")
-    if [ -z "$want" ]; then
-      echo "FAIL: ROM check $name has no '# expect: <line>' comment"; fail=1
-    elif [ "$rc" -eq 0 ] && [ "$last" != "${last#skip }" ]; then
-      case ${last#skip } in
-        *[![:space:]]*) skipped=$((skipped + 1)); echo "skip  ROM check $name: ${last#skip }" ;;
-        *) echo "FAIL: ROM check $name skipped without a reason"; fail=1 ;;
-      esac
-    elif [ "$rc" -eq 0 ] && [ "$last" = "$want" ]; then
-      echo "ok:   ROM check $name: $want"
-    else
-      echo "FAIL: ROM check $name (exit $rc): last line [$last], want [$want]"; fail=1
-    fi
+    "$@" sh "$c" >"$out.txt" 2>&1 || rc=$?
+    check_result "$name" "$want" "$rc" "$(( $(date +%s) - started ))"
   done
+  if [ -n "$frames_pid" ]; then
+    rc=0
+    wait "$frames_pid" || rc=$?
+    frames_pid=
+    if ! read -r elapsed <"$W/check-state-same-frames.seconds"; then
+      echo "FAIL: ROM check state-same-frames worker exited without a result (exit $rc)"
+      fail=1
+    else
+      check_result state-same-frames "$frames_want" "$rc" "$elapsed"
+    fi
+  fi
   if [ "$discovered" -eq 0 ]; then
     echo "FAIL: no ROM checks found in $CHECKS"
     fail=1

@@ -1,34 +1,19 @@
-# ROADMAP item 111, docs/spikes/S22-frame-divider.md: --lever 4 (kLeverDivider1, runtime/guest/
-# main.cpp divider_patch) makes the game draw every VBlank instead of every second one, and the
-# game's logic steps once per drawn picture (case A): the title's opening, run with the lever, shows
-# every picture the run without it shows, the pixels equal, at half the VBlanks. Both runs are
-# recorded (--capture) and replayed (pica-replay digest: a crc32 per screen per frame). Every top
-# picture of the plain run (its first frame f) must come in the lever run; from f = 40 on at frame
-# (f + 24) / 2. Before that the start-up's loads take the same VBlanks with either divider (the
-# offset grows 1, 11, 13, 19, 24 at frames 3, 21, 25, 33, 40), as the spike's table shows.
+# --lever 4 (divider_patch in runtime/guest/main.cpp) makes the game draw every VBlank
+# instead of every second one. The game takes one logic step per picture. Compare the
+# top-screen checksums from pica-replay digest. Every picture in the control run must
+# appear with the lever. In this title replay, a picture first seen at frame f >= 40
+# in the control first appeared at (f + 24) / 2 with the lever.
 # The lever run's own lines (svc, dsp and capture lines aside) are the plain run's and "lever divider 1".
 # Counts only, never pixels (AGENTS.md section 1).
 # expect: divider-lever: divider 2 drew 110 top pictures in 240 VBlanks, divider 1 217; all 110 shown, the 99 from frame 40 on at (f + 24) / 2
-[ -f "$ELF" ] || { echo "skip no code.elf at $ELF"; exit 0; }
-[ -f "${ROM%:*:*}" ] || { echo "skip no ROM at ${ROM%:*:*}"; exit 0; }
-REPLAY=$(dirname "$(dirname "$GUEST")")/pica-replay
-[ -x "$REPLAY" ] || { echo "skip no pica-replay at $REPLAY"; exit 0; }
-for side in plain lever; do
-  extra=""; [ "$side" = lever ] && extra="--lever 4"
-  mkdir -p "$OUT/$side-save"
-  rc=0
-  # shellcheck disable=SC2086
-  sh tools/run-guest.sh "$ELF" 120 "$GUEST" --romfs "$ROM" --save-dir "$OUT/$side-save" \
-    --frames 240 --capture "$OUT/$side-cap" $extra >"$OUT/$side.log" 2>&1 || rc=$?
-  [ "$rc" -eq 4 ] || { echo "$side run: exit $rc"; tail -n 2 "$OUT/$side.log"; exit 1; }
-  "$REPLAY" digest "$OUT/$side-cap" >"$OUT/$side.dig" 2>&1 || { echo "$side replay failed"; tail -n 2 "$OUT/$side.dig"; exit 1; }
-  rm -rf "$OUT/$side-cap"   # recordings: about 100 MB
-done
+. tests/rom/lib.sh
+lever_pair 4
+rm -rf "$OUT/plain-cap" "$OUT/lever-cap"
 own() { grep -v -e '^svc ' -e '^dsp: ' -e '^guest: capture ' -e '^guest: lever divider 1$' "$1"; }
-if [ "$(own "$OUT/lever.log")" != "$(own "$OUT/plain.log")" ] || ! grep -q '^guest: lever divider 1$' "$OUT/lever.log"; then
+if [ "$(own "$OUT/lever.log")" != "$(own "$CONTROL/plain.log")" ] || ! grep -q '^guest: lever divider 1$' "$OUT/lever.log"; then
   echo "the lever run's own lines are not the plain run's"; exit 1
 fi
-python3 - "$OUT/plain.dig" "$OUT/lever.dig" <<'PY'
+python3 - "$CONTROL/plain.dig" "$OUT/lever.dig" <<'PY'
 import sys
 def first(path):
     seen = {}

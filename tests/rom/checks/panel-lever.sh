@@ -1,6 +1,5 @@
-# ROADMAP item 111 (b), docs/spikes/S23-full-panel-top.md: --lever 8 (kLeverPanel, runtime/guest/
-# main.cpp panel_patch) makes the game's camera store 0.8 times its perspective's vertical scale:
-# the top's view covers 1.25 times more along the screen's vertical axis, horizontally the same.
+# --lever 8 (panel_patch in runtime/guest/main.cpp) makes the camera store 0.8 times
+# its vertical scale. The top screen then shows 25% more height at the same width.
 # The title's opening is run without and with the lever and recorded (--capture). In each recording
 # every float uniform upload of c0-c3 (the vertex shader's projection, GPUREG_VSH_FLOATUNIFORM_INDEX
 # and _DATA, the LIST records' command words) is read: a perspective one (c3 = 0 0 -1 0) has the
@@ -11,28 +10,16 @@
 # frame, and the lever run's own lines are the plain run's and "guest: lever panel".
 # Counts and ratios only, never pixels or bytes (AGENTS.md section 1).
 # expect: panel-lever: 240 VBlanks; perspective uploads plain 5/3, lever 4/3 (sx the same), each run the same count; orthographic uploads the same; every bottom picture the same
-[ -f "$ELF" ] || { echo "skip no code.elf at $ELF"; exit 0; }
-[ -f "${ROM%:*:*}" ] || { echo "skip no ROM at ${ROM%:*:*}"; exit 0; }
-REPLAY=$(dirname "$(dirname "$GUEST")")/pica-replay
-[ -x "$REPLAY" ] || { echo "skip no pica-replay at $REPLAY"; exit 0; }
-for side in plain lever; do
-  extra=""; [ "$side" = lever ] && extra="--lever 8"
-  mkdir -p "$OUT/$side-save"
-  rc=0
-  # shellcheck disable=SC2086
-  sh tools/run-guest.sh "$ELF" 120 "$GUEST" --romfs "$ROM" --save-dir "$OUT/$side-save" \
-    --frames 240 --capture "$OUT/$side-cap" $extra >"$OUT/$side.log" 2>&1 || rc=$?
-  [ "$rc" -eq 4 ] || { echo "$side run: exit $rc"; tail -n 2 "$OUT/$side.log"; exit 1; }
-  "$REPLAY" digest "$OUT/$side-cap" >"$OUT/$side.dig" 2>&1 || { echo "$side replay failed"; tail -n 2 "$OUT/$side.dig"; exit 1; }
-done
+. tests/rom/lib.sh
+lever_pair 8
 own() { grep -v -e '^svc ' -e '^dsp: ' -e '^guest: capture ' -e '^guest: lever panel$' "$1"; }
-if [ "$(own "$OUT/lever.log")" != "$(own "$OUT/plain.log")" ] || ! grep -q '^guest: lever panel$' "$OUT/lever.log"; then
+if [ "$(own "$OUT/lever.log")" != "$(own "$CONTROL/plain.log")" ] || ! grep -q '^guest: lever panel$' "$OUT/lever.log"; then
   echo "the lever run's own lines are not the plain run's"; exit 1
 fi
 rc=0
-python3 - "$OUT" <<'PY' || rc=$?
+python3 - "$OUT" "$CONTROL" <<'PY' || rc=$?
 import struct, sys
-out = sys.argv[1]
+out, control = sys.argv[1:]
 
 def f24(v):
     # float1.7.16 (GPU_Internal Registers - 3dbrew, "Shader registers"): sign, exponent bias 63
@@ -104,7 +91,7 @@ def kinds(ups):
             other.append(tuple(u[k] for k in range(4)))
     return persp, ortho, other
 
-pp, po, px = kinds(uploads(f"{out}/plain-cap"))
+pp, po, px = kinds(uploads(f"{control}/plain-cap"))
 lp, lo, lx = kinds(uploads(f"{out}/lever-cap"))
 bad = []
 if not pp or len(pp) != len(lp):
@@ -121,8 +108,8 @@ if sorted(po) != sorted(lo):
     bad.append("the orthographic uploads differ")
 def screens(path):
     return [l.split() for l in open(path) if l.startswith("frame ")]
-ps, ls = screens(f"{out}/plain.dig"), screens(f"{out}/lever.dig")
-if len(ps) != len(ls) or any(a[1] != b[1] or a[5] != b[5] for a, b in zip(ps, ls)):
+ps, ls = screens(f"{control}/plain.dig"), screens(f"{out}/lever.dig")
+if not ps or len(ps) != len(ls) or any(a[1] != b[1] or a[5] != b[5] for a, b in zip(ps, ls)):
     bad.append("a bottom picture differs")
 for b in bad:
     print(b)
@@ -130,6 +117,6 @@ print(f"uploads: perspective {len(pp)} / {len(lp)}, orthographic {len(po)} / {le
       f"frames compared {len(ps)}", file=sys.stderr)
 sys.exit(1 if bad else 0)
 PY
-rm -rf "$OUT/plain-cap" "$OUT/lever-cap"   # recordings: about 40 MB each
+rm -rf "$OUT/plain-cap" "$OUT/lever-cap"
 [ "$rc" -eq 0 ] || exit 1
 echo "panel-lever: 240 VBlanks; perspective uploads plain 5/3, lever 4/3 (sx the same), each run the same count; orthographic uploads the same; every bottom picture the same"

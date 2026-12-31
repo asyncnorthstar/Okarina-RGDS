@@ -8,6 +8,13 @@ import tempfile
 allowed = sorted(os.sched_getaffinity(0))
 nice = os.nice(0)
 with tempfile.TemporaryDirectory() as tmp:
+    # Reach the CMake stub even on hosts that cannot start a sanitizer.
+    compiler = Path(tmp, "c++")
+    compiler.write_text("""#!/bin/sh
+while [ "$1" != -o ]; do shift; done
+ln -s /bin/true "$2"
+""")
+    compiler.chmod(0o755)
     cmake = Path(tmp, "cmake")
     cmake.write_text("""#!/usr/bin/env python3
 import os

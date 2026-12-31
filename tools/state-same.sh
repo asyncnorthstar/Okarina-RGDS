@@ -25,8 +25,7 @@
 # with exit 4 and "guest: END after M frames", B with "guest: END after N frames", no STOP.
 # A and L also save at frame M (their own STATE lines are not compared) and write --audio-out:
 # the two states must be the same records but for an open save file's host descriptor, with the
-# same save files, and L's sound the end of A's (what the GPU's command lists and the log do not
-# show: VRAM, the DSP's voices, every service's state).
+# same save files, and every audio block from B's save point to A's end must be in L's WAV.
 # Environment: ROM (as tools/golden-check.sh), IMAGE (the code.elf of ROM's region; default
 # $BUILD/import/code.elf), BUILD (guest/guest, import/code.elf; default
 #   build), SAVE (above), WORK (a directory for the runs, kept; default a fresh one under BUILD,
@@ -121,7 +120,7 @@ run l "$M" --state-load "$WORK/state" --state-save-at "$M" "$WORK/l.state" --aud
 grep -aq "^guest: STATE saved at frame $M " "$WORK/l.log" || err "run l saved no state at frame $M"
 
 after() { sed -n "/$2/,\$p" "$1" | tail -n +2; }   # the lines after the first that matches
-upto() { sed -n "/$1/q;p"; }                       # the lines before the first that matches
+upto() { sed "/$1/,\$d"; }                         # discard the rest without closing grep's pipe
 # pica-live's own lines (boundary) come from another process: they are not the guest's log.
 after "$WORK/a.log" '^guest: enter ' | grep -av '^guest: STATE saved at frame \|^pica-live: ' >"$WORK/a.body"
 { after "$WORK/b.log" '^guest: enter ' | grep -av '^pica-live: ' | upto '^guest: STATE saved'
@@ -178,11 +177,55 @@ if ! diff -r "$WORK/a.state/savedata" "$WORK/l.state/savedata" >/dev/null 2>&1 &
    { [ -e "$WORK/a.state/savedata" ] || [ -e "$WORK/l.state/savedata" ]; }; then
   echo "STATE: DIFF $ROUTE the save files at frame $M"; exit 1
 fi
-python3 -c "
-import sys
-a=open(sys.argv[1],'rb').read()[44:]; b=open(sys.argv[2],'rb').read()[44:]
-sys.exit(0 if len(b) <= len(a) and a[len(a)-len(b):] == b else 1)" "$WORK/a.wav" "$WORK/l.wav" ||
-  { echo "STATE: DIFF $ROUTE the sound after the load is not the end of the uninterrupted run's"; exit 1; }
+# The guest may mix more audio between a save and END (threads.cpp end_if_done).
+# L starts at B's saved DSP count, not the count printed when B exits.
+sound=$(python3 - "$WORK" <<'EOF'
+from pathlib import Path
+import re, struct, sys, wave
+
+work = Path(sys.argv[1])
+
+def saved_blocks():
+    with (work / 'state/guest.bin').open('rb') as f:
+        f.seek(24)
+        while header := f.read(8):
+            kind, size = struct.unpack('<II', header)
+            if kind == 7 and size == 64:  # StateSched.audio_frames in runtime/hle/state.h
+                return struct.unpack('<44xI16x', f.read(size))[0]
+            f.seek(size, 1)
+    raise ValueError('missing SCHED record at the split')
+
+def total(tag):
+    with (work / (tag + '.log')).open('rb') as log:
+        counts = [line.split()[1] for line in log if line.startswith(b'dsp: ')
+                  and re.fullmatch(rb'dsp: [0-9]+ audio frames\n', line)]
+    if len(counts) != 1:
+        raise ValueError('missing or duplicate DSP count in ' + tag)
+    return int(counts[0])
+
+def samples(tag, blocks):
+    # ipc_dsp.cpp writes 160 stereo samples (signed 16-bit) per DSP block.
+    with wave.open(str(work / (tag + '.wav')), 'rb') as wav:
+        if wav.getparams()[:3] != (2, 2, 32728):
+            raise ValueError('unexpected WAV format in ' + tag)
+        pcm = wav.readframes(wav.getnframes())
+        if len(pcm) != blocks * 160 * 2 * 2 or wav.getnframes() != blocks * 160:
+            raise ValueError(f'{tag}.wav has {len(pcm)} bytes of sound for {blocks} DSP blocks')
+        return pcm
+
+try:
+    start, end = saved_blocks(), total('a')
+    if total('l') != end or start >= end:
+        raise ValueError('inconsistent DSP block counts')
+    loaded = samples('l', end - start)
+    if samples('a', end)[start * 160 * 2 * 2:] != loaded:
+        raise ValueError('samples after the load differ')
+    print(len(loaded))
+except (OSError, EOFError, wave.Error, struct.error, ValueError) as e:
+    print(e)
+    sys.exit(1)
+EOF
+) || { echo "STATE: DIFF $ROUTE sound: $sound"; exit 1; }
 # The pictures: what the renderer shows from frame N on, the loaded run's against
 # the uninterrupted run's, one digest of both screens per frame.
 pictures=
@@ -236,4 +279,4 @@ if [ -n "$MODE" ]; then
   fi
   pictures="$pictures, $p pictures from frame $N equal"
 fi
-echo "STATE: SAME $ROUTE${MODE:+ $MODE} saved at $N, loaded to $M: $g GX fingerprints, $(wc -l <"$WORK/a.lines") lines, the states at $M equal ($(cat "$WORK/states.txt")), $(($(wc -c <"$WORK/l.wav") - 44)) bytes of sound$pictures"
+echo "STATE: SAME $ROUTE${MODE:+ $MODE} saved at $N, loaded to $M: $g GX fingerprints, $(wc -l <"$WORK/a.lines") lines, the states at $M equal ($(cat "$WORK/states.txt")), $sound bytes of sound$pictures"

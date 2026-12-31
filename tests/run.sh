@@ -12,10 +12,12 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-ALL="romtool pica docs app builder builder-apk guest guest64 boundary tools"
+ALL="romtool pica docs app builder builder-apk guest guest64 boundary tools site"
+# The fast stage can request a subset of app or the guest's save-on-quit test.
+subsets="app-android app-launcher app-linux-build app-save-quit"
 # The driver's own test (tests/tools) runs it over stub areas: AREA_ROOT holds <area>/run.sh
 # in place of tests/, AREA_LIST names them in place of ALL.
-[ -z "${AREA_LIST:-}" ] || ALL=$AREA_LIST
+if [ -n "${AREA_LIST:-}" ]; then ALL=$AREA_LIST; subsets=; fi
 ROOT=${AREA_ROOT:-tests}
 [ "$#" -gt 0 ] || set -- $ALL
 
@@ -27,12 +29,16 @@ t_all=$(date +%s)
 fail=0
 todo=""
 for a in "$@"; do
-  case " $ALL " in
+  case " $ALL $subsets " in
     *" $a "*) ;;
-    *) echo "FAIL: tests/run.sh: no area named '$a' (areas: $ALL)"; fail=1; continue ;;
+    *) echo "FAIL: tests/run.sh: no area named '$a' (areas: $ALL${subsets:+ $subsets})"; fail=1; continue ;;
   esac
   case " $todo " in *" $a "*) ;; *) todo="$todo $a" ;; esac
 done
+unset GUEST_FIXTURE_ROOT
+case " $todo " in
+  *" guest "*) case " $todo " in *" guest64 "*) export GUEST_FIXTURE_ROOT="$tmp" ;; esac ;;
+esac
 case "${PREFLIGHT_AREAS:-1}" in
   *[!0-9]*|0*) echo "FAIL: PREFLIGHT_AREAS must be a positive integer"; exit 2 ;;
 esac
@@ -44,12 +50,16 @@ if [ -n "$todo" ]; then
   # Restore signals inherited from background jobs or nohup for the guest and pty tests.
   # shellcheck disable=SC2086
   printf '%s\n' $todo | xargs -P "$limit" -n 1 sh -ec '
-    root=$1 tmp=$2 area=$3
+    root=$1 tmp=$2 subsets=$3 area=$4
     t0=$(date +%s)
     rc=0
-    env --default-signal=HUP,INT,QUIT sh "$root/$area/run.sh" >"$tmp/$area.out" 2>&1 </dev/null || rc=$?
+    case " $subsets " in
+      *" $area "*) set -- "$root/app/run.sh" "$area" ;;
+      *) set -- "$root/$area/run.sh" ;;
+    esac
+    env --default-signal=HUP,INT,QUIT sh "$@" >"$tmp/$area.out" 2>&1 </dev/null || rc=$?
     echo "$rc $(( $(date +%s) - t0 ))" >"$tmp/$area.result"
-  ' sh "$ROOT" "$tmp" || fail=1
+  ' sh "$ROOT" "$tmp" "$subsets" || fail=1
 fi
 
 for a in $todo; do

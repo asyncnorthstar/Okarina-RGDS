@@ -3,6 +3,7 @@
 // The host uses Vulkan-Hpp scoped handles. All exceptions stop at this API.
 #include <vulkan/vulkan.hpp>
 #include "reference.h"
+#include "reference-cache.h"
 #include "pipeline.h"
 #include "play-glsl.h"
 #include "profile.h"
@@ -255,6 +256,10 @@ namespace reference {
 // the configured executable directly, with no shell or game-provided paths.
 std::vector<uint32_t> compile(const std::string& source, bool vert) {
   const char* stage = vert ? "vert" : "frag";
+  const char* args[] = {GLSLANG_VALIDATOR, "--quiet", "-V", "--stdin", "-S", stage,
+                        "-o", "/proc/self/fd/3", nullptr};
+  cache::Entry entry(args, source);
+  if (auto words = entry.read(); !words.empty()) return words;
   using File = std::unique_ptr<FILE, int (*)(FILE*)>;
   File in(tmpfile(), fclose), out(tmpfile(), fclose);
   if (!in || !out || fwrite(source.data(), 1, source.size(), in.get()) != source.size() ||
@@ -262,8 +267,7 @@ std::vector<uint32_t> compile(const std::string& source, bool vert) {
   pid_t child = fork();
   if (!child) {
     if (dup2(fileno(in.get()), STDIN_FILENO) < 0 || dup2(fileno(out.get()), 3) < 0) _exit(126);
-    execl(GLSLANG_VALIDATOR, GLSLANG_VALIDATOR, "--quiet", "-V", "--stdin", "-S", stage,
-          "-o", "/proc/self/fd/3", static_cast<char*>(nullptr));
+    execv(args[0], const_cast<char* const*>(args));
     _exit(127);
   }
   int status;
@@ -277,6 +281,7 @@ std::vector<uint32_t> compile(const std::string& source, bool vert) {
   rewind(out.get());
   std::vector<uint32_t> words(bytes / 4);
   if (fread(words.data(), 1, bytes, out.get()) != size_t(bytes)) throw std::runtime_error("read SPIR-V");
+  entry.write(words);
   return words;
 }
 

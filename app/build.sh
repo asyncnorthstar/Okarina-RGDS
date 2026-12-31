@@ -61,7 +61,7 @@ cp "$OUT/guest/guest" "$LIB/libguest.so"
 sh tools/build-guest64.sh "$OUT/guest" >/dev/null
 "$BIN/llvm-strip" --strip-debug -o "$LIB/libguest64.so" "$OUT/guest/guest64"
 if [ "$TEMPLATE" -eq 0 ]; then
-  sh tests/guest/build.sh "$OUT/guest" >/dev/null
+  sh tests/guest/build.sh "$OUT/guest" --apk >/dev/null
   cp "$OUT/guest/f_boundary_draw.elf" "$LIB/libf_boundary_draw.so"
 fi
 

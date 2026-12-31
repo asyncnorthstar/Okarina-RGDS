@@ -4,6 +4,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 
 
 def overlap(script, *args, **settings):
@@ -67,6 +68,85 @@ area_done probe
 """)
     overlap("tests/run.sh", AREA_LIST="probe", AREA_ROOT="tests")
 
+    # The long check may overlap the serial queue only after the two lever runs.
+    scripts = root / "jobs with spaces"
+    scripts.mkdir()
+    (root / "nproc").write_text('#!/bin/sh\necho "$CPUS"\n')
+    (root / "nproc").chmod(0o755)
+    (scripts / "panel-lever.sh").write_text("# expect: panel\ntouch panel\necho panel\n")
+    (scripts / "record-replay.sh").write_text("""# expect: replay
+if [ "$PARALLEL" = yes ]; then
+  for i in $(seq 100); do [ -e started ] && break; sleep 0.02; done
+  [ -e started ] || exit 3
+else
+  [ ! -e started ] || exit 4
+fi
+touch replay
+echo replay
+""")
+    (scripts / "state-same-frames.sh").write_text("""# expect: frames
+[ -e panel ] || exit 5
+echo once >>started
+if [ "$PARALLEL" = yes ]; then
+  for i in $(seq 100); do [ -e replay ] && break; sleep 0.02; done
+fi
+[ -e replay ] || exit 6
+case "$FAULT" in
+  skip) echo 'skip missing input' ;;
+  exit) echo frames; exit 7 ;;
+  killed) kill -TERM $$ ;;
+  empty) ;;
+  *) echo frames ;;
+esac
+""")
+    for cpus, serial, fault in [(4, "", f) for f in ("", "skip", "exit", "killed", "empty")] + [
+            (4, "1", ""), (2, "", "")]:
+        for marker in ("panel", "started", "replay"):
+            (root / marker).unlink(missing_ok=True)
+        env = dict(PATH=f"{root}:{os.defpath}", ROM="missing", ROM_CHECKS=str(scripts),
+                   AREA_SERIAL=serial, CPUS=str(cpus), FAULT=fault,
+                   PARALLEL="yes" if cpus >= 4 and not serial else "no")
+        result = subprocess.run(["sh", "tests/rom/run.sh", "--checks-only"], cwd=root,
+                                env=env, text=True, capture_output=True, timeout=10)
+        failed = fault in ("exit", "killed", "empty")
+        verdict = "FAIL" if failed else "PASS"
+        if (result.returncode != int(failed) or not result.stdout.endswith(f"ROM STAGE: {verdict}\n")
+                or (root / "started").read_text() != "once\n"
+                or "ok:   ROM check record-replay: replay" not in result.stdout
+                or (failed and "FAIL: ROM check state-same-frames" not in result.stdout)
+                or (fault == "skip" and "3 executed, 1 skipped" not in result.stdout)):
+            raise SystemExit(f"ROM schedule {cpus=} {serial=} {fault=}: {result}")
+
+    # timeout gives the live renderer its own process group. Interrupting
+    # the driver must also stop that group before the stage is discarded.
+    (scripts / "record-replay.sh").unlink()
+    (scripts / "state-same-frames.sh").write_text("""# expect: frames
+timeout 6 sh -c '
+  trap "touch stopped; exit 0" TERM
+  touch rendering
+  while :; do sleep 0.1; done
+'
+echo frames
+""")
+    env.update(CPUS="4", AREA_SERIAL="", ROM_STAGE_DIR="cancel-stage")
+    with subprocess.Popen(["sh", "tests/rom/run.sh", "--checks-only"], cwd=root, env=env,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as stage:
+        for _ in range(150):
+            if (root / "rendering").is_file():
+                break
+            time.sleep(0.02)
+        stage.terminate()
+        output = stage.communicate(timeout=10)[0]
+        if (stage.returncode != 130 or any((root / "cancel-stage").iterdir())
+                or "ROM STAGE: PASS" in output):
+            raise SystemExit(f"interrupted ROM stage: {stage.returncode} {output}")
+        for _ in range(100):
+            if (root / "stopped").is_file():
+                break
+            time.sleep(0.02)
+        else:
+            raise SystemExit("interrupted ROM stage left its renderer running")
+
     # A worker killed before it can publish anything must fail the area promptly.
     result = subprocess.run(["sh", "-ec", """
 . tests/pica/jobs.sh
@@ -92,9 +172,42 @@ pj_supervise 1 sh -c 'kill -STOP $$; sleep 60'
     if result.returncode not in (124, 137) or "FAIL: tests/pica workers exceeded" not in result.stdout:
         raise SystemExit(f"stopped worker: {result}")
 
-    # A later success in the same chain cannot hide a failure after PASS or an empty log.
+    # Share only the finished build. Each consumer owns its writable files.
     guest = root / "tests/guest"
     guest.mkdir()
+    (root / "tests/guest64").mkdir()
+    (guest / "build.sh").write_text("""
+set -eu
+mkdir -p "$1"
+echo build >>count
+echo original >"$1/test.elf"
+if [ -n "${PARTIAL:-}" ]; then exit 7; fi
+touch "$1/romfs.bin" "$1/romfs-tree.bin" "$1/romfs-tree.range"
+""")
+    for area in ("guest", "guest64"):
+        (root / f"tests/{area}/run.sh").write_text("""
+. tests/lib.sh
+guest_fixtures "$FIX/elf"
+test -e "$FIX/elf/romfs.bin" && test -e "$FIX/elf/romfs-tree.bin" && test -e "$FIX/elf/romfs-tree.range" || exit 1
+test "$(cat "$FIX/elf/test.elf")" = original
+echo changed >"$FIX/elf/test.elf"
+test "$(cat "$GUEST_FIXTURE_ROOT/programs/test.elf")" = original
+area_done "$(basename "$(dirname "$0")")"
+""")
+    # Two parallel consumers, then the opposite order in a new serial run.
+    # A failed build never publishes its partial output for the next area.
+    for workers, areas, partial, builds in ((2, "guest guest64", "", 1),
+                                            (1, "guest64 guest", "", 2),
+                                            (1, "guest guest64", "yes", 4)):
+        env = dict(os.environ, PREFLIGHT_AREAS=str(workers), PARTIAL=partial, BUILD="build")
+        env.pop("AREA_SERIAL", None)
+        result = subprocess.run(["sh", "tests/run.sh", *areas.split()], cwd=root, env=env, timeout=10,
+                                capture_output=True, text=True)
+        if (result.returncode != int(bool(partial)) or (root / "count").read_text().count("build") != builds
+                or (partial and "AREA guest" in result.stdout)):
+            raise SystemExit(f"shared guest programs: {result}")
+
+    # A later success in the same chain cannot hide a failure after PASS or an empty log.
     for name in ("save_kill_syscalls", "save_kill", "save_lock", "save_helper"):
         (guest / f"{name}.sh").write_text("echo 'SAVE: PASS'\n")
     chain = Path("tests/guest/state-chain.sh").resolve()

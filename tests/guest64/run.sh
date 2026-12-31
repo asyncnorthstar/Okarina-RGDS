@@ -12,9 +12,9 @@ if [ ! -x "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ] || ! command 
   exit 0
 fi
 mkdir -p "$W"
-# Its own copies: tests/guest builds its own at the same time.
+# Each guest and its working files stay private to this area.
 if sh tools/build-guest.sh "$W" >"$W/build.txt" 2>&1 && sh tools/build-guest64.sh "$W" >>"$W/build.txt" 2>&1 &&
-   sh tests/guest/build.sh "$W/elf" >>"$W/build.txt" 2>&1; then
+   guest_fixtures "$W/elf" >>"$W/build.txt" 2>&1; then
   echo "ok:   both guests and the synthetic programs build"
 else
   echo "FAIL: 64-bit guest: a build failed"; tail -n 20 "$W/build.txt" | sed 's/^/      /'; fail=1
@@ -24,12 +24,26 @@ G32="$W/guest"; G64="$W/guest64"
 
 expect 0 "what the translator does not know ends the run by name" python3 tests/guest64/stops.py "$G64" "$W/stops"
 
-# Every program of tests/guest, crashes and STOPs included: the same log and exit code.
+# Both guests can fail identically. Swap in a failed assertion, a different
+# STOP and a program that needs more frames before it prints PASS.
+mkdir "$W/bad"
+cp "$W/elf/romfs.bin" "$W/bad/"
+for pair in t_arbiter:x_fail s_thread_return:stop f_boundary_draw:f_dsp_frame_count; do
+  t=${pair%:*}
+  cp "$W/elf/${pair#*:}.elf" "$W/bad/$t.elf"
+  result=$(sh tests/guest64/compare.sh "$t" "$W/bad" "$G32" "$G64" "$W/negative")
+  case "$result" in
+    "DIFF $t: "*) echo "ok:   comparison rejects ${pair#*:} as $t on both guests" ;;
+    *) echo "FAIL: comparison accepted ${pair#*:} as $t: $result"; fail=1 ;;
+  esac
+done
+
+# Every program must reach its expected outcome as well as match the other guest.
 (cd "$W/elf" && ls ./*.elf) | sed 's|^\./||; s|\.elf$||' |
-  xargs -P "$(nproc)" -I{} sh tests/guest64/compare.sh {} "$W/elf" "$G32" "$G64" "$W/cmp" >"$W/cmp.txt" 2>/dev/null
+  xargs -P "$(nproc)" -I{} sh tests/guest64/compare.sh {} "$W/elf" "$G32" "$G64" "$W/cmp" >"$W/cmp.txt"
 n=$(grep -c '^SAME ' "$W/cmp.txt" || true); all=$(ls "$W"/elf/*.elf | wc -l)
-if [ "$n" -eq "$all" ] && [ "$n" -gt 400 ]; then echo "ok:   $n synthetic programs: the same log and exit code as the 32-bit guest"
-else echo "FAIL: $n of $all synthetic programs the same"; grep -v '^SAME ' "$W/cmp.txt" | sed 's/^/      /' | head -n 20; fail=1; fi
+if [ "$n" -eq "$all" ] && [ "$n" -gt 400 ]; then echo "ok:   $n synthetic programs reached their expected outcomes on both guests"
+else echo "FAIL: $n of $all synthetic programs passed comparison"; grep -v '^SAME ' "$W/cmp.txt" | sed 's/^/      /' | head -n 20; fail=1; fi
 
 # Random code: registers, flags with Q and GE, VFP registers and the FPSCR after each block; memory
 # too for the kinds memory and flags.

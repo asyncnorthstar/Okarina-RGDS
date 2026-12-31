@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
 
@@ -19,7 +20,7 @@ with tempfile.TemporaryDirectory() as tmp:
         path.write_text("#!/bin/sh\n" + body + "\n")
         path.chmod(0o755)
 
-    def check(name, code, *args, **changes):
+    def check(name, code, *args, message=None, **changes):
         run = subprocess.run(["sh", "tools/preflight.sh", *args], cwd=root,
                              env=dict(env, **changes), timeout=15, text=True,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -27,16 +28,21 @@ with tempfile.TemporaryDirectory() as tmp:
         if (run.returncode != code or last.startswith("PREFLIGHT: PASS") != (code == 0)
                 or (code == 1 and last != "PREFLIGHT: FAIL")):
             errors.append(f"{name}: expected exit {code}, got {run.returncode}\n{run.stdout}")
+        if message and message not in run.stdout:
+            errors.append(f"{name}: missing {message!r}\n{run.stdout}")
         return last
 
-    stub("bin/cmake")
+    stub("bin/cmake", "touch build-started")
     stub("bin/git", 'exit "${GIT_EXIT:-0}"')
     stub("tools/test-areas.sh", 'echo "${AREAS-docs}"\nexit "${SELECT_EXIT:-0}"')
     stub("tools/guard-repo.sh", 'if [ "$1" = --history ]; then echo "HISTORY GUARD: ok"; '
                                'else echo "${GUARD-GUARD: ok}"; fi')
-    stub("tests/run.sh", 'echo "${VERDICT-ROMTOOL TESTS: PASS}"\nexit "${TEST_EXIT:-0}"')
+    stub("tests/pica/sanitizer-probe.sh", 'echo "${PROBE-ok:   PICA sanitizer runtime}"\nexit "${PROBE_EXIT:-0}"')
+    stub("tests/run.sh", '[ "${PREFLIGHT_SHADER_CACHE:-}" = "${EXPECTED_CACHE:-}" ] || exit 8\n'
+                         '[ "${PREFLIGHT_GLSLANG_ID:+yes}" = "${EXPECTED_CACHE:+yes}" ] || exit 8\n'
+                         'echo "${VERDICT-ROMTOOL TESTS: PASS}"\nexit "${TEST_EXIT:-0}"')
     stub("tests/rom/run.sh", 'echo "skip  ROM stage: no ROM"\necho "ROM STAGE: SKIPPED"')
-    for script in ("tools/preflight.sh", "tools/jobs.sh"):
+    for script in ("tools/preflight.sh", "tools/preflight-shaders.py", "tools/jobs.sh"):
         shutil.copyfile(script, root / script)
 
     check("silent build with no executables", 1)
@@ -49,6 +55,49 @@ with tempfile.TemporaryDirectory() as tmp:
         errors.append(f"missing named skips in {last}")
     if not marker.exists() or marker.read_text() != "keep":
         errors.append("preflight changed the checkout's .rc without an APK build")
+
+    started = root / "build-started"
+    started.unlink()
+    check("full stops on sanitizer failure", 1, PROBE_EXIT="1")
+    check("fast stops on sanitizer failure", 1, "--fast", AREAS="pica docs", PROBE_EXIT="1")
+    check("missing sanitizer verdict", 1, PROBE="")
+    if started.exists():
+        errors.append("preflight started the build before checking the sanitizer runtime")
+    check("docs need no sanitizer or cache", 0, "--fast", CI="", PROBE_EXIT="1", PREFLIGHT_SHADER_CACHE="/inherited")
+    check("optional sanitizer unavailable", 0, PROBE="skip  pica sanitizer run: not installed")
+    check("local cache disabled", 0, CI="", PREFLIGHT_SHADER_CACHE="0")
+    cache = root / "build/preflight-shaders"
+    check("unknown compiler", 0, CI="", message="continuing without a shader cache")
+    # Change an independent shared library, then the compiler in place.
+    stub("bin/compiler")
+    stub("bin/ldd", 'echo "  libtest.so => $HOME/library file (0xabcd)"')
+    for folder in ("build", "other build"):
+        (root / folder).mkdir(exist_ok=True)
+        (root / folder / "CMakeCache.txt").write_text(f"GLSLANG_VALIDATOR:FILEPATH={root}/bin/compiler\n")
+
+    def compiler_id():
+        return subprocess.check_output([sys.executable, "tools/preflight-shaders.py", "build"],
+                                       cwd=root, env=env, text=True).strip()
+
+    (root / "library file").write_text("first")
+    first = compiler_id()
+    (root / "library file").write_text("second")
+    second = compiler_id()
+    stub("bin/compiler", "exit 1")
+    if len({first, second, compiler_id()}) != 3:
+        errors.append("shader cache missed a compiler or library update")
+    if cache.exists():
+        errors.append("CI, docs or a disabled cache created the local shader directory")
+    cache.touch()
+    check("unavailable cache", 0, CI="", message="continuing without a shader cache")
+    cache.unlink()
+    check("local shader cache", 0, CI="", EXPECTED_CACHE=str(cache))
+    if not cache.is_dir():
+        errors.append("missing local shader directory")
+    for program in ("romtool", "pica-replay", "pica-live"):
+        stub("other build/" + program)
+    check("fast PICA shader cache", 0, "--fast", CI="", AREAS="docs pica", BUILD="other build",
+          EXPECTED_CACHE=str(root / "other build/preflight-shaders"))
 
     check("empty index diff", 0, "--fast")
     check("extra argument", 2, "--fast", "extra")

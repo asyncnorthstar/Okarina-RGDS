@@ -29,6 +29,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (root / "tools/state-same.sh").write_text(stub)
     (root / check).parent.mkdir(parents=True)
     (root / check).write_bytes(check.read_bytes())
+    (root / "tests/rom/lib.sh").write_bytes(Path("tests/rom/lib.sh").read_bytes())
 
     def run(region, fault=""):
         out = root / (fault or region)

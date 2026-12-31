@@ -80,6 +80,13 @@ and runs the test areas selected by the staged paths. It always runs `docs`, eve
 an empty index diff. Unknown paths select every area. A failed Git command or an unreadable
 `FAST_PATHS` file stops the run.
 
+The `site` area checks the download page, README images and release metadata.
+For app changes, Fast can run a smaller set of tests. For example, a change to
+`LauncherTest.java` selects `app-launcher`. A change to `Launcher.java` selects
+`app-android`, which also checks the APK template. Linux build scripts select
+`app-linux-build`. A change to `app/jni/app.cpp` runs the whole `app` area and
+`app-save-quit`. The latter runs as part of `guest` when that area is already selected.
+
 To preview the selection or check a change before staging it, list one repository-relative
 path per line. These commands include untracked files and both paths of a rename.
 
@@ -94,7 +101,8 @@ FAST_PATHS=build/paths sh tools/preflight.sh --fast
 guards, the development APK build and the ROM stage. The ROM stage looks for the USA
 dump in `romfile/`. The final line names any skipped checks, including a missing ROM.
 The APK, ROM and fixture tests overlap, so their times can add up to more than the total.
-See [local CPU limits](toolchain.md#local-preflight-cpu-use) for the defaults and overrides.
+See [local CPU limits](toolchain.md#local-preflight-cpu-use) and the
+[host shader cache](toolchain.md#host-shader-cache) for the defaults and overrides.
 To limit the number of compilers per build separately, set `OKARINA_JOBS` to a positive integer.
 
 The same files need no second run. The full level covers the fast one, so leave the fast one out

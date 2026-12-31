@@ -15,8 +15,20 @@ if [ -x "$GUEST_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ] &&
   # tools/run-guest.sh is the one way to run the loader on a host: it owns the pid
   # namespace and the time limit, so a guest that hangs is killed (exit 137), not waited on.
   if sh tools/build-guest.sh "$FIX/guest" >"$FIX/guest-build.txt" 2>&1 &&
-     sh tests/guest/build.sh "$FIX/guest" >>"$FIX/guest-build.txt" 2>&1; then
+     guest_fixtures "$FIX/guest" >>"$FIX/guest-build.txt" 2>&1; then
     echo "ok:   guest loader and its synthetic programs build"
+    # Both smaller builds must use exactly the same programs as the full suite.
+    if sh tests/guest/build.sh "$FIX/apk" --apk >>"$FIX/guest-build.txt" 2>&1 &&
+       sh tests/guest/build.sh "$FIX/quit" --save-quit >>"$FIX/guest-build.txt" 2>&1 &&
+       [ "$(find "$FIX/apk" -name '*.elf' | wc -l)" -eq 1 ] &&
+       [ "$(find "$FIX/quit" -name '*.elf' | wc -l)" -eq 2 ] &&
+       cmp "$FIX/apk/f_boundary_draw.elf" "$FIX/guest/f_boundary_draw.elf" &&
+       cmp "$FIX/quit/smoke.elf" "$FIX/guest/smoke.elf" &&
+       cmp "$FIX/quit/f_fs_save_go.elf" "$FIX/guest/f_fs_save_go.elf"; then
+      echo "ok:   APK and save-on-quit programs match the full fixture build"
+    else
+      echo "FAIL: guest fixture subsets"; tail -n 8 "$FIX/guest-build.txt"; fail=1
+    fi
     # The savestate scripts (section "savestates" below) work only in their own STATE_DIR and only
     # read $FIX/guest, which no check of this area writes after the build above. They run here as
     # two background chains, each one script after the other, beside the checks in between, and

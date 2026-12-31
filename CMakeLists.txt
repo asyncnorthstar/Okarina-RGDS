@@ -68,6 +68,17 @@ target_link_libraries(shader-list PRIVATE pica_list)
 target_compile_options(shader-list PRIVATE -Wall -Wextra -Werror -fno-exceptions -fno-rtti)
 set_target_properties(shader-list PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 
+# Compare the player's pipeline catalogue with the host export on a real ROM.
+# Only the executable is reusable. The ROM check generates both lists afresh.
+# LIVE_CATALOG extends shaderlist::Row. Compile the decoder with the same
+# layout as its caller, independently of the host's pica_list library.
+add_executable(rom-vulkan-catalog tests/rom/vulkan-catalog.cpp tools/linux/vulkan/live-catalog.cpp
+               runtime/pica/replay/shaderlist.cpp)
+target_include_directories(rom-vulkan-catalog PRIVATE tools/linux/vulkan runtime/pica/replay)
+target_compile_definitions(rom-vulkan-catalog PRIVATE LIVE_CATALOG PLUS_VULKAN)
+target_compile_options(rom-vulkan-catalog PRIVATE -Wall -Wextra -Werror)
+target_link_libraries(rom-vulkan-catalog PRIVATE pica)
+
 # Headless replay uses the host loader and system or unpacked Vulkan headers.
 find_path(VULKAN_INCLUDE_DIR vulkan/vulkan.hpp HINTS "${CMAKE_SOURCE_DIR}/build/linux-vulkan/usr/include" REQUIRED)
 find_library(VULKAN_LOADER NAMES vulkan libvulkan.so.1 REQUIRED)

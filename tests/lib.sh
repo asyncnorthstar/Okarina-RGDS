@@ -13,6 +13,24 @@ mkdir -p build/fixtures
 FIX=$(mktemp -d build/fixtures/run.XXXXXX)
 export FIX
 
+# The two guest areas consume the same synthetic ARM programs. Only share a
+# completed build within one tests/run.sh invocation. Each area keeps its own
+# guest binary, generated files and saves, even when both start together.
+guest_fixtures() (
+  if [ -z "${GUEST_FIXTURE_ROOT:-}" ]; then
+    exec sh tests/guest/build.sh "$1"
+  fi
+  dir=$GUEST_FIXTURE_ROOT/programs
+  exec 9>"$GUEST_FIXTURE_ROOT/programs.lock"
+  flock 9 || exit 1
+  if [ ! -d "$dir" ]; then
+    work=$(mktemp -d "$GUEST_FIXTURE_ROOT/build.XXXXXX") || exit 1
+    sh tests/guest/build.sh "$work" || exit 1
+    mv "$work" "$dir" || exit 1
+  fi
+  mkdir -p "$1" && cp "$dir"/*.elf "$dir"/romfs*.bin "$dir/romfs-tree.range" "$1/"
+)
+
 # A fixture generator that fails (disk full, unwritable build/, a python error) must say which
 # file it was writing: under `set -e` the script used to stop with nothing on stdout.
 # genfix <output path> <generator command...>: the path is the generator's own first argument.
