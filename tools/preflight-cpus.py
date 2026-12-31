@@ -20,7 +20,9 @@ if count:
     areas = max(1, len(cpus) // 2)
     workers = len(cpus) // areas
     os.environ["PREFLIGHT_AREAS"] = str(areas)
-    for name in ("APP_JOBS", "GUEST_JOBS"):
-        os.environ.setdefault(name, str(workers))
+    # The independent app cases mostly wait for the fake guest. The display
+    # timing cases have a separate queue in tests/app/run.sh.
+    os.environ.setdefault("APP_JOBS", str(min(4, len(cpus))))
+    os.environ.setdefault("GUEST_JOBS", str(workers))
 
 os.execvp(sys.argv[1], sys.argv[1:])

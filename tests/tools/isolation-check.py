@@ -68,6 +68,29 @@ area_done probe
 """)
     overlap("tests/run.sh", AREA_LIST="probe", AREA_ROOT="tests")
 
+    # Full starts both long areas first. Output and serial execution stay in the
+    # documented order. Each long area must see the other before it can finish.
+    areas = "romtool pica docs app builder builder-apk guest guest64 boundary tools site".split()
+    jobs = root / "area-stubs"
+    for area in areas:
+        script = jobs / area / "run.sh"
+        script.parent.mkdir(parents=True)
+        script.write_text(f'echo {area} >>starts\n' + """
+if [ -z "${AREA_SERIAL:-}" ]; then
+  for i in $(seq 100); do [ "$(wc -l < starts)" -ge 2 ] && break; sleep 0.02; done
+fi
+""" + f'echo "AREA {area}: PASS"\n')
+    for serial in ("", "1"):
+        (root / "starts").write_text("")
+        env = dict(os.environ, AREA_ROOT=str(jobs), AREA_SERIAL=serial, PREFLIGHT_AREAS="2")
+        env.pop("AREA_LIST", None)
+        run = subprocess.run(["sh", "tests/run.sh"], cwd=root, env=env, timeout=10,
+                             capture_output=True, text=True, check=True)
+        starts = (root / "starts").read_text().splitlines()
+        reported = [line.split()[1][:-1] for line in run.stdout.splitlines() if line.startswith("AREA ")]
+        if reported != areas or (starts != areas if serial else set(starts[:2]) != {"app", "guest"}):
+            raise SystemExit(f"unexpected schedule: {serial=} {starts=} {reported=}")
+
     # The long check may overlap the serial queue only after the two lever runs.
     scripts = root / "jobs with spaces"
     scripts.mkdir()

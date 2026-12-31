@@ -69,8 +69,8 @@ from the imported game (USA, EUR or JPN) before play and learns additional varia
 ## Compiler cache
 
 When `ccache` is on PATH, `tools/compile.sh` uses it for host CMake targets, the
-PICA sanitizer build, the NDK guests, the APK native library and the synthetic guest
-C programs. An explicit CMake C++ launcher takes precedence. Without ccache the
+PICA sanitizer build, the Linux player objects, the NDK guests, the APK native library
+and the synthetic guest C programs. An explicit CMake C++ launcher takes precedence. Without ccache the
 launcher runs the compiler directly. Linking and test execution always stay outside
 the cache.
 
@@ -82,8 +82,13 @@ share a cache or isolate a measurement. Inspect the default with
 
 Both stages of `sh tools/preflight.sh`, including Git hooks, use the first four logical
 CPUs allowed to the calling process on Linux. Child processes inherit the CPU affinity
-and a nice value of at least 10. The default allows two fixture areas at once, with two
-workers each for the app and guest tests. Other stages can overlap on the same CPUs.
+and a nice value of at least 10. With four CPUs, Full runs two fixture areas at once.
+It starts the app and guest areas first. There are up to four workers for independent
+app cases and two for synthetic 32-bit guest programs. Set `APP_JOBS` and `GUEST_JOBS`
+to change these limits. Display timing tests keep their own schedule.
+With at least two CPUs and two build jobs, PICA can run the fragment tests alongside
+the other host programs. Set `AREA_SERIAL=1` to run the areas in sequence and keep the
+PICA programs in source order. The APK and ROM stages can overlap with the fixtures.
 
 Use `PREFLIGHT_CPUS=2 sh tools/preflight.sh` for a smaller limit or set it to `8` for
 a larger one. Export the variable in the shell that runs Git to apply it to hooks.

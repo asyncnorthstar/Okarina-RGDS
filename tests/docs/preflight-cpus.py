@@ -18,12 +18,14 @@ ln -s /bin/true "$2"
     cmake = Path(tmp, "cmake")
     cmake.write_text("""#!/usr/bin/env python3
 import os
-print('probe', sorted(os.sched_getaffinity(0)), os.nice(0), os.getenv('PREFLIGHT_AREAS'))
+print('probe', sorted(os.sched_getaffinity(0)), os.nice(0), os.getenv('PREFLIGHT_AREAS'),
+      os.getenv('APP_JOBS'), os.getenv('GUEST_JOBS'))
 raise SystemExit(1)
 """)
     cmake.chmod(0o755)
     env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"], BUILD=tmp)
-    env.pop("PREFLIGHT_AREAS", None)
+    for key in ("PREFLIGHT_AREAS", "APP_JOBS", "GUEST_JOBS"):
+        env.pop(key, None)
     for value, ci, cap in [("", "", 4), ("1", "", 1), ("0", "", 0), ("1", "true", 0), ("-1", "", -1)]:
         args = ["sh", "tools/preflight.sh"]
         if value == "1":
@@ -36,5 +38,7 @@ raise SystemExit(1)
         cpus = allowed[:cap] if cap else allowed
         priority = max(nice, 10) if cap else nice
         areas = max(1, len(cpus) // 2) if cap else None
+        app = min(4, len(cpus)) if cap else None
+        guest = len(cpus) // areas if cap else None
         assert run.returncode == 1, run.stdout
-        assert f"probe {cpus} {priority} {areas}" in run.stdout, run.stdout
+        assert f"probe {cpus} {priority} {areas} {app} {guest}" in run.stdout, run.stdout

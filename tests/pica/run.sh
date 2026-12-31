@@ -39,23 +39,7 @@ J=$FIX/par
 mkdir "$J"
 
 ( fail=0  # job tests
-cpu=0; vk=0
-for src in tests/pica/t_*.cpp tests/pica/v_*.cpp; do
-  [ -e "$src" ] || continue
-  tname=$(basename "$src" .cpp); short=${tname#?_}
-  case "$tname" in t_*) cpu=$((cpu + 1));; v_*) vk=$((vk + 1));; esac
-  set +e
-  out=$("$BUILD/pica/$tname" 2>&1); prc=$?
-  set -e
-  if [ "$prc" -eq 0 ] && [ "$(printf '%s\n' "$out" | tail -n 1)" = "PASS $short" ] &&
-     ! printf '%s\n' "$out" | grep -q 'FAIL'; then
-    echo "ok:   pica test $short"
-  else
-    echo "FAIL: pica test $short (exit $prc):"; printf '%s\n' "$out" | tail -5 | sed 's/^/      /'; fail=1
-  fi
-done
-
-[ "$cpu" -gt 0 ] && [ "$vk" -gt 0 ] || { echo "FAIL: missing PICA tests"; fail=1; }
+sh tests/pica/programs.sh "$BUILD/pica" "$J" || fail=1
 
 # Link the player's replay path, including the fast command decoder.
 if c++ -std=c++20 -Wall -Wextra -Werror -fno-exceptions -fno-rtti \

@@ -2,13 +2,13 @@
 # The fixture test gate: runs against synthetic fixtures only (no game data).
 #
 # A thin driver over one script per area, tests/<area>/run.sh, each on the shared prelude
-# tests/lib.sh. Usage: sh tests/run.sh [area...]; no area runs all of them, in this order.
+# tests/lib.sh. Usage: sh tests/run.sh [area...]; no area selects the full list.
 # Each area ends with "AREA <area>: PASS"; an area that fails, or exits 0 without that line,
 # fails the gate. The verdict line below is what tools/preflight.sh looks for.
 #
 # PREFLIGHT_AREAS limits concurrent areas (AREA_SERIAL=1: one after the other); their output is printed in the
-# order above, each area's block with a "time  area <name>: <s> s" line, so the slowest area
-# (the floor of the stage) is visible.
+# order above, each area's block with a "time  area <name>: <s> s" line, so each area
+# reports its own elapsed time even when it finishes early.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -19,7 +19,8 @@ subsets="app-android app-launcher app-linux-build app-save-quit"
 # in place of tests/, AREA_LIST names them in place of ALL.
 if [ -n "${AREA_LIST:-}" ]; then ALL=$AREA_LIST; subsets=; fi
 ROOT=${AREA_ROOT:-tests}
-[ "$#" -gt 0 ] || set -- $ALL
+requested=$#
+[ "$requested" -gt 0 ] || set -- $ALL
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -46,10 +47,20 @@ esac
 # free slot immediately. A worker that dies cannot leave us polling a missing file.
 limit=${PREFLIGHT_AREAS:-0}
 [ -z "${AREA_SERIAL:-}" ] || limit=1
-if [ -n "$todo" ]; then
+# Start the long areas first when Full has a limited number of slots. Keep
+# explicit selections, stub lists, the serial order and reporting unchanged.
+queue=$todo
+if [ "$requested" -eq 0 ] && [ -z "${AREA_LIST:-}" ] && [ "$limit" -gt 1 ]; then
+  queue=
+  for a in app guest pica guest64 builder-apk tools $todo; do
+    case " $queue " in *" $a "*) continue ;; esac
+    case " $todo " in *" $a "*) queue="$queue $a" ;; esac
+  done
+fi
+if [ -n "$queue" ]; then
   # Restore signals inherited from background jobs or nohup for the guest and pty tests.
   # shellcheck disable=SC2086
-  printf '%s\n' $todo | xargs -P "$limit" -n 1 sh -ec '
+  printf '%s\n' $queue | xargs -P "$limit" -n 1 sh -ec '
     root=$1 tmp=$2 subsets=$3 area=$4
     t0=$(date +%s)
     rc=0
