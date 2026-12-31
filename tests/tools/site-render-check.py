@@ -54,10 +54,12 @@ check('id="install-android"' in page and 'id="install-linux"' in page
       and "on RG DS and RG DDS" in page and "on RG DS and RG DS Plus" in page,
       "site-render: RG DS owners can follow either installation path")
 screens = {
-    "linux": ("package", "top", "bottom", "check", "install", "graphics-top", "graphics-bottom", "again",
+    "linux": ("package", "package-bottom", "top", "bottom", "check", "check-bottom",
+              "install", "install-bottom", "graphics-top", "graphics-bottom", "again",
               "menu", "options"),
     "android": ("access-top", "access-bottom", "storage-top", "storage-bottom", "copy-top",
-                "copy-bottom", "select-top", "select-bottom", "check-top", "finish-top", "graphics-top", "graphics-bottom",
+                "copy-bottom", "select-top", "select-bottom", "check-top", "check-bottom",
+                "finish-top", "finish-bottom", "graphics-top", "graphics-bottom",
                 "home-top", "home-bottom", "options",
                 "keep-top", "keep-bottom", "confirm-top", "confirm-bottom"),
 }

@@ -317,7 +317,7 @@ const HomeText& home_text(int language) {
   return labels[std::clamp(language, 0, 4)];
 }
 
-void title(const Canvas& c, const Home& home, float time) {
+void branding(const Canvas& c, const char* device, const char* release, float time) {
   const float s = c.height / 768.f, cx = c.width / 2.f, cy = 346 * s;
   const float scale = std::min(c.width / 1024.f, s * 1.125f);
   const float em = 162 * scale;
@@ -345,11 +345,16 @@ void title(const Canvas& c, const Home& home, float time) {
   Font{31 * s, art::bold, 16 * s}.put(c, "RGDS", cx, 488 * s, 0xb6cadd);
   for (float x : {-211.f, 104.f}) line(c, cx + x * s, cx + (x + 107) * s, 488 * s, 1.7f * s, 0x557590);
   Font meta{31 * s};
-  const auto model = latin(home.model), version = latin(home.version);
+  const auto model = latin(device), version = latin(release);
   const float available = c.width - 130 * s - meta.width(model);
   meta.put(c, model, 54 * s, 60 * s, muted, 0);
   if (meta.width(version) > available && available > 0) meta.size *= available / meta.width(version);
   meta.put(c, version, c.width - 54 * s, 60 * s, muted, 1);
+}
+
+void title(const Canvas& c, const Home& home, float time) {
+  branding(c, home.model, home.version, time);
+  const float s = c.height / 768.f, cx = c.width / 2.f;
   const auto& words = home_text(home.language);
   auto status = latin(home.region);
   if (status == "USA") status = "USA Rev 1";
@@ -413,13 +418,14 @@ View take(View& source, size_t count) {
 
 // Reserve the same width for every selection so that moving the pointer
 // never shifts the labels or the touch targets.
-Rows actions(const Canvas& c, View label, bool home, int selected, int64_t elapsed) {
+Rows actions(const Canvas& c, View label, bool home, int selected, int64_t elapsed,
+             float center = 384) {
   const float s = c.height / 768.f;
   const int n = 1 + int(std::count(label.begin(), label.end(), '\n'));
   const int pitch = std::max(1, int(std::round(std::min(132.f, 650.f / n) * s)));
   // A second tap on Delete ROM must still hit Back in the confirmation.
   const int slots = n == 2 ? 3 : n;
-  const int start = int(std::round((home ? 342 : 384) * s - slots * pitch / 2.f));
+  const int start = int(std::round((home ? 342 : center) * s - slots * pitch / 2.f));
   if (selected < 0) {
     Font hint{38 * s};
     if (hint.width(label) > c.width * .9f) hint.size *= c.width * .9f / hint.width(label);
@@ -492,6 +498,96 @@ void heading(const Canvas& c, View line) {
   font.put(c, line, 54 * s, 60 * s, steel, 0);
 }
 
+struct StartupText {
+  const char* titles[5];  // Step order. BananaOS installs the launcher instead of the game.
+  const char* banana_install;
+  const char *check_package, *check_game, *install_game, *install_program, *start;
+  const char *wait, *keep_on, *cancel_import;
+  const char* phases[5];  // Stage order.
+  const char* units[5];
+  const char* explanation[3];
+  const char *cancel, *retry;
+};
+
+const StartupText& words(text::Startup startup) {
+  static constexpr StartupText labels[] = {
+      {{"Checking Okarina.sh", "Checking game", "Installing game", "Preparing graphics", "Starting game"},
+       "Installing Okarina",
+       "Checking package files", "Checking game file", "Installing game files",
+       "Installing program files", "Starting game",
+       "Please wait", "Keep the device on", "Cancel",
+       {"Reading game materials", "Compiling shaders", "Building pipelines", "Linking shaders",
+        "Loading vertex programs"},
+       {"materials", "entries", "pipelines", "programs", "programs"},
+       {"When you first start the game, Okarina can",
+        "compile shaders for minutes. With the shader cache,",
+        "the game usually starts more quickly."},
+       "To cancel, hold HOME for 1.5 seconds.",
+       "At the next start, Okarina prepares the shaders again."},
+      {{"Paketprüfung", "Spielprüfung", "Installation", "Grafikvorbereitung", "Spielstart"},
+       "Installation",
+       "Prüfe Okarina.sh", "Prüfe Spieldatei", "Installiere Spiel", "Installiere Okarina", "Starte Spiel",
+       "Bitte warten", "Gerät eingeschaltet lassen", "Abbrechen",
+       {"Lese Materialien", "Kompiliere Shader", "Erstelle Grafikpipelines", "Verknüpfe Shader",
+        "Lade Vertexprogramme"},
+       {"Materialien", "Einträge", "Pipelines", "Programme", "Programme"},
+       {"Beim ersten Start kann die Grafikvorbereitung",
+        "mehrere Minuten dauern. Okarina speichert",
+        "die Ergebnisse für einen schnelleren Start."},
+       "Zum Abbrechen HOME 1,5 s gedrückt halten.",
+       "Okarina holt den Rest beim nächsten Start nach."},
+      {{"Vérification de Okarina.sh", "Vérification du jeu", "Installation du jeu",
+        "Préparation graphique", "Démarrage du jeu"},
+       "Installation de Okarina",
+       "Vérification des fichiers du paquet", "Vérification du fichier du jeu",
+       "Installation des fichiers du jeu", "Installation des fichiers du programme", "Démarrage du jeu",
+       "Veuillez patienter", "Ne pas éteindre", "Annuler",
+       {"Lecture des matériaux", "Compilation des shaders", "Création des pipelines",
+        "Liaison des shaders", "Chargement des programmes de sommets"},
+       {"matériaux", "entrées", "pipelines", "programmes", "programmes"},
+       {"Le premier lancement peut prendre plusieurs",
+        "minutes. Okarina garde les données graphiques",
+        "pour démarrer plus vite les fois suivantes."},
+       "Pour annuler, maintenez HOME pendant 1,5 s.",
+       "Okarina réessaiera au prochain lancement."},
+      {{"Verificando Okarina.sh", "Verificando juego", "Instalando juego",
+        "Preparando gráficos", "Iniciando el juego"},
+       "Instalando Okarina",
+       "Verificando archivos del paquete", "Verificando archivo del juego",
+       "Instalando archivos del juego", "Instalando archivos del programa", "Iniciando el juego",
+       "Espera un momento", "No apagues la consola", "Cancelar",
+       {"Leyendo materiales", "Compilando shaders", "Creando pipelines", "Enlazando shaders",
+        "Cargando programas de vértices"},
+       {"materiales", "entradas", "pipelines", "programas", "programas"},
+       {"Preparar los gráficos puede tardar varios",
+        "minutos la primera vez. Okarina guarda los",
+        "resultados para acelerar los próximos inicios."},
+       "Mantén HOME 1,5 s para cancelar.",
+       "Okarina lo intentará de nuevo al iniciar."},
+      {{"Verifica Okarina.sh", "Verifica gioco", "Installazione del gioco",
+        "Preparazione grafica", "Avvio del gioco"},
+       "Installazione di Okarina",
+       "Verifica dei file del pacchetto", "Verifica del file di gioco",
+       "Installazione dei file di gioco", "Installazione dei file del programma", "Avvio del gioco",
+       "Attendi", "Non spegnere", "Annulla",
+       {"Lettura dei materiali", "Compilazione degli shader", "Creazione delle pipeline",
+        "Collegamento degli shader", "Caricamento dei programmi per vertici"},
+       {"materiali", "voci", "pipeline", "programmi", "programmi"},
+       {"Al primo avvio, preparare la grafica può",
+        "richiedere diversi minuti. Okarina salva i",
+        "risultati per velocizzare gli avvii successivi."},
+       "Tieni premuto HOME per 1,5 s per annullare.",
+       "Okarina riproverà al prossimo avvio."},
+  };
+  return labels[std::clamp(startup.language, 0, 4)];
+}
+
+void progress_bar(const Canvas& c, float y, float fraction, float start = 0) {
+  const float s = c.height / 768.f, left = c.width / 2.f - 322 * s;
+  line(c, left, left + 644 * s, y * s, 5 * s, 0x33465a);
+  line(c, left + 644 * s * start, left + 644 * s * fraction, y * s, 5 * s, steel);
+}
+
 void message(const Canvas& c, View label, int percent) {
   const float s = c.height / 768.f, cx = c.width / 2.f, width = c.width - 108 * s;
   if (label.starts_with("OKARINA ")) {
@@ -500,9 +596,8 @@ void message(const Canvas& c, View label, int percent) {
     if (label.starts_with("\n")) label.remove_prefix(1);
   }
   if (percent >= 0) {
-    line(c, cx - 322 * s, cx + 322 * s, 420 * s, 5 * s, 0x33465a);
-    line(c, cx - 322 * s, cx + (6.44f * percent - 322) * s, 420 * s, 5 * s, steel);
-    char digits[8];
+    progress_bar(c, 420, percent / 100.f);
+    char digits[16];
     std::snprintf(digits, sizeof digits, "%d%%", percent);
     Font{34 * s}.put(c, digits, cx, 485 * s, steel);
   }
@@ -535,7 +630,86 @@ void message(const Canvas& c, View label, int percent) {
     style.put(c, row, cx, center + (i - (n - 1) * .5f) * pitch, i ? body : white);
   }
 }
+
+void caption(const Canvas& c, const char* label, float y, float size, Color color,
+             const Mask* glyphs = art::regular) {
+  const float s = c.height / 768.f, width = c.width - 108 * s;
+  Font font{size * s, glyphs};
+  const auto row = latin(label);
+  if (font.width(row) > width) font.size *= width / font.width(row);
+  font.put(c, row, c.width / 2.f, y * s, color);
+}
+
+// Keep the bar and its value in place across every numbered step.
+void task_progress(const Canvas& c, const char* task, const char* wait, int64_t elapsed_ms,
+                   unsigned done, unsigned total) {
+  background(c, false, {0, 0, c.width, c.height});
+  caption(c, task, 152, 46, white, art::bold);
+  if (total) {
+    progress_bar(c, 232, float(done) / total);
+    char digits[8];
+    std::snprintf(digits, sizeof digits, "%u%%", unsigned(uint64_t(done) * 100 / total));
+    caption(c, digits, 298, 42, steel, art::bold);
+  } else {
+    const float start = .4f * (1 - std::cos(elapsed_ms * .003f));
+    progress_bar(c, 232, start + .2f, start);
+    caption(c, wait, 298, 34, steel);
+  }
+}
 }  // namespace
+
+void startup_title(const Canvas& c, const char* model, const char* version,
+                   int64_t elapsed_ms, text::Startup startup, Step step) {
+  background(c, true, {0, 0, c.width, c.height});
+  branding(c, model, version, elapsed_ms * .001f);
+  const auto& labels = words(startup);
+  const char* title = startup.banana && step == Step::Install ? labels.banana_install
+                                                            : labels.titles[int(step)];
+  const int first = int(startup.banana ? Step::Package : Step::Game);
+  char line[80];
+  std::snprintf(line, sizeof line, "%d/%d   %s", int(step) - first + 1,
+                int(Step::Start) - first + 1, title);
+  caption(c, line, 701, 31, body);
+}
+
+Rows import_progress(const Canvas& c, Step step, int percent, int64_t elapsed_ms,
+                     text::Startup startup, const char* location) {
+  const auto& labels = words(startup);
+  const char* task = step == Step::Package ? labels.check_package :
+                     step == Step::Game ? labels.check_game :
+                     startup.banana ? labels.install_program : labels.install_game;
+  task_progress(c, task, labels.wait, elapsed_ms, std::clamp(percent, 0, 100), percent < 0 ? 0 : 100);
+  if (step == Step::Install && *location) caption(c, location, 355, 30, body);
+  if (step == Step::Game && !startup.banana)
+    return actions(c, latin(labels.cancel_import), false, 0, elapsed_ms, 608);
+  caption(c, labels.keep_on, 658, 30, body, art::bold);
+  return {};
+}
+
+void graphics_progress(const Canvas& c, text::Progress progress, int64_t elapsed_ms,
+                       text::Startup startup, int finish_ms) {
+  const auto& labels = words(startup);
+  if (finish_ms >= 0) {
+    task_progress(c, labels.start, labels.wait, elapsed_ms, 1, 1);
+    const float s = c.height / 768.f, cx = c.width / 2.f;
+    line(c, cx - 322 * s, cx + 322 * s, 232 * s, 5 * s, white, unit(1 - float(finish_ms) / kFlashMs));
+    return;
+  }
+  const auto [stage, count, total] = progress;
+  const auto done = std::min(count, total);
+  task_progress(c, labels.phases[int(stage)], labels.wait, elapsed_ms, done, total);
+  if (total) {
+    char digits[80];
+    std::snprintf(digits, sizeof digits, "%u / %u %s", done, total, labels.units[int(stage)]);
+    caption(c, digits, 355, 30, body);
+  }
+  for (int i = 0; i < 3; ++i)
+    caption(c, labels.explanation[i], 464 + i * 41, 29, muted);
+  if (startup.banana) {
+    caption(c, labels.cancel, 658, 30, body, art::bold);
+    caption(c, labels.retry, 701, 28, muted);
+  }
+}
 
 text::Rect animate_pointer(const Canvas& c, Rows rows, int selected, int64_t elapsed_ms) {
   const float s = std::min(c.height / 768.f, rows.height / 103.f);

@@ -30,7 +30,6 @@ compile() {
     $GAME_LDFLAGS -static-libstdc++ -static-libgcc -Wl,--no-undefined
 }
 # The standalone installer draws through DRM even before unpacking the loader.
-sh tools/launcher-fonts.sh "$bin"
 compile -O2 -ffunction-sections -fdata-sections -Wl,--gc-sections -s \
   -Iapp/jni -Iapp/linux -I"$bin" -o "$bin/okarina-ui" app/linux/launcher_ui.cpp app/linux/message.cpp \
   app/linux/message_show.cpp app/linux/text.cpp app/linux/launcher.cpp app/linux/kms.cpp app/linux/drm_ops.cpp \

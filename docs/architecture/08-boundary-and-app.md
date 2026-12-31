@@ -658,8 +658,14 @@ The launcher shows the step number and instructions in the selected language.
 | Vulkan graphics | 4/5 | 3/4 |
 | Game start | 5/5 | 4/4 |
 
-The launcher shows a percentage only if the total for the task is available.
-The sword animation continues while Okarina prepares the graphics.
+At each step, the top screen shows the animated Okarina logo, the handheld
+model, the version and the step number. The task and the progress bar
+stay in the same position on the bottom screen. The launcher shows a
+percentage only if the total for the task is available. If the total
+is unknown, part of the bar moves.
+On Android, the bottom screen also shows **Cancel** during the game check
+and the storage location during installation.
+
 On a warm start, Okarina uses the installed game and the shader cache.
 On exFAT cards, the BananaOS launcher does the game check at each start.
 

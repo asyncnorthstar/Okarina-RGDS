@@ -22,6 +22,18 @@ struct Rows {
   int y, height, left;
 };
 
+// Android starts at Game. Both platforms use the same upper panel throughout startup.
+enum class Step { Package, Game, Install, Graphics, Start };
+void startup_title(const text::Canvas& canvas, const char* model, const char* version,
+                   int64_t elapsed_ms, text::Startup startup, Step step);
+// For Package, Game and Install. Negative progress means the total is unknown.
+// Only the Android game check returns a row for Cancel.
+Rows import_progress(const text::Canvas& canvas, Step step, int percent, int64_t elapsed_ms,
+                     text::Startup startup, const char* location = "");
+constexpr int kFlashMs = 450;
+void graphics_progress(const text::Canvas& canvas, text::Progress progress, int64_t elapsed_ms,
+                       text::Startup startup, int finish_ms);
+
 // Home is absent in the installer and the options menu. With autostart
 // enabled, the countdown runs while paused_ms is negative. The animation
 // clock is independent of the countdown.

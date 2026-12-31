@@ -38,7 +38,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_dev_okarina_app_Launcher_identify(
 }
 
 extern "C" JNIEXPORT jint JNICALL Java_dev_okarina_app_Launcher_flashDuration(JNIEnv*, jclass) {
-  return text::kFlashMs;
+  return launcher::kFlashMs;
 }
 
 template <size_t N>
@@ -101,8 +101,8 @@ extern "C" JNIEXPORT jstring JNICALL Java_dev_okarina_app_Main_findState(
 extern "C" JNIEXPORT void JNICALL Java_dev_okarina_app_Launcher_paint(
     JNIEnv* env, jclass, jobject bitmap, jboolean top, jstring label, jobjectArray guide,
     jobjectArray home, jint language, jboolean card, jboolean autostart,
-    jint paused, jint percent, jint selected, jint phase, jint done, jint total,
-    jlong elapsed, jint finish, jintArray rows, jstring picture) {
+    jint paused, jint percent, jint selected, jboolean game_check, jboolean installing,
+    jint phase, jint done, jint total, jlong elapsed, jint finish, jintArray rows, jstring picture) {
   AndroidBitmapInfo info{};
   void* pixels = nullptr;
   if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS ||
@@ -116,24 +116,44 @@ extern "C" JNIEXPORT void JNICALL Java_dev_okarina_app_Launcher_paint(
   if (s) {
     // Keep the rest of the lower bitmap in Android byte order when only
     // the pointer moves. The first frame after the hint fades clears it.
-    const bool settled = phase < 0 && !top && selected >= 0 &&
+    const bool startup = game_check || installing || phase >= 0;
+    const bool settled = !startup && !top && selected >= 0 &&
                          (!home || !autostart || paused >= launcher::kPauseMs);
     jint previous[4] = {};
     if (settled) env->GetIntArrayRegion(rows, 0, 4, previous);
-    if (phase < 0 && top && picture) {
+    if (startup) {
+      using launcher::Step;
+      const auto step = game_check ? Step::Game : installing ? Step::Install
+                      : finish >= 0 ? Step::Start : Step::Graphics;
+      if (top) {
+        std::string fields[4];
+        if (home && read_strings(env, home, fields))
+          launcher::startup_title(canvas, fields[0].c_str(), fields[1].c_str(), elapsed,
+                                  {language}, step);
+      } else if (game_check || installing) {
+        const auto layout = launcher::import_progress(canvas, step, percent, elapsed, {language}, s);
+        const jint values[] = {layout.y, layout.height, layout.left, -1};
+        env->SetIntArrayRegion(rows, 0, 4, values);
+      } else {
+        const auto stage = phase == 1 ? text::Stage::Shaders : phase == 2 ? text::Stage::Pipelines
+                         : phase == 3 ? text::Stage::Links : text::Stage::Materials;
+        launcher::graphics_progress(canvas, {stage, unsigned(done), unsigned(total)}, elapsed,
+                                    {language}, finish);
+      }
+    } else if (top && picture) {
       const char* path = env->GetStringUTFChars(picture, nullptr);
       if (path) {
         launcher::preview(canvas, s, path);
         env->ReleaseStringUTFChars(picture, path);
       }
-    } else if (phase < 0 && top && guide) {
+    } else if (top && guide) {
       std::string fields[4];
       if (read_strings(env, guide, fields))
         launcher::guide(canvas, s, fields[0].c_str(), fields[1].c_str(), fields[2].c_str(),
                         fields[3].c_str());
     } else if (settled && previous[1] > 0 && previous[3] == selected) {
       area = launcher::animate_pointer(canvas, {previous[0], previous[1], previous[2]}, selected, elapsed);
-    } else if (phase < 0) {
+    } else {
       std::string fields[4];
       if (!home || read_strings(env, home, fields)) {
         const launcher::Home details{fields[0].c_str(), fields[1].c_str(), fields[2].c_str(),
@@ -145,12 +165,6 @@ extern "C" JNIEXPORT void JNICALL Java_dev_okarina_app_Launcher_paint(
           env->SetIntArrayRegion(rows, 0, 4, values);
         }
       }
-    } else if (top) {
-      const auto stage = phase == 1 ? text::Stage::Shaders : phase == 2 ? text::Stage::Pipelines
-                       : phase == 3 ? text::Stage::Links : text::Stage::Materials;
-      text::sword(canvas, {stage, unsigned(done), unsigned(total)}, elapsed, finish, {language});
-    } else {
-      text::splash(canvas, s, elapsed, {language}, finish >= 0);
     }
     env->ReleaseStringUTFChars(label, s);
     // text::Canvas is XRGB. The bitmap's bytes are R, G, B, A.

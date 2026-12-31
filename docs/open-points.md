@@ -87,7 +87,8 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   took 120.38 s cold and 2.11 s warm. The [2026-12-30 launcher tests](experiments/08-boundary-and-app.md#first-start-and-restart)
   covered both screens in English and German on the Plus and Android
   RG DS, including cancellation and restart on the Plus. Repeat with
-  the physical **Home** key on BananaOS. Check uninstall separately and
+  the physical **Home** key on BananaOS. Make sure that the progress bar
+  stays on the bottom screen at each step. Check uninstall separately and
   confirm the storage reserve after a cold start with empty Vulkan caches.
 - **Play through the game.** No one has played from start to finish on the port.
   Check first visits, boss fights, inventory and song effects. Keep the recording
@@ -188,7 +189,8 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
 
 - **Check the new launcher controls on RG DS and RG DDS.** The APK builds
   and host tests cover selection, confirmation and B. On each device,
-  check the moving arrow, Up and Down, A and touch. Use B to go from
+  check the moving arrow, Up and Down, A and touch. During the game check,
+  tap **Cancel** below the progress bar. Use B to go from
   Storage to Options and then to the start screen. Check that Back is
   last in Options and that both ways back keep automatic start paused.
   After touch input on RG DS, only the second `KEYCODE_DPAD_DOWN`

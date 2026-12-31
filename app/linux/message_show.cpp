@@ -16,6 +16,7 @@
 #include "drm_ops.h"
 #include "evdev.h"
 #include "message.h"
+#include "launcher.h"
 #include "text.h"
 
 namespace message {
@@ -153,11 +154,10 @@ int wait_for_key(uint32_t mask, int timeout_s, const char* input_dir, uint32_t* 
   return result;
 }
 
-bool board_open(kms::Device* device, const kms::Panel panels[2], Board* board, char* err,
-                size_t err_size, Paint paint, void* data, const char* top, const char* bottom) {
+template <typename Draw>
+static bool open_panels(kms::Device* device, const kms::Panel panels[2], Board* board,
+                        char* err, size_t err_size, Draw first_frame) {
   *board = Board{};
-  board->paint = paint;
-  board->data = data;
   for (int i = 0; i < 2; ++i) {
     board->canvas[i] =
         static_cast<uint32_t*>(malloc(size_t(panels[i].width) * panels[i].height * 4));
@@ -173,7 +173,7 @@ bool board_open(kms::Device* device, const kms::Panel panels[2], Board* board, c
   }
   board->open = true;
   board->opened_ms = now_ms();
-  board_draw(board, panels, top, bottom);
+  first_frame();
   for (int i = 0; i < 2; ++i) {
     const int r = kms::dumb_show(device, panels[i], board->b[i]);
     if (r != 0) {
@@ -183,6 +183,25 @@ bool board_open(kms::Device* device, const kms::Panel panels[2], Board* board, c
     }
   }
   return true;
+}
+
+bool board_open(kms::Device* device, const kms::Panel panels[2], Board* board, char* err,
+                size_t err_size, Paint paint, void* data, const char* top, const char* bottom) {
+  return open_panels(device, panels, board, err, err_size, [&] {
+    board->paint = paint;
+    board->data = data;
+    board_draw(board, panels, top, bottom);
+  });
+}
+
+bool board_open_graphics(kms::Device* device, const kms::Panel panels[2], Board* board,
+                         text::Progress initial, char* err, size_t err_size) {
+  // The player takes over from the installer. Draw the logo and bar before
+  // enabling either panel so the first frame is never an empty text dialog.
+  return open_panels(device, panels, board, err, err_size, [&] {
+    board->progress = initial;
+    board_animate(board, panels);
+  });
 }
 
 static void present(Board* board, int i, const text::Canvas& c, text::Rect area) {
@@ -199,15 +218,11 @@ static void animate(Board* board, const kms::Panel panels[2], int finish_ms) {
   const int64_t elapsed = now_ms() - board->opened_ms;
   const char* lang = getenv("OKARINA_LANGUAGE");
   const text::Startup startup{lang && *lang >= '0' && *lang <= '4' ? *lang - '0' : 0, true};
-  text::sword(top, board->progress, elapsed, finish_ms, startup);
-  const char* model = text::model(w, h, bw, bh);
   const char* version = getenv("OKARINA_VERSION");
-  char label[128];
-  if (version && *version) {
-    snprintf(label, sizeof label, "%s%s%s", model, *model ? "   /   " : "", version);
-    model = label;
-  }
-  text::splash(bottom, model, elapsed, startup, finish_ms >= 0);
+  const auto step = finish_ms >= 0 ? launcher::Step::Start : launcher::Step::Graphics;
+  launcher::startup_title(top, text::model(w, h, bw, bh), version ? version : "",
+                          board->title_ms(elapsed), startup, step);
+  launcher::graphics_progress(bottom, board->progress, elapsed, startup, finish_ms);
   present(board, 0, top, {0, 0, w, h});
   present(board, 1, bottom, {0, 0, bw, bh});
 }
@@ -220,7 +235,7 @@ void board_finish(Board* board, const kms::Panel panels[2]) {
   if (!board->open || !board->progress.total || board->progress.done != board->progress.total)
     return;
   const int64_t start = now_ms();
-  for (int age = 0; age < text::kFlashMs; age = int(now_ms() - start)) {
+  for (int age = 0; age < launcher::kFlashMs; age = int(now_ms() - start)) {
     animate(board, panels, age);
     usleep(40000);
   }

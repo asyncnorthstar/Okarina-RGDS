@@ -46,8 +46,9 @@ elif [[ -n ${PLAY_RECIPES:-} ]]; then
 else
   echo 'static const BootRecipe recipes[] = {};' > "$out/recipes.inc"
 fi
+sh tools/launcher-fonts.sh "$out"
 flags+=(-DPLAY_PREPARE -I"$out")
-files+=("$src/play-shader.cpp")
+files+=("$src/play-shader.cpp" app/linux/launcher.cpp)
 GAME_LDFLAGS="${GAME_LDFLAGS:-} -lglslang -lglslang-default-resource-limits -lSPIRV -lSPIRV-Tools-opt -lSPIRV-Tools"
 objects=()
 pids=()

@@ -28,9 +28,9 @@ int label_lines(const text::Canvas& c, int begin, int end) {
   for (int y = begin * c.height / 768; y < end * c.height / 768; ++y) {
     const auto* row = c.px + y * c.stride;
     int left = 0, right = c.width;
-    while (left < right && row[left] == c.px[0]) ++left;
+    while (left < right && (row[left] >> 16) < 100) ++left;
     if (left == right) continue;
-    while (row[right - 1] == c.px[0]) --right;
+    while ((row[right - 1] >> 16) < 100) --right;
     check(left >= c.width / 40 && c.width - right >= c.width / 40, "startup text fits both margins");
     if (y - last > 5) ++lines;
     last = y;
@@ -209,10 +209,10 @@ int main() {
     }
     launcher::guide(other, "OKARINA v0.0.7", "Copy your game.", "SD / Okarina-RGDS/",
                     "Return to Okarina.", "USA / EUR / JPN");
-    launcher::draw(other, "Checking game", true, nullptr, 0, -1, 50);
+    launcher::draw(other, "Checking installation", true, nullptr, 0, -1, 50);
     const auto* bar = second + (420 * h / 768) * pitch;
     check(bar[w / 3] == 0x8db5d7 && bar[w * 2 / 3] == 0x33465a,
-          "the import percentage fills the progress bar from the left");
+          "an unnumbered maintenance dialog keeps its own progress bar");
     for (int j = 0; j < h; ++j)
       check(!first[j * pitch + w] && !second[j * pitch + w], "upper panel stride");
 
@@ -301,84 +301,80 @@ int main() {
           "the launcher version and platform fit on one line");
     memset(first, 0, sizeof first);
     memset(second, 0, sizeof second);
-    text::splash({first, w, h, pitch}, name, 0);
-    text::splash({second, w, h, pitch}, name, 1700);
-    const int footer = h * 370 / 768 * pitch;
-    check(memcmp(first, second, footer * sizeof(*first)) != 0, "the emblem moves");
-    check(!memcmp(first + footer, second + footer, (h * pitch - footer) * sizeof(*first)),
-          "title and model stay still");
-    text::splash({second, w, h, pitch}, "", 0);
-    check(memcmp(first + footer, second + footer, (h * pitch - footer) * sizeof(*first)) != 0,
-          "model is visible below the title");
-    const text::Canvas panel{second, w, h, pitch};
-    for (int language = 0; language < 5; ++language) {
-      text::splash(panel, name, 0, {language, false});
-      check(label_lines(panel, 500, 768) == 3, "Android explains the cache without a HOME prompt");
-      if (language)
-        check(memcmp(first + footer, second + footer, (h * pitch - footer) * sizeof(*first)),
-              "the startup explanation follows the launcher language");
-      text::splash(panel, name, 0, {language, true});
-      check(label_lines(panel, 440, 768) == 5, "BananaOS adds cancellation and retry instructions");
-      text::splash(panel, name, 0, {language, true}, true);
-      check(label_lines(panel, 440, 768) == 3, "hide HOME when cancellation is no longer available");
+    const text::Canvas a{first, w, h, pitch}, b{second, w, h, pitch};
+    using launcher::Step;
+    launcher::startup_title(a, name, "v0.0.10", 0, {}, Step::Graphics);
+    launcher::startup_title(b, name, "v0.0.10", 1700, {}, Step::Graphics);
+    check(memcmp(first, second, pitch * h * sizeof(*first)), "launcher title stays animated");
+    const launcher::Home home{name, "v0.0.10", "USA", 0};
+    launcher::draw(b, "", true, &home, 0, 0);
+    check(!memcmp(first, second, pitch * (h * 3 / 4) * sizeof(*first)),
+          "graphics preparation keeps the launcher title, model and version");
+    launcher::startup_title(b, name, "v0.0.10", 0, {0, true}, Step::Graphics);
+    check(memcmp(first, second, pitch * h * sizeof(*first)), "step number depends on platform");
+    for (auto step : {Step::Package, Step::Game, Step::Install, Step::Start}) {
+      launcher::startup_title(b, name, "v0.0.10", 0, {1, true}, step);
+      check(!memcmp(first, second, pitch * (h * 4 / 5) * sizeof(*first)) &&
+                label_lines(b, 640, 768) == 1, "only the numbered step changes above");
     }
-    for (int row = 0; row < h; ++row)
-      check(!first[row * pitch + w] && !second[row * pitch + w], "splash leaves row padding alone");
   }
 
-  for (int w : {640, 1024, 1200}) {
+  for (int w : {640, 960, 1024, 1200}) {
     const int h = w == 1200 ? 720 : w * 3 / 4, pitch = w + 1;
     const text::Canvas a{first, w, h, pitch}, b{second, w, h, pitch};
     memset(first, 0, sizeof first);
     memset(second, 0, sizeof second);
-    const size_t bytes = size_t(h) * pitch * sizeof(*first);
-    text::sword(a, {}, 0);
-    text::sword(b, {}, 900);
-    check(memcmp(first, second, bytes), "particles move without a total");
+    const int bar = (232 * h / 768) * pitch + w / 2;
+    launcher::graphics_progress(a, {}, 0, {}, -1);
+    launcher::graphics_progress(b, {}, 900, {}, -1);
+    check(first[bar - h / 3] != second[bar - h / 3], "segment moves without a total");
     const text::Progress half{text::Stage::Pipelines, 50, 100};
-    const text::Progress full{text::Stage::Pipelines, 100, 100};
-    text::sword(b, half, 900, 0);
-    text::sword(a, {}, 900, 0);
-    check(!memcmp(first, second, bytes), "starting the game ignores missing or stale progress");
-    text::sword(a, half, 900);
-    auto steel = [&](int x) {
-      for (int y = h / 2 - 4; y <= h / 2 + 10; ++y)
-        for (int col = x; col < x + 20; ++col)
-          if (first[y * pitch + col] == 0x74b4e1) return true;
-      return false;
-    };
-    check(steel(w * 2 / 5) && !steel(w * 4 / 5), "steel blue fills from the grip");
-    text::sword(a, full, 900, 0);
-    text::sword(b, full, 900);
-    check(steel(w * 4 / 5), "filled blade reaches the far end");
-    const int tip = (389 * h / 768) * pitch + 968 * w / 1024;
-    check(first[tip - 10] != second[tip - 10], "completion lights the tip");
-    for (int row = 0; row < h; ++row)
-      check(first[row * pitch + w] == 0, "sword leaves row padding alone");
-    text::sword(a, full, 900, text::kFlashMs);
-    const int blade = h / 3 * pitch;
-    check(!memcmp(first + blade, second + blade, blade * sizeof(*first)), "flash fades completely");
+    launcher::graphics_progress(a, half, 900, {}, -1);
+    check(first[bar - 10] == 0x8db5d7 && first[bar + 10] == 0x33465a, "half the bar is filled");
     for (int language = 0; language < 5; ++language) {
+      using launcher::Step;
+      const auto cancel = launcher::import_progress(a, Step::Game, 50, 900, {language});
+      const auto hint = launcher::import_progress(b, Step::Game, 50, 900, {language, true});
+      check(cancel.height > 0 && cancel.y > h / 2 && cancel.y + cancel.height <= h && !hint.height,
+            "only Android has a Cancel touch row below the game check");
+      check(!memcmp(first, second, pitch * (h / 2) * sizeof(*first)) &&
+                first[bar - 10] == 0x8db5d7 && first[bar + 10] == 0x33465a,
+            "the game check uses the graphics bar position on both platforms");
+      const auto waiting = launcher::import_progress(a, Step::Game, -1, 0, {language});
+      check(waiting.y == cancel.y && waiting.height == cancel.height && waiting.left == cancel.left,
+            "the first percentage does not move Cancel");
+      for (auto step : {Step::Package, Step::Install}) {
+        const auto passive = launcher::import_progress(b, step, -1, 900, {language, true});
+        check(!passive.height && first[bar - h / 3] != second[bar - h / 3],
+              "unknown totals share the moving segment without a Cancel row");
+        check(label_lines(b, 70, 200) == 1 && label_lines(b, 265, 400) == 1 &&
+                  label_lines(b, 420, 768) == 1, "task, wait and power hint fit on the lower panel");
+      }
+      const auto install = launcher::import_progress(b, Step::Install, -1, 900, {language},
+                                                    "SD card 1234-ABCD");
+      check(!install.height && label_lines(b, 265, 400) == 2 && label_lines(b, 420, 768) == 1,
+            "Android shows the installation destination instead of a byte count");
       for (auto stage : {text::Stage::Materials, text::Stage::Shaders, text::Stage::Pipelines,
                          text::Stage::Links, text::Stage::Vertices}) {
         const auto progress = stage == text::Stage::Materials ? text::Progress{} :
                               text::Progress{stage, 1197, 3005};
-        text::sword(a, progress, 900, -1, {language, false});
-        text::sword(b, progress, 900, -1, {language, true});
-        check(label_lines(a, 70, 235) == 2 && label_lines(b, 70, 235) == 2,
-              "graphics step and phase fit on separate lines");
-        check(memcmp(first, second, (h / 4) * pitch * sizeof(*first)),
-              "graphics step number depends on the platform");
-        check(label_lines(a, 540, 768) == (progress.total ? 2 : 1),
+        launcher::graphics_progress(a, progress, 900, {language, false}, -1);
+        launcher::graphics_progress(b, progress, 900, {language, true}, -1);
+        check(label_lines(a, 70, 200) == 1, "graphics phase fits");
+        check(label_lines(a, 265, 400) == (progress.total ? 2 : 1),
               "show percentage and count only with a measured total");
+        check(label_lines(a, 420, 768) == 3, "Android explains the cache without a HOME prompt");
+        check(label_lines(b, 420, 768) == 5, "BananaOS adds cancellation and retry instructions");
       }
-      text::sword(a, {}, 900, 0, {language, false});
-      text::sword(b, full, 900, 0, {language, true});
-      check(steel(w * 4 / 5) && label_lines(a, 70, 235) == 1 && label_lines(b, 70, 235) == 1,
-            "a full sword and the last step appear even without a last progress update");
-      check(!label_lines(a, 540, 768) && !label_lines(b, 540, 768),
-            "no percentage or phase count while starting the game");
+      launcher::graphics_progress(a, {}, 900, {language, true}, 0);
+      launcher::graphics_progress(b, half, 900, {language, true}, 0);
+      check(!memcmp(first, second, pitch * h * sizeof(*first)), "ignore stale progress on start");
+      check(label_lines(a, 70, 200) == 1 && first[bar + h / 3] == 0xe4eff7 &&
+                label_lines(a, 265, 325) == 1 && !label_lines(a, 330, 768),
+            "the last step flashes a full bar in place and hides the counters and HOME");
     }
+    for (int row = 0; row < h; ++row)
+      check(!first[row * pitch + w] && !second[row * pitch + w], "graphics leaves padding alone");
   }
 
   if (g_fail != 0) {

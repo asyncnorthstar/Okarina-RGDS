@@ -32,6 +32,8 @@ if [[ $(sha256sum "$ui" | cut -d ' ' -f 1) != @DISPLAY_SUM@ ]] || ! chmod 700 "$
   exit 1
 fi
 ui=${OKARINA_UI:-$ui}
+# The installer and the player show the package version without the build hash.
+export OKARINA_VERSION=${VERSION%% *}
 # BananaOS has no LANG. The launcher language is independent of the game.
 lang=$(cat "$O/launcher-language" 2>/dev/null)
 case $lang in [0-4]) ;; *) lang=0 ;; esac
@@ -39,7 +41,7 @@ autostart=$(cat "$O/launcher-autostart" 2>/dev/null)
 [[ $autostart == 0 ]] || autostart=1
 words() { local values=("$@"); printf %s "${values[lang]}"; }
 labels() {
-  # The player uses the launcher's language during graphics preparation.
+  # Both display programs draw the numbered steps in the launcher language.
   export OKARINA_LANGUAGE=$lang
   back=$(words Back Zurück Retour Volver Indietro)
   options_label=$(words Options Optionen Options Opciones Opzioni)
@@ -157,10 +159,11 @@ $O" "$back"
 }
 # Put the display at the end of the pipe so the next KMS user waits for
 # both the operation and the display to finish.
-stage() {
+startup() {
   if [[ $mode == --install-only ]]; then cat >/dev/null
-  else "$ui" progress "$1" "$wait_hint"; fi
+  else "$ui" startup "$1"; fi
 }
+stage() { "$ui" progress "$1" "$wait_hint"; }
 available() {
   free=$(df -Pk "$O" | awk 'END {print $4}')
   [[ $free =~ ^[0-9]+$ ]] || return 1
@@ -181,7 +184,7 @@ if ! complete; then
 
 $(words Required Benötigt Requis Necesario Richiesti)  $need MiB
 $(words Available Verfügbar Disponible Disponible Disponibili)  $free MiB"
-  unpack | stage "1/5   $(words 'Checking Okarina.sh' 'Prüfe Okarina.sh' 'Vérification de Okarina.sh' 'Verificando Okarina.sh' 'Verifica Okarina.sh')"
+  unpack | startup package
   result=("${PIPESTATUS[@]}")
   if (( result[0] || result[1] )); then
     rm -rf "$part"
@@ -427,7 +430,7 @@ check_game() {
     first+=$'\n'
   fi
   { printf '%s' "$first"; cat; } |
-    stage "2/5   $(words 'Checking game' 'Prüfe Spiel' 'Vérification du jeu' 'Verificando juego' 'Verifica gioco')"
+    startup game
 }
 prepare_game() {
   local result detail
@@ -680,7 +683,7 @@ $back"
 done
 if (( !prepared )); then prepare_game; fi
 if (( fresh )); then
-  publish | stage "3/5   $(words 'Installing Okarina' 'Installiere Okarina' 'Installation de Okarina' 'Instalando Okarina' 'Installazione di Okarina')"
+  publish | startup install
   result=("${PIPESTATUS[@]}")
   (( result[0] == 0 && result[1] == 0 )) || fail "$space"
 fi
@@ -707,6 +710,5 @@ shelf_icon 2>>"$O/logs/install.log" || log "could not add the ROM icon to the sh
 # before exec, which does not run the shell's EXIT trap.
 OKARINA_PREPARED=$(cat "$tmp/import") || fail "$space"
 export OKARINA_PREPARED
-export OKARINA_VERSION=${VERSION%% *}
 rm -rf "$tmp"
 exec sh "$O/run.sh" "$rom" "$resume"

@@ -106,8 +106,9 @@ With the shader cache, the game usually starts more quickly.
 | Prepare Vulkan shaders | **3/4 Preparing graphics** | **4/5 Preparing graphics** |
 | Start the game | **4/4 Starting game** | **5/5 Starting game** |
 
-When Okarina prepares the shaders, the top screen shows the step number, version and handheld model.
-The bottom screen shows the task and the progress bar.
+At each step, the top screen shows the animated Okarina logo, the version and the handheld model.
+The step number and name are below the logo.
+The task and the progress bar stay on the bottom screen.
 The percentage is for this task only. If the total is unknown, part of the bar moves.
 
 On Android, the app icon shows a blue shield on a black background before you select a game file.
@@ -174,13 +175,8 @@ Without a writable SD card, Okarina selects internal storage at the initial star
 | ![Internal storage selected, SD card available](site/images/android-storage-top.png) | ![Storage changes the selection. Confirm saves it.](site/images/android-storage-bottom.png) |
 | ![Choose ROM or copy the file to Okarina-RGDS](site/images/android-copy-top.png) | ![Choose ROM below Search again](site/images/android-copy-bottom.png) |
 | ![Selected ROM and installation in internal storage](site/images/android-select-top.png) | ![Install & Play and Back](site/images/android-select-bottom.png) |
-
-| Game check | Installation |
-| --- | --- |
-| ![1/4 Checking game](site/images/android-check-top.png) | ![2/4 Installing game](site/images/android-finish-top.png) |
-
-| Top screen | Bottom screen |
-| --- | --- |
+| ![1/4 Checking game](site/images/android-check-top.png) | ![Checking game file, 40%, Cancel](site/images/android-check-bottom.png) |
+| ![2/4 Installing game](site/images/android-finish-top.png) | ![Installing game files, Internal storage](site/images/android-finish-bottom.png) |
 | ![3/4 Preparing graphics](site/images/android-graphics-top.png) | ![Compiling shaders, 39%](site/images/android-graphics-bottom.png) |
 | ![Game region, storage location and last in-game save](site/images/android-home-top.png) | ![Play, Continue, Options and Back. SELECT pauses the countdown.](site/images/android-home-bottom.png) |
 
@@ -280,14 +276,10 @@ Select **Skip version** to stop automatic prompts for this version.
 
 | Top screen | Bottom screen |
 | --- | --- |
+| ![1/5 Checking Okarina.sh](site/images/linux-package.png) | ![Checking package files](site/images/linux-package-bottom.png) |
 | ![Ocarina of Time 3D, USA, oot3d.cci](site/images/linux-top.png) | ![Install & Play, Language and Back](site/images/linux-bottom.png) |
-
-| Package check | Game check | Installation |
-| --- | --- | --- |
-| ![1/5 Checking Okarina.sh](site/images/linux-package.png) | ![2/5 Checking game](site/images/linux-check.png) | ![3/5 Installing Okarina](site/images/linux-install.png) |
-
-| Top screen | Bottom screen |
-| --- | --- |
+| ![2/5 Checking game](site/images/linux-check.png) | ![Checking game file, 40%](site/images/linux-check-bottom.png) |
+| ![3/5 Installing Okarina](site/images/linux-install.png) | ![Installing program files](site/images/linux-install-bottom.png) |
 | ![4/5 Preparing graphics](site/images/linux-graphics-top.png) | ![Compiling shaders, 39%](site/images/linux-graphics-bottom.png) |
 | ![Game region, storage location and last in-game save](site/images/linux-again.png) | ![Play, Continue, Options and Back. SELECT pauses the countdown.](site/images/linux-menu.png) |
 

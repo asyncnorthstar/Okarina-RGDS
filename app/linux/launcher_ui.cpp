@@ -9,6 +9,8 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <chrono>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -31,15 +33,43 @@ struct Dialog {
   const char* title;
   const char* labels;
   const launcher::Home* home;
+  std::optional<launcher::Step> step{};
   message::Selection selection{};
   message::Board board{};
   launcher::Rows rows{};
   int last_selection = -1;
   int percent = -1;
+  int last_percent = -1;
 };
+
+launcher::Home details(const kms::Panel* panels) {
+  const char* model = text::model(panels[0].width, panels[0].height,
+                                  panels[1].width, panels[1].height);
+  const char* version = getenv("OKARINA_VERSION");
+  const char* region = getenv("OKARINA_REGION");
+  const char* last_save = getenv("OKARINA_LAST_SAVE");
+  const char* autostart = getenv("OKARINA_AUTOSTART");
+  const char* lang = getenv("OKARINA_LANGUAGE");
+  const int language = lang && *lang >= '0' && *lang <= '4' ? *lang - '0' : 0;
+  return {*model ? model : "BananaOS", version ? version : "", region ? region : "", language,
+          true, last_save ? last_save : "", !autostart || strcmp(autostart, "0") != 0};
+}
 
 text::Rect paint(void* data, const text::Canvas& canvas, const char* label, bool top, int64_t elapsed) {
   auto& d = *static_cast<Dialog*>(data);
+  if (d.step) {
+    const text::Startup startup{d.home->language, true};
+    if (top) {
+      launcher::startup_title(canvas, d.home->model, d.home->version, d.board.title_ms(elapsed),
+                              startup, *d.step);
+    } else {
+      // Only an indeterminate bar needs animation between reports.
+      if (d.percent >= 0 && d.percent == d.last_percent) return {};
+      launcher::import_progress(canvas, *d.step, d.percent, elapsed, startup);
+      d.last_percent = d.percent;
+    }
+    return {0, 0, canvas.width, canvas.height};
+  }
   const auto& menu = d.selection;
   const int selected = menu.count ? menu.index : -1;
   const int paused = menu.paused_at < 0 ? -1 : int(elapsed - menu.paused_at);
@@ -65,27 +95,43 @@ void redraw(void* data, int64_t elapsed) {
 }
 
 // The producer closes the stream before the next dialog or the player takes KMS.
-bool progress(kms::Device* device, kms::Panel* panels, const char* title, const char* hint,
-              char* error, size_t size) {
-  Dialog dialog{panels, title, hint, nullptr};
-  if (!message::board_open(device, panels, &dialog.board, error, size, paint, &dialog, title, hint))
+bool progress(kms::Device* device, Dialog& dialog, char* error, size_t size) {
+  const char* title = dialog.title;
+  if (!message::board_open(device, dialog.panels, &dialog.board, error, size, paint, &dialog,
+                           title, dialog.labels))
     return false;
   pollfd input{STDIN_FILENO, POLLIN, 0};
   std::string line, activity;
   int dots = 0;
+  using namespace std::chrono;
+  const auto start = steady_clock::now();
+  auto age = [&] { return duration_cast<milliseconds>(steady_clock::now() - start).count(); };
+  constexpr int fps = 30;
+  int64_t next_frame = (1000 + fps - 1) / fps;
   bool ok = true;
   for (;;) {
-    // Keep the display moving during unpacking, file sync and pauses
-    // between reports. A single pipe read can contain part of a line or
-    // several reports, so draw only the last available percentage.
-    const int ready = poll(&input, 1, 350);
+    int timeout = 350;
+    if (dialog.step) {
+      // Keep the frame deadline even when the pipe is continuously readable.
+      const auto elapsed = age();
+      if (elapsed >= next_frame) {
+        redraw(&dialog, elapsed);
+        const auto frame = elapsed * fps / 1000 + 1;
+        next_frame = (frame * 1000 + fps - 1) / fps;
+      }
+      timeout = int(std::max<int64_t>(0, next_frame - age()));
+    }
+    const int ready = poll(&input, 1, timeout);
     if (!ready) {
+      if (dialog.step) continue;
       dots = dots % 3 + 1;
       activity = std::string(title) + std::string(dots, '.');
       dialog.title = activity.c_str();
       redraw(&dialog, 0);
       continue;
     }
+    // A single pipe read can contain part of a line or several reports.
+    // Draw only the last available percentage.
     char bytes[1024];
     const ssize_t n = ready < 0 ? -1 : read(input.fd, bytes, sizeof bytes);
     if (n == 0) break;
@@ -112,7 +158,7 @@ bool progress(kms::Device* device, kms::Panel* panels, const char* title, const 
     }
     if (next != dialog.percent) {
       dialog.percent = next;
-      redraw(&dialog, 0);
+      if (!dialog.step) redraw(&dialog, 0);
     }
   }
   message::board_close(device, &dialog.board);
@@ -121,7 +167,14 @@ bool progress(kms::Device* device, kms::Panel* panels, const char* title, const 
 }  // namespace
 
 int main(int argc, char** argv) {
-  const bool stream = argc == 4 && !strcmp(argv[1], "progress");
+  std::optional<launcher::Step> step;
+  if (argc == 3 && !strcmp(argv[1], "startup")) {
+    if (!strcmp(argv[2], "package")) step = launcher::Step::Package;
+    else if (!strcmp(argv[2], "game")) step = launcher::Step::Game;
+    else if (!strcmp(argv[2], "install")) step = launcher::Step::Install;
+    else return 2;
+  }
+  const bool stream = step || (argc == 4 && !strcmp(argv[1], "progress"));
   std::vector<std::string> actions;
   if (!stream) {
     if (argc != 5 || (strcmp(argv[4], "auto") && strcmp(argv[4], "wait"))) return 2;
@@ -150,20 +203,12 @@ int main(int argc, char** argv) {
   kms::Panel panels[2];
   bool ok = kms::choose(connectors, nc, crtcs, nr, names, panels, error, sizeof error);
   if (ok && stream) {
-    ok = progress(device, panels, argv[2], argv[3], error, sizeof error);
+    const auto home = details(panels);
+    Dialog dialog{panels, argv[2], step ? "" : argv[3], step ? &home : nullptr, step};
+    ok = progress(device, dialog, error, sizeof error);
   } else if (ok) {
-    const char* model = text::model(panels[0].width, panels[0].height,
-                                    panels[1].width, panels[1].height);
-    const char* version = getenv("OKARINA_VERSION");
-    const char* region = getenv("OKARINA_REGION");
-    const char* last_save = getenv("OKARINA_LAST_SAVE");
-    const char* autostart = getenv("OKARINA_AUTOSTART");
-    const char* lang = getenv("OKARINA_LANGUAGE");
-    const int language = lang && *lang >= '0' && *lang <= '4' ? *lang - '0' : 0;
-    const launcher::Home home{*model ? model : "BananaOS", version, region, language,
-                              true, last_save ? last_save : "",
-                              !autostart || strcmp(autostart, "0") != 0};
-    Dialog dialog{panels, argv[2], argv[3], region && *region && version && *version ? &home : nullptr};
+    const auto home = details(panels);
+    Dialog dialog{panels, argv[2], argv[3], *home.region && *home.version ? &home : nullptr};
     const bool automatic = dialog.home && home.autostart && !strcmp(argv[4], "auto");
     auto& menu = dialog.selection;
     menu.count = int(actions.size());

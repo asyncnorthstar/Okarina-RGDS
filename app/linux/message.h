@@ -85,6 +85,9 @@ struct Board {
   uint32_t* canvas[2] = {nullptr, nullptr};
   bool open = false;
   int64_t opened_ms = 0;
+  // Keep the lights in sync across installer and player processes. Limit
+  // the time passed to the floating-point animation on long-running devices.
+  int64_t title_ms(int64_t elapsed) const { return opened_ms % 86400000 + elapsed; }
   text::Progress progress;
   Paint paint = nullptr;
   void* data = nullptr;
@@ -93,6 +96,8 @@ struct Board {
 bool board_open(kms::Device* device, const kms::Panel panels[2], Board* board, char* err,
                 size_t err_size, Paint paint = nullptr, void* data = nullptr,
                 const char* top = "", const char* bottom = "");
+bool board_open_graphics(kms::Device* device, const kms::Panel panels[2], Board* board,
+                         text::Progress initial, char* err, size_t err_size);
 void board_animate(Board* board, const kms::Panel panels[2]);
 void board_finish(Board* board, const kms::Panel panels[2]);
 void board_draw(Board* board, const kms::Panel panels[2], const char* top, const char* bottom,

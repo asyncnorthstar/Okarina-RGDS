@@ -30,8 +30,8 @@ final class Launcher {
     private static native String identify(String path);
     private static native void paint(Bitmap target, boolean top, String label, String[] guide,
                                      String[] home, int language, boolean card, boolean autostart,
-                                     int paused, int percent, int cursor, int phase, int done,
-                                     int total, long elapsed, int finish, int[] rows, String picture);
+                                     int paused, int percent, int cursor, boolean gameCheck, boolean installing,
+                                     int phase, int done, int total, long elapsed, int finish, int[] rows, String picture);
 
     private final Main app;
     private final SharedPreferences prefs;
@@ -60,11 +60,13 @@ final class Launcher {
     private Runnable back;
     private Thread verification;
     private int importPercent = -1;
-    private boolean checkingGame, installing;
+    private boolean checkingGame;
+    private enum ImportStep { GAME, INSTALL }
+    private ImportStep importStep;
     // A gesture belongs to the row and screen where it began.
     private int heldKey, touchedRow = -1, hat;
     private int phase = -1, done, total;
-    private long opened, pausedAt, finished = -1;
+    private long opened = SystemClock.uptimeMillis(), pausedAt, finished = -1;
     private final Runnable play = this::automaticStart;
 
     Launcher(Main app) {
@@ -111,14 +113,14 @@ final class Launcher {
             long now = SystemClock.uptimeMillis();
             int paused = automatic ? -1 : (int) Math.min(Integer.MAX_VALUE, now - pausedAt);
             int row = items.isEmpty() ? -1 : cursor;
-            // Opening a document and syncing the installation have no byte counter.
-            boolean waiting = top && (checkingGame || installing) && importPercent < 0;
+            boolean waiting = top && checkingGame && importPercent < 0;
             String text = waiting ? label + "...".substring(0, 1 + (int)(now / 400 % 3)) : label;
             paint(frame, top, text, top ? guide : null, home, language, card, autostart, paused,
-                    importPercent, row, phase, done, total, now - opened,
+                    importPercent, row, importStep == ImportStep.GAME, importStep == ImportStep.INSTALL,
+                    phase, done, total, now - opened,
                     finished < 0 ? -1 : (int)(now - finished), rows, top ? picture : null);
             canvas.drawBitmap(frame, 0, 0, null);
-            if (phase >= 0) postInvalidateDelayed(40);
+            if (importStep != null || phase >= 0) postInvalidateDelayed(40);
             else if (waiting) postInvalidateDelayed(400);
             else if (!app.isFinishing() && (top ? home != null : row >= 0))
                 postInvalidateDelayed(Math.max(1, 33 - (SystemClock.uptimeMillis() - now)));
@@ -240,7 +242,8 @@ final class Launcher {
     private void reset() {
         cancelGestures();
         importPercent = -1;
-        checkingGame = installing = false;
+        checkingGame = false;
+        importStep = null;
         guide = home = null;
         picture = null;
         waitingForRom = false;
@@ -1397,41 +1400,43 @@ final class Launcher {
                 "Verificando archivos reparados", "Verifica file riparati"));
     }
 
+    private void startup(String device) {
+        stopTimer();
+        update = null;
+        reset();
+        home = new String[] {device, installedVersion, "", ""};
+        panels[0].show("");
+        panels[1].rows[1] = 0;
+    }
+
     void progress(int percent) {
         // The last progress callback counts verified bytes. File sync,
         // executable creation and publication still have to complete.
-        if (percent >= 100) {
-            if (installing) return;
-            reset();
-            installing = true;
-            actions = words("Keep the device on", "Gerät eingeschaltet lassen", "Ne pas éteindre",
-                    "No apagues la consola", "Non spegnere");
-            show("2/4   " + words("Installing game", "Installiere Spiel", "Installation du jeu",
-                    "Instalando juego", "Installazione del gioco") + "\n\n" + locationName(volumeId()));
-            return;
+        ImportStep step = percent >= 100 ? ImportStep.INSTALL : ImportStep.GAME;
+        if (step != importStep) {
+            if (importStep == null) opened = SystemClock.uptimeMillis();
+            startup(model);
+            importStep = step;
+            if (step == ImportStep.GAME) {
+                back = app::cancelImport;
+                items.add(back); // The shared renderer draws the Cancel row.
+            }
+            panels[1].show(step == ImportStep.INSTALL ? locationName(volumeId()) : "");
         }
-        // Keep a pending Cancel gesture across percentage updates.
-        if (!checkingGame) {
-            reset();
-            checkingGame = true;
-            back = app::cancelImport;
-            item(cancelLabel(), back);
+        // Keep the touch layout and any pending Cancel gesture across updates.
+        if (step == ImportStep.GAME) {
+            importPercent = percent;
+            panels[1].invalidate();
         }
-        importPercent = percent;
-        show("1/4   " + words("Checking game", "Prüfe Spiel", "Vérification du jeu", "Verificando juego",
-                "Verifica gioco"));
     }
 
     void graphics(boolean dds, int stage, int current, int count) {
-        if (phase < 0) {
-            opened = SystemClock.uptimeMillis();
-            reset();
-            panels[1].show((dds ? "RG DDS" : "RG DS") + "   /   " + installedVersion);
-        }
+        // Keep the title animation clock through installation and the surface handoff.
+        if (phase < 0) startup(dds ? "RG DDS" : "RG DS");
         phase = stage;
         done = current;
         total = count;
-        panels[0].show("");
+        panels[1].show("");
     }
 
     void finishGraphics(Runnable next) {

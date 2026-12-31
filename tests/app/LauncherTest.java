@@ -265,11 +265,24 @@ public final class LauncherTest {
         key(ACTION_DOWN, Input.A);
         key(ACTION_UP, Input.A);
         assert app.launches == 3 : "continue after failed verification";
+    }
 
+    private void importProgress(File folder) throws Exception {
+        launcher.open(folder, new GameStore(folder), true, false);
+        app.nextCallback();
+        Runnable start = top.timer;
+        assert start != null;
+        SystemClock.now = 100;
         launcher.progress(-1);
-        assert label(top).contains("1/4   Checking game") && (int)field("importPercent") < 0
+        app.nextCallback(); // Ignore the late update result and countdown callback.
+        start.run();
+        assert top.timer == null && field("update") == null && app.launches == 0;
+        assert java.util.Arrays.equals((String[])field("home"), new String[]{"RG DS", "v0.0.1", "", ""});
+        assert field("importStep").toString().equals("GAME") && (int)field("importPercent") < 0
                 : "no percentage before the byte count is known";
-        assert label(bottom).equals("Cancel");
+        assert label(top).isEmpty() && label(bottom).isEmpty() && rows[1] == 0;
+        long opened = (long)field("opened");
+        SystemClock.now += 200;
         key(ACTION_DOWN, Input.A);
         launcher.progress(1);
         launcher.progress(2);
@@ -278,16 +291,23 @@ public final class LauncherTest {
         assert app.cancellations == 1 : "percentage update lost Cancel";
         press(Input.B);
         assert app.cancellations == 2 : "B must cancel the pending import";
+        touch(MotionEvent.ACTION_DOWN, 140);
         launcher.progress(99);
+        bottom.onTouchEvent(new MotionEvent(MotionEvent.ACTION_UP, 140));
+        assert app.cancellations == 3 : "percentage update lost the Cancel touch row";
         key(ACTION_DOWN, Input.A);
         launcher.progress(100);
         key(ACTION_UP, Input.A);
-        assert label(top).contains("2/4   Installing game") && (int)field("importPercent") < 0
+        assert field("importStep").toString().equals("INSTALL") && (int)field("importPercent") < 0
                 : "verified bytes do not measure file sync";
-        assert label(bottom).contains("Keep the device on") && app.cancellations == 2
+        assert label(top).isEmpty() && label(bottom).equals("Internal storage") && rows[1] == 0;
+        assert (long)field("opened") == opened && !launcher.goBack() && app.cancellations == 3
                 : "a held button crossed the end of verification";
+        launcher.hide(); // Main hides the import panels before preparing Vulkan.
+        SystemClock.now += 200;
         launcher.graphics(false, 0, 0, 0);
-        assert (int)field("phase") == 0 && (int)field("total") == 0 && !(boolean)field("installing");
+        assert (long)field("opened") == opened : "title animation restarted between steps";
+        assert (int)field("phase") == 0 && (int)field("total") == 0 && field("importStep") == null;
         launcher.graphics(false, 2, 1, 4);
         assert (int)field("done") == 1 && (int)field("total") == 4;
         launcher.hide();
@@ -681,7 +701,8 @@ public final class LauncherTest {
             tap(540);
             assert label(bottom).equals("Cancel");
             app.nextCallback();
-            assert (int)field("importPercent") == 80;
+            assert (int)field("importPercent") == 80 && field("importStep") == null
+                    : "the maintenance check must keep its own dialog";
             app.nextCallback();
             if (result == Launcher.Check.OK) {
                 assert label(top).contains("Installation OK") && label(bottom).equals("Play\nBack");
@@ -952,12 +973,13 @@ public final class LauncherTest {
         press(Input.A);
         assert app.launches == 4 : "Later did not continue automatic start";
         launcher.graphics(true, 0, 0, 0);
-        assert label(bottom).equals("RG DDS   /   v0.0.1") : "installed APK during graphics preparation";
+        assert java.util.Arrays.equals((String[])field("home"), new String[]{"RG DDS", "v0.0.1", "", ""}) : "installed APK during graphics preparation";
     }
 
     public static void main(String[] args) throws Exception {
         java.util.Locale.setDefault(java.util.Locale.ENGLISH);
         new LauncherTest().run(File.createTempFile("source\n" + "W".repeat(180), ".cci", new File(args[0])));
+        new LauncherTest().importProgress(new File(args[0], "empty"));
         new LauncherTest().firstInstall(new File(args[0], "empty"));
         new LauncherTest().documentInstall(new File(args[0], "empty"));
         new LauncherTest().documentReplacement(new File(args[0], "empty"));

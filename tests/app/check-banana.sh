@@ -248,6 +248,12 @@ keep() { (cd "$O" && find 0123abcd -type f | LC_ALL=C sort | xargs md5sum); }
 keep >"$T/keep0"
 cat >"$W/ui" <<'UI'
 #!/bin/sh
+if [ "$1" = startup ]; then
+  [ "$#" = 2 ] || exit 1
+  echo "$1 $2 $OKARINA_LANGUAGE $OKARINA_VERSION" >>"$W/said"
+  cat >>"$W/said"
+  exit 0
+fi
 echo "$*" >>"$W/said"
 if [ "$1" = progress ]; then cat >>"$W/said"; exit 0; fi
 if [ -n "$OKARINA_REGION" ]; then
@@ -418,8 +424,8 @@ STUB_ACTIONS='play back' start "$T/host.sh"; rc=$?
 [ "$rc" = 1 ] && grep -q 'Damaged or incomplete' "$W/said" && [ ! -e "$O/VERSION" ] && [ ! -e "$W/played" ] &&
   ok "header alone cannot publish an installation after full verification fails" || no "full verification: $(cat "$W/said")"
 grep -q 'Preparing graphics can take several minutes' "$W/said" &&
-  grep -q '^progress 1/5   Checking Okarina.sh' "$W/said" && grep -q '^progress 2/5   Checking game' "$W/said" &&
-  ! grep -q '^progress 3/5' "$W/said" &&
+  grep -Fxq "startup package 0 ${VA%% *}" "$W/said" && grep -Fxq "startup game 0 ${VA%% *}" "$W/said" &&
+  ! grep -q '^startup install' "$W/said" &&
   ok "a failed game check stops the first launch at step two" || no "verification steps: $(cat "$W/said")"
 rm "$W/damaged.cci"
 cp "$ROM" "$W/Zelda.3DS"
@@ -427,7 +433,7 @@ STUB_ACTIONS='language back' start "$T/host.sh" && grep -q 'Installieren' "$W/sa
   grep -qx 'play,language,back language' "$W/menus" && [ ! -e "$O/VERSION" ] &&
   ok "Language changes the text and keeps focus until Back" || no "language/cancel: $(cat "$W/menus")"
 cp "$T/Europe.3ds" "$W/another.cci"
-STUB_ACTIONS='game play' start "$T/host.sh" && grep -q 'Prüfe Spiel' "$W/said" && grep -q '100 %' "$W/said" &&
+STUB_ACTIONS='game play' start "$T/host.sh" && grep -Fxq "startup game 1 ${VA%% *}" "$W/said" && grep -q '100 %' "$W/said" &&
   grep -qx 'play,game,language,back game' "$W/menus" &&
   [ ! -s "$W/home" ] &&
   grep -q 'Zelda.3DS:' "$W/played" && [ -f "$O/VERSION" ] && [ ! -e "$O/.okarina-part" ] &&
@@ -473,13 +479,13 @@ for x, y in ((5, 6), (19, 21), (40, 42)):
 PYICON
 cmp -s "$cover" "$W/media/label/Okarina.png" && ok "cartridge label matches the cover" || no "wrong cartridge label"
 echo custom >"$cover"
-grep '^progress ' "$W/said" >"$W/stages"
-printf 'progress 1/5   Prüfe Okarina.sh Gerät anlassen\nprogress 2/5   Prüfe Spiel Gerät anlassen\nprogress 3/5   Installiere Okarina Gerät anlassen\n' |
+grep -E '^(startup|progress) ' "$W/said" >"$W/stages"
+printf 'startup %s 1 %s\n' package "${VA%% *}" game "${VA%% *}" install "${VA%% *}" |
   cmp -s - "$W/stages" && grep -qx 1 "$W/language" && grep -q 'für schnellere Starts' "$W/said" &&
   ok "the German setup steps lead into graphics preparation in German" || no "setup flow: $(cat "$W/said")"
 rm -f "$W/played" "$W/language"
 STUB_ACTIONS=none start "$T/host.sh" && grep -q 'Zelda.3DS:' "$W/played" && grep -q '^import: reused' "$O/logs/import-last.txt" &&
-  ! grep -q '^progress ' "$W/said" && grep -qx 1 "$W/language" &&
+  ! grep -Eq '^(startup|progress) ' "$W/said" && grep -qx 1 "$W/language" &&
   grep -Fq "${VA%% *}" "$W/said" && ! grep -Fq "$VA" "$W/said" &&
   ok "warm launch remembers the selection and starts on timeout" || no "warm launch: $(cat "$W/out" "$W/said")"
 echo custom | cmp -s - "$cover" && ok "warm launch keeps custom artwork" || no "custom artwork replaced"
@@ -492,7 +498,7 @@ home USA auto | cmp -s - "$W/home" && grep -Fxq '1 auto []' "$W/details" &&
 LD_PRELOAD="$T/card.so" STUB_ACTIONS=play start "$T/host.sh" &&
   LD_PRELOAD="$T/card.so" STUB_ACTIONS=play start "$T/host.sh" &&
   grep -q '^import: reused' "$O/logs/import-last.txt" && grep -q '^import: 100 %' "$W/said" &&
-  grep -q '^progress 2/5   Prüfe Spiel' "$W/said" && ! grep -Eq '^progress [13]/5' "$W/said" &&
+  grep -Fxq "startup game 1 ${VA%% *}" "$W/said" && ! grep -Eq '^startup (package|install)' "$W/said" &&
   ok "a warm exFAT start still shows the required ROM check" || no "card verification: $(cat "$W/said")"
 rm -f "$W/played"
 STUB_ACTIONS='options home' start "$T/host.sh" && [ ! -e "$W/played" ] &&
@@ -664,7 +670,7 @@ STUB_ACTIONS='game play' start "$T/host.sh" && grep -Fq "$renamed:" "$W/played" 
   grep -Fxq "$renamed" "$O/launcher-game" &&
   grep -Eq '^Missing[0-9]+\.\.\.[0-9]+-USA\.3DS$' "$W/said" &&
   grep -Fq "Spielen   $prefix...$suffix" "$W/said" &&
-  grep -q '^progress 2/5   Prüfe Spiel' "$W/said" && ! grep -Eq '^progress [13]/5' "$W/said" &&
+  grep -Fxq "startup game 1 ${VA%% *}" "$W/said" && ! grep -Eq '^startup (package|install)' "$W/said" &&
   ok "the prompt shortens both names but Play remembers the full path" || no "renamed dump"
 STUB_ACTIONS='options uninstall confirm back back' start "$T/host.sh" &&
   grep -qx 'back,uninstall back' "$W/menus" && grep -q 'Okarina deinstallieren?' "$W/said" &&
