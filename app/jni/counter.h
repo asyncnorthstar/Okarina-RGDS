@@ -1,10 +1,6 @@
-// Round 150 (ROADMAP item 110, the owner's H12): the counter R3 shows or hides - how many new
-// pictures the top screen's display showed in the last second, D31's count (the display's present
-// times of new pictures, app.cpp DisplayClock, the "MEASURE pictures on the display" lines), not
-// the swaps. Digits only, no statistics: app.cpp draws them in the bar above the top screen's
-// image with scissored clears (no texture, no shader). Off at the start of every run, and never on
-// in a measurement run (--ei measure, --ei profile or --es input), so that no measured frame
-// carries its cost.
+// The frame counter uses the display's present times to count new pictures on the top screen
+// in the last second (app.cpp DisplayClock and the "MEASURE pictures on the display" lines).
+// The app draws the digits in the bar above the image with scissored clears.
 #ifndef APP_JNI_COUNTER_H
 #define APP_JNI_COUNTER_H
 

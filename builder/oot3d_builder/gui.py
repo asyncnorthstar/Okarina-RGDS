@@ -9,9 +9,8 @@ made it, so a result that arrives after a new ROM was picked is dropped.
 The build gets a frozen Settings taken when Build is pressed, and the inputs are locked until it
 ends; the console prints that snapshot, never the widgets. The key note is shown while the key
 in the config directory is not backed up (keys.backed_up), not from window state, so it comes
-back until the player exports the key or says they backed it up. Since ROADMAP item 140 the saves
-live in Okarina-RGDS/saves on the device, which an uninstall keeps, so the note is a calm one: a
-lost key costs an uninstall before the next install, not the saves.
+back until the player exports the key or says they backed it up. An uninstall keeps the saves
+in Okarina-RGDS/saves on the device.
 """
 from __future__ import annotations
 
@@ -52,7 +51,7 @@ T = {
         "sens": "Sensitivity", "invert": "Invert",
         "inv_none": "None", "inv_yaw": "Left / right", "inv_pitch": "Up / down", "inv_both": "Both",
         "counter": "Frame counter",
-        "counter_help": "Show the frame counter from the start. R3 toggles it.",
+        "counter_help": "Show the frame counter from the start. Change shortcuts in Controls.",
         "language": "Game language",
         "language_help": "If your version has it, else English. The in-game menu can change it.",
         "lang_device": "Device", "lang_en": "English", "lang_fr": "French", "lang_de": "German",
@@ -145,7 +144,7 @@ T = {
         "inv_none": "Nein", "inv_yaw": "Links / rechts", "inv_pitch": "Oben / unten",
         "inv_both": "Beides",
         "counter": "Bildzähler",
-        "counter_help": "Den Bildzähler von Anfang an zeigen. R3 schaltet ihn um.",
+        "counter_help": "Den Bildzähler von Anfang an zeigen. Tastenbelegung unter Controls.",
         "language": "Sprache des Spiels",
         "language_help": "Wenn deine Version sie hat, sonst Englisch. Das Menü im Spiel kann sie ändern.",
         "lang_device": "Gerät", "lang_en": "Englisch", "lang_fr": "Französisch", "lang_de": "Deutsch",

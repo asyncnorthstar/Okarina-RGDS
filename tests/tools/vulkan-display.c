@@ -162,6 +162,24 @@ static void check_canvas(int index, int w, int h) {
       for (int x = 0; x < w; ++x)
         TEST(!memcmp(c.shot + ((h - 1 - y) * w + x) * 4,
                      &menu[(y / scale) * c.overlay_w + x / scale], 4));
+    if (!index) {
+      // On resume there is no CPU canvas. Fade the uploaded menu over
+      // the new game picture, then reject a mismatched paint sequence.
+      c.grab = (uint8_t *)grab;
+      c.overlay = NULL;
+      c.overlay_fade = 128;
+      show(index, &c);
+      const uint8_t *last = (const uint8_t *)&menu[(h - 1) * w];
+      for (int k = 0; k < 3; ++k)
+        TEST(abs(c.shot[k] - (c.grab[k] * 128 + last[k] * 127 + 127) / 255) <= 1);
+      ++c.overlay_sequence;
+      show(index, &c);
+      TEST(!memcmp(c.shot, c.grab, w * h * 4));
+      --c.overlay_sequence;
+      c.overlay = menu;
+      c.grab = NULL;
+      c.overlay_fade = 0;
+    }
     close_display();
   }
 }

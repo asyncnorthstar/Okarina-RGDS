@@ -21,17 +21,23 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.IntConsumer;
 
 final class Launcher {
+    private static final List<String> LANGUAGES = java.util.Arrays.asList("en", "de", "fr", "es", "it");
+    private static final long MIB = 1024 * 1024;
+
     static native int[] displaySettings(String path, boolean dds);
     private static native int flashDuration();
     private static native String identify(String path);
     private static native void paint(Bitmap target, boolean top, String label, String[] guide,
                                      String[] home, int language, boolean card, boolean autostart,
                                      int paused, int percent, int cursor, boolean gameCheck, boolean installing,
-                                     int phase, int done, int total, long elapsed, int finish, int[] rows, String picture);
+                                     int phase, int done, int total, long elapsed, int finish, int[] rows,
+                                     String picture, boolean options);
 
     private final Main app;
     private final SharedPreferences prefs;
@@ -40,14 +46,17 @@ final class Launcher {
     private final List<File> files = new ArrayList<>();
     private final List<String> regions = new ArrayList<>();
     private final List<Runnable> items = new ArrayList<>();
+    private final HashMap<Integer, Runnable> previous = new HashMap<>();
     private GameStore.Title installed, incomplete;
     private File repairSource;
     private String repairRegion;
     private int language, selected, cursor;
     private String model, error = "", invalidName = "", actions = "";
     private boolean automatic, folderUnavailable, waitingForRom;
-    private boolean card, autostart;
-    private String lastSave = "";
+    private boolean card, autostart, options;
+    private int homeCursor, optionCursor, firstSetting;
+    private long lastSave, usableBytes;
+    private StateHint stateHint;
     private File states;
     private String picture;
     private File importRoot;
@@ -55,7 +64,7 @@ final class Launcher {
     private SharedFolder.Volumes volumes;
     private String[] locations;
     private int locationIndex;
-    private boolean pauseAfterPicker, reopenOptions;
+    private boolean pauseNextScan, reopenOptions;
     private Runnable pendingDocument;
     private Runnable back;
     private Thread verification;
@@ -65,6 +74,16 @@ final class Launcher {
     private ImportStep importStep;
     // A gesture belongs to the row and screen where it began.
     private int heldKey, touchedRow = -1, hat;
+    private boolean touchedLeft;
+    private int repeatBit;
+    private long repeatSince;
+    private final Runnable repeat = new Runnable() {
+        @Override public void run() {
+            if (repeatBit == 0) return;
+            move(repeatBit);
+            panels[1].postDelayed(this, SystemClock.uptimeMillis() - repeatSince < 1500 ? 90 : 55);
+        }
+    };
     private int phase = -1, done, total;
     private long opened = SystemClock.uptimeMillis(), pausedAt, finished = -1;
     private final Runnable play = this::automaticStart;
@@ -77,10 +96,15 @@ final class Launcher {
             throw new AssertionError(e);
         }
         prefs = app.getSharedPreferences("launcher", Context.MODE_PRIVATE);
-        autostart = prefs.getBoolean("autostart", true);
-        int index = java.util.Arrays.asList("en", "de", "fr", "es", "it")
-                .indexOf(Locale.getDefault().getLanguage());
-        language = prefs.getInt("language", Math.max(0, index));
+        autostart = prefs.getBoolean("autostart", false);
+        int saved = prefs.getInt("language", menuLanguage(null));
+        language = saved >= 0 && saved < LANGUAGES.size() ? saved : 0;
+    }
+
+    // APKs without a launcher follow the device language.
+    static int menuLanguage(Launcher launcher) {
+        if (launcher != null) return launcher.language;
+        return Math.max(0, LANGUAGES.indexOf(Locale.getDefault().getLanguage()));
     }
 
     private String words(String... choices) { return choices[language]; }
@@ -89,9 +113,8 @@ final class Launcher {
         final boolean top;
         Bitmap frame;
         String label = "";
-        // First row's Y, pitch and text X in bitmap pixels, then the
-        // selection whose pointer can move without repainting the panel.
-        final int[] rows = new int[4];
+        // First row's Y, pitch and text X in bitmap pixels, then native selection and animation state.
+        final int[] rows = new int[7];
 
         Panel(Context context, boolean top) {
             super(context);
@@ -118,10 +141,11 @@ final class Launcher {
             paint(frame, top, text, top ? guide : null, home, language, card, autostart, paused,
                     importPercent, row, importStep == ImportStep.GAME, importStep == ImportStep.INSTALL,
                     phase, done, total, now - opened,
-                    finished < 0 ? -1 : (int)(now - finished), rows, top ? picture : null);
+                    finished < 0 ? -1 : (int)(now - finished), rows, top ? picture : null, options);
             canvas.drawBitmap(frame, 0, 0, null);
             if (importStep != null || phase >= 0) postInvalidateDelayed(40);
             else if (waiting) postInvalidateDelayed(400);
+            else if (!app.isFinishing() && top && options) postInvalidateDelayed(1000);
             else if (!app.isFinishing() && (top ? home != null : row >= 0))
                 postInvalidateDelayed(Math.max(1, 33 - (SystemClock.uptimeMillis() - now)));
         }
@@ -137,18 +161,27 @@ final class Launcher {
         @Override public boolean onTouchEvent(MotionEvent event) {
             if (top || rows[1] <= 0 || phase >= 0) return true;
             int y = (int) event.getY() - rows[0];
-            int index = y < 0 ? -1 : y / rows[1];
+            int index = event.getX() < 0 || event.getX() >= getWidth() || y < 0 || event.getY() >= getHeight()
+                    ? -1 : y / rows[1];
+            // The left half of the Options value changes it backwards.
+            float right = (getWidth() - event.getX()) * 768 / getHeight();
+            boolean left = options && previous.containsKey(index) && right <= 306 && right > 169;
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     cancelGestures();
                     pauseCountdown();
                     if (index >= 0 && index < items.size()) {
                         cursor = touchedRow = index;
+                        touchedLeft = left;
                         invalidate();
                     }
                     break;
+                case MotionEvent.ACTION_MOVE:
+                    if (index != touchedRow || left != touchedLeft) touchedRow = -1;
+                    break;
                 case MotionEvent.ACTION_UP:
-                    if (index >= 0 && index == touchedRow) activate(items.get(index));
+                    if (index >= 0 && index == touchedRow && left == touchedLeft)
+                        activate(left ? previous.get(index) : items.get(index));
                     touchedRow = -1;
                     break;
                 case MotionEvent.ACTION_POINTER_DOWN:
@@ -160,7 +193,10 @@ final class Launcher {
         }
 
         void show(String text) {
-            if (!label.equals(text)) rows[1] = 0; // Wait for this screen's layout before accepting a tap.
+            if (!label.equals(text)) {
+                rows[1] = 0; // Wait for this screen's layout before accepting a tap.
+                rows[3] = -1;
+            }
             label = text;
             setVisibility(VISIBLE);
             invalidate();
@@ -195,6 +231,10 @@ final class Launcher {
     private void cancelGestures() {
         heldKey = 0;
         touchedRow = -1;
+        if (repeatBit != 0) {
+            repeatBit = 0;
+            panels[1].removeCallbacks(repeat);
+        }
     }
 
     void hide() {
@@ -218,25 +258,33 @@ final class Launcher {
         actions += (actions.isEmpty() ? "" : "\n") + caption;
     }
 
-    private void backItem(Runnable action) {
-        back = action;
-        item(words("Back", "Zurück", "Retour", "Volver", "Indietro"), action);
+    // The shared renderer marks the second action in a confirmation with two tabs.
+    private void confirm(String caption, Runnable action) {
+        item("\t\t" + caption, action);
     }
 
-    private void scanPaused() {
-        pauseAfterPicker = true;
+    private void backItem(Runnable action) {
+        back = action;
+        item((options ? "\t" : "") + words("Back", "Zurück", "Retour", "Volver", "Indietro"), action);
+    }
+
+    // Refresh the installed game and saves without starting a countdown.
+    void scanPaused() {
+        pauseNextScan = true;
         app.scanAgain();
     }
 
     // Keep the row selected so A can cycle through the available values.
-    private void cycle(String caption, Runnable change) {
+    private void cycle(String caption, IntConsumer change) {
         int row = items.size();
-        item(caption, () -> {
-            change.run();
+        IntConsumer select = step -> {
+            change.accept(step);
             if (locations != null) locationMenu();
             else menu();
             cursor = row;
-        });
+        };
+        previous.put(row, () -> select.accept(-1));
+        item(caption, () -> select.accept(1));
     }
 
     private void reset() {
@@ -247,8 +295,10 @@ final class Launcher {
         guide = home = null;
         picture = null;
         waitingForRom = false;
+        options = false;
         actions = "";
         items.clear();
+        previous.clear();
         back = null;
         cursor = 0;
     }
@@ -311,10 +361,14 @@ final class Launcher {
     }
 
     private String freeSpace(long bytes) {
-        long mb = bytes / GameImport.MB;
-        String amount = mb < 1000 ? mb + " MB"
-                : mb / 1000 + (language == 0 ? "." : ",") + mb / 100 % 10 + " GB";
+        long mib = bytes / MIB;
+        String amount = mib < 1024 ? mib + " MiB"
+                : mib / 1024 + (language == 0 ? "." : ",") + mib % 1024 * 10 / 1024 + " GiB";
         return amount + " " + words("free", "frei", "libres", "libres", "liberi");
+    }
+
+    private static String sizeMiB(long bytes) {
+        return (bytes > 0 ? (bytes - 1) / MIB + 1 : 0) + " MiB";
     }
 
     private String spaceSummary(String selectedId, String cardId, File cardRoot, boolean picker) {
@@ -334,8 +388,8 @@ final class Launcher {
         }
         summary += "\n" + words("Install (excl. ROM)", "Installation (ohne ROM)",
                 "Installation (hors ROM)", "Instalación (sin ROM)", "Installazione (senza ROM)")
-                + "\n" + (onCard ? GameImport.CARD_BYTES / GameImport.MB + " MB SD + " : "")
-                + GameImport.internalBytes(onCard) / GameImport.MB + " MB "
+                + "\n" + (onCard ? sizeMiB(GameImport.CARD_BYTES) + " SD + " : "")
+                + sizeMiB(GameImport.internalBytes(onCard)) + " "
                 + words("internal", "intern", "internes", "internos", "interni");
         if (!GameImport.hasRoom(onCard, internal, card))
             summary += "\n" + words("Not enough space to install", "Zu wenig Platz zum Installieren",
@@ -377,7 +431,7 @@ final class Launcher {
             scanPaused();
         });
         if (locations.length > 1)
-            cycle(storageLabel(), () -> locationIndex = (locationIndex + 1) % locations.length);
+            cycle(storageLabel(), step -> locationIndex = Math.floorMod(locationIndex + step, locations.length));
         item(words("Refresh", "Aktualisieren", "Actualiser", "Actualizar", "Aggiorna"), app::chooseStorage);
         languageItem();
         backItem(() -> {
@@ -395,8 +449,9 @@ final class Launcher {
     }
 
     private void languageItem() {
-        cycle(words("Language", "Sprache", "Langue", "Idioma", "Lingua"), () -> {
-            language = (language + 1) % 5;
+        String name = words("English", "Deutsch", "Français", "Español", "Italiano");
+        cycle(words("Language", "Sprache", "Langue", "Idioma", "Lingua") + "  " + name, step -> {
+            language = Math.floorMod(language + step, LANGUAGES.size());
             prefs.edit().putInt("language", language).apply();
         });
     }
@@ -407,14 +462,14 @@ final class Launcher {
 
     // Read only slot metadata on the scan worker. System files and state
     // snapshots can be newer than the last in-game save.
-    private static String lastSave(File folder) {
+    private static long lastSave(File folder) {
         File saves = new File(folder, "saves");
         File data = new File(saves, "savedata");
         long latest = 0;
         try {
-            if (Files.isSymbolicLink(saves.toPath()) || Files.isSymbolicLink(data.toPath())) return "";
+            if (Files.isSymbolicLink(saves.toPath()) || Files.isSymbolicLink(data.toPath())) return 0;
             String[] names = data.list();
-            if (names == null) return "";
+            if (names == null) return 0;
             for (String name : names) {
                 if (!name.matches("save[0-9]{2}\\.bin")) continue;
                 try {
@@ -427,10 +482,15 @@ final class Launcher {
                 }
             }
         } catch (SecurityException unavailable) {
-            return "";
+            return 0;
         }
-        return latest == 0 ? "" : DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ROOT)
-                .withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(latest));
+        return latest;
+    }
+
+    private String dateTime(Instant saved) {
+        String date = words("yyyy-MM-dd", "dd.MM.yyyy", "dd/MM/yyyy", "dd/MM/yyyy", "dd/MM/yyyy");
+        return DateTimeFormatter.ofPattern(date + " HH:mm", Locale.ROOT)
+                .withZone(ZoneId.systemDefault()).format(saved);
     }
 
     void open(File folder, GameStore current, boolean playable, boolean dds) {
@@ -490,9 +550,10 @@ final class Launcher {
             final File source = candidate;
             final String sourceRegion = candidateRegion;
             final String last = refusal, fileName = invalid;
-            final String saved = title == null ? "" : lastSave(folder);
+            final long saved = title == null ? 0 : lastSave(folder);
             final File slots = new File(folder, "states");
-            final boolean offer = title != null && hasStates(slots);
+            final StateHint hint = title == null ? null : newestState(slots);
+            final long available = title == null ? 0 : folder.getUsableSpace();
             app.runOnUiThread(() -> {
                 if (app.isDestroyed() || app.isFinishing()) return;
                 files.clear();
@@ -504,14 +565,17 @@ final class Launcher {
                 repairSource = source;
                 repairRegion = sourceRegion;
                 lastSave = saved;
-                states = offer ? slots : null;
+                stateHint = hint;
+                states = hint != null ? slots : null;
+                usableBytes = available;
                 selected = 0;
+                if (!reopenOptions) homeCursor = optionCursor = 0;
                 folderUnavailable = names == null;
                 invalidName = fileName;
                 error = last;
-                automatic = !recovering && autostart && installed != null && !pauseAfterPicker && !folderUnavailable
+                automatic = !recovering && autostart && installed != null && !pauseNextScan && !folderUnavailable
                         && app.isResumedForLauncher();
-                pauseAfterPicker = false;
+                pauseNextScan = false;
                 if (recovering) {
                     pendingDocument = null;
                     reopenOptions = false;
@@ -632,7 +696,7 @@ final class Launcher {
             });
             show(words("Update available", "Update verfügbar", "Mise à jour disponible",
                     "Actualización disponible", "Aggiornamento disponibile") + "\n" + installedVersion + " -> "
-                    + offer.tag + "   (" + ((offer.size + 999999) / 1000000) + " MB)\n\n" + offer.notes);
+                    + offer.tag + "   (" + sizeMiB(offer.size) + ")\n\n" + offer.notes);
         }
 
         void dismiss() {
@@ -725,21 +789,54 @@ final class Launcher {
         return words("Play", "Spielen", "Jouer", "Jugar", "Gioca");
     }
 
-    // Listing names keeps Play and the countdown independent of state file sizes.
-    private static boolean hasStates(File dir) {
+    // The home screen reads metadata only. Continue still checks compatibility
+    // and pins the exact pair of files before the game can load it.
+    private static final class StateHint {
+        String name;
+        java.nio.file.attribute.FileTime saved;
+    }
+
+    private static StateHint newestState(File dir) {
+        StateHint hint = null;
         try {
-            if (Files.isSymbolicLink(dir.toPath())) return false;
+            if (Files.isSymbolicLink(dir.toPath())) return null;
             String[] names = dir.list();
-            if (names != null) {
-                for (String name : names)
-                    if (name.matches("(quick|slot[1-9][0-9]?)(\\.old)?")
-                            && Files.isDirectory(new File(dir, name).toPath(), LinkOption.NOFOLLOW_LINKS))
-                        return true;
+            if (names == null) return null;
+            for (String name : names) {
+                if (!name.matches("(quick|slot[1-9][0-9]?)(\\.old)?")) continue;
+                File slot = new File(dir, name);
+                try {
+                    BasicFileAttributes info = Files.readAttributes(slot.toPath(),
+                            BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                    if (!info.isDirectory()) continue;
+                    if (hint == null) hint = new StateHint();
+                    if (name.endsWith(".old") && (!Files.notExists(
+                            new File(dir, name.substring(0, name.length() - 4)).toPath(), LinkOption.NOFOLLOW_LINKS)
+                            || !Files.isRegularFile(new File(slot, "OOT3DSST").toPath(), LinkOption.NOFOLLOW_LINKS)))
+                        continue;
+                    if (!Files.isRegularFile(new File(slot, "guest.bin").toPath(), LinkOption.NOFOLLOW_LINKS)
+                            || !Files.isRegularFile(new File(slot, "renderer.bin").toPath(), LinkOption.NOFOLLOW_LINKS))
+                        continue;
+                    int order = hint.saved == null ? 1 : info.lastModifiedTime().compareTo(hint.saved);
+                    if (order > 0 || (order == 0 && name.compareTo(hint.name) < 0)) {
+                        hint.name = name;
+                        hint.saved = info.lastModifiedTime();
+                    }
+                } catch (IOException ignored) {
+                    // A disappearing slot does not hide another slot's timestamp.
+                }
             }
         } catch (SecurityException unavailable) {
-            return false;
+            return null;
         }
-        return false;
+        return hint;
+    }
+
+    private String stateDetails(String name, Instant saved) {
+        String slot = name.startsWith("quick")
+                ? words("Quick", "Schnellspeicher", "Sauvegarde rapide", "Guardado rápido", "Salvataggio rapido")
+                : words("Slot", "Platz", "Emplacement", "Ranura", "Slot") + " " + name.substring(4).replace(".old", "");
+        return slot + "   /   " + dateTime(saved);
     }
 
     private String continueLabel() {
@@ -791,16 +888,12 @@ final class Launcher {
             app.resumeState(parts[0]);
             return;
         }
-        String name = parts[0].replace(".old", "");
-        String slot = name.equals("quick") ? "Quick"
-                : words("Slot", "Platz", "Emplacement", "Ranura", "Slot") + " " + name.substring(4);
-        String time = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ROOT)
-                .withZone(ZoneId.systemDefault()).format(Instant.ofEpochSecond(Long.parseLong(parts[1])));
+        String details = stateDetails(parts[0], Instant.ofEpochSecond(Long.parseLong(parts[1])));
         picture = new File(new File(states, parts[0]), "picture.ppm").getPath();
         item(continueLabel(), () -> checkState(token));
         item(playLabel(), () -> app.launchChoice(null));
         backItem(this::showHome);
-        show(regions.get(0) + "   /   " + slot + "   /   " + time);
+        show(regions.get(0) + "   /   " + details);
     }
 
     private void showHome() {
@@ -810,11 +903,17 @@ final class Launcher {
         // The installed game is always first. Leaving the ROM picker
         // discards its selection, so Play can never start a replacement.
         selected = 0;
-        home = new String[] {model, installedVersion, regions.get(0), lastSave};
+        String saved = lastSave == 0 ? "" : dateTime(Instant.ofEpochMilli(lastSave));
+        home = new String[] {model, installedVersion, regions.get(0), saved, freeSpace(usableBytes)};
         item(playLabel(), () -> app.launchChoice(null));
-        if (states != null) item(continueLabel(), () -> checkState(""));
+        if (stateHint != null) {
+            String details = stateHint.saved == null ? "" : "\t" + stateDetails(stateHint.name, stateHint.saved.toInstant());
+            item(continueLabel() + details, () -> checkState(""));
+        }
         item(words("Options", "Optionen", "Options", "Opciones", "Opzioni"), this::menu);
-        backItem(app::finish);
+        back = app::finish;
+        item(words("Exit", "Verlassen", "Quitter", "Salir", "Esci"), back);
+        cursor = homeCursor < 0 ? items.size() - 2 : homeCursor;
         show("");
     }
 
@@ -840,6 +939,7 @@ final class Launcher {
             }
             waitingForRom = files.isEmpty();
             search();
+            chooseRomItem();
         } else {
             File rom = files.get(selected);
             String name = rom == null ? installed.name : rom.getName();
@@ -856,38 +956,45 @@ final class Launcher {
                                 "Conserva una copia della ROM.");
             }
             title += "\n\n" + shortName(name);
-            if (rom == null) item(playLabel(), () -> app.launchChoice(null));
+            // Keep Game on the second row when cycling between the installed
+            // game and a ROM. The first row lines up with Cancel on replacement.
+            if (rom == null) chooseRomItem();
             else installItem(name, regions.get(selected), () -> app.launchChoice(rom), this::menu);
             if (files.size() > 1)
                 cycle(words("Game", "Spiel", "Jeu", "Juego", "Gioco")
-                        + "  " + (selected + 1) + "/" + files.size(), () -> selected = (selected + 1) % files.size());
+                        + "  " + (selected + 1) + "/" + files.size(),
+                        step -> selected = Math.floorMod(selected + step, files.size()));
+            if (rom != null) chooseRomItem();
         }
-        chooseRomItem();
-        item(guide == null ? storageLabel()
+        options = !folderUnavailable && installed != null;
+        String group = options ? "\t" : "";
+        firstSetting = items.size();
+        item(guide == null ? group + storageLabel()
                 : words("Change storage", "Speicherort wechseln", "Changer le stockage",
                         "Cambiar memoria", "Cambia memoria"), app::chooseStorage);
         languageItem();
-        boolean options = !folderUnavailable && installed != null;
         if (options) {
             String titleAuto = words("Automatic start", "Autostart", "Démarrage auto",
                     "Inicio automático", "Avvio automatico");
             String value = autostart ? words("On", "Ein", "Oui", "Sí", "Sì")
                     : words("Off", "Aus", "Non", "No", "No");
-            cycle(titleAuto + "  " + value, () -> {
+            cycle(titleAuto + "  " + value, step -> {
                 autostart = !autostart;
                 prefs.edit().putBoolean("autostart", autostart).apply();
             });
         }
-        item(words("Check installation", "Installation prüfen", "Vérifier l'installation",
+        item(group + words("Check installation", "Installation prüfen", "Vérifier l'installation",
                 "Verificar instalación", "Verifica installazione"), this::checkInstallation);
-        item(resetLabel(), this::confirmReset);
-        if (options) item(progressLabel(), () -> progress("menu"));
         item(words("Check for updates", "Updates suchen",
                 "Mises à jour", "Buscar actualizaciones", "Cerca aggiornamenti"), () -> {
             update = new UpdateDialog(true);
             update.check();
         });
+        item(resetLabel(), this::confirmReset);
+        if (options) item(progressLabel(), () -> progress("menu", ""));
         backItem(options ? this::showHome : app::finish);
+        if (options && optionCursor < firstSetting)
+            cursor = optionCursor < 0 ? items.size() + optionCursor : optionCursor;
         show(title);
     }
 
@@ -896,7 +1003,7 @@ final class Launcher {
                      "Partidas y copias", "Salvataggi e copie");
     }
 
-    private void progress(String request) {
+    private void progress(String request, String previousPage) {
         if (request.equals("back")) {
             reopenOptions = true;
             scanPaused(); // Restored files can change both Last save and Continue.
@@ -916,16 +1023,17 @@ final class Launcher {
                 verification = null;
                 reset();
                 if (page == null) {
-                    backItem(() -> progress("back"));
+                    backItem(() -> progress("back", request));
                     show(storageAdvice());
                     return;
                 }
                 String[] lines = page.split("\n");
                 for (int i = 1; i < lines.length; ++i) {
                     String[] row = lines[i].split("\\|", 2);
-                    item(row[1], () -> progress(row[0]));
+                    if (row[0].equals(previousPage) && !previousPage.equals("menu")) cursor = items.size();
+                    item(row[1], () -> progress(row[0], request));
                 }
-                back = () -> progress(request.equals("menu") || items.isEmpty() ? "back" : "menu");
+                back = () -> progress(request.equals("menu") || items.isEmpty() ? "back" : "menu", request);
                 show(lines[0].replace('\t', '\n'));
             });
         }, "progress-transfer");
@@ -1041,7 +1149,7 @@ final class Launcher {
         }
         back = this::menu;
         item(cancelLabel(), back);
-        item(words("Repair", "Reparieren", "Réparer", "Reparar", "Ripara"), () -> app.repair(rom, region));
+        confirm(words("Repair", "Reparieren", "Réparer", "Reparar", "Ripara"), () -> app.repair(rom, region));
         show(words("Replace the installed game files?", "Installierte Spieldateien ersetzen?",
                     "Remplacer les fichiers du jeu ?", "¿Reemplazar los archivos del juego?",
                     "Sostituire i file di gioco?")
@@ -1086,7 +1194,7 @@ final class Launcher {
         reset();
         back = this::menu;
         item(cancelLabel(), back);
-        item(resetLabel(), () -> {
+        confirm(resetLabel(), () -> {
             boolean ok = app.resetGraphics();
             reset();
             backItem(this::menu);
@@ -1131,7 +1239,7 @@ final class Launcher {
     }
 
     void afterDocumentScan(Runnable result) {
-        pauseAfterPicker = true;
+        pauseNextScan = true;
         pendingDocument = result;
     }
 
@@ -1172,7 +1280,7 @@ final class Launcher {
         reset();
         back = cancel;
         item(cancelLabel(), back);
-        item(words("Replace & Play", "Ersetzen + Spielen", "Remplacer et jouer",
+        confirm(words("Replace & Play", "Ersetzen + Spielen", "Remplacer et jouer",
                 "Reemplazar y jugar", "Sostituisci e gioca"), install);
         GameStore.Title previous = installed != null ? installed : incomplete;
         show(words("Replace installed game?", "Installiertes Spiel ersetzen?",
@@ -1198,6 +1306,10 @@ final class Launcher {
 
     private void activate(Runnable action) {
         cancelGestures();
+        // Options moves when Continue becomes available after a restore.
+        if (home != null) homeCursor = cursor == items.size() - 2 ? -1 : cursor;
+        // A rescan can change the number of ROM actions above the fixed settings.
+        if (options && action != back) optionCursor = cursor < firstSetting ? cursor : cursor - items.size();
         action.run();
     }
 
@@ -1208,27 +1320,42 @@ final class Launcher {
         return true;
     }
 
-    private void move(int direction) {
-        if (items.isEmpty()) return;
-        cancelGestures();
-        pauseCountdown();
-        cursor = Math.floorMod(cursor + direction, items.size());
+    private void move(int bit) {
+        cursor = Math.floorMod(cursor + (bit == Input.UP ? -1 : 1), items.size());
         panels[1].invalidate();
+    }
+
+    private void direction(int bit) {
+        cancelGestures();
+        if (items.isEmpty()) return;
+        pauseCountdown();
+        if (bit == Input.UP || bit == Input.DOWN) {
+            move(bit);
+            if (items.size() > 4) {
+                repeatBit = bit;
+                repeatSince = SystemClock.uptimeMillis();
+                panels[1].postDelayed(repeat, 350);
+            }
+        } else if (previous.containsKey(cursor)) {
+            activate(bit == Input.LEFT ? previous.get(cursor) : items.get(cursor));
+        }
     }
 
     boolean key(KeyEvent event) {
         int bit = Input.bit(event.getKeyCode());
         if (bit == 0) return false;
+        if ((event.isCanceled() || event.getAction() == KeyEvent.ACTION_UP) && bit == repeatBit)
+            cancelGestures();
         if (event.isCanceled()) {
             if (bit == heldKey) heldKey = 0;
         } else if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
             if (bit == Input.SELECT && automatic) {
                 pauseCountdown();
-            } else if (bit == Input.UP || bit == Input.DOWN) {
-                move(bit == Input.UP ? -1 : 1);
+            } else if (bit == Input.UP || bit == Input.DOWN || bit == Input.LEFT || bit == Input.RIGHT) {
+                direction(bit);
             } else if ((bit == Input.A && !items.isEmpty()) || (bit == Input.B && back != null)) {
                 pauseCountdown();
-                touchedRow = -1;
+                cancelGestures();
                 heldKey = bit;
             }
         } else if (event.getAction() == KeyEvent.ACTION_UP && bit == heldKey) {
@@ -1244,12 +1371,16 @@ final class Launcher {
             return false;
         int n = event.getHistorySize();
         for (int i = 0; i <= n; i++) {
+            float x = i == n ? event.getAxisValue(MotionEvent.AXIS_HAT_X)
+                    : event.getHistoricalAxisValue(MotionEvent.AXIS_HAT_X, i);
             float y = i == n ? event.getAxisValue(MotionEvent.AXIS_HAT_Y)
                     : event.getHistoricalAxisValue(MotionEvent.AXIS_HAT_Y, i);
-            int next = Pad.hatBits(0, y);
+            int next = Pad.hatBits(x, y);
+            if ((next & (Input.UP | Input.DOWN)) != 0) next &= Input.UP | Input.DOWN;
             if (next == hat) continue;
+            if (repeatBit == hat && hat != 0) cancelGestures();
             hat = next;
-            if (hat != 0) move(hat == Input.UP ? -1 : 1);
+            if (hat != 0) direction(hat);
         }
         return true;
     }
@@ -1285,7 +1416,7 @@ final class Launcher {
                             "ROM original", "ROM originale");
         }
         show(title + "\n\n" + locationName(volumeId()) + " / " + SharedFolder.NAME
-                + "\n" + shortName(source.file.getName()) + "\n" + source.size() / 1000000 + " MB");
+                + "\n" + shortName(source.file.getName()) + "\n" + sizeMiB(source.size()));
     }
 
     private void verifyOriginal(GameStore.Original source) {
@@ -1441,11 +1572,11 @@ final class Launcher {
 
     void finishGraphics(Runnable next) {
         if (phase < 0) { next.run(); return; }
-        finished = SystemClock.uptimeMillis();
+        final long finishTime = finished = SystemClock.uptimeMillis();
         panels[0].invalidate();
         panels[1].invalidate();
         panels[0].postDelayed(() -> {
-            if (app.isDestroyed() || app.isFinishing()) return;
+            if (finished != finishTime || app.isDestroyed() || app.isFinishing()) return;
             hide();
             next.run();
         }, flashDuration());

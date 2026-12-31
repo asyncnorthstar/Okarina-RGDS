@@ -117,21 +117,37 @@ int wait_for_key(uint32_t mask, int timeout_s, const char* input_dir, uint32_t* 
     int wait = limit > 0 ? int(limit - elapsed) : -1;
     if (redraw && (wait < 0 || next < limit))
       wait = next > elapsed ? int(next - elapsed) : 0;
+    if (selection && selection->repeat.next_ms) {
+      const auto step = selection->repeat.next_ms - elapsed;
+      if (wait < 0 || step < wait) wait = step > 0 ? int(step) : 0;
+    }
     pollfd p[evdev::Reader::kMaxDevices];
     for (int i = 0; i < in.n; ++i) p[i] = pollfd{in.fd[i], POLLIN, 0};
     const int r = poll(p, nfds_t(in.n), wait);
     if (r < 0 && errno != EINTR) break;
     for (int i = 0; i < in.n && result == 0; ++i) {
+      if (p[i].revents & (POLLERR | POLLHUP | POLLNVAL)) {
+        if (selection && in.role[i] == evdev::kJoypad) selection->repeat = {};
+        close(in.fd[i]);
+        in.fd[i] = -1;
+        continue;
+      }
       if ((p[i].revents & POLLIN) == 0) continue;
       input_event e[16];
       const ssize_t got = read(in.fd[i], e, sizeof e);
       for (ssize_t k = 0; k < got / ssize_t(sizeof e[0]); ++k) {
-        if (selection && in.role[i] == evdev::kJoypad &&
-            selection->move(e[k], now_ms() - start)) {
-          // SELECT and cursor movement both cancel automatic start, even on Play.
-          limit = 0;
-          next = 0;
-          continue;
+        if (selection && in.role[i] == evdev::kJoypad) {
+          if (selection->move(e[k], now_ms() - start)) {
+            // SELECT and cursor movement both cancel automatic start, even on Play.
+            limit = 0;
+            next = 0;
+            continue;
+          }
+          if (const auto change = selection->change(e[k])) {
+            *key = change;
+            result = 1;
+            break;
+          }
         }
         const uint32_t a = answer(in.role[i], e[k], evdev::pad_bit(e[k].code), mask);
         if (a != 0) {
@@ -141,6 +157,7 @@ int wait_for_key(uint32_t mask, int timeout_s, const char* input_dir, uint32_t* 
         }
       }
     }
+    if (selection && !result && selection->tick(now_ms() - start)) next = 0;
     if (redraw && !result) {
       const int64_t age = now_ms() - start;
       if (age >= next && (limit <= 0 || age < limit)) {
@@ -150,7 +167,8 @@ int wait_for_key(uint32_t mask, int timeout_s, const char* input_dir, uint32_t* 
       }
     }
   }
-  for (int i = 0; i < in.n; ++i) close(in.fd[i]);
+  for (int i = 0; i < in.n; ++i)
+    if (in.fd[i] >= 0) close(in.fd[i]);
   return result;
 }
 

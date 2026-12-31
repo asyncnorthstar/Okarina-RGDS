@@ -60,7 +60,9 @@ int main() {
           "unattended run cannot wait for input");
   }
   char source[1024];
+  unsetenv("OKARINA_LANGUAGE");
   core::Start a = cli::start(o, source, sizeof source);
+  check(a.menu_language == 0, "English menu without a launcher language");
   check(strcmp(a.apk_romfs, "/data/roms/oot.cci:3135488:470877168") == 0 && strcmp(a.romfs, "") == 0 &&
             strcmp(a.source_dir, "/data/roms/oot.cci") == 0,
         "an absolute RomFS goes as the packaged one, its file the source");
@@ -105,6 +107,15 @@ int main() {
   check(a.frames == 60 && a.lever == 0 && a.native_res == 1 && a.place == 0 &&
             strcmp(a.language, "de") == 0,
         "the numbers and the language passed on");
+  const struct { const char* value; int expected; } languages[] = {
+      {"0", 0}, {"1", 1}, {"2", 2}, {"3", 3}, {"4", 4}, {"", 0}, {"-1", 0}, {"5", 0}, {"2x", 0}};
+  for (const auto& language : languages) {
+    setenv("OKARINA_LANGUAGE", language.value, 1);
+    a = cli::start(o, source, sizeof source);
+    check(a.menu_language == language.expected && !strcmp(a.language, "de"),
+          "the launcher language controls only the menu and falls back to English");
+  }
+  unsetenv("OKARINA_LANGUAGE");
   // The refusals.
   check(parse({"--help"}, &o, err, sizeof err) == 1, "--help");
   check(parse({"--image", "c", "--romfs", "/r:0:1"}, &o, err, sizeof err) == 2 &&
@@ -375,6 +386,53 @@ int main() {
     check(!menu.move(e, 480) && menu.index == 1, "hat neutral keeps the selection");
     e.value = -1;
     check(menu.move(e, 500) && menu.index == 0, "hat up selects Play");
+    check(!menu.tick(1000), "short lists do not repeat");
+    message::Selection list{5, 1};
+    check(list.move(e, 500) && list.index == 0, "hat up selects first row");
+    check(!list.tick(849) && list.tick(850) && list.index == 4 &&
+              !list.tick(939) && list.tick(940) && list.index == 3,
+          "holding a direction repeats after the initial delay");
+    check(list.tick(2000) && list.index == 2 && !list.tick(2000) &&
+              !list.tick(2054) && list.tick(2055) && list.index == 1,
+          "long holds accelerate without catching up on skipped frames");
+    e.value = 0;
+    check(!list.move(e, 2060) && !list.tick(3000), "hat neutral cancels repeats");
+    e.type = EV_KEY;
+    e.code = BTN_DPAD_DOWN;
+    e.value = 1;
+    check(list.move(e, 3010) && list.index == 2, "key down selects the next row");
+    e.value = 2;
+    check(!list.move(e, 3340) && list.tick(3360) && list.index == 3,
+          "kernel repeats neither move the selection nor restart the delay");
+    e.value = 0;
+    check(!list.move(e, 3370) && !list.tick(4000), "key release cancels repeats");
+    message::Selection confirm{2};
+    e.value = 1;
+    check(confirm.move(e, 0) && !confirm.tick(1000), "confirmation choices do not repeat");
+    check(list.move(e, 4010), "start another hold");
+    e.type = EV_SYN;
+    e.code = SYN_DROPPED;
+    check(!list.move(e, 4020) && !list.tick(5000), "a lost input packet cancels repeats");
+    menu.adjustable = {false, true, false};
+    e.type = EV_KEY;
+    e.code = BTN_DPAD_LEFT;
+    check(!menu.change(e), "Left cannot activate a command");
+    menu.index = 1;
+    check(menu.change(e) == menu.kPrevious, "Left steps back through values");
+    e.code = BTN_DPAD_RIGHT;
+    check(menu.change(e) == menu.kNext, "Right steps forward through values");
+    for (int value : {0, 2}) {
+      e.value = value;
+      check(!menu.change(e), "a release or repeat never changes a value");
+    }
+    e.type = EV_ABS;
+    e.code = ABS_HAT0X;
+    e.value = -1;
+    check(menu.change(e) == menu.kPrevious, "hat left");
+    e.value = 1;
+    check(menu.change(e) == menu.kNext, "hat right");
+    e.value = 0;
+    check(!menu.change(e), "hat neutral leaves the value alone");
   }
   // Mesa's shader cache (spike S44): default <files>/mesa-cache, created; a set environment wins;
   // an uncreatable directory is one line and no cache.

@@ -61,12 +61,10 @@ struct Menu {
     }
   }
 
-  static string line(const Summary& data) {
-    char date[32]{};
-    struct tm tm;
-    if (data.latest && localtime_r(&data.latest, &tm))
-      strftime(date, sizeof date, "   /   %Y-%m-%d %H:%M", &tm);
-    return std::to_string(data.count) + date;
+  string line(const Summary& data) const {
+    char date[24]{};
+    if (data.latest) StateSlot::date_text(data.latest, date, sizeof date, language);
+    return std::to_string(data.count) + (date[0] ? string("   /   ") + date : "");
   }
 
   string page(const string& request) const {
@@ -126,7 +124,7 @@ struct Menu {
           "Alle Daten dieser Art am Ziel ersetzen?", "Remplacer toutes les données de ce type à destination ?",
           "¿Reemplazar todos los datos de este tipo en el destino?", "Sostituire tutti i dati di questo tipo a destinazione?");
     return screen + "\n" + type + "|" + cancel + "\n" + request + ":" + plan.token + "|" +
-           (plan.target.occupied ? words("Replace", "Ersetzen", "Remplacer", "Reemplazar", "Sostituisci")
+           (plan.target.occupied ? "\t\t" + words("Replace", "Ersetzen", "Remplacer", "Reemplazar", "Sostituisci")
                                  : words("Copy", "Kopieren", "Copier", "Copiar", "Copia"));
   }
 };

@@ -27,8 +27,9 @@ void main() {
     return;
   }
   vec2 extent = vec2(textureSize(source, 0));
-  if (mode == 3) {
+  if ((mode & 255) == 3) {
     colour = texture(source, uv * vec2(size) / extent);
+    colour.a *= float(255 - (mode >> 8)) / 255.0;
     return;
   }
   // HUD and dialogue backdrops stay in guest orientation for a second game pass.

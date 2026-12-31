@@ -32,10 +32,8 @@
 //   audiohw  audio ring target in 4.9 ms blocks, 1-32 (RG DS Vulkan at 60 FPS: 16, otherwise 8)
 //   quiet    ms the app waits for the guest's next frame before it ends the run and the guest
 //            (0 never; default 5000)
-//   counter  1: R3's counter of new pictures a second (app/jni/counter.h) is shown from
-//            the start, also in a measured run (--ei measure, --ei profile, --es input), where R3
-//            otherwise cannot show it - for the counter's own cost row in docs/architecture/09-performance.md; any other
-//            value: hidden at the start, as always (the owner's H12; default 0)
+//   counter  1: show the frame counter from the start (app/jni/counter.h). Measurement runs
+//            (--ei measure, --ei profile, --es input) otherwise ignore the shortcut. Default 0.
 //   skip     which replayed frames are not presented (app/jni/app.cpp skip_present):
 //            0 newest (not while a newer one is ready), 4 only a frame whose screens
 //            changed since the last present (and not while two newer ones are ready) (default SKIP)
@@ -208,8 +206,8 @@ public final class Main extends Activity {
                                      int place, int lever, int nativeRes, String state,
                                      int gyro, int gyroSens, int gyroInvert,
                                      String apkRomfs, String sourceDir, String sharedSave,
-                                     String gameRomfs, String language, int vulkan, int stopFrame,
-                                     int picaStopFrame);
+                                     String gameRomfs, String language, int menuLanguage,
+                                     int vulkan, int stopFrame, int picaStopFrame);
     // item 144 (app/jni/import.cpp): the import into files/game/, blocking (run on a
     // thread of its own). GameImport.parse reads the result. importStop(id)
     // stops import `id` and any earlier one; the progress is the running import's bytes hashed.
@@ -232,13 +230,14 @@ public final class Main extends Activity {
     private static native String stop(long run);
     // How the run ended, a line for the player; null while it goes on.
     private static native String ended(long run);
-    // Whether it ended by the in-game menu's "Quit game": the app closes then.
+    // The destination selected in the in-game menu, once the run ends successfully.
+    private static native boolean returnToLauncher(long run);
     private static native boolean playerQuit(long run);
     // Item 131: the newest line about a savestate ("saved: ...", "load refused: ..."), once;
     // null when there is no new one. Shown over the lower panel for NOTE_MS.
     private static native String note(long run);
-    // The in-game menu (app_android.cpp): the battery in percent for its status line.
-    private static native void menuStatus(int battery);
+    // The launcher and the game menu share the same battery reading.
+    private static native void menuStatus(int battery, boolean charging);
     // The lower screen's Display.getRotation() (app/jni/motion_core.h, to_screen), before start():
     // the sensors' axes do not turn with the picture.
     private static native void motionRotation(int rotation);
@@ -633,12 +632,33 @@ public final class Main extends Activity {
     private TextView noteText;  // item 131: a savestate's line, for NOTE_MS
     private final Runnable hideNote = () -> noteText.setVisibility(View.GONE);
     private final Handler poll = new Handler(Looper.getMainLooper());
-    private int statusTick;
+    private final Runnable batteryStatus = new Runnable() {
+        @Override public void run() {
+            if (!resumed) return;
+            final BatteryManager bm = getSystemService(BatteryManager.class);
+            final int p = bm == null ? -1 : bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+            menuStatus(p, bm != null && bm.isCharging());
+            poll.postDelayed(this, 5000);
+        }
+    };
 
-    private int batteryPercent() {
-        final BatteryManager bm = getSystemService(BatteryManager.class);
-        final int p = bm == null ? -1 : bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
-        return p >= 0 && p <= 100 ? p : -1;
+    private void reopenLauncher() {
+        final String warning = stop(run);
+        run = 0;
+        started = shown = chosen = false;
+        // The launcher receives key releases from now on. Clear the game's
+        // held input before the player can start another run in this activity.
+        Input.focusLost();
+        Input.cancelTouch();
+        poll.removeCallbacks(hideNote);
+        noteText.setVisibility(View.GONE);
+        if (warning != null) {
+            refuse(warning);
+            return;
+        }
+        endText.setVisibility(View.GONE);
+        shownEnd = null;
+        launcher.scanPaused();
     }
 
     private final Runnable check = new Runnable() {
@@ -646,14 +666,15 @@ public final class Main extends Activity {
             if (!started) return;
             final String why = running(run) ? null : ended(run);
             if (vulkan == Shaders.PREPARE) showVulkanProgress(why == null);
-            // The player's own end needs no line: the activity finishes (onDestroy: stop()) and its
-            // task goes from the recents list, so Android shows its launcher again.
+            if (why != null && launcher != null && returnToLauncher(run)) {
+                reopenLauncher();
+                return;
+            }
             if (why != null && playerQuit(run)) {
                 Log.i(TAG, "the player quit the game: the app closes");
                 finishAndRemoveTask();
                 return;
             }
-            if (statusTick++ % 40 == 0) menuStatus(batteryPercent());
             final String n = note(run);
             if (n != null) {
                 noteText.setText(n);
@@ -762,6 +783,7 @@ public final class Main extends Activity {
     protected void onResume() {
         super.onResume();
         resumed = true;
+        batteryStatus.run();
         // The player may have copied the ROM in a file manager. Leave an
         // existing selection, an import in progress or its refusal alone.
         if (launcher != null && launcher.waitingForRom()) {
@@ -797,6 +819,7 @@ public final class Main extends Activity {
         }
         if (launcher != null) launcher.pause();
         resumed = false;
+        poll.removeCallbacks(batteryStatus);
         update();
         super.onPause();
     }
@@ -1610,7 +1633,8 @@ public final class Main extends Activity {
               getApplicationInfo().sourceDir, sharedSave, gameRomfs,
               text(i, "language", Settings.languageCode(cfg.get("lang"),
                                                         Locale.getDefault().getLanguage())),
-              vulkan, i.getIntExtra("stop_frame", 0), i.getIntExtra("pica_stop_frame", 0));
+              Launcher.menuLanguage(launcher), vulkan,
+              i.getIntExtra("stop_frame", 0), i.getIntExtra("pica_stop_frame", 0));
         poll.postDelayed(check, launcher != null && vulkan == Shaders.PREPARE ? 100 : 1000);
     }
 
@@ -1711,7 +1735,7 @@ public final class Main extends Activity {
     // as BACK and finished the activity, so the game could not be resumed). Decision: BACK during
     // a run is HOME - the task moves to the back (moveTaskToBack), onPause sends HOME to the game
     // as for any other leaving, and the app comes back through the recents list or am start into
-    // the paused run. The run ends by the menu's "Quit game" (the app closes: check), by the
+    // the paused run. The run ends from the in-game menu (see check), by the
     // recents list's swipe (onDestroy: stop(), END ok) or when it has ended already (BACK then
     // finishes as usual). API 33+ delivers BACK to an
     // OnBackInvokedCallback registered on the activity's dispatcher, and only when the manifest
@@ -1846,6 +1870,7 @@ public final class Main extends Activity {
 
     @Override
     protected void onDestroy() {
+        poll.removeCallbacks(batteryStatus);
         poll.removeCallbacks(check);
         poll.removeCallbacks(hideNote);
         poll.removeCallbacks(importPoll);

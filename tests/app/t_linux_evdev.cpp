@@ -154,6 +154,107 @@ void menu_contact(Contact contact, uint32_t xy, bool finger = false) {
   contact(false);
 }
 
+void direction_bindings() {
+  input_triggers(kTriggerOff, kTriggerOff, kTriggerOff, kTriggerOff,
+                 kTriggerView, kTriggerOcarina, kTriggerSlot1, kTriggerSlot2);
+  menu_contact([](bool down) { input::pad(down ? 0x20 : 0); }, trigger_xy(kTriggerSlot1));
+  menu_contact([](bool down) { input::pad(down ? 0x10 : 0); }, trigger_xy(kTriggerSlot2));
+  input::pad(0x20);
+  input::pad(0x60);
+  check(sample().pad == 0x60 && sample().touch_xy == trigger_xy(kTriggerView),
+        "the second direction on a diagonal has the touch");
+  input::pad(0x20);
+  check(sample().pad == 0x20 && sample().touch_xy == trigger_xy(kTriggerSlot1),
+        "lifting Up restores Left's touch and keeps Left held");
+  input::lost("test");
+  check(!sample().pad && !sample().touch_down, "focus loss releases directions and their touches");
+
+  for (uint32_t bit : {0x10u, 0x20u, 0x40u, 0x80u}) {
+    auto assign = [](int action) {
+      input_triggers(kTriggerOff, kTriggerOff, kTriggerOff, kTriggerOff, action, action, action, action);
+    };
+    assign(kTriggerCounter);
+    input::pad(bit);
+    input::pad(bit | 1);
+    input::pad(bit);
+    check(sample().pad == bit && !sample().touch_down && g_counter == 1,
+          "each direction toggles the counter once and still reaches the game");
+    input::pad(0);
+    g_counter = 0;
+    for (int action : {kTriggerQuickSave, kTriggerQuickLoad}) {
+      assign(action);
+      input::pad(bit);
+      input::pad(bit);
+      check(g_menu && !sample().pad && !sample().touch_down, "Quick opens without sending the press to play");
+      g_menu = false;
+      input::pad(bit);
+      check(!g_menu && !sample().pad && g_menu_keys == std::vector<int>{
+                action == kTriggerQuickSave ? menu::kKeyQuickSave : menu::kKeyQuickLoad},
+            "a held direction cannot repeat Quick after the menu closes");
+      input::pad(0);
+      g_menu_keys.clear();
+    }
+  }
+  input::pad(0x60);
+  check(g_menu && input_menu_direction() == -1 &&
+            g_menu_keys == std::vector<int>{menu::kKeyQuickLoad},
+        "a simultaneous diagonal opens at most one prompt");
+  input::pad(0);
+  input::pad(0x10);
+  check(g_menu && input_menu_direction() == menu::kKeyRight &&
+            g_menu_keys == std::vector<int>{menu::kKeyQuickLoad, menu::kKeyRight},
+        "the D-pad navigates the prompt instead of firing its shortcut");
+  input::pad(0x50);
+  check(input_menu_direction() == -1, "a diagonal cannot repeat in the menu");
+  input::pad(0x10);
+  check(input_menu_direction() == -1, "release does not start a hold");
+  input::pad(0x40);
+  check(input_menu_direction() == menu::kKeyUp, "a new direction can repeat");
+  input::lost("focus lost");
+  check(input_menu_direction() == -1, "lost focus cancels the hold");
+  g_menu = false;
+  input::pad(0);
+  g_menu_keys.clear();
+}
+
+void boot_bindings() {
+  input_triggers(kTriggerIron, kTriggerHover, kTriggerIron, kTriggerHover,
+                 kTriggerIron, kTriggerHover, kTriggerIron, kTriggerHover);
+  for (uint32_t bit : {0x10u, 0x20u, 0x40u, 0x80u}) {
+    input::pad(bit);
+    check(sample().pad == bit && !sample().touch_down, "D-pad boots keep only the original direction");
+    input::pad(0);
+  }
+  input::trigger(0, true);
+  check(sample().pad == boundary::kInputIron && !sample().touch_down, "L2 requests Iron without a D-pad press");
+  input::thumb(0, true);
+  input::trigger(0, false);
+  check(sample().pad == boundary::kInputIron, "L3 still holds Iron");
+  input::thumb(1, true);
+  check(sample().pad == (boundary::kInputIron | boundary::kInputHover), "R3 independently requests Hover");
+  input::thumb(0, false);
+  input::pad(0x40);
+  check(sample().pad == (0x40 | boundary::kInputHover), "the physical direction remains independent");
+  input::pad(0);
+  input::menu_button(true);
+  check(!sample().pad && !(sample().pressed & ~boundary::kPadMask), "opening the menu releases boots");
+  g_menu = false;
+  input::thumb(1, true);
+  input::pad(1);
+  check(sample().pad == 1, "held boots stay released after Resume");
+  input::thumb(1, false);
+  input::pad(0);
+  input::trigger(1, true);
+  check(sample().pad == boundary::kInputHover, "R2 requests Hover");
+  input::trigger(1, false);
+  check(!sample().pad && (sample().pressed & boundary::kInputHover), "a short boot request is latched");
+  input::lost("test");
+  check(!sample().pad && !(sample().pressed & ~boundary::kPadMask), "focus loss cancels a latched request");
+  input::trigger(1, true);
+  input::lost("test");
+  check(!sample().pad && !(sample().pressed & ~boundary::kPadMask), "focus loss also releases held boots");
+}
+
 // Waits up to 2 s for `ok`.
 template <class F>
 bool until(F ok) {
@@ -303,8 +404,9 @@ int main() {
   menu_contact([](bool down) { input::touch(down, 512, 384); }, 160u | 120u << 16, true);
   menu_contact([](bool down) { input::trigger(0, down); }, 292u | 27u << 16);
   menu_contact([](bool down) { input::trigger(1, down); }, 292u | 212u << 16);
-  input_triggers(kTriggerSlot1, kTriggerSlot2, kTriggerOcarina, kTriggerView, kTriggerOcarina);
+  input_triggers(kTriggerSlot1, kTriggerSlot2, kTriggerOcarina, kTriggerSlot2, kTriggerView, kTriggerOcarina);
   menu_contact([](bool down) { input::thumb(0, down); }, trigger_xy(kTriggerOcarina));
+  menu_contact([](bool down) { input::thumb(1, down); }, trigger_xy(kTriggerSlot2));
   menu_contact([](bool down) { input::pad(down ? 0x40 : 0); }, trigger_xy(kTriggerView));
   menu_contact([](bool down) { input::pad(down ? 0x80 : 0); }, trigger_xy(kTriggerOcarina));
   input::trigger(0, true);
@@ -320,7 +422,7 @@ int main() {
   check(sample().touch_xy == trigger_xy(kTriggerSlot1), "L2 is still held");
   input::lost("test");
   check(!sample().touch_down, "focus loss releases mapped touches");
-  input_triggers(kTriggerQuickLoad, kTriggerCounter, kTriggerQuickSave);
+  input_triggers(kTriggerQuickLoad, kTriggerCounter, kTriggerQuickSave, kTriggerQuickLoad);
   input::thumb(0, true);
   input::thumb(0, true);
   input::thumb(0, false);
@@ -330,7 +432,12 @@ int main() {
   g_menu = false;
   input::trigger(0, true);
   input::trigger(0, false);
-  check(g_menu_keys == std::vector<int>{menu::kKeyQuickSave, menu::kKeyQuickLoad},
+  g_menu = false;
+  input::thumb(1, true);
+  g_menu = false;  // Dismiss the prompt with R3 still held.
+  input::thumb(1, true);
+  input::thumb(1, false);
+  check(g_menu_keys == std::vector<int>{menu::kKeyQuickSave, menu::kKeyQuickLoad, menu::kKeyQuickLoad},
         "each shortcut opens only its own prompt once");
   g_menu_keys.clear();
   g_menu = false;
@@ -339,6 +446,8 @@ int main() {
   input::trigger(1, false);
   check(g_counter == 1 && !sample().touch_down, "counter fires once on press without a touch");
   g_counter = 0;
+  direction_bindings();
+  boot_bindings();
   input_triggers(kTriggerOff, kTriggerOff);
   input::pad(0x80);
   check(sample().pad == 0x80 && !sample().touch_down, "unmapped Down is only a direction");
@@ -456,13 +565,15 @@ int main() {
   // Under the menu the pad's presses are the menu's keys and the game gets none.
   send(j, EV_KEY, BTN_DPAD_DOWN, 1);
   syn(j);
+  check(until([] { return input_menu_direction() == menu::kKeyDown; }),
+        "the held direction reaches the menu");
   send(j, EV_KEY, BTN_DPAD_DOWN, 0);
   send(j, EV_KEY, BTN_EAST, 1);
   syn(j);
   check(until([] {
           std::lock_guard<std::mutex> lk(g_menu_mu);
           return g_menu_keys == std::vector<int>{menu::kKeyDown, menu::kKeyAccept};
-        }) && sample().pad == 0 && g_menu.load(),
+        }) && sample().pad == 0 && g_menu.load() && input_menu_direction() == -1,
         "under the menu: down and A are its keys, a release is none, the game's pad stays 0");
   // The finger under the menu is the menu's, in the panel's pixels, and the game gets no touch.
   send(t, EV_ABS, ABS_X, 300);
@@ -543,18 +654,19 @@ int main() {
   syn(j);
   check(until([] { return sample().cpad == 0; }), "the stick centred");
   // A mapped L3 and the optional R3 work independently.
-  input_triggers(kTriggerSlot1, kTriggerSlot2, kTriggerView);
+  input_triggers(kTriggerSlot1, kTriggerSlot2, kTriggerView, kTriggerSlot1);
   send(j, EV_KEY, BTN_THUMBL, 1);
   syn(j);
   check(until([] { return sample().touch_xy == trigger_xy(kTriggerView); }), "L3 holds View");
-  send(j, EV_KEY, BTN_THUMBL, 0);
-  syn(j);
-  check(until([] { return !sample().touch_down; }), "L3 releases the touch");
   send(j, EV_KEY, BTN_THUMBR, 1);
   syn(j);
+  check(until([] { return sample().touch_xy == trigger_xy(kTriggerSlot1); }), "R3 holds item I");
   send(j, EV_KEY, BTN_THUMBR, 0);
   syn(j);
-  check(until([] { return g_counter == 1; }), "R3 is the counter's key");
+  check(until([] { return sample().touch_xy == trigger_xy(kTriggerView); }), "R3 up restores L3");
+  send(j, EV_KEY, BTN_THUMBL, 0);
+  syn(j);
+  check(until([] { return !sample().touch_down; }) && !g_counter, "L3 releases the touch without a counter toggle");
 
   // Touch: (512, 384) on the panel is the image's middle pixel (160, 120); off the image none.
   // The first touch at the x the device held already: the kernel sends no ABS_X for it.

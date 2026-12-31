@@ -44,13 +44,14 @@ boundary::Control* g_control = nullptr;  // under g_mu: set by the render thread
 int g_place[5];                          // x, y, w, h, width; valid once g_placed is 1
 uint32_t g_placed = 0;
 boundary::Input g_sample;                // the input thread's latest sample
-boundary::Latch g_latch;                 // the buttons latched for the guest (input thread only)
+boundary::Latch g_latch;                 // latched buttons, under g_mu
 uint32_t g_pad_held = 0;                 // the pad as the platform gave it last, SELECT included
 // The in-game menu (menu.h; input thread only). While it is open the game gets nothing: at its
 // opening the buttons, the stick and the touch are released for the game, and the pad's presses
 // become the menu's keys. g_menu_mask holds the buttons that were down when it closed: they stay
 // up for the game until released, so the A that chose "Resume" is not the game's A.
 bool g_menu_was = false;
+std::atomic<int> g_menu_direction{-1};
 uint32_t g_menu_mask = 0;
 bool g_touching = false;                 // a finger is on the bottom screen, as the platform says
 bool g_touch_mask = false;               // it was there when the menu opened or closed: nobody's
@@ -59,9 +60,10 @@ float g_stick[2] = {0, 0};               // the stick as the platform gave it la
 uint32_t g_finger_xy = 0, g_finger = 0;  // the real finger (input thread only)
 // Remember physical presses even across a menu. Releasing the most recent
 // mapped touch restores the previous one.
-enum Binding { kL2, kR2, kL3, kUp, kDown, kR3, kBindings };
+enum Binding { kL2, kR2, kL3, kR3, kUp, kDown, kLeft, kRight, kBindings };
 std::atomic<int> g_binding[kBindings] = {};
-bool g_down[kBindings] = {};
+struct Button { bool down; uint32_t boots; };
+Button g_button[kUp] = {};  // L2 through R3. Directions are in g_pad_held.
 struct Contact { Binding key; uint32_t xy; };
 Contact g_contacts[kBindings];
 int g_count = 0;
@@ -94,7 +96,8 @@ uint32_t cpad_now() {
 // Publish a direction and its touch together. Physical directions still reach
 // the game's own menus. The real finger takes priority over all mapped touches.
 void set_buttons() {
-  const uint32_t pad = g_pad_held & ~g_menu_mask;
+  uint32_t pad = g_pad_held & ~g_menu_mask;
+  for (const auto& button : g_button) pad |= button.boots;
   const uint32_t xy = g_finger ? g_finger_xy : g_count ? g_contacts[g_count - 1].xy : 0;
   const uint32_t down = g_finger || g_count;
   if (pad == g_sample.pad && xy == g_sample.touch_xy && down == g_sample.touch_down) return;
@@ -106,25 +109,38 @@ void set_buttons() {
   });
 }
 
+// Drop unconsumed boot requests as well as held ones. The game's own pad
+// buttons retain their normal short-press latch.
+void release_buttons() {
+  g_count = 0;
+  for (auto& button : g_button) button.boots = 0;
+  publish([](boundary::Input& in) {
+    g_latch.pressed &= boundary::kPadMask;
+    in.pad = in.cpad = 0;
+    in.touch_xy = g_finger_xy;
+    in.touch_down = g_finger;
+  });
+}
+
+void enter_menu() {
+  g_menu_was = true;
+  g_menu_direction = -1;
+  g_finger_xy = g_finger = 0;
+  g_touch_mask = g_touching;
+  release_buttons();
+  LOG("input: the menu is open: the buttons, the stick and the touch released for the game");
+}
+
 // Whether the menu has the input, with what its opening and closing do to the game's sample.
 // Called at each event: the render thread closes the menu by itself ("Resume"), so its closing
 // is seen at the first event after it.
 bool menu_has_input() {
   const bool open = core::menu_showing();
   if (open && !g_menu_was) {
-    g_menu_was = true;
-    g_finger_xy = g_finger = 0;
-    g_touch_mask = g_touching;
-    g_count = 0;
-    publish([](boundary::Input& in) {
-      in.pad = 0;
-      in.cpad = 0;
-      in.touch_xy = 0;
-      in.touch_down = 0;
-    });
-    LOG("input: the menu is open: the buttons, the stick and the touch released for the game");
+    enter_menu();
   } else if (!open && g_menu_was) {
     g_menu_was = false;
+    g_menu_direction = -1;
     g_menu_mask = g_pad_held;
     g_touch_mask = g_touching;
     const uint32_t cpad = cpad_now();
@@ -133,6 +149,28 @@ bool menu_has_input() {
         unsigned(g_menu_mask));
   }
   return open;
+}
+
+// Apply each edge once. A shortcut that opens the menu releases the game's
+// input immediately. The caller publishes all other changes in one sample.
+bool binding_edge(Binding key, bool down) {
+  const int what = down ? g_binding[key].load(std::memory_order_relaxed) : int(kTriggerOff);
+  // The guest already handles boots on the physical D-pad. Use separate
+  // flags for the other buttons so a press cannot move an in-game cursor.
+  if (key < kUp)
+    g_button[key].boots = what == kTriggerIron ? boundary::kInputIron :
+                          what == kTriggerHover ? boundary::kInputHover : 0;
+  if (what == kTriggerQuickSave || what == kTriggerQuickLoad) {
+    if (!core::menu_toggle(what == kTriggerQuickSave ? menu::kKeyQuickSave : menu::kKeyQuickLoad))
+      return false;
+    // An empty slot can finish before we next observe menu_showing().
+    // Suppress the initiating direction until release even then.
+    enter_menu();
+    return true;
+  }
+  if (what == kTriggerCounter) core::counter();
+  else contact(key, trigger_xy(what));
+  return false;
 }
 
 }  // namespace
@@ -166,11 +204,12 @@ void input_dead_zone(int percent) {
   g_dead_zone.store(percent < 0 ? 0 : percent > 100 ? 100 : percent, std::memory_order_relaxed);
 }
 
-void input_triggers(int l2, int r2, int l3, int up, int down) {
-  const int values[kBindings] = {l2, r2, l3, up, down, kTriggerCounter};
+int input_menu_direction() { return g_menu_direction.load(); }
+
+void input_triggers(int l2, int r2, int l3, int r3, int up, int down, int left, int right) {
+  const int values[kBindings] = {l2, r2, l3, r3, up, down, left, right};
   for (int i = 0; i < kBindings; ++i) {
-    const int limit = i == kUp || i == kDown ? kTouchChoices : kTriggers;
-    g_binding[i].store(values[i] >= 0 && values[i] < limit ? values[i] : int(kTriggerOff),
+    g_binding[i].store(values[i] >= 0 && values[i] < kTriggers ? values[i] : int(kTriggerOff),
                        std::memory_order_relaxed);
   }
 }
@@ -189,18 +228,21 @@ void pad(uint32_t bits) {
         {1u << 9, menu::kKeyPrevTen}, {1u << 8, menu::kKeyNextTen}, {1u << 10, menu::kKeySlots}};
     const uint32_t pressed = bits & ~g_pad_held;
     g_pad_held = bits;
-    for (const auto& k : keys)
-      if ((pressed & k.bit) != 0) core::menu_key(k.key);
+    constexpr uint32_t directions = 0xf0u;
+    if (changed & directions) g_menu_direction = -1;
+    for (const auto& k : keys) {
+      if (!(pressed & k.bit)) continue;
+      if ((bits & directions) == k.bit) g_menu_direction = k.key;
+      core::menu_key(k.key);
+    }
     return;
   }
   g_menu_mask &= bits;  // a button released is the game's again
   g_pad_held = bits;
-  for (int i = 0; i < 2; ++i) {
-    const uint32_t bit = 1u << (6 + i);
-    if (!(changed & bit)) continue;
-    const Binding key = i == 0 ? kUp : kDown;
-    contact(key, (bits & bit) ? trigger_xy(g_binding[key].load(std::memory_order_relaxed)) : 0);
-  }
+  static constexpr struct { uint32_t bit; Binding key; } directions[] = {
+      {1u << 6, kUp}, {1u << 7, kDown}, {1u << 5, kLeft}, {1u << 4, kRight}};
+  for (const auto& d : directions)
+    if ((changed & d.bit) && binding_edge(d.key, (bits & d.bit) != 0)) return;
   set_buttons();
 }
 
@@ -213,19 +255,9 @@ void menu_button(bool down) {
 
 static void button(Binding key, bool down) {
   const bool in_menu = menu_has_input();
-  if (down == g_down[key]) return;
-  g_down[key] = down;
-  if (in_menu) return;
-  const int what = down ? g_binding[key].load(std::memory_order_relaxed) : int(kTriggerOff);
-  if (what == kTriggerQuickSave || what == kTriggerQuickLoad) {
-    core::menu_toggle(what == kTriggerQuickSave ? menu::kKeyQuickSave : menu::kKeyQuickLoad);
-    menu_has_input();
-  } else if (what == kTriggerCounter) {
-    core::counter();
-  } else {
-    contact(key, trigger_xy(what));
-    set_buttons();
-  }
+  if (down == g_button[key].down) return;
+  g_button[key].down = down;
+  if (!in_menu && !binding_edge(key, down)) set_buttons();
 }
 
 void thumb(int which, bool down) {
@@ -284,17 +316,11 @@ void stick(float x, float y) {
 // release every button and centre the stick. The real finger has its own end event.
 void lost(const char* why) {
   g_pad_held = g_menu_mask = 0;
+  g_menu_direction = -1;
   g_stick[0] = g_stick[1] = 0;
-  for (bool& down : g_down) down = false;
-  g_count = 0;
+  for (auto& button : g_button) button.down = false;
   const bool held = g_sample.pad != 0 || g_sample.cpad != 0;
-  if (held) {
-    publish([](boundary::Input& in) {
-      in.pad = 0;
-      in.cpad = 0;
-    });
-  }
-  set_buttons();
+  release_buttons();
   LOG("input: %s: %s", why, held ? "the buttons and the stick released" : "nothing held");
 }
 

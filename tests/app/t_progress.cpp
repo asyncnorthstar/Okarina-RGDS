@@ -56,6 +56,7 @@ int main(int argc, char** argv) {
   assert(menu.page("saves:copy").find("saves|Cancel\nsaves:copy:") != string::npos);
   const auto preview = menu.page("saves:copy");
   assert(preview.find("Replace all") != string::npos && preview.find("1234-AAAA") != string::npos);
+  assert(preview.ends_with("|\t\tReplace") && menu.page("saves:backup").ends_with("|Copy"));
   assert(get(file) == "A" && get(other) == "B");
   assert(run(false, "backup") == Result::done);
   assert(run(true, "backup") == Result::done);

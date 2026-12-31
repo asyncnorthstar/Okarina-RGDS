@@ -4,7 +4,6 @@
 #include "vulkan_window.h"
 #include <jni.h>
 #include <stdarg.h>
-#include <atomic>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -13,6 +12,7 @@
 #include "app_log.h"
 #include "blit.h"
 #include "motion.h"
+#include "panel_status.h"
 
 // app_log.h on Android: one liblog line, tag "OOT3D", priority INFO. The line is formatted here
 // and handed to liblog as "%s", which formats it again into its own buffer (a line longer than
@@ -30,7 +30,6 @@ namespace {
 // The windows Main.java's surfaces give (ANativeWindow_fromSurface), under g_present_mu once the
 // render thread runs.
 ANativeWindow* g_window[2];
-std::atomic<int> g_battery{-1};
 }  // namespace
 
 extern "C" ANativeWindow* android_window(int i) { return g_window[i]; }
@@ -40,12 +39,11 @@ void release_window(int i) {
   if (g_window[i] != nullptr) ANativeWindow_release(g_window[i]);
   g_window[i] = nullptr;
 }
-// Main.java polls the battery and sends the charge through menuStatus.
-int battery() { return g_battery.load(); }
 }  // namespace platform
 
-extern "C" JNIEXPORT void JNICALL Java_dev_okarina_app_Main_menuStatus(JNIEnv*, jclass, jint battery) {
-  g_battery.store(int(battery));
+extern "C" JNIEXPORT void JNICALL Java_dev_okarina_app_Main_menuStatus(
+    JNIEnv*, jclass, jint battery, jboolean charging) {
+  panel_status::update(int(battery), charging);
 }
 
 // The lower screen's rotation for aiming by motion (motion_core.h, to_screen), before start().
@@ -53,8 +51,8 @@ extern "C" JNIEXPORT void JNICALL Java_dev_okarina_app_Main_motionRotation(JNIEn
   motion_rotation(int(rotation));
 }
 
-// Starts a run on the two surfaces and returns its number (0: none started). Round 107 (review
-// 197 N4): a new activity can be made before the last one's onDestroy (BACK during a run and an
+// Starts a run on the two surfaces and returns its number (0: none started).
+// A new activity can be made before the last one's onDestroy (BACK during a run and an
 // immediate am start; am start --activity-clear-task) - the last one is then on its way out, so
 // its run is ended here ("ended: a newer activity started a run") and released, and the new run
 // starts; that activity's own stop() later finds its number out of date and does nothing.
@@ -70,8 +68,8 @@ extern "C" JNIEXPORT jlong JNICALL Java_dev_okarina_app_Main_start(
     jstring fault,
     jint quiet_ms, jint skip, jint counter_on, jint place, jint lever, jint native_res,
     jstring state, jint gyro, jint gyro_sens, jint gyro_invert, jstring apk_romfs,
-    jstring source_dir, jstring shared_save, jstring game_romfs, jstring language, jint vulkan,
-    jint stop_frame, jint pica_stop_frame) {
+    jstring source_dir, jstring shared_save, jstring game_romfs, jstring language, jint menu_language,
+    jint vulkan, jint stop_frame, jint pica_stop_frame) {
   core::end_older_run();
   g_window[0] = ANativeWindow_fromSurface(env, top);
   g_window[1] = ANativeWindow_fromSurface(env, bottom);
@@ -103,16 +101,16 @@ extern "C" JNIEXPORT jlong JNICALL Java_dev_okarina_app_Main_start(
   a.gyro = gyro, a.gyro_sens = gyro_sens, a.gyro_invert = gyro_invert;
   a.apk_romfs = text[8], a.source_dir = text[9], a.shared_save = text[10];
   a.game_romfs = text[11], a.language = text[12];
+  a.menu_language = menu_language;
   a.stop_frame = stop_frame, a.pica_stop_frame = pica_stop_frame;
+#ifdef OOT3D_LAUNCHER
+  // Only an import selected through the standalone launcher can return
+  // there. A run started directly with developer extras would restart itself.
+  a.has_launcher = a.game_romfs && *a.game_romfs;
+#endif
   const uint64_t id = core::start(a);
   for (int i = 0; i < kStrings; ++i) env->ReleaseStringUTFChars(from[i], text[i]);
   return jlong(id);
-}
-
-// Input.java's R3, on the UI thread: shows or hides the counter of
-// new pictures a second; in a measurement run it stays hidden.
-extern "C" JNIEXPORT void JNICALL Java_dev_okarina_app_Input_counter(JNIEnv*, jclass) {
-  core::counter();
 }
 
 // Item 131: the newest line about a savestate (g_note) once, for Main.java to show a few seconds;
@@ -129,7 +127,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_okarina_app_Main_running(JNIEnv*,
   return core::running(uint64_t(id)) ? 1 : 0;
 }
 
-// Round 118: how run `id` ended, a line for the player (g_end_text); null while it goes on, or
+// How run `id` ended, a line for the player (g_end_text); null while it goes on, or
 // for a run that is not the current one.
 extern "C" JNIEXPORT jstring JNICALL Java_dev_okarina_app_Main_ended(JNIEnv* env, jclass,
                                                                         jlong id) {
@@ -137,7 +135,12 @@ extern "C" JNIEXPORT jstring JNICALL Java_dev_okarina_app_Main_ended(JNIEnv* env
   return line == nullptr ? nullptr : env->NewStringUTF(line);
 }
 
-// Whether run `id` ended by the menu's "Quit game" (Main.java closes the app then).
+extern "C" JNIEXPORT jboolean JNICALL Java_dev_okarina_app_Main_returnToLauncher(JNIEnv*, jclass,
+                                                                                jlong id) {
+  return core::return_to_launcher(uint64_t(id)) ? 1 : 0;
+}
+
+// Whether the player asked to close the app.
 extern "C" JNIEXPORT jboolean JNICALL Java_dev_okarina_app_Main_playerQuit(JNIEnv*, jclass,
                                                                              jlong id) {
   return core::player_quit(uint64_t(id)) ? 1 : 0;
@@ -148,7 +151,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_okarina_app_Main_pause(JNIEnv*, jclas
   core::pause(uint64_t(id));
 }
 
-// Round 107: the activity is back with both surfaces: new windows and window surfaces for them,
+// The activity is back with both surfaces: new windows and window surfaces for them,
 // and the run goes on (park()). Surfaces that cannot be made are logged; the run then fails its
 // presents by name. The windows are taken on the core's present lock, once it has found the run
 // paused (core::resume calls attach there).
@@ -170,10 +173,8 @@ extern "C" JNIEXPORT void JNICALL Java_dev_okarina_app_Main_resume(JNIEnv* env, 
   core::resume(uint64_t(id), attach_windows, &s);
 }
 
-// The activity ends (round 105, Main.java's onDestroy, on the UI thread): run `id`, if it is still
-// the current one, ends ("ended: the activity ended"; finish() ends the guest and the sink) and
-// what it left is released (release_run()). Round 107: an older run's number does nothing - a
-// newer activity's start() has already ended and released it.
+// Release the run before returning to the launcher or destroying the
+// activity. An older run's number does nothing.
 extern "C" JNIEXPORT jstring JNICALL Java_dev_okarina_app_Main_stop(JNIEnv* env, jclass, jlong id) {
   const char* warning = core::stop(uint64_t(id));
   return warning ? env->NewStringUTF(warning) : nullptr;

@@ -100,13 +100,15 @@ cat >"$out/SharedPreferences.java" <<'JAVA'
 package android.content;
 public class SharedPreferences {
     private final java.util.Map<String, String> strings = new java.util.HashMap<>();
-    public int getInt(String key, int fallback) { return fallback; }
+    public int getInt(String key, int fallback) {
+        return Integer.parseInt(strings.getOrDefault(key, Integer.toString(fallback)));
+    }
     public boolean getBoolean(String key, boolean fallback) {
         return Boolean.parseBoolean(strings.getOrDefault(key, Boolean.toString(fallback)));
     }
     public String getString(String key, String fallback) { return strings.getOrDefault(key, fallback); }
     public SharedPreferences edit() { return this; }
-    public SharedPreferences putInt(String key, int value) { return this; }
+    public SharedPreferences putInt(String key, int value) { return putString(key, Integer.toString(value)); }
     public SharedPreferences putBoolean(String key, boolean value) { return putString(key, Boolean.toString(value)); }
     public SharedPreferences putString(String key, String value) { strings.put(key, value); return this; }
     public void apply() {}
@@ -122,12 +124,13 @@ public class View {
     public void setClickable(boolean value) {}
     public boolean focusable = true;
     public void setFocusable(boolean value) { focusable = value; }
-    public int getHeight() { return 800; }
+    public int getHeight() { return 1024; } // Synthetic rows extend to y=1019.
     public int getWidth() { return 1024; }
     public void invalidate() {}
     public void postInvalidateDelayed(long delay) {}
     public Runnable timer;
-    public void postDelayed(Runnable task, long delay) { timer = task; }
+    public long delay;
+    public void postDelayed(Runnable task, long delay) { timer = task; this.delay = delay; }
     public void removeCallbacks(Runnable task) { if (timer == task) timer = null; }
     protected void onDraw(android.graphics.Canvas canvas) {}
     public boolean onTouchEvent(MotionEvent event) { return false; }
@@ -157,18 +160,26 @@ cat >"$out/MotionEvent.java" <<'JAVA'
 package android.view;
 public class MotionEvent {
     public static final int ACTION_DOWN = 0, ACTION_UP = 1, ACTION_MOVE = 2, ACTION_CANCEL = 3, ACTION_POINTER_DOWN = 5;
-    public static final int AXIS_HAT_Y = 16;
-    private final int action, y;
+    public static final int AXIS_HAT_X = 15, AXIS_HAT_Y = 16;
+    private final int action, x, y;
     private float[] hats;
-    public MotionEvent(int action, int y) { this.action = action; this.y = y; }
+    private float[] horizontal;
+    public MotionEvent(int action, int y) { this(action, 512, y); }
+    public MotionEvent(int action, int x, int y) { this.action = action; this.x = x; this.y = y; }
+    public float getX() { return x; }
     public MotionEvent(float[] hats) { this(ACTION_MOVE, 0); this.hats = hats; }
+    public MotionEvent(float[] x, float[] y) { this(y); this.horizontal = x; }
     public boolean isFromSource(int source) { return hats != null && source == InputDevice.SOURCE_JOYSTICK; }
     public int getAction() { return action; }
     public int getActionMasked() { return action; }
     public float getY() { return y; }
     public int getHistorySize() { return hats.length - 1; }
     public float getAxisValue(int axis) { return getHistoricalAxisValue(axis, hats.length - 1); }
-    public float getHistoricalAxisValue(int axis, int i) { assert axis == AXIS_HAT_Y; return hats[i]; }
+    public float getHistoricalAxisValue(int axis, int i) {
+        if (axis == AXIS_HAT_X) return horizontal == null ? 0 : horizontal[i];
+        assert axis == AXIS_HAT_Y;
+        return hats[i];
+    }
 }
 JAVA
 cat >"$out/Bitmap.java" <<'JAVA'

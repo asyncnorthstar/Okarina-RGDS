@@ -224,12 +224,12 @@ else
   echo "FAIL: t_record (exit $trc):"; sed 's/^/      /' "$FIX/t_record.txt" | tail -n 12; fail=1
 fi
 
-# R3's counter on a synthetic display clock (tests/app/t_counter.cpp over app/jni/counter.h)
+# Frame counter on a synthetic display clock (tests/app/t_counter.cpp over app/jni/counter.h)
 set +e
 timeout -s KILL 60 "$BUILD/app/t_counter" >"$FIX/t_counter.txt" 2>&1; tco=$?
 set -e
 if [ "$tco" -eq 0 ] && [ "$(tail -n 1 "$FIX/t_counter.txt")" = "PASS counter" ]; then
-  echo "ok:   R3's counter on a synthetic 60 Hz display clock: 30, 60 and 24 new pictures a second, nothing before the first whole second, 0 in a stall, a late present time not counted; its digits in the bar above the top image (t_counter)"
+  echo "ok:   Frame counter on a synthetic 60 Hz display clock: 30, 60 and 24 new pictures a second, nothing before the first whole second, 0 in a stall, a late present time not counted; its digits in the bar above the top image (t_counter)"
 else
   echo "FAIL: t_counter (exit $tco):"; sed 's/^/      /' "$FIX/t_counter.txt" | tail -n 12; fail=1
 fi
@@ -249,7 +249,7 @@ set +e
 timeout -s KILL 60 "$BUILD/app/t_menu" "$FIX/menu" >"$FIX/t_menu.txt" 2>&1; tmn=$?
 set -e
 if [ "$tmn" -eq 0 ] && [ "$(tail -n 1 "$FIX/t_menu.txt")" = "PASS menu" ]; then
-  echo "ok:   the in-game menu: the list wraps, A on Resume, B and the menu key close it, a finger on three canvases (the row under it chosen, its value's halves, the slot grid and confirmation buttons), a slot's picture made, kept, read back and shown in the top screen's middle, the slot chosen on either savestate entry, each setting told and kept in its range, the game language offered per region as title.cpp has it, Quit game only at the second A, the settings file read back with bad lines left out, every line within the RG DS Plus's 40 columns, the chosen row and the top's bars painted, the screenshot's PNG read back block by block (t_menu)"
+  echo "ok:   in-game menu layout and touch targets on six canvas sizes, key navigation, controls, regional languages, settings, save slots, confirmations, previews and PNG output (t_menu)"
 else
   echo "FAIL: t_menu (exit $tmn):"; sed 's/^/      /' "$FIX/t_menu.txt" | tail -n 12; fail=1
 fi
@@ -411,6 +411,7 @@ nta=0; bta=""
 TA_SERIAL="state-behind state-behind-menu state-behind-quit measure-pictures measure-display measure-ontime measure-refresh measure-partial late-unmeasured present-queue present-queue-run present-queue-run-60 measure-gpu-done measure-gpu-margin measure-gpu-margin-1x measure-compositor measure-compositor-gpu measure-compositor-display measure-phase measure-phase-off timing-grow timing-grow-fails"
 TA_ALL="normal timing-first timing-second timing-grow timing-grow-fails lever exit session-fails session-fault spawn-fails guest64 guest64-foreign guest64-missing spawn-fault boundary-fails quiet quiet-stubborn slow restart activity-end pause pause-quiet pause-stop pause-early takeover takeover-paused missing-panel swapchain-retry swapchain-lost stop-in-startup present-newest present-cap present-all skip-rules present-changed present-changed-behind pause-changed wake-audio wake-ring wake-held wake-nice wake-held-screen wake-held-late wake-nice-values place-nice place-cores place-both place-order place-mask skip-low skip-high skip-1 skip-2 skip-3 measure-pictures measure-display present-queue present-queue-run present-queue-run-60 measure-gpu-done measure-gpu-margin measure-gpu-margin-1x late-cause measure-compositor measure-compositor-gpu measure-compositor-display measure-compositor-off queue-phase measure-phase measure-phase-off refused-extra resume-unpaused present-queue-early present-queue-late present-queue-no-timing present-queue-interval0 measure-ontime measure-refresh late-unmeasured measure-partial ship-layout defaults native-layout native-twice native-first-small native-small native-off panel-layout touch-placed-panel touch-scaled touch-lift touch-placed end-text guest-stop end-log-text stop-frame language left-out pica-stop-frame end-log-refused end-log-file save-repair save-symlink record record-prune record-scripted record-nolink menu-quick focus-lost counter counter-measure counter-scripted counter-restart counter-forced measure-present state-save menu-save menu-quit state-load state-load-clock state-refused state-renderer state-unasked state-path state-behind state-behind-menu state-behind-quit state-start state-start-bad state-load-busy state-load-input state-stale-shortcut state-load-exit3 state-load-bad-renderer state-load-after-stop state-load-after-end-none gyro gyro-none gyro-options gyro-bounds gyro-stop-busy gyro-race packaged shared-save imported import-stop"
 TA_ALL="$TA_ALL menu-save-audio menu-save-audio-guest menu-save-audio-quick menu-save-audio-packed menu-save-audio-full menu-save-audio-refuse menu-save-audio-fail menu-save-audio-timeout menu-save-audio-stop"
+TA_ALL="$TA_ALL menu-save-quit menu-save-quit-replace menu-save-quit-refuse"
 TA_PAR=""
 for c in $TA_ALL; do case " $TA_SERIAL " in *" $c "*) ;; *) TA_PAR="$TA_PAR $c" ;; esac; done
 # shellcheck disable=SC2086

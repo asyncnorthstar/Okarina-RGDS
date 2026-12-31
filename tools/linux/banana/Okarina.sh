@@ -38,12 +38,15 @@ export OKARINA_VERSION=${VERSION%% *}
 lang=$(cat "$O/launcher-language" 2>/dev/null)
 case $lang in [0-4]) ;; *) lang=0 ;; esac
 autostart=$(cat "$O/launcher-autostart" 2>/dev/null)
-[[ $autostart == 0 ]] || autostart=1
+[[ $autostart == 1 ]] || autostart=0
 words() { local values=("$@"); printf %s "${values[lang]}"; }
 labels() {
   # Both display programs draw the numbered steps in the launcher language.
   export OKARINA_LANGUAGE=$lang
   back=$(words Back Zurück Retour Volver Indietro)
+  exit_label=$(words Exit Verlassen Quitter Salir Esci)
+  language_label="$(words Language Sprache Langue Idioma Lingua)  $(words English Deutsch Français Español Italiano)"
+  time_format="$(words '%Y-%m-%d' '%d.%m.%Y' '%d/%m/%Y' '%d/%m/%Y' '%d/%m/%Y') %H:%M"
   options_label=$(words Options Optionen Options Opciones Opzioni)
   check_label=$(words 'Check installation' 'Installation prüfen' "Vérifier l'installation" 'Verificar instalación' 'Verifica installazione')
   cache_label=$(words 'Reset graphics cache' 'Grafik-Cache leeren' 'Vider le cache graphique' 'Borrar caché gráfica' 'Svuota cache grafica')
@@ -60,6 +63,21 @@ labels() {
   saved=$(words 'Your saves stay in' 'Spielstände bleiben in' 'Sauvegardes conservées dans' 'Partidas guardadas en' 'Salvataggi conservati in')
 }
 labels
+group=$'\t'
+danger=$'\t\t'
+free_space() {
+  local dir=$O/${builds[selected]} kb mb point=.
+  [[ -d $dir && ! -L $dir ]] || dir=$O
+  kb=$(df -Pk "$dir" 2>/dev/null | awk 'END {print $4}')
+  [[ $kb =~ ^[0-9]+$ ]] || return
+  mb=$((kb / 1024))
+  if (( mb < 1024 )); then printf '%s MiB ' "$mb"
+  else
+    (( lang )) && point=,
+    printf '%d%s%d GiB ' "$((mb/1024))" "$point" "$((mb%1024*10/1024))"
+  fi
+  words free frei libres libres liberi
+}
 latest_save() {
   # Only the selected build's in-game slots count, not system data or states.
   local dir=$O/${builds[selected]} file latest=
@@ -68,20 +86,20 @@ latest_save() {
     [[ ! -L $file && -f $file && -s $file ]] || continue
     if [[ -z $latest || $file -nt $latest ]]; then latest=$file; fi
   done
-  if [[ $latest ]]; then date -r "$latest" '+%Y-%m-%d %H:%M' 2>/dev/null; fi
+  if [[ $latest ]]; then date -r "$latest" "+$time_format" 2>/dev/null; fi
 }
 ask() {
   # A replacement shelf script may be newer than the installed player.
-  local installed heading last_save=
+  local installed heading last_save= space_left=
   if [[ -f $O/VERSION ]]; then read -r installed _ <"$O/VERSION"; fi
   heading="OKARINA${installed:+ $installed}   /   BananaOS"
   # A region selects the installed game's home screen. All other dialogs
   # show their own text, including the version before a package replacement.
-  if [[ ${5:-} ]]; then last_save=$(latest_save); fi
+  if [[ ${5:-} ]]; then last_save=$(latest_save); space_left=$(free_space); fi
   # Action names follow the order of the translated rows.
   choice=$(OKARINA_VERSION="$installed" OKARINA_REGION="${5:-}" \
-    OKARINA_LAST_SAVE="$last_save" OKARINA_AUTOSTART="$autostart" \
-    OKARINA_FOCUS="${6:-}" \
+    OKARINA_LAST_SAVE="$last_save" OKARINA_FREE_SPACE="$space_left" OKARINA_AUTOSTART="$autostart" \
+    OKARINA_FOCUS="${6:-}" OKARINA_OPTIONS="${7:-0}" \
     "$ui" "$1" "$heading
 
 $2" "$3" "${4:-wait}") || { log "display unavailable"; exit 1; }
@@ -138,7 +156,7 @@ uninstall() {
 
 $saved
 $O" "$back
-$remove"
+${danger}$remove"
   [[ $choice != back ]] || return 0
   [[ $choice == uninstall ]] || exit 0
   # Restore only recorded changes from releases that registered a pick hook.
@@ -371,7 +389,7 @@ check_installation() {
           rm -rf "$part"
         fi
         if [[ $missing ]]; then scan; fi
-        message=$(words 'Installation verified. Choose Play.' 'Installation geprüft. Spielen wählen.' 'Installation vérifiée. Sélectionnez Jouer.' 'Instalación verificada. Elige Jugar.' 'Installazione verificata. Seleziona Gioca.') ;;
+        message=$(words 'Installation verified.' 'Installation geprüft.' 'Installation vérifiée.' 'Instalación verificada.' 'Installazione verificata.') ;;
       10|11|12)
         problem=
         if (( status != 11 )); then
@@ -383,7 +401,7 @@ check_installation() {
         ask cancel,repair "$problem
 
 $(words 'Repair from Okarina.sh and your ROM? Saves and settings stay in place.' 'Mit Okarina.sh und der ROM reparieren? Spielstände und Einstellungen bleiben erhalten.' 'Réparer avec Okarina.sh et la ROM ? Sauvegardes et réglages conservés.' '¿Reparar con Okarina.sh y la ROM? Se conservan las partidas y los ajustes.' 'Riparare con Okarina.sh e la ROM? Salvataggi e impostazioni restano invariati.')" "$cancel
-$repair"
+${danger}$repair"
         [[ $choice == repair ]] || return
         action=repair
         label=$repair
@@ -411,7 +429,7 @@ reset_cache() {
   ask cancel,reset "$cache_label?
 
 $(words 'The next start can take several minutes.' 'Der nächste Start kann mehrere Minuten dauern.' 'Le prochain démarrage peut prendre plusieurs minutes.' 'El próximo inicio puede tardar varios minutos.' 'Il prossimo avvio può richiedere diversi minuti.')" "$cancel
-$clear"
+${danger}$clear"
   [[ $choice == reset ]] || return
   if [[ ! $build =~ ^[0-9a-f]{64}$ || -L $O/$build ]]; then ask back "$storage" "$back"; return; fi
   { rm -f "$O/$build"/{vulkan,vulkan-driver}.bin{,.tmp} && rm -rf "$O/$build/mesa-cache"; } |
@@ -456,7 +474,7 @@ player_stage() {
 }
 progress_menu() {
   local dir=$O/${builds[selected]} request=menu romfs= title actions bottom id label
-  local busy
+  local busy previous=
   busy=$(words 'Checking progress' 'Prüfe Spielstände' 'Vérification des données' 'Verificando datos' 'Verifica dati')
   while true; do
     # The guest needs the verified RomFS range only for a state restore.
@@ -478,22 +496,45 @@ progress_menu() {
       done
     } <"$tmp/progress"
     [[ $actions ]] || { ask back "$storage" "$back"; return; }
-    ask "$actions" "${title//$'\t'/$'\n'}" "$bottom"
+    ask "$actions" "${title//$'\t'/$'\n'}" "$bottom" wait "" "$previous"
+    previous=
     case $choice in
-      back) [[ $request != menu ]] || return; request=menu ;;
+      back|menu) [[ $request != menu ]] || return; previous=${request%%:*}; request=menu ;;
       home|none) return ;;
-      *) request=$choice ;;
+      *)
+        if [[ $request == "$choice":* ]]; then previous=$request; fi
+        request=$choice ;;
     esac
   done
 }
-# Only inspect slot names on the normal start path. Open the data on request.
+slot_label() {
+  local name=${1%.old}
+  if [[ $name == quick ]]; then
+    words Quick Schnellspeicher 'Sauvegarde rapide' 'Guardado rápido' 'Salvataggio rapido'
+  else
+    printf '%s %s' "$(words Slot Platz Emplacement Ranura Slot)" "${name#slot}"
+  fi
+}
+# Read metadata only. Continue still validates and pins the state before launch.
 has_states() {
-  local dir=$O/${builds[selected]}/states path
-  [[ -d $dir && ! -L $dir ]] || return 1
+  local dir=$O/${builds[selected]}/states path latest= when found=1
+  local LC_ALL=C
+  state_hint=
+  [[ ! -L ${dir%/states} && ! -L $dir && -d $dir ]] || return 1
   for path in "$dir"/quick{,.old} "$dir"/slot[1-9]*; do
-    [[ ${path##*/} =~ ^(quick|slot[1-9][0-9]?)(\.old)?$ && -d $path && ! -L $path ]] && return 0
+    [[ ${path##*/} =~ ^(quick|slot[1-9][0-9]?)(\.old)?$ && ! -L $path && -d $path ]] || continue
+    found=0
+    [[ ${1:-} == home ]] || return 0
+    if [[ $path == *.old ]]; then
+      [[ ! -e ${path%.old} && ! -L ${path%.old} && ! -L $path/OOT3DSST && -f $path/OOT3DSST ]] || continue
+    fi
+    [[ ! -L $path/guest.bin && -f $path/guest.bin && ! -L $path/renderer.bin && -f $path/renderer.bin ]] || continue
+    if [[ -z $latest || $path -nt $latest ]]; then latest=$path; fi
   done
-  return 1
+  if [[ $latest ]] && when=$(date -r "$latest" "+$time_format" 2>/dev/null); then
+    state_hint=$'\t'"$(slot_label "${latest##*/}")   /   $when"
+  fi
+  return "$found"
 }
 check_state() {
   LD_LIBRARY_PATH="$root/vulkan" "$root/okarina-linux" --files "$dir" --libs "$root" \
@@ -510,12 +551,8 @@ continue_game() {
   if [[ $dir == "$O/${builds[selected]}" && $romfs ]] && token=$(check_state latest); then
     IFS='|' read -r name saved identity <<<"$token"
     if [[ $name =~ ^(quick|slot[1-9][0-9]?)(\.old)?$ && $saved =~ ^[0-9]+$ && $identity ]]; then
-      slot=Quick
-      if [[ $name == slot* ]]; then
-        slot=${name#slot}
-        slot="$(words Slot Platz Emplacement Ranura Slot) ${slot%.old}"
-      fi
-      when=$(date -d "@$saved" '+%Y-%m-%d %H:%M')
+      slot=$(slot_label "$name")
+      when=$(date -d "@$saved" "+$time_format")
       OKARINA_PREVIEW="$dir/states/$name/picture.ppm" ask continue,play,back \
         "${regions[selected]}   /   $slot   /   $when" "$resume_label
 $play
@@ -546,29 +583,32 @@ options=0
 auto=wait
 if (( !fresh && count )) && [[ ${games[selected]##*/} == "$previous" ]]; then
   home=1
-  if (( autostart )); then
+  if (( autostart )) && [[ $mode != --from-game ]]; then
     auto=auto
     updater check "$tmp/automatic" "$current" >/dev/null 2>"$tmp/check.log" &
   fi
 fi
 focus=
+home_focus=
 while true; do
   if (( count )); then rom=${games[selected]}; fi
   if (( home && !options )); then
     actions=play
     bottom=$play
-    if has_states; then
+    if has_states home; then
       actions+=,continue
       bottom="$bottom
-$resume_label"
+$resume_label$state_hint"
+    elif [[ $home_focus == continue ]]; then
+      home_focus=
     fi
     ask "$actions,options,back" "" "$bottom
 $options_label
-$back" "$auto" "${regions[selected]}"
+$exit_label" "$auto" "${regions[selected]}" "$home_focus"
     case $choice in
       play) break ;;
-      continue) auto=wait; continue_game && break; continue ;;
-      options) options=1; auto=wait; continue ;;
+      continue) home_focus=continue; auto=wait; continue_game && break; continue ;;
+      options) home_focus=options; options=1; auto=wait; focus=; continue ;;
       none)
         [[ $auto == auto ]] || exit 0
         update_menu automatic
@@ -579,15 +619,21 @@ $back" "$auto" "${regions[selected]}"
     esac
   fi
   actions=language
-  bottom="$(words Language Sprache Langue Idioma Lingua)"
+  bottom=$language_label
   if [[ -f $O/VERSION || $previous ]]; then
     if (( options )); then
+      if (( count > 1 )); then bottom=$group$bottom; fi
       actions+=,autostart,check
       if (( autostart )); then enabled=$(words On Ein Oui Sí Sì)
       else enabled=$(words Off Aus Non No No); fi
       bottom="$bottom
 $(words 'Automatic start' Autostart 'Démarrage auto' 'Inicio automático' 'Avvio automatico')  $enabled
-$check_label"
+${group}$check_label"
+      if (( !fresh )); then
+        actions+=,updates
+        bottom="$bottom
+$(check_title)"
+      fi
       if (( count )); then
         actions+=,reset,progress
         bottom="$bottom
@@ -596,7 +642,7 @@ $(words 'Saves & backups' 'Spielstände & Sicherungen' 'Sauvegardes et copies' '
       fi
       actions+=,uninstall
       bottom="$bottom
-$remove"
+${group}$remove"
     else
       actions+=,options
       bottom="$bottom
@@ -628,14 +674,17 @@ $display_name"
       bottom="$(words Game Spiel Jeu Juego Gioco)  $((selected+1))/$count
 $bottom"
     fi
-    if (( !fresh )) && has_states; then
-      actions=continue,$actions
-      bottom="$resume_label
+    # Options selects a game. Back returns to the start screen or the ROM picker.
+    if (( !options )); then
+      if (( !fresh )) && has_states; then
+        actions=continue,$actions
+        bottom="$resume_label
+$bottom"
+      fi
+      actions=play,$actions
+      bottom="$action
 $bottom"
     fi
-    actions=play,$actions
-    bottom="$action
-$bottom"
   else
     title="$(words 'No compatible game found' 'Kein passendes Spiel gefunden' 'Aucun jeu compatible' 'No hay juego compatible' 'Nessun gioco compatibile')
 
@@ -647,34 +696,41 @@ $(issue "$reason")"
   fi
   if [[ $missing ]]; then
     title="$(restore_hint "$missing")"
-    if (( count )); then title="$title
+    if (( count )); then
+      if (( !options )); then display_name="$play   $display_name"; fi
+      title="$title
 
-$play   $display_name"; fi
+$display_name"
+    fi
     actions=search,$actions
     bottom="$search
 $bottom"
   fi
-  if (( !fresh )); then
+  if (( !fresh && !options )); then
     actions+=,updates
     bottom="$bottom
 $(check_title)"
   fi
   actions+=,back
-  bottom="$bottom
-$back"
-  ask "$actions" "$title" "$bottom" wait "" "$focus"
+  if (( options )); then bottom=$bottom$'\n'$group$back
+  else bottom=$bottom$'\n'$back; fi
+  ask "$actions" "$title" "$bottom" wait "" "$focus" "$options"
+  step=1
+  case $choice in
+    prev-language|prev-game|prev-autostart) step=-1; choice=${choice#prev-} ;;
+  esac
   focus=$choice
   case $choice in
     options) options=1; focus= ;;
-    back) (( options )) || exit 0; options=0; focus= ;;
+    back) (( options )) || exit 0; options=0; focus=options ;;
     updates) update_menu manual ;;
     check) check_installation ;;
     reset) reset_cache ;;
     progress) progress_menu ;;
     search) scan; focus= ;;
-    language) lang=$(((lang+1)%5)); labels; echo "$lang" >"$O/launcher-language" || fail "$space" ;;
+    language) lang=$(((lang+step+5)%5)); labels; echo "$lang" >"$O/launcher-language" || fail "$space" ;;
     autostart) autostart=$((1-autostart)); echo "$autostart" >"$O/launcher-autostart" || fail "$space" ;;
-    game) selected=$(((selected+1)%count)) ;;
+    game) selected=$(((selected+step+count)%count)) ;;
     uninstall) (( options )) && uninstall ;;
     continue) auto=wait; continue_game && break ;;
     play) (( count )) && break; exit 0 ;;
@@ -706,9 +762,12 @@ PYICON
 PYPNG
 }
 shelf_icon 2>>"$O/logs/install.log" || log "could not add the ROM icon to the shelf"
-# Pass the verified import directly to the player. Clean temporary files
-# before exec, which does not run the shell's EXIT trap.
-OKARINA_PREPARED=$(cat "$tmp/import") || fail "$space"
-export OKARINA_PREPARED
+# Only a game started here can return to this launcher. A clean return
+# request (app/linux/main.cpp) pauses automatic start for this visit only.
+prepared_import=$(cat "$tmp/import") || fail "$space"
 rm -rf "$tmp"
-exec sh "$O/run.sh" "$rom" "$resume"
+trap - EXIT
+OKARINA_PREPARED="$prepared_import" OKARINA_HAS_LAUNCHER=1 sh "$O/run.sh" "$rom" "$resume"
+status=$?
+if (( status == 42 )); then exec bash "$self" --from-game; fi
+exit "$status"

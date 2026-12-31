@@ -8,7 +8,7 @@ void app_log(const char*, ...) {}
 
 namespace {
 boundary::Control control{};
-const menu::Canvas canvas{nullptr, 320, 240};
+const menu::Canvas canvas{nullptr, 640, 480};
 menu::Action expected;
 }  // namespace
 
@@ -18,12 +18,17 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_okarina_app_TouchTest_setup(JNIEnv*, 
   g_menu_open = row != 0;
   g_menu = menu::State{};
   g_menu.open = row != 0;
-  const int items[]{menu::kResume, menu::kSaveState, menu::kLoadState, menu::kQuitGame, menu::kCounter};
-  const menu::Action actions[]{menu::kNone, menu::kCheckSlot, menu::kCheckSlot, menu::kQuit, menu::kSetting};
+  const int items[]{menu::kResume, menu::kSaveState, menu::kLoadState, menu::kQuitGame, menu::kSettings};
+  const menu::Action actions[]{menu::kNone, menu::kCheckSlot, menu::kCheckSlot, menu::kRedraw, menu::kSetting};
   expected = actions[row];
   g_menu.sel = items[row];
-  g_menu.confirm = g_menu.sel == menu::kQuitGame;
-  return 2 * (g_menu.sel * menu::list_row(g_menu, canvas) + 5);
+  if (!row) return 10;  // The game receives the touch at (20, 5).
+  if (g_menu.sel == menu::kSettings) {
+    g_menu.page = menu::kSettingsPage;
+    g_menu.setting = menu::kCounter;
+  }
+  const auto item = menu::list_rect(g_menu, canvas, menu::selected_row(g_menu));
+  return item.y + item.h / 2;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL Java_dev_okarina_app_TouchTest_check(JNIEnv*, jclass, jint stage) {
@@ -38,7 +43,10 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_okarina_app_TouchTest_check(JNIEn
   menu::Action got = menu::kNone;
   while (menu_pop(&e)) {
     if (got != menu::kNone || e.key < menu::kKeys || e.key > menu::kFingerCancel) return false;
-    got = menu::touch(g_menu, v, menu::Finger(e.key), e.x / 2, e.y / 2, canvas);
+    got = menu::touch(g_menu, v, menu::Finger(e.key), e.x, e.y, canvas);
   }
+  if (expected == menu::kRedraw && ((g_menu.page == menu::kConfirmQuit) != (stage == 2) || g_menu.proceed))
+    return false;
+  if (expected == menu::kSetting && g_menu.set.counter != (stage == 2)) return false;
   return got == (stage == 2 ? expected : menu::kNone) && g_menu.finger == (stage == 0);
 }

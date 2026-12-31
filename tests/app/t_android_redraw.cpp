@@ -78,7 +78,7 @@ int main() {
   assert(needs_redraw(screen));
   for (int pass = 0; pass < 2; ++pass) {
     for (int i = 0; i < 2; ++i) {
-      overlay_canvas(i, screen[i].width, screen[i].height, i ? 2 : 1);
+      overlay_canvas(i, screen[i].width, screen[i].height, 1);
       draw(i);
       assert(menu_drawn[i] == (pass == 1));
     }

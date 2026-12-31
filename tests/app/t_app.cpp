@@ -146,7 +146,7 @@
 //                 refresh periods measured (16.666-16.668 ms, 30 or more refreshes) and the
 //                 guest's VBlanks a real second, one screen's: one per frame, the fake guest's
 //                 one per refresh (55-65; the old count of both screens' gave ~120)
-//   late-unmeasured  round 153: R3's counter on in a run without --ei profile, every 20th picture
+//   late-unmeasured  frame counter on in a run without --ei profile, every 20th picture
 //                 two refreshes late (their present times are collected for the counter): no LATE
 //                 line
 //   measure-partial  a route that ends 2.5 s into a 20 s window: a line says so, and the MEASURE
@@ -214,7 +214,7 @@
 //   end-log-text  item 126: the end log in the player's line, whole or by its name, never cut
 //   stop-frame    item 126: --ei stop_frame 7 is the guest's --stop-at-frame 7; 0 and -1 nothing
 //   language      item 145: --es language de is the guest's --language de; empty, DE, 9 letters not
-//   menu-quit     the in-game menu's "Quit game" by the finger: one tap only asks, the second ends the
+//   menu-quit     the in-game menu's "Quit game" by touch: only the Quit button ends the
 //                 run ok and playerQuit() is true from then on (Main.java closes the app); false
 //                 while the run goes on, for another run's number, and after a run that ended by itself
 //   left-out, pica-stop-frame  item 158: draws that stop (fake::draw_stop_at; --ei
@@ -278,7 +278,7 @@ extern "C" jlong Java_dev_okarina_app_Main_start(
     jstring romfs, jstring save, jstring input, jstring fault, jint quiet_ms, jint skip,
     jint counter, jint place, jint lever, jint native_res, jstring state, jint gyro,
     jint gyro_sens, jint gyro_invert, jstring apk_romfs, jstring source_dir, jstring shared_save,
-    jstring game_romfs, jstring language, jint vulkan, jint stop_frame, jint pica_stop_frame);
+    jstring game_romfs, jstring language, jint menu_language, jint vulkan, jint stop_frame, jint pica_stop_frame);
 extern "C" jstring Java_dev_okarina_app_Main_importGame(JNIEnv*, jclass, jstring, jstring, jstring, jlong);
 extern "C" jlong Java_dev_okarina_app_Main_importDone(JNIEnv*, jclass);
 extern "C" jlong Java_dev_okarina_app_Main_importTotal(JNIEnv*, jclass);
@@ -292,7 +292,6 @@ extern "C" void Java_dev_okarina_app_Input_cancelTouch(JNIEnv*, jclass);
 extern "C" void Java_dev_okarina_app_Input_touch(JNIEnv*, jclass, jboolean, jfloat, jfloat);
 extern "C" void Java_dev_okarina_app_Input_menu(JNIEnv*, jclass, jboolean);
 extern "C" void Java_dev_okarina_app_Input_trigger(JNIEnv*, jclass, jint, jboolean);
-extern "C" void Java_dev_okarina_app_Input_counter(JNIEnv*, jclass);
 extern "C" void Java_dev_okarina_app_Input_lost(JNIEnv*, jclass);  // item 146
 bool skip_present(int rule, uint32_t newer, uint32_t in_row, bool changed, bool in_time);  // app.cpp
 int64_t picture_refresh(int64_t last, int64_t now, int64_t deadline, int64_t latency,
@@ -408,7 +407,8 @@ struct Args {
   const char* source_dir = "";               // item 138: the app's own sourceDir
   const char* shared_save = "";              // item 140: Main.java's shared save folder
   const char* game_romfs = "";               // item 144: Main.java's imported RomFS spec
-  const char* language = "";                 // item 145: Main.java's Android language (--es language)
+  const char* language = "";                 // Main.java's game language (--es language)
+  int menu_language = 0;                     // launcher or device language
   int stop_frame = 0;                        // item 126: --ei stop_frame
   int pica_stop_frame = 0;                   // item 158: --ei pica_stop_frame
 };
@@ -425,7 +425,7 @@ jlong start(const Args& a) {
       a.wait_ms, a.profile, a.audio, a.audio_hw, js(a.image), js(a.romfs), js("save"), js(a.input), js(a.fault),
       a.quiet, a.skip, a.counter, a.place, a.lever, a.native, js(a.state), a.gyro, a.gyrosens,
       a.gyroinvert, js(a.apk_romfs), js(a.source_dir), js(a.shared_save), js(a.game_romfs), js(a.language),
-      a.vulkan, a.stop_frame, a.pica_stop_frame);
+      a.menu_language, a.vulkan, a.stop_frame, a.pica_stop_frame);
   return g_run;
 }
 
@@ -433,18 +433,22 @@ jlong start(const Args& a) {
 void thumb(int which, bool down) {
   Java_dev_okarina_app_Input_thumb(&g_env, nullptr, which, jboolean(down));
 }
+void tap_thumb(int which) { thumb(which, true); thumb(which, false); }
 void pad(int bits) { Java_dev_okarina_app_Input_pad(&g_env, nullptr, bits); }
 const char* note(jlong id = g_run) {
   return reinterpret_cast<const char*>(Java_dev_okarina_app_Main_note(&g_env, nullptr, id));
 }
 void tap_pad(int bits) { pad(bits); pad(0); }
 void accept_state() { tap_pad(0x10); tap_pad(1); }  // Right, A
+void bind_quick_actions() {
+  input_triggers(kTriggerQuickLoad, kTriggerSlot2, kTriggerQuickSave, kTriggerCounter);
+}
 void quick_save() {
-  thumb(0, true);
-  thumb(0, false);
+  bind_quick_actions();
+  tap_thumb(0);
 }
 void quick_load() {
-  input_triggers(kTriggerQuickLoad, kTriggerSlot2, kTriggerQuickSave);
+  bind_quick_actions();
   Java_dev_okarina_app_Input_trigger(&g_env, nullptr, 0, 1);
   Java_dev_okarina_app_Input_trigger(&g_env, nullptr, 0, 0);
   accept_state();
@@ -759,11 +763,16 @@ void quit_menu(int from) {
   Java_dev_okarina_app_Input_menu(&g_env, nullptr, jboolean(1));
   Java_dev_okarina_app_Input_menu(&g_env, nullptr, jboolean(0));
   check(fake::log_wait("MENU opened", 2000, from) != nullptr, "the menu did not open");
-  const menu::Canvas c{nullptr, 320, 240};
-  const float y = float(2 * (menu::kQuitGame * menu::list_row(menu::State(), c) + 5));
+  const menu::Canvas c{nullptr, 640, 480};
+  menu::State menu_state;
+  menu_state.has_launcher = false;
+  const auto quit = menu::list_rect(menu_state, c, menu::kQuitGame);
+  const auto yes = menu::confirm_button(c, 1);
   for (int i = 0; i < 2; ++i) {
-    check(running() && !player_quit(), "the run reads as quit before the second tap");
-    Java_dev_okarina_app_Input_touch(&g_env, nullptr, jboolean(1), 40.0f, y);
+    check(running() && !player_quit(), "the run reads as quit before confirmation");
+    const auto target = i ? yes : quit;
+    Java_dev_okarina_app_Input_touch(&g_env, nullptr, jboolean(1),
+                                     float(target.x + target.w / 2), float(target.y + target.h / 2));
     Java_dev_okarina_app_Input_touch(&g_env, nullptr, jboolean(0), 0, 0);
     if (i == 0) usleep(100000);
   }
@@ -1268,20 +1277,21 @@ int main(int argc, char** argv) {
     // A menu pause fills to 32, then returns to the newly selected rate's target.
     for (unsigned target : {8u, 16u}) {
       const int from = fake::log_count();
-      Java_dev_okarina_app_Input_menu(&g_env, nullptr, jboolean(1));
-      Java_dev_okarina_app_Input_menu(&g_env, nullptr, jboolean(0));
+      menu_button();
       check(fake::log_wait("MENU opened", 2000, from) != nullptr, "no picture rate menu");
-      for (int i = 0; i < menu::kFps60; ++i) {
-        pad(0x80);
-        pad(0);
-      }
-      pad(1);  // toggle the rate
-      pad(0);
-      pad(2);  // close
-      pad(0);
+      for (int i = 0; i < menu::kSettings; ++i) tap_pad(0x80);
+      tap_pad(1);  // Open Settings.
+      tap_pad(1);  // Toggle Frames per Second.
+      tap_pad(2);  // Return to the main menu.
+      tap_pad(2);  // Resume.
       check(fake::log_wait("AUDIO after the pause: back to normal", 5000, from) != nullptr,
             "menu refill did not end");
       check(high_water() == target, "menu restored the previous picture rate's audio target");
+      char path[1300];
+      snprintf(path, sizeof path, "%s/settings.txt", g_files);
+      menu::Settings saved;
+      check(menu::load(path, &saved) && saved.fps60 == (target == 16),
+            "Settings did not persist the new picture rate");
     }
     g_playing = false;  // before stop(): the fake refuses a pull from a closed stream
     pthread_join(t, nullptr);
@@ -2920,7 +2930,7 @@ int main(int argc, char** argv) {
               "--ei stop_frame 0 or -1 passed --stop-at-frame on");
     }
   } else if (strcmp(g_case, "language") == 0) {
-    // ROADMAP item 145: Main.java's language (Locale.getLanguage() or --es language) reaches the
+    // Main.java's language (Locale.getLanguage() or --es language) reaches the
     // guest as --language when it is 2 to 8 letters a-z; anything else is named and left out.
     char log[1300];
     snprintf(log, sizeof log, "%s/guest.log", g_files);
@@ -2939,6 +2949,31 @@ int main(int argc, char** argv) {
       else
         check(strstr(text, "fake guest: language") == nullptr && named == (i >= 2),
               "an empty or malformed language was passed on, or a malformed one not named");
+    }
+    // A launcher language change affects the next menu but leaves the guest in French.
+    const char* empty[] = {"toast: Quick is empty.", "toast: Schnellspeicher ist leer.",
+                           "toast: Aucune sauvegarde rapide.", "toast: No hay guardado rápido.",
+                           "toast: Nessun salvataggio rapido."};
+    for (int language : {5, 0, 2, 3, 4, 1}) {
+      const int from = fake::log_count();
+      Args a;
+      a.image = "states";
+      a.frames = 100000;
+      a.language = "fr";
+      a.menu_language = language;
+      start(a);
+      check(fake::log_wait("first frame shown", 5000, from), "no first frame");
+      quick_load();
+      check(fake::log_wait(empty[language == 5 ? 0 : language], 2000, from), "wrong menu language after JNI start");
+      if (language == 1) {
+        check(fake::log_wait("MENU closed", 2000, from), "quick load did not close");
+        quick_save();
+        check(fake::log_wait("toast: Gespeichert: Schnellspeicher", 5000, from), "no German save confirmation");
+        const char* message = note();
+        check(message && !strcmp(message, "Speicherpunkt erstellt."), "wrong Android save note");
+      }
+      stop();
+      check(strstr(slurp(log), "fake guest: language fr\n"), "menu language changed the game language");
     }
   } else if (strcmp(g_case, "left-out") == 0 || strcmp(g_case, "pica-stop-frame") == 0) {
     // ROADMAP item 158 (D59). left-out: draws stop in frames 3 (kind 1), 5 (kind 1 again) and 6
@@ -4035,7 +4070,7 @@ int main(int argc, char** argv) {
     a.skip = 4;
     start(a);
     check(fake::log_wait("first frame shown", 5000) != nullptr, "no frame shown");
-    Java_dev_okarina_app_Input_counter(&g_env, nullptr);
+    tap_thumb(1);
     check(fake::log_wait("counter: shown", 2000) != nullptr, "R3 did not show the counter");
     const char* end = fake::log_wait("END ", 20000);
     check(end != nullptr && strncmp(end, "END ok", 6) == 0, "the run did not end ok");
@@ -4367,12 +4402,9 @@ int main(int argc, char** argv) {
     check(sane, "a part's mean is negative or absurd");
   } else if (strcmp(g_case, "counter") == 0 || strcmp(g_case, "counter-measure") == 0 ||
              strcmp(g_case, "counter-scripted") == 0) {
-    // Round 150 (ROADMAP item 110). counter: a guest paced at 60 Hz whose screens change on every
-    // second frame, the fake display with present times and queueing: hidden at the start (no
-    // digit drawn), R3 shows it - digits drawn (scissored clears) - and R3 hides it again, the
-    // hide's line naming 28-32 new pictures a second (30: every second refresh), and no digit is
-    // drawn after. counter-measure (--ei profile 1) and counter-scripted (--es input): R3 is
-    // refused by name and nothing is drawn.
+    // Both stick clicks toggle the counter by default. L3 shows it and R3 hides it.
+    // The guest changes the picture every other refresh on the fake 60 Hz display.
+    // Measurements and scripted runs refuse the shortcut.
     const bool on = strcmp(g_case, "counter") == 0;
     fake::frame_timestamps(1);
     fake::present_queue(1);
@@ -4386,14 +4418,14 @@ int main(int argc, char** argv) {
     start(a);
     check(fake::log_wait("first frame shown", 5000) != nullptr, "no frame shown");
     usleep(500000);
-    check(fake::counter_rects() == 0, "digits drawn before R3");
-    Java_dev_okarina_app_Input_counter(&g_env, nullptr);
+    check(fake::counter_rects() == 0, "digits drawn before L3");
+    tap_thumb(0);
     usleep(2500000);
     const int drawn = fake::counter_rects();
     if (on) {
-      check(fake::log_wait("counter: shown", 0) != nullptr, "R3 did not show the counter");
+      check(fake::log_wait("counter: shown", 0) != nullptr, "L3 did not show the counter");
       check(drawn > 0, "no digit drawn while shown");
-      Java_dev_okarina_app_Input_counter(&g_env, nullptr);
+      tap_thumb(1);
       const char* h = fake::log_wait("counter: hidden; it showed ", 1000);
       int rate = -1;
       check(h != nullptr && sscanf(h, "counter: hidden; it showed %d", &rate) == 1, "no hide line");
@@ -4406,7 +4438,7 @@ int main(int argc, char** argv) {
     } else {
       check(timing_calls == 0, "timing allocation without a measurement window");
       check(fake::log_wait("counter: not in a measurement run", 0) != nullptr,
-            "R3 was not refused by name in a measurement run");
+            "L3 was not refused by name in a measurement run");
       check(fake::log_lines("counter: shown") == 0 && drawn == 0, "the counter showed in a measurement run");
     }
     const char* end = fake::log_wait("END ", 20000);
@@ -4446,7 +4478,7 @@ int main(int argc, char** argv) {
       start(a);
       check(fake::log_wait("first frame shown", 5000, from) != nullptr, "no first frame");
       if (run == 0) {
-        Java_dev_okarina_app_Input_counter(&g_env, nullptr);
+        tap_thumb(1);
         usleep(2000000);
         check(fake::counter_rects() > 0, "the first run drew no digit");
       } else {
@@ -4475,16 +4507,39 @@ int main(int argc, char** argv) {
     snprintf(path, sizeof path, "%s/states/slot99/fake.txt", g_files);
     check(fake::log_wait("state: saved: ", 5000) && access(path, F_OK) == 0, "no slot 99");
     snprintf(saved, sizeof saved, "%s", slurp(path));
+    char last[1400];
+    snprintf(last, sizeof last, "%s/last-slot", g_files);
+    check(!strcmp(slurp(last), "99\n"), "slot 99 was not remembered after saving");
+    // Change both stick clicks in Settings > Controls. The new shortcuts must work without a restart.
     int from = fake::log_count();
-    quick_save();
+    menu_button();
+    for (int i = 0; i < menu::kSettings; ++i) tap_pad(0x80);
+    tap_pad(1);
+    for (int i = 0; i < menu::kControls; ++i) tap_pad(0x80);
+    tap_pad(1);
+    for (int i = 0; i < menu::kL3; ++i) tap_pad(0x80);
+    tap_pad(0x20);
+    tap_pad(0x20);  // L3: Frame counter -> Quick load -> Quick save
+    tap_pad(0x80);
+    tap_pad(0x20);  // R3: Frame counter -> Quick load
+    menu_button();
+    check(fake::log_wait("MENU closed", 2000, from), "Controls did not close");
+    from = fake::log_count();
+    tap_thumb(0);
     check(fake::log_wait("state: saved: ", 5000, from) != nullptr, "no quick save");
     check(strcmp(saved, slurp(path)) == 0, "shortcut replaced numbered state");
     from = fake::log_count();
-    quick_save();
+    tap_thumb(0);
     check(fake::log_wait("MENU confirm save quick", 2000, from), "L3 bypassed confirmation");
     tap_pad(1);
     check(fake::log_wait("MENU closed", 2000, from) && fake::log_lines("state: save of ") == 2,
           "default confirmation overwrote Quick");
+    from = fake::log_count();
+    tap_thumb(1);
+    check(fake::log_wait("MENU confirm load quick", 2000, from), "R3 did not request Quick load");
+    tap_pad(2);
+    check(fake::log_wait("MENU closed", 2000, from) && !fake::log_lines("state: load of "),
+          "cancel restarted the guest");
     from = fake::log_count();
     menu_button();
     tap_pad(0x80);
@@ -4520,6 +4575,33 @@ int main(int argc, char** argv) {
               fake::log_lines("state: save of ") == 2 && strcmp(slurp(path), "fake state 777\n") == 0,
           "confirmed a different state from the one shown");
     stop();
+    check(!strcmp(slurp(last), "0\n"), "cancelled or refused save replaced the remembered Quick slot");
+    from = fake::log_count();
+    start(a);
+    check(fake::log_wait("first frame shown", 5000, from), "no first frame after restart");
+    menu_button();
+    tap_pad(0x80);
+    tap_pad(0x80);
+    tap_pad(1);
+    check(fake::log_wait("MENU confirm load quick", 2000, from), "restart did not select Quick");
+    tap_pad(2);
+    tap_pad(2);
+    check(fake::log_wait("MENU closed", 2000, from), "menu did not close after restart");
+    stop();
+    from = fake::log_count();
+    a.state = "slot99";
+    start(a);
+    check(fake::log_wait("first frame shown", 5000, from), "no first frame from Continue");
+    check(!strcmp(slurp(last), "99\n"), "Continue did not remember its state");
+    menu_button();
+    tap_pad(0x80);
+    tap_pad(0x80);
+    tap_pad(1);
+    check(fake::log_wait("MENU confirm load slot99", 2000, from), "Continue did not select slot 99");
+    tap_pad(2);
+    tap_pad(2);
+    check(fake::log_wait("MENU closed", 2000, from), "menu did not close after Continue");
+    stop();
   } else if (strcmp(g_case, "focus-lost") == 0) {
     // Losing focus releases the stick, D-pad and the touch assigned to L3.
     fake::frame_ms(50);
@@ -4545,7 +4627,7 @@ int main(int argc, char** argv) {
                unsigned(in.cpad), unsigned(pad), unsigned(cpad));
         return false;
       };
-      input_triggers(kTriggerSlot1, kTriggerSlot2, kTriggerView, kTriggerView, kTriggerOcarina);
+      input_triggers(kTriggerSlot1, kTriggerSlot2, kTriggerView, kTriggerCounter, kTriggerView, kTriggerOcarina);
       pad(0x081);
       Java_dev_okarina_app_Input_stick(&g_env, nullptr, 0.5f, 0.0f);
       thumb(0, true);
@@ -4554,8 +4636,7 @@ int main(int argc, char** argv) {
       check(sample_is(0, 0), "after the focus loss a button or the stick is still held");
       check(fake::log_wait("input: focus lost: the buttons and the stick released", 0) != nullptr,
             "no line for the focus loss");
-      thumb(1, true);
-      thumb(1, false);
+      tap_thumb(1);
       thumb(0, false);
       check(fake::log_wait("counter: ", 2000) != nullptr, "R3 alone after the loss is not the counter");
       check(fake::log_lines("state: saved") == 0,
@@ -4570,17 +4651,22 @@ int main(int argc, char** argv) {
     const char* end = fake::log_wait("END ", 8000);
     check(end != nullptr && strncmp(end, "END ok:", 7) == 0, "the run did not end ok");
   } else if (strcmp(g_case, "state-save") == 0) {
-    // Default L3 saves once, including both parts, and the game continues.
+    // A saved R3 binding replaces the default counter and saves once per press.
+    char path[1300];
+    snprintf(path, sizeof path, "%s/settings.txt", g_files);
+    menu::Settings bindings;
+    bindings.trigger[3] = kTriggerQuickSave;
+    check(menu::save(path, bindings), "could not save the R3 binding");
     Args a;
     a.image = "states";
     a.frames = 60;
     start(a);
     check(fake::log_wait("first frame shown", 5000) != nullptr, "no first frame");
     usleep(100000);
-    thumb(0, true);
+    thumb(1, true);
     usleep(100000);
-    thumb(0, true);
-    thumb(0, false);
+    thumb(1, true);
+    thumb(1, false);
     const char* saved = fake::log_wait("state: saved: ", 5000);
     char want[1400];
     snprintf(want, sizeof want, "state: saved: %s/states/quick at frame ", g_files);
@@ -4711,12 +4797,13 @@ int main(int argc, char** argv) {
     state_picture::Picture p;
     check(state_picture::read(f, &p) && p.w == 480 && p.h == 288 && p.rgb[0] == 40 && p.rgb[1] == 80 &&
               p.rgb[2] == 120, "the slot has no picture of the top screen");
-    // The finger: on the row (the canvas is half the 640x480 panel), then again on the chosen one.
+    // Tap the row on the 640x480 panel, then tap it again to save.
     from = fake::log_count();
     menu();
     check(fake::log_wait("MENU opened", 2000, from) != nullptr, "the menu did not open again");
-    const menu::Canvas c{nullptr, 320, 240};
-    const float y = float(2 * (menu::kSaveState * menu::list_row(menu::State(), c) + 5));
+    const menu::Canvas c{nullptr, 640, 480};
+    const auto save = menu::list_rect(menu::State{}, c, menu::kSaveState);
+    const float y = float(save.y + save.h / 2);
     for (int i = 0; i < 2; ++i) {
       Java_dev_okarina_app_Input_touch(&g_env, nullptr, jboolean(1), 40.0f, y);
       Java_dev_okarina_app_Input_touch(&g_env, nullptr, jboolean(0), 0, 0);
@@ -4732,7 +4819,7 @@ int main(int argc, char** argv) {
     check(fake::log_wait("MENU confirm save slot1", 2000, from) &&
               !fake::log_wait("MENU closed", 100, from), "tap overwrote slot1 without asking");
     const auto yes = menu::confirm_button(c, 1);
-    Java_dev_okarina_app_Input_touch(&g_env, nullptr, jboolean(1), float(2 * yes.x + 4), float(2 * yes.y + 4));
+    Java_dev_okarina_app_Input_touch(&g_env, nullptr, jboolean(1), float(yes.x + 4), float(yes.y + 4));
     Java_dev_okarina_app_Input_touch(&g_env, nullptr, jboolean(0), 0, 0);
     check(fake::log_wait("state: saved: ", 5000, from) != nullptr, "confirmed tap did not save");
     check(state_picture::read(f, &p), "the replaced slot has no picture");
@@ -4774,7 +4861,7 @@ int main(int argc, char** argv) {
       char date[20], expected[20];
       struct tm tm;
       slot.date(date, sizeof date);
-      check(localtime_r(&st.st_mtime, &tm) && strftime(expected, sizeof expected, "%m-%d %H:%M", &tm) &&
+      check(localtime_r(&st.st_mtime, &tm) && strftime(expected, sizeof expected, "%Y-%m-%d %H:%M", &tm) &&
                 strcmp(date, expected) == 0, "menu date does not match the backup");
       slot.preview(root, 1, &p);
       check(preview ? p.w == 480 && p.h == 288 : p.empty(), "wrong backup picture");
@@ -4848,6 +4935,47 @@ int main(int argc, char** argv) {
     const char* line = fake::log_wait(fail ? "END FAIL:" : "END ok:", 0);
     check(line && strstr(line, fail ? "guest exit 3;" : "guest exit 5;"), "wrong process exit");
     check(fake::log_lines("FAIL the guest did not end") == 0, "guest timed out");
+  } else if (strncmp(g_case, "menu-save-quit", 14) == 0) {
+    const bool occupied = strcmp(g_case, "menu-save-quit-replace") == 0;
+    const bool refuse = strcmp(g_case, "menu-save-quit-refuse") == 0;
+    if (occupied) put_state("quick", 777);
+    Args a;
+    a.image = refuse ? "states-refuse" : occupied ? "states" : "states-behind";
+    a.frames = 100000;
+    start(a);
+    check(fake::log_wait("first frame shown", 5000), "no first frame");
+    menu_button();
+    tap_pad(0x40);  // Quit game
+    tap_pad(0x40);  // Save and quit (no standalone launcher in this build)
+    tap_pad(1);
+    if (occupied) {
+      check(fake::log_wait("MENU confirm save quick", 2000), "missing overwrite confirmation");
+      tap_pad(1);  // Cancel is selected.
+      check(!fake::log_lines("state: save of ") && running(), "cancel overwrote Quick or quit");
+      const int from = fake::log_count();
+      tap_pad(1);
+      check(fake::log_wait("MENU confirm save quick", 2000, from), "no second confirmation");
+      accept_state();
+    }
+    if (refuse) {
+      check(fake::log_wait("state: save refused:", 5000) && running() && !player_quit(),
+            "a rejected save ended the game");
+      quit_menu(fake::log_count());
+    } else {
+      if (!occupied) {
+        check(fake::log_wait("toast: Saving: quick", 3000), "no background save");
+        check(running() && !player_quit(), "exit before the writer finished");
+      }
+      check(fake::log_wait("state: saved: ", 5000), "Quick was not saved");
+      char path[1400];
+      snprintf(path, sizeof path, "%s/states/quick/fake.txt", g_files);
+      check(strncmp(slurp(path), "fake state ", 11) == 0 && !strstr(slurp(path), "fake state 777"),
+            "Quick was not updated");
+    }
+    check(fake::log_wait("END ok:", 5000), "menu exit failed");
+    for (int i = 0; i < 100 && running(); ++i) usleep(10000);
+    check(player_quit(), "successful exit did not close the player");
+    check(fake::log_lines("state: saved: ") == (refuse ? 0 : 1), "wrong number of saves");
   } else if (strcmp(g_case, "menu-quit") == 0) {
     Args a;
     a.image = "states";

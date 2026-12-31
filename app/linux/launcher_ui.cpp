@@ -37,6 +37,9 @@ struct Dialog {
   message::Selection selection{};
   message::Board board{};
   launcher::Rows rows{};
+  launcher::Selection transition{};
+  int options_language = -1;
+  int64_t last_status_ms = -1000;
   int last_selection = -1;
   int percent = -1;
   int last_percent = -1;
@@ -48,11 +51,13 @@ launcher::Home details(const kms::Panel* panels) {
   const char* version = getenv("OKARINA_VERSION");
   const char* region = getenv("OKARINA_REGION");
   const char* last_save = getenv("OKARINA_LAST_SAVE");
+  const char* free_space = getenv("OKARINA_FREE_SPACE");
   const char* autostart = getenv("OKARINA_AUTOSTART");
   const char* lang = getenv("OKARINA_LANGUAGE");
   const int language = lang && *lang >= '0' && *lang <= '4' ? *lang - '0' : 0;
   return {*model ? model : "BananaOS", version ? version : "", region ? region : "", language,
-          true, last_save ? last_save : "", !autostart || strcmp(autostart, "0") != 0};
+          true, last_save ? last_save : "", autostart && strcmp(autostart, "1") == 0,
+          free_space ? free_space : ""};
 }
 
 text::Rect paint(void* data, const text::Canvas& canvas, const char* label, bool top, int64_t elapsed) {
@@ -73,14 +78,20 @@ text::Rect paint(void* data, const text::Canvas& canvas, const char* label, bool
   const auto& menu = d.selection;
   const int selected = menu.count ? menu.index : -1;
   const int paused = menu.paused_at < 0 ? -1 : int(elapsed - menu.paused_at);
-  if (!top && selected >= 0 && selected == d.last_selection)
+  if (!top && selected >= 0 && selected == d.last_selection && !d.transition.moving())
     return launcher::animate_pointer(canvas, d.rows, selected, elapsed);
-  if (top && !d.home && menu.count && elapsed > 0) return {};
+  if (top && d.options_language >= 0) {
+    if (elapsed - d.last_status_ms < 1000) return {};
+    d.last_status_ms = elapsed;
+  } else if (top && !d.home && menu.count && elapsed > 0) {
+    return {};
+  }
   if (top && getenv("OKARINA_PREVIEW")) {
     launcher::preview(canvas, label, getenv("OKARINA_PREVIEW"));
     return {0, 0, canvas.width, canvas.height};
   }
-  const auto rows = launcher::draw(canvas, label, top, d.home, elapsed, paused, d.percent, selected);
+  const auto rows = launcher::draw(canvas, label, top, d.home, elapsed, paused, d.percent, selected,
+                                   d.options_language, top ? nullptr : &d.transition);
   if (!top) {
     d.rows = rows;
     const bool countdown = d.home && d.home->autostart && paused < launcher::kPauseMs;
@@ -209,9 +220,15 @@ int main(int argc, char** argv) {
   } else if (ok) {
     const auto home = details(panels);
     Dialog dialog{panels, argv[2], argv[3], *home.region && *home.version ? &home : nullptr};
+    if (const char* options = getenv("OKARINA_OPTIONS"); options && !strcmp(options, "1")) {
+      dialog.home = nullptr;
+      dialog.options_language = home.language;
+    }
     const bool automatic = dialog.home && home.autostart && !strcmp(argv[4], "auto");
     auto& menu = dialog.selection;
     menu.count = int(actions.size());
+    for (const auto& action : actions)
+      menu.adjustable.push_back(action == "language" || action == "game" || action == "autostart");
     if (!automatic) menu.paused_at = 0;
     if (const char* focus = getenv("OKARINA_FOCUS")) {
       auto item = std::find(actions.begin(), actions.end(), focus);
@@ -224,7 +241,9 @@ int main(int argc, char** argv) {
       message::wait_for_key(message::Selection::kKeys, automatic ? 2 : 600, "/dev/input", &key,
                             redraw, &dialog, &menu);
       message::board_close(device, &dialog.board);
-      if (key == message::Selection::kConfirm) puts(actions[menu.index].c_str());
+      if (key == message::Selection::kConfirm || key == message::Selection::kNext)
+        puts(actions[menu.index].c_str());
+      else if (key == message::Selection::kPrevious) printf("prev-%s\n", actions[menu.index].c_str());
       else if (key == message::Selection::kBack) puts("back");
       else if (!key && menu.paused_at < 0) puts("none");
       else puts("home");

@@ -76,6 +76,7 @@ done
 # turn it off; the developer build keeps the hard STOP, as every host tool does.
 MODE=
 [ "$TEMPLATE" -eq 1 ] && MODE=-DOOT3D_PLAYER_MODE=1
+[ "$LAUNCHER" -eq 1 ] && MODE="$MODE -DOOT3D_LAUNCHER=1"
 # Both guests publish the same draw stream. Only the arm64 app needs Vulkan.
 VK=tools/linux/vulkan
 for stage in vert frag; do

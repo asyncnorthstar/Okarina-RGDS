@@ -64,9 +64,6 @@ bool compositor_timing(ClockDisplay display, ClockSurface s, int64_t v[3]);
 // The next swap on s is shown no earlier than `t`.
 bool present_at(ClockDisplay display, ClockSurface s, int64_t t);
 
-// The render thread reads the battery charge for the menu, in percent or -1 if unavailable.
-int battery();
-
 }  // namespace platform
 
 namespace core {
@@ -117,6 +114,8 @@ struct Start {
   // Linux interactive runs only. The render thread shows the reason after
   // retiring scan-out, then passes nullptr to close the prompt before restart.
   bool (*quick_prompt)(const char* reason) = nullptr;
+  bool has_launcher = false;
+  int menu_language = 0;  // Launcher order: en, de, fr, es, it. Independent of the guest's language.
 };
 
 // The parts of a measured run's profile (Start::profile, 1 or 2) that Start::profile_off leaves
@@ -135,7 +134,7 @@ void end_older_run();
 // Starts a run on the windows the platform has attached; its number, or 0 when it is refused
 // (a string longer than its buffer: the windows are then released).
 uint64_t start(const Start& a);
-// R3: shows or hides the counter of new pictures a second (not in a measurement run).
+// The frame counter shortcut shows or hides the number of new pictures per second.
 void counter();
 // The in-game menu (menu.h), for the platform's input thread (input_core.cpp).
 // The menu key: opens the menu, or closes it when it is open. True when the menu is open after
@@ -163,6 +162,8 @@ const char* ended(uint64_t id);
 // Whether run `id` has ended because the player chose "Quit game" in the menu: the platform then
 // closes the game instead of showing how the run ended.
 bool player_quit(uint64_t id);
+// True only after a successful exit to the Okarina launcher.
+bool return_to_launcher(uint64_t id);
 // Android waits for both window surfaces to retire. Linux detaches when parked.
 void pause(uint64_t id);
 // The screens are back: on the present lock, once the run is found paused, attach(ctx) gives

@@ -209,6 +209,7 @@ core::Start start(const Options& o, char* source, size_t source_size) {
   a.gyro_sens = 100;
   a.gyro_invert = 0;
   a.shared_save = "", a.game_romfs = "", a.language = o.language;
+  number(getenv("OKARINA_LANGUAGE"), 0, 4, &a.menu_language);
   a.stop_frame = 0, a.pica_stop_frame = o.pica_stop_frame;
   source[0] = '\0';
   a.romfs = o.romfs, a.apk_romfs = "", a.source_dir = source;

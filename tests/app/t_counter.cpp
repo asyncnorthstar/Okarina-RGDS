@@ -1,4 +1,4 @@
-// Round 150 (ROADMAP item 110): R3's counter (app/jni/counter.h) on a synthetic display clock: the
+// The frame counter (app/jni/counter.h) on a synthetic display clock. The test uses the
 // present times of new pictures on a 60 Hz display (16.67 ms refreshes), as DisplayClock hands
 // them over. Prints "PASS counter" last, or "FAIL ..." lines and exits 1.
 //   rate     every second refresh for 3 s: 30 a second; every refresh: 60; intervals of 2 and 3

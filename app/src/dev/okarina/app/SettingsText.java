@@ -1,4 +1,4 @@
-// The settings screen's words (ROADMAP item 144 slice 4), English and German, without Android
+// The settings screen's words in English and German, without Android
 // classes so tests/app/SettingsTextTest.java checks them on the host. Where the builder window
 // has a word for the same setting (builder/oot3d_builder/gui.py: resolution, 4:3, aim by motion,
 // sensitivity, invert, frame counter and their help lines), the screen uses it; the rest is the
@@ -41,8 +41,8 @@ final class SettingsText {
             case "inv_both": return de ? "Beides" : "Both";
             case "counter": return de ? "Bildzähler" : "Frame counter";
             case "counter_help":
-                return de ? "Den Bildzähler von Anfang an zeigen. R3 schaltet ihn um."
-                          : "Show the frame counter from the start. R3 toggles it.";
+                return de ? "Den Bildzähler von Anfang an zeigen. Tastenbelegung unter Controls."
+                          : "Show the frame counter from the start. Change shortcuts in Controls.";
             case "language": return de ? "Sprache des Spiels" : "Game language";
             case "language_help":
                 return de ? "Wenn deine Version sie hat, sonst Englisch. Das Menü im Spiel kann sie ändern."
@@ -64,7 +64,7 @@ final class SettingsText {
             case "next_build":
                 return de ? "Änderungen gelten ab dem nächsten Bau des Spiels."
                           : "Changes take effect the next time the game is built.";
-            // A built game (ROADMAP item 155 step 5): the builder's values are the defaults.
+            // For a built game, the builder's values are the defaults.
             case "builder_defaults":
                 return de ? "Änderungen gelten ab dem nächsten Start des Spiels. Sie bleiben bei "
                             + "einem neuen Bau, außer der Builder ändert dieselbe Einstellung."

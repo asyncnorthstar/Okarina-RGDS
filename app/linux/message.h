@@ -24,8 +24,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <vector>
+
 #include "drm_ops.h"
 #include "kms.h"
+#include "pad_repeat.h"
 #include "text.h"
 
 namespace kms {
@@ -58,14 +61,20 @@ int show(kms::Device* device, const kms::Panel panels[2], const char* top, const
          size_t err_size);
 
 // Up/Down move the cursor and pause automatic start. SELECT only pauses.
+// Left/Right change a value once, and only on adjustable rows.
 // A confirms the selected row. B goes back from any row. Ordinary player
 // messages still wait for one of the keys in their mask.
 struct Selection {
   static constexpr uint32_t kConfirm = 1u << 0, kBack = 1u << 1;  // A and B in evdev::pad_bit.
+  static constexpr uint32_t kPrevious = 1u << 5, kNext = 1u << 4;
   static constexpr uint32_t kKeys = kConfirm | kBack;
   int count = 0, index = 0;
   int64_t paused_at = -1;
+  PadRepeat repeat{};
+  std::vector<bool> adjustable{};
   bool move(const input_event& event, int64_t elapsed);
+  bool tick(int64_t elapsed);
+  uint32_t change(const input_event& event) const;
 };
 
 // The callback receives milliseconds since the start of the wait.

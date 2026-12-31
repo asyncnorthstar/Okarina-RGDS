@@ -110,7 +110,7 @@ int main() {
   check(r.start(), "the reader starts");
 
   // The former combinations have no action. SELECT stays with the game.
-  input_triggers(kTriggerOff, kTriggerOff, kTriggerView);
+  input_triggers(kTriggerOff, kTriggerOff, kTriggerView, kTriggerCounter);
   send(j, EV_KEY, BTN_SELECT, 1);
   send(j, EV_KEY, BTN_THUMBL, 1);
   send(j, EV_KEY, BTN_THUMBR, 1);

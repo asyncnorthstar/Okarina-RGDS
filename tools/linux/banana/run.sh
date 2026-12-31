@@ -53,6 +53,7 @@ romfs=$(printf '%s\n' "$out" | sed -n 's/^romfs=//p')
 # play.sh pins the import on line two. Manual one-line options stay valid.
 extra=; pin=
 if [ -f "$here/next-run.txt" ]; then
+  unset OKARINA_HAS_LAUNCHER
   {
     IFS= read -r extra
     IFS= read -r pin

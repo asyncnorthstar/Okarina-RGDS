@@ -86,14 +86,15 @@ void input_place(int x, int y, int w, int h, int width);
 // settings (app.cpp: at the run's start and when the player changes it). The stick's next event
 // is mapped with it.
 void input_dead_zone(int percent);
+// The sole D-pad direction pressed in the menu, or -1. Read by the render thread.
+int input_menu_direction();
 
-// Stored in settings.txt. Keep existing numbers. D-pad shortcuts can only
-// hold a touch. L2, R2 and L3 also offer actions that fire once per press.
+// Shared by the four D-pad directions, triggers and stick clicks. Keep
+// existing numbers in settings.txt (menu.h translates the two older keys).
 enum Trigger : int {
   kTriggerOff, kTriggerSlot1, kTriggerSlot2, kTriggerOcarina, kTriggerView,
-  kTriggerQuickSave, kTriggerQuickLoad, kTriggerCounter, kTriggers
+  kTriggerQuickSave, kTriggerQuickLoad, kTriggerCounter, kTriggerIron, kTriggerHover, kTriggers
 };
-constexpr int kTouchChoices = kTriggerQuickSave;
 // Button centres in a 320x240 capture of the USA game, 2026-12-18.
 constexpr uint32_t trigger_xy(int what) {
   return what == kTriggerSlot1     ? 292u | 27u << 16
@@ -103,7 +104,9 @@ constexpr uint32_t trigger_xy(int what) {
                                    : 0u;
 }
 // The menu installs bindings at startup and on change. Held keys take the new choice on the next press.
-void input_triggers(int l2, int r2, int l3 = kTriggerOff, int up = kTriggerOff, int down = kTriggerOff);
+void input_triggers(int l2, int r2, int l3 = kTriggerOff, int r3 = kTriggerOff,
+                    int up = kTriggerOff, int down = kTriggerOff,
+                    int left = kTriggerOff, int right = kTriggerOff);
 
 // The platform's input events, each mapped and written into the boundary's input block
 // (input_core.cpp). All are called by one thread, the platform's input thread (Android's UI
@@ -111,7 +114,7 @@ void input_triggers(int l2, int r2, int l3 = kTriggerOff, int up = kTriggerOff, 
 namespace input {
 // The 3DS buttons held: PAD bits 0-11 ("PAD State"); bits above are dropped.
 void pad(uint32_t bits);
-// L3 (which 0) uses its binding. R3 (1) toggles the frame counter where present.
+// L3 (which 0) or R3 (1) pressed or released.
 void thumb(int which, bool down);
 // L2 (which 0) or R2 (1) pressed or released. A real finger always wins over a mapped touch.
 void trigger(int which, bool down);

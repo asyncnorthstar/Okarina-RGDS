@@ -51,7 +51,7 @@ def _parser() -> argparse.ArgumentParser:
     b.add_argument("--gyro-invert", choices=list(GYRO_INVERT), default=d.gyro_invert,
                    help="turn yaw, pitch or both the other way (default none)")
     b.add_argument("--counter", action=argparse.BooleanOptionalAction, default=d.counter,
-                   help="show the frame counter from the start (R3 toggles it; default off)")
+                   help="show the frame counter from the start (default off)")
     b.add_argument("--language", choices=list(LANGUAGES), default=d.language,
                    help="the game's language if the version has it, else English (default: the "
                         "device's; the in-game menu can change it)")

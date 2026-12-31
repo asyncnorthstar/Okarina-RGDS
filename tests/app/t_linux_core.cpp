@@ -16,7 +16,7 @@
 // flips held together; with each held in its own present (--flip 0) the bottom's refresh comes a
 // refresh after the top's hold and the pictures fall to three or more refreshes apart.
 // Every run queues as okarina-linux does (core::Start::pace 1, cli.cpp; t_linux_cli pins it).
-// With a seventh argument `every` 3 (falsify round 299): the game draws a new picture every third
+// With a seventh argument `every` 3, the game draws a new picture every third
 // guest VBlank and nothing for 20 frames once (a load pause): with pace 1 nine in ten intervals are
 // three refreshes, on time, none early but after a picture that missed its flip; the fixed spacing
 // (pace 0) shows a fifth of them early.
@@ -81,7 +81,7 @@ struct Flip {
 };
 std::vector<Flip> g_pending;  // the render thread's alone (the core's present lock)
 int g_bo = 1;
-std::atomic<int> releases{0}, menus{0};
+std::atomic<int> releases{0}, menus{0}, lower_only{0};
 int removed = 0, grabs = 0, counters = 0;
 
 int64_t mono() {
@@ -181,7 +181,7 @@ uint32_t game_texture(int i, uint32_t* rows, uint32_t* w, uint32_t* h) {
   return 1;
 }
 bool compose(int i, const Composition& c) {
-  if (compare && i && !c.overlay && !c.grab) {
+  if (compare && i && !c.overlay && !c.overlay_fade && !c.grab) {
     ++lower;
     if (lower_content() == 2) ++changed;
     if (c.shot) {
@@ -192,14 +192,26 @@ bool compose(int i, const Composition& c) {
   check(c.w == 640 && c.h == (i ? 480 : 384) && c.x == 0 && c.y == (i ? 0 : 48),
         "2x screen placed on the panel");
   check(c.filter == (i ? 0 : 1), "only the upper screen is reduced");
+  if (c.overlay_fade && !c.overlay)
+    check(sequence[i] && c.overlay_sequence == sequence[i], "resume reuses the uploaded menu");
   if (c.overlay) {
-    check(c.overlay_sequence > sequence[i], "repainted overlay has a new sequence");
+    static uint8_t fade[2];
+    const bool repaint = c.overlay_sequence > sequence[i];
+    check(repaint || (c.overlay_sequence == sequence[i] && c.overlay_fade < fade[i]),
+          "only a fade-in can reuse the previous upload");
+    fade[i] = c.overlay_fade;
     sequence[i] = c.overlay_sequence;
-    check(c.overlay_w == (i ? 320 : 640) && c.overlay_h == (i ? 240 : 480), "canvas size");
-    if (i) ++menus;
+    check(c.overlay_w == 640 && c.overlay_h == 480, "native menu canvas size");
+    if (i) {
+      // A minute change redraws both panels. Only the selection moves on its own.
+      static uint64_t last_top = 0;
+      if (repaint && sequence[0] == last_top) ++lower_only;
+      last_top = sequence[0];
+      ++menus;
+    }
   }
   if (c.grab) {
-    check(!c.overlay, "menu screenshot excludes the menu");
+    check(!c.overlay && !c.overlay_fade, "menu screenshot excludes the menu");
     memset(c.grab, 42, 640 * 480 * 4);
     ++grabs;
   }
@@ -407,9 +419,12 @@ int main(int argc, char** argv) {
   check(wait(releases, 2), "lid releases Vulkan images");
   core::resume(menu_id, linux_platform::attach, nullptr);
   check(wait(menus, 2), "repaint menu on resume");
+  for (int i = 0; i < menu::kSettings; ++i) core::menu_key(menu::kKeyDown);
+  core::menu_key(menu::kKeyAccept);
   for (int i = 0; i < menu::kScreenshot; ++i) core::menu_key(menu::kKeyDown);
   core::menu_key(menu::kKeyAccept);
   check(fake::log_wait("MENU screenshot ", 3000, from), "capture both panels");
+  core::menu_key(menu::kKeyBack);
   core::menu_key(menu::kKeyBack);
   const char* menu_end = fake::log_wait("END ", 5000, from);
   check(menu_end && strncmp(menu_end, "END ok", 6) == 0, "the menu run ended ok");
@@ -464,7 +479,9 @@ int main(int argc, char** argv) {
   write_part("renderer.bin", "fake renderer 32");
   a.state = "still";
   a.shot = 0;
-  a.frames = 77;
+  // The fake guest keeps its original deadlines during the held-key test.
+  // Leave enough frames after the hold to see the menu fade finish.
+  a.frames = timed ? 77 : 120;
   fake::screen_change_every(1000);
   const int restore_from = fake::log_count(), overlays = menus.load();
   const unsigned before = boss::lower;
@@ -477,6 +494,26 @@ int main(int argc, char** argv) {
   core::resume(restore, linux_platform::attach, nullptr);
   check(fake::log_wait("present bottom screen", 3000, resume_from), "replace the still panel");
   check(core::menu_toggle() && wait(menus, overlays + 1), "open menu after restore");
+  if (!timed) {
+    const int steps = lower_only.load();
+    core::menu_key(menu::kKeyDown);
+    check(wait(menus, overlays + 3) && wait(lower_only, steps + 1),
+          "one Down press repaints the selection without refreshing the top each time");
+    // Let a slow host finish the transition. A stationary selection must stop drawing.
+    bool idle = false;
+    for (int i = 0; i < 10 && !idle; ++i) {
+      const int drawn = lower_only.load();
+      sleep_to(mono() + menu::RowTransition::kDuration);
+      idle = lower_only.load() == drawn;
+    }
+    check(idle, "the menu stopped animating without another key");
+    // Down selected Save state. Slot changes do not animate the row, so
+    // the next repaints require more than the initial Right press.
+    const int first = menus.load();
+    input::pad(1u << 4);
+    check(wait(menus, first + 3), "holding Right browses slots without more input events");
+    input::pad(0);
+  }
   core::menu_key(menu::kKeyBack);
   result = fake::log_wait("END ", 5000, restore_from);
   check(result && strncmp(result, "END ok", 6) == 0, "the restored run ended ok");
@@ -546,13 +583,31 @@ int main(int argc, char** argv) {
     check(!core::stop(retry, &final) && final == RunResult::Success,
           "Home during recovered play succeeds");
 
+    a.has_launcher = true;
+    const int launcher_from = fake::log_count();
+    const auto launcher_run = start();
+    check(fake::log_wait("first frame shown", 5000, launcher_from) && core::menu_toggle(),
+          "open menu in a game started by the launcher");
+    core::menu_key(menu::kKeyUp);  // Quit game
+    core::menu_key(menu::kKeyUp);  // Back to launcher
+    core::menu_key(menu::kKeyAccept);
+    check(!core::return_to_launcher(launcher_run), "opening the prompt does not request a return");
+    core::menu_key(menu::kKeyRight);
+    core::menu_key(menu::kKeyAccept);
+    check(await_result(launcher_run) == RunResult::Success && core::return_to_launcher(launcher_run) &&
+              !core::player_quit(launcher_run) && !prompt,
+          "confirmed return succeeds without Quit or Quick recovery");
+    check(!core::stop(launcher_run, &final) && final == RunResult::Success, "clean return to launcher");
+
     const int menu_from = fake::log_count();
     const auto menu_run = start();
     check(fake::log_wait("first frame shown", 5000, menu_from) && core::menu_toggle(), "open quit menu");
     core::menu_key(menu::kKeyUp);  // wrap from Resume to Quit game
     core::menu_key(menu::kKeyAccept);
+    core::menu_key(menu::kKeyRight);
     core::menu_key(menu::kKeyAccept);
-    check(await_result(menu_run) == RunResult::Success && core::player_quit(menu_run),
+    check(await_result(menu_run) == RunResult::Success && core::player_quit(menu_run) &&
+              !core::return_to_launcher(menu_run) && !core::return_to_launcher(launcher_run),
           "confirmed menu exit succeeds without Quick");
     check(!core::stop(menu_run, &final) && final == RunResult::Success, "clean menu exit");
   }

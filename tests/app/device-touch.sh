@@ -15,10 +15,13 @@ cat >"$d/exports" <<'MAP'
 { global: Java_dev_okarina_app_Input_touch; Java_dev_okarina_app_Input_cancelTouch;
           Java_dev_okarina_app_TouchTest_*; local: *; };
 MAP
+sh tools/launcher-fonts.sh "$d"
 "$bin/aarch64-linux-android34-clang++" -std=c++20 -O1 -shared -fPIC -ffunction-sections -fdata-sections \
   -Wl,--gc-sections,--version-script="$d/exports",--no-undefined -fno-exceptions -fno-rtti \
-  -Iapp/jni -Iruntime/pica -Iruntime/pica/replay -Iromtool/src -DROMTOOL_NO_MAIN \
-  -o "$d/probe.so" tests/app/device_touch.cpp app/jni/input.cpp app/jni/input_core.cpp app/linux/text.cpp -static-libstdc++
+  -Iapp/jni -Iruntime/pica -Iruntime/pica/replay -Iromtool/src -Itools/linux/vulkan -I"$d" \
+  -DROMTOOL_NO_MAIN -DBOSS_GAME -DBOSS_REPLAY -DPLUS_VULKAN \
+  -o "$d/probe.so" tests/app/device_touch.cpp app/jni/input.cpp app/jni/input_core.cpp \
+  app/linux/text.cpp app/linux/launcher.cpp -static-libstdc++
 dir=$("$adb" shell mktemp -d /data/local/tmp/okarina-touch.XXXXXX)
 trap '"$adb" shell "rm -f $dir/classes.dex $dir/probe.so && rmdir $dir"' EXIT
 "$adb" push "$d/classes.dex" "$d/probe.so" "$dir/"

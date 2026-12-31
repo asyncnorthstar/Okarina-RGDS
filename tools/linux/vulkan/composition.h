@@ -17,6 +17,9 @@ typedef struct {
   bool wait;
   uint64_t *acquire_ns; // Optional time until the display slot can be reused.
   bool average; // The guest requests a 2x1 box average before panel filtering.
+  // Extra transparency, 0 leaves the canvas unchanged. With no CPU
+  // canvas, a nonzero fade reuses the matching uploaded menu texture.
+  uint8_t overlay_fade;
 } PanelComposition;
 
 #ifdef __cplusplus

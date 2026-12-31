@@ -192,7 +192,6 @@ int main(int argc, char** argv) {
   }
   if (o.progress) {
     const char* region = getenv("OKARINA_REGION");
-    const char* language = getenv("OKARINA_LANGUAGE");
     if (!region || (strcmp(region, "USA") && strcmp(region, "EUR") && strcmp(region, "JPN"))) return 2;
     const std::string files(o.files);
     auto compatible = [&](const std::string& slot) {
@@ -208,7 +207,7 @@ int main(int argc, char** argv) {
     };
     progress::Transfer job{{files, "save"}, {}, !strcmp(region, "USA") ? "USA Rev 1" : region,
                            compatible, [&] { return progress::directory(files); }};
-    const progress::Menu menu{job, language ? atoi(language) : 0, false, true, ""};
+    const progress::Menu menu{job, a.menu_language, false, true, ""};
     puts(menu.page(o.progress).c_str());
     return 0;
   }
@@ -275,6 +274,8 @@ int main(int argc, char** argv) {
   linux_platform::open(kms::ops(g_device), panels, o.flip);
   audio::configure(pcm::alsa(), o.audio_device,
                    (unsigned long)o.audio_buffer_ms * audio::kRate / 1000);
+  const char* launcher = getenv("OKARINA_HAS_LAUNCHER");
+  a.has_launcher = o.interactive() && launcher && !strcmp(launcher, "1");
   if (o.interactive() && reader.quick_controls()) a.quick_prompt = quick_prompt;
   const uint64_t id = core::start(a);
   if (id == 0) {
@@ -325,6 +326,7 @@ int main(int argc, char** argv) {
   const char* end = core::ended(id);
   char line[800];
   snprintf(line, sizeof line, "%s", end != nullptr ? end : "");
+  const bool reopen = a.has_launcher && core::return_to_launcher(id);
   core::RunResult result;
   const char* warning = core::stop(id, &result);
 #ifdef PLAY_PREPARE
@@ -344,5 +346,8 @@ int main(int argc, char** argv) {
   log_ring::flush();  // room for the closing line, whatever the run left in the ring
   if (line[0] != '\0') LOG("okarina-linux: %s", line);
   kms::device_close(g_device);
-  return cli::exit_code(result, warning);
+  // Only Okarina.sh handles this status, after the player releases both panels.
+  const int status = cli::exit_code(result, warning);
+  if (reopen && status == 0 && !by_home && !g_signal.load()) return 42;
+  return status;
 }

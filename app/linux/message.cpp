@@ -66,7 +66,13 @@ uint32_t answer(int role, const struct input_event& e, uint32_t pad, uint32_t ma
 
 bool Selection::move(const input_event& event, int64_t elapsed) {
   int step = 0;
-  if (event.type == EV_KEY && event.value == 1) {
+  if (event.type == EV_SYN && event.code == SYN_DROPPED) repeat = {};
+  if (event.type == EV_KEY) {
+    if (event.value == 0 && ((event.code == BTN_DPAD_UP && repeat.key == -1) ||
+                             (event.code == BTN_DPAD_DOWN && repeat.key == 1)))
+      repeat = {};
+    if (event.value != 1) return false;
+    repeat = {};
     if (event.code == BTN_SELECT && count && paused_at < 0) {
       paused_at = elapsed;
       return true;
@@ -75,11 +81,35 @@ bool Selection::move(const input_event& event, int64_t elapsed) {
     if (event.code == BTN_DPAD_DOWN) step = 1;
   } else if (event.type == EV_ABS && event.code == ABS_HAT0Y) {
     step = (event.value > 0) - (event.value < 0);
+    repeat = {};
+  } else if (event.type == EV_ABS && event.code == ABS_HAT0X && event.value) {
+    repeat = {};
   }
   if (!step || !count) return false;
   if (paused_at < 0) paused_at = elapsed;
   index = (index + step + count) % count;
+  // Like Android, skip holds on short lists and confirmation dialogs.
+  if (count > 4) repeat.press(step, elapsed);
   return true;
+}
+
+bool Selection::tick(int64_t elapsed) {
+  if (!repeat.due(elapsed)) return false;
+  index = (index + repeat.key + count) % count;
+  return true;
+}
+
+uint32_t Selection::change(const input_event& event) const {
+  if (size_t(index) >= adjustable.size() || !adjustable[index]) return 0;
+  if (event.type == EV_KEY && event.value == 1) {
+    if (event.code == BTN_DPAD_LEFT) return kPrevious;
+    if (event.code == BTN_DPAD_RIGHT) return kNext;
+  }
+  if (event.type == EV_ABS && event.code == ABS_HAT0X) {
+    if (event.value < 0) return kPrevious;
+    if (event.value > 0) return kNext;
+  }
+  return 0;
 }
 
 void keys_text(uint32_t mask, char* out, size_t out_size) {

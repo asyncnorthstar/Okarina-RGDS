@@ -102,7 +102,8 @@ extern "C" JNIEXPORT void JNICALL Java_dev_okarina_app_Launcher_paint(
     JNIEnv* env, jclass, jobject bitmap, jboolean top, jstring label, jobjectArray guide,
     jobjectArray home, jint language, jboolean card, jboolean autostart,
     jint paused, jint percent, jint selected, jboolean game_check, jboolean installing,
-    jint phase, jint done, jint total, jlong elapsed, jint finish, jintArray rows, jstring picture) {
+    jint phase, jint done, jint total, jlong elapsed, jint finish, jintArray rows, jstring picture,
+    jboolean options) {
   AndroidBitmapInfo info{};
   void* pixels = nullptr;
   if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS ||
@@ -119,8 +120,13 @@ extern "C" JNIEXPORT void JNICALL Java_dev_okarina_app_Launcher_paint(
     const bool startup = game_check || installing || phase >= 0;
     const bool settled = !startup && !top && selected >= 0 &&
                          (!home || !autostart || paused >= launcher::kPauseMs);
-    jint previous[4] = {};
-    if (settled) env->GetIntArrayRegion(rows, 0, 4, previous);
+    jint previous[7] = {};
+    launcher::Selection transition;
+    if (!startup && !top) {
+      env->GetIntArrayRegion(rows, 0, 7, previous);
+      if (previous[1] > 0)
+        transition = {previous[4], previous[5], uint32_t(previous[6])};
+    }
     if (startup) {
       using launcher::Step;
       const auto step = game_check ? Step::Game : installing ? Step::Install
@@ -132,8 +138,8 @@ extern "C" JNIEXPORT void JNICALL Java_dev_okarina_app_Launcher_paint(
                                   {language}, step);
       } else if (game_check || installing) {
         const auto layout = launcher::import_progress(canvas, step, percent, elapsed, {language}, s);
-        const jint values[] = {layout.y, layout.height, layout.left, -1};
-        env->SetIntArrayRegion(rows, 0, 4, values);
+        const jint values[] = {layout.y, layout.height, layout.left, -1, -1, -1, 0};
+        env->SetIntArrayRegion(rows, 0, 7, values);
       } else {
         const auto stage = phase == 1 ? text::Stage::Shaders : phase == 2 ? text::Stage::Pipelines
                          : phase == 3 ? text::Stage::Links : text::Stage::Materials;
@@ -151,18 +157,19 @@ extern "C" JNIEXPORT void JNICALL Java_dev_okarina_app_Launcher_paint(
       if (read_strings(env, guide, fields))
         launcher::guide(canvas, s, fields[0].c_str(), fields[1].c_str(), fields[2].c_str(),
                         fields[3].c_str());
-    } else if (settled && previous[1] > 0 && previous[3] == selected) {
+    } else if (settled && previous[1] > 0 && previous[3] == selected && !transition.moving()) {
       area = launcher::animate_pointer(canvas, {previous[0], previous[1], previous[2]}, selected, elapsed);
     } else {
-      std::string fields[4];
+      std::string fields[5];
       if (!home || read_strings(env, home, fields)) {
         const launcher::Home details{fields[0].c_str(), fields[1].c_str(), fields[2].c_str(),
-                                     language, bool(card), fields[3].c_str(), bool(autostart)};
+                                     language, bool(card), fields[3].c_str(), bool(autostart), fields[4].c_str()};
         const auto layout = launcher::draw(canvas, s, top, home ? &details : nullptr, elapsed, paused,
-                                           percent, selected);
+                                           percent, selected, options ? language : -1, &transition);
         if (!top) {
-          const jint values[] = {layout.y, layout.height, layout.left, settled ? selected : -1};
-          env->SetIntArrayRegion(rows, 0, 4, values);
+          const jint values[] = {layout.y, layout.height, layout.left, settled ? selected : -1,
+                                 transition.row, transition.previous, jint(transition.start_ms)};
+          env->SetIntArrayRegion(rows, 0, 7, values);
         }
       }
     }

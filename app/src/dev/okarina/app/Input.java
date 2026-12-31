@@ -50,8 +50,8 @@ final class Input {
     // hat axes HAT_X/HAT_Y). A LAYOUT CHOICE, for the owner to check (H5): each face button goes to
     // the 3DS button of the same name - KEYCODE_BUTTON_A is 3DS A, B is B, X is X, Y is Y - which
     // is right if the buttons labelled A/B/X/Y on the RG DS send those codes, as their names say.
-    // L2, R2 and L3 use the in-game Controls settings. R3 toggles the counter
-    // on devices with a right stick. The left stick axes drive the circle pad.
+    // L2, R2, L3 and R3 use the in-game Controls settings.
+    // The left stick axes drive the circle pad.
     static int bit(int keyCode) {
         switch (keyCode) {
             case KeyEvent.KEYCODE_BUTTON_A: return A;

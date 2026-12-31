@@ -438,9 +438,10 @@ static void draw_panel(DisplayPanel *p, DisplayTarget *t, int slot, VkDescriptor
     }
     vkCmdClearAttachments(t->cmd, 1, &gold, c->rect_count, digits);
   }
+  // Bits 8 to 15 of the mode carry extra transparency for the overlay.
   if (menu)
     blit_panel(t->cmd, &display.blit, display.overlay, p->overlay, pass.renderArea, pass.renderArea,
-               c->overlay_w, c->overlay_h, 3);
+               c->overlay_w, c->overlay_h, 3 | (c->overlay_fade << 8));
   vkCmdEndRenderPass(t->cmd);
 }
 
@@ -502,6 +503,10 @@ bool compose_screen(int index, int slot, int visible_width, const PanelCompositi
                                      .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
   CHECK(vkBeginCommandBuffer(t->cmd, &begin));
   upload_canvas(index, t, c);
+  // While resuming, the host has already released its canvases. A surface
+  // replacement can discard the cached texture before the fade ends.
+  const bool menu = c->overlay || (c->overlay_fade && p->canvas.image && p->sequence == c->overlay_sequence &&
+      p->extent.width == (uint32_t)c->overlay_w && p->extent.height == (uint32_t)c->overlay_h);
   acquire_image(t);
   VkDescriptorSet source = p->source[slot][c->filter == 2];
   int height = PanelHeight(index);
@@ -542,12 +547,12 @@ bool compose_screen(int index, int slot, int visible_width, const PanelCompositi
                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0,
                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
     capture = &scratch;
-    draw_panel(p, t, slot, source, visible_width, height, c, c->overlay != NULL);
+    draw_panel(p, t, slot, source, visible_width, height, c, menu);
   }
-  draw_panel(p, capture, slot, source, visible_width, height, c, c->overlay && !c->grab);
+  draw_panel(p, capture, slot, source, visible_width, height, c, menu && !c->grab);
   if (c->grab) {
     capture_panel(p, capture, buffer, 0);
-    if (c->overlay && (capture == t || c->shot))
+    if (menu && (capture == t || c->shot))
       draw_panel(p, capture, slot, source, visible_width, height, c, true);
   }
   if (c->shot) capture_panel(p, capture, buffer, c->grab ? bytes : 0);
