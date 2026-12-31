@@ -20,6 +20,9 @@ st() {  # <output file> <STATE_DIR> <script> <args...>
 
 case $2 in
   services)
+    if [ -x "$BUILD/pica-live" ] && [ -x "$BUILD/pica-replay" ] && [ -e "$FIX/guest/f_boundary_draw.elf" ]; then
+      st "$FIX/state-frames.txt" "$FIX/state-frames" tests/guest/state_frames.sh "$FIX/guest/guest" "$FIX/guest" "$BUILD"
+    fi
     st "$FIX/state-services.txt" "$FIX/state-services" tests/guest/state_services.sh "$FIX/guest/guest" "$FIX/guest"
     st "$FIX/state.txt" "$FIX/state-test" tests/guest/state.sh "$FIX/guest/guest" 1 "$FIX/guest"
     st "$FIX/state-hostile.txt" "$FIX/state-hostile" tests/guest/state_hostile.sh "$FIX/guest/guest" "$FIX/guest"
@@ -34,7 +37,6 @@ case $2 in
   syscalls)
     st "$FIX/save-kill-syscalls.txt" "$FIX/save-kill-syscalls" tests/guest/save_kill_syscalls.sh "$FIX/guest/guest" "$FIX/guest"
     if [ -x "$BUILD/pica-live" ] && [ -x "$BUILD/pica-replay" ] && [ -e "$FIX/guest/f_boundary_draw.elf" ]; then
-      st "$FIX/state-frames.txt" "$FIX/state-frames" tests/guest/state_frames.sh "$FIX/guest/guest" "$FIX/guest" "$BUILD"
       st "$FIX/state-behind.txt" "$FIX/state-behind" tests/guest/state_behind.sh "$FIX/guest/guest" "$FIX/guest" "$BUILD"
     fi
     st "$FIX/save-kill.txt" "$FIX/save-kill" tests/guest/save_kill.sh "$FIX/guest/guest" "$FIX/guest"

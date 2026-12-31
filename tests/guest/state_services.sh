@@ -5,14 +5,14 @@
 # does the same for the kernel's side; this one runs the programs as tests/guest/run-one.sh
 # does (--romfs, a --save-dir made by save_dir, an f_ program's --frames and input script).
 #
-# For each program and each frame k from 1 (every frame up to 12, then every STEP-th) until a
-# run reaches no frame k:
+# The uninterrupted run supplies the frame count (--gx-hash 1). Require a split at every
+# frame through 12 and every STEP-th frame after that:
 #   uninterrupted run (its own save dir)    -> its lines after "guest: enter"   (the body)
 #   --state-save-at k <dir> (its own)       -> the same log plus one "guest: STATE saved" line
 #   --state-load <dir> with a fresh, empty --save-dir: the state brings the save files
 # The saving run without its STATE line must be the uninterrupted log, and its lines before the
 # STATE line followed by the loaded run's lines after "guest: STATE loaded" must be the body.
-# A mixer program's --audio-out after the load must be the end of the uninterrupted run's.
+# A mixer's loaded WAV must contain every sample after the saved DSP block count.
 # Every program must give at least one split, and the save directory the loaded run leaves must
 # hold the files the uninterrupted run's holds, byte for byte.
 # Usage: sh tests/guest/state_services.sh [guest-binary] [fixture-dir] [programs...]
@@ -25,6 +25,9 @@ FX=${2:-build/fixtures/guest}
 [ $# -ge 2 ] && shift 2 || set --
 T=${STATE_DIR:-build/state-services}
 STEP=${STEP:-5}
+case $STEP in
+  0*|*[!0-9]*|??????????*) echo "FAIL: STEP must be an integer from 1 to 999999999"; exit 1 ;;
+esac
 rm -rf "$T"
 mkdir -p "$T"
 FIX=$T
@@ -33,7 +36,47 @@ PROGRAMS=${*:-f_poll_yield f_apt_notify f_apt_home_held f_apt_notify_closed f_hi
 fail=0
 splits=0
 after() { sed -n "/$2/,\$p" "$1" | tail -n +2; }
-upto() { sed -n "/$2/q;p" "$1"; }
+upto() { sed "/$2/,\$d" "$1"; }
+# Mixer programs exit themselves. The WAV gives the final block count and the
+# saved scheduler gives the split, independent of how many bytes the load wrote.
+audio_same() {
+  python3 - "$@" <<'EOF'
+from pathlib import Path
+import struct, sys
+
+# ipc_dsp.cpp dsp_audio_out_set: each block has 160 signed 16-bit stereo samples.
+block_bytes = 160 * 2 * 2
+
+def pcm(path):
+    data = Path(path).read_bytes()
+    size = len(data) - 44
+    if size <= 0 or size % block_bytes:
+        sys.exit(f'{path}: incomplete DSP blocks ({size} bytes)')
+    header = struct.pack('<4sI8sIHHIIHH4sI', b'RIFF', size + 36, b'WAVEfmt ', 16,
+                         1, 2, 32728, 32728 * 4, 4, 16, b'data', size)
+    if data[:44] != header:
+        sys.exit(f'{path}: invalid WAV header')
+    return data[44:]
+
+def saved_blocks(path):
+    with open(path, 'rb') as f:
+        f.seek(24)
+        while header := f.read(8):
+            kind, size = struct.unpack('<II', header)
+            if kind == 7 and size == 64:  # StateSched.audio_frames in runtime/hle/state.h
+                return struct.unpack('<44xI16x', f.read(size))[0]
+            f.seek(size, 1)
+    sys.exit(f'{path}: missing SCHED record')
+
+full, state, loaded = sys.argv[1:]
+expected = pcm(full)[saved_blocks(state) * block_bytes:]
+actual = pcm(loaded)
+if len(actual) != len(expected):
+    sys.exit(f'{loaded}: {len(actual)} bytes of sound, expected {len(expected)}')
+if actual != expected:
+    sys.exit(f'{loaded}: samples after the load differ')
+EOF
+}
 for p in $PROGRAMS; do
   src=tests/guest/$p.c
   img=$FX/$p.elf
@@ -44,26 +87,24 @@ for p in $PROGRAMS; do
   [ -n "$n" ] && set -- "$@" --frames "$n"
   [ -e "tests/guest/$p.input" ] && set -- "$@" --input-script "tests/guest/$p.input"
   want=0; [ -n "$n" ] && want=4
-  # A mixer program also writes its sound (--audio-out, which changes no line): the loaded run's
-  # samples must be the last samples of the uninterrupted run's, as many as it made.
   wav=; case $p in t_dsp_mix_*) wav=1 ;; esac
   sh tools/run-guest.sh "$img" 30 "$G" "$@" --save-dir "$(save_dir "$p.full" "$src")" ${wav:+--audio-out "$T/$p.full.wav"} >"$T/$p.full" 2>&1
   rc=$?
-  if [ "$rc" -ne "$want" ] || ! grep -aq '^debug: PASS' "$T/$p.full"; then
+  # hid_input_frame prints one GX line per VBlank pair, including the last pair.
+  end=$(awk '/^guest: gx frame / { if ($4 != ++count) bad=1 }
+             END { if (!bad && count) print count }' "$T/$p.full")
+  if [ "$rc" -ne "$want" ] || [ -z "$end" ] || [ "${n:-$end}" != "$end" ] ||
+     ! grep -aqx "debug: PASS ${p#?_}" "$T/$p.full" || grep -aqE '^debug: FAIL|^guest: (FAIL|STOP)' "$T/$p.full"; then
     echo "FAIL: $p uninterrupted (exit $rc)"; grep -av '^svc ' "$T/$p.full" | tail -n 3; fail=1; continue
   fi
   after "$T/$p.full" '^guest: enter ' >"$T/$p.body"
   k=1
-  mine=0
-  while :; do
+  while [ "$k" -le "$end" ]; do
     st=$T/$p.$k.state
     sh tools/run-guest.sh "$img" 30 "$G" "$@" --save-dir "$(save_dir "$p.$k.s" "$src")" --state-save-at "$k" "$st" >"$T/$p.$k.save" 2>&1
     rc=$?
-    if ! grep -aq '^guest: STATE' "$T/$p.$k.save"; then
-      break   # the program ended before frame k
-    fi
     grep -av '^guest: STATE saved at frame ' "$T/$p.$k.save" >"$T/$p.$k.rest"
-    if [ "$rc" -ne "$want" ] || ! grep -aq "^guest: STATE saved at frame $k " "$T/$p.$k.save" ||
+    if [ "$rc" -ne "$want" ] || [ ! -s "$st/guest.bin" ] || ! grep -aq "^guest: STATE saved at frame $k " "$T/$p.$k.save" ||
        ! cmp -s "$T/$p.full" "$T/$p.$k.rest"; then
       echo "FAIL: $p save at frame $k (exit $rc) changed the run or wrote no state"
       grep -a '^guest: STATE\|^guest: STOP' "$T/$p.$k.save"; diff "$T/$p.full" "$T/$p.$k.rest" | head -n 5
@@ -72,21 +113,15 @@ for p in $PROGRAMS; do
     mkdir -p "$T/$p.$k.l"
     sh tools/run-guest.sh "$img" 30 "$G" "$@" --save-dir "$T/$p.$k.l" ${wav:+--audio-out "$T/$p.$k.wav"} --state-load "$st" >"$T/$p.$k.load" 2>&1
     rc=$?
-    sound=ok
-    if [ -n "$wav" ] && ! python3 -c "
-import sys
-a=open(sys.argv[1],'rb').read()[44:]; b=open(sys.argv[2],'rb').read()[44:]
-sys.exit(0 if 0 < len(b) <= len(a) and a[len(a)-len(b):] == b else 1)" "$T/$p.full.wav" "$T/$p.$k.wav" 2>/dev/null; then
-      sound=differs
-    fi
     { after "$T/$p.$k.save" '^guest: enter ' | upto - '^guest: STATE saved'; after "$T/$p.$k.load" '^guest: STATE loaded'; } >"$T/$p.$k.split"
-    if [ "$rc" -ne "$want" ] || ! cmp -s "$T/$p.body" "$T/$p.$k.split"; then
+    if [ "$rc" -ne "$want" ] || ! grep -aq "^guest: STATE loaded from .*: frame $k," "$T/$p.$k.load" ||
+       ! cmp -s "$T/$p.body" "$T/$p.$k.split"; then
       echo "FAIL: $p split at frame $k (load exit $rc):"
       diff "$T/$p.body" "$T/$p.$k.split" | head -n 10
       grep -a '^guest: STOP\|^guest: FAIL' "$T/$p.$k.load"
       fail=1
-    elif [ "$sound" != ok ]; then
-      echo "FAIL: $p split at frame $k: the loaded run's sound is not the end of the uninterrupted run's"
+    elif [ -n "$wav" ] && ! audio_same "$T/$p.full.wav" "$st/guest.bin" "$T/$p.$k.wav"; then
+      echo "FAIL: $p split at frame $k: the restored audio differs"
       fail=1
     elif ! diff -r "$T/save/$p.full" "$T/$p.$k.l" >/dev/null 2>&1 &&
          ! { [ ! -d "$T/save/$p.full/savedata" ] && [ -z "$(ls -A "$T/$p.$k.l")" ]; }; then
@@ -94,11 +129,10 @@ sys.exit(0 if 0 < len(b) <= len(a) and a[len(a)-len(b):] == b else 1)" "$T/$p.fu
       diff -r "$T/save/$p.full" "$T/$p.$k.l" | head -n 5
       fail=1
     else
-      splits=$((splits + 1)); mine=$((mine + 1))
+      splits=$((splits + 1))
     fi
     if [ "$k" -lt 12 ]; then k=$((k + 1)); else k=$((k + STEP)); fi
   done
-  [ "$mine" -gt 0 ] || { echo "FAIL: $p gave no split (first save: $(grep -a '^guest: STATE' "$T/$p.1.save"))"; fail=1; }
   # A state of format 3 (HID's record cut to its first 88 bytes, before the gyroscope's fields)
   # loads with the gyroscope enabled, nothing written to the ring yet and nothing carried
   # (runtime/hle/state.cpp): it runs on as the same state of format 4 with those fields set so
@@ -120,6 +154,10 @@ for v in (3, 4): open(sys.argv[2]+'.v%d.state/guest.bin'%v,'wb').write(conv(v))"
     for v in 3 4; do
       mkdir -p "$T/$p.v$v.l"
       sh tools/run-guest.sh "$img" 30 "$G" "$@" --save-dir "$T/$p.v$v.l" --state-load "$T/$p.v$v.state" >"$T/$p.v$v.load" 2>&1
+      rc=$?
+      if [ "$rc" -ne "$want" ] || ! grep -aqx 'debug: PASS hid_gyro_state' "$T/$p.v$v.load"; then
+        echo "FAIL: $p format $v load (exit $rc)"; fail=1
+      fi
       after "$T/$p.v$v.load" '^guest: STATE loaded' | grep -a '^debug: ' >"$T/$p.v$v.lines"
     done
     moved=$(grep -a '^debug: gyro ' "$T/$p.v3.lines" | cut -d' ' -f3 | sort -u | wc -l)

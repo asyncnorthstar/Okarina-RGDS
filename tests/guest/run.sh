@@ -29,6 +29,12 @@ if [ -x "$GUEST_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ] &&
     else
       echo "FAIL: guest fixture subsets"; tail -n 8 "$FIX/guest-build.txt"; fail=1
     fi
+    if python3 tests/guest/guest-services-check.py "$FIX/guest/guest" "$FIX/guest" "$FIX" >"$FIX/services-check.log" 2>&1 &&
+       [ "$(tail -n 1 "$FIX/services-check.log")" = "GUEST-SERVICES CHECK: PASS" ]; then
+      echo "ok:   the service comparison rejects missing splits and truncated audio"
+    else
+      echo "FAIL: guest service comparison"; cat "$FIX/services-check.log"; fail=1
+    fi
     # The savestate scripts (section "savestates" below) work only in their own STATE_DIR and only
     # read $FIX/guest, which no check of this area writes after the build above. They run here as
     # two background chains, each one script after the other, beside the checks in between, and
@@ -476,6 +482,14 @@ if [ -x "$GUEST_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ] &&
     export FIX ROMFS
     xargs -P "${GUEST_JOBS:-$(nproc)}" -n 1 sh tests/guest/run-one.sh <"$FIX/guest-jobs.txt" ||
       { echo "FAIL: tests/guest/run-one.sh failed for a program"; fail=1; }
+    # Publish only finished 32-bit runs of the common USA cases. guest64 can
+    # already be running, so never expose a partial set or wait for the other area.
+    if [ -n "${GUEST_FIXTURE_ROOT:-}" ]; then
+      refs=$(mktemp -d "$GUEST_FIXTURE_ROOT/native.XXXXXX")
+      cp "$FIX/guest/guest" "$FIX"/guest-[tsf]_*.txt "$FIX"/guest-[tsf]_*.rc "$refs/"
+      printf '%s\n' "$FIX/" >"$refs/root"
+      mv "$refs" "$GUEST_FIXTURE_ROOT/native"
+    fi
     # The C tests (tests/guest/guest_test.h). Adding tests/guest/t_<name>.c is all it takes:
     # it must end with PASS("<name>"), print no FAIL and reach no STOP.
     for src in tests/guest/t_*.c; do
@@ -562,14 +576,16 @@ sys.exit(0 if d == bytes(want) else 1)' "$FIX/save/t_fs_save_write/savedata/new.
       fi
     done
     # ...and the programs that must fail, so that a CHECK which cannot fail is noticed.
+    . tests/guest/verdict.sh
     for src in tests/guest/x_*.c; do
       [ -e "$src" ] || continue
       tname=$(basename "$src" .c)
-      if [ -e "$FIX/guest-$tname.rc" ] && grep -q "^debug: FAIL $tname.c:" "$FIX/guest-$tname.txt" &&
-         ! grep -q '^debug: PASS' "$FIX/guest-$tname.txt"; then
+      grc=$(cat "$FIX/guest-$tname.rc" 2>/dev/null || echo missing)
+      if assertion_failed "$tname" "$grc" "$FIX/guest-$tname.txt" &&
+         ! assertion_failed "$tname" 137 "$FIX/guest-$tname.txt"; then
         echo "ok:   guest program $tname fails as it must"
       else
-        echo "FAIL: $tname did not report a failure:"; tail -5 "$FIX/guest-$tname.txt"; fail=1
+        echo "FAIL: $tname did not report the expected assertion (exit $grc):"; tail -5 "$FIX/guest-$tname.txt"; fail=1
       fi
     done
     # c_<name>.c: a program that writes memory the game may only read (VRAM, ledger A76; HID's

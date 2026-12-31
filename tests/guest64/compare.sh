@@ -1,11 +1,12 @@
 #!/bin/sh
 # Compare a synthetic program on both guests. Matching errors do not prove that
 # the program reached its check. Require the outcome declared by tests/guest.
-# Usage: sh tests/guest64/compare.sh <name> <fixture dir> <32-bit guest> <64-bit guest> <work dir>
+# Usage: sh tests/guest64/compare.sh <name> <fixture dir> <32-bit guest> <64-bit guest> <work dir> [shared 32-bit logs]
 # Prints "SAME <name> <exit>" or "DIFF <name> ...".
 set -eu
 . tests/guest/save_dir.sh
 t=$1 fx=$2 g32=$3 g64=$4 w=$5/$1
+refs=${6:-}
 src=tests/guest/$t.c
 fail() { echo "DIFF $t: $*"; exit 0; }  # run.sh counts the verdicts after xargs
 rm -rf "$w"
@@ -14,6 +15,12 @@ mkdir -p "$w/a" "$w/b"
 title=usa
 case $t in *-eur|*-jpn) title=${t##*-} ;; esac
 set -- --title "$title"
+# run-one only passes input scripts for s_ and f_ and a tree for f_.
+case $t in
+  t_*) [ ! -e "tests/guest/$t.input" ] || refs= ;;
+  s_*|f_*) ;;
+  *) refs= ;;
+esac
 case $t in
   interp|interp-eur|interp-jpn) set -- "$@" --lever 1024 ;;
   boots) set -- "$@" --boots 33 ;;
@@ -25,6 +32,10 @@ seed=
 if [ -f "$src" ]; then
   if grep -q '^// romfs: tree$' "$src"; then
     romfs="$fx/romfs-tree.bin:$(cat "$fx/romfs-tree.range")"
+    case $t in
+      f_*) [ "$(sed -n '2p' "$src")" = "// romfs: tree" ] || refs= ;;
+      *) refs= ;;
+    esac
   fi
   if grep -q '^// save-' "$src"; then seed=1; fi
 fi
@@ -63,30 +74,42 @@ run() {
   side=$1 guest=$2
   shift 2
   d=$w/$side
-  save=$d/save
-  if [ -n "$seed" ]; then save=$(FIX="$d" save_dir "$t" "$src"); fi
-  set -- sh tools/run-guest.sh "$fx/$t.elf" 60 "$guest" "$@" --save-dir "$save"
-  if [ -n "$sample" ]; then
-    # shellcheck disable=SC2086
-    set -- timeout -s KILL 120 "${BUILD:-build}/boundary/t_input" live "$d/input.bin" \
-      $sample -- "$@" --boundary "$d/input.bin"
+  # run-one.sh uses the same USA row, input, frame limit and save setup
+  # for these cases. Keep the two verdicts independent. Special programs,
+  # including the regional controls and boundary samples, always run here.
+  root=$d/
+  log=$d/log
+  if [ "$side" = a ] && [ -n "$refs" ] && [ -f "$refs/guest-$t.rc" ]; then
+    read -r rc <"$refs/guest-$t.rc" || fail "missing native status"
+    read -r root <"$refs/root" || fail "missing native root"
+    log=$refs/guest-$t.txt
+    [ -s "$log" ] || fail "missing native log"
+  else
+    save=$d/save
+    if [ -n "$seed" ]; then save=$(FIX="$d" save_dir "$t" "$src"); fi
+    set -- sh tools/run-guest.sh "$fx/$t.elf" 60 "$guest" "$@" --save-dir "$save"
+    if [ -n "$sample" ]; then
+      # shellcheck disable=SC2086
+      set -- timeout -s KILL 120 "${BUILD:-build}/boundary/t_input" live "$d/input.bin" \
+        $sample -- "$@" --boundary "$d/input.bin"
+    fi
+    rc=0
+    "$@" >"$d/log" 2>&1 || rc=$?
+    if [ -n "$sample" ]; then
+      [ "$rc" -eq 0 ] && grep -aqx 't_input: command exit 4' "$d/log" ||
+        fail "$guest: boundary reader exited $rc: $(tail -n 1 "$d/log")"
+      rc=4
+    fi
   fi
-  rc=0
-  "$@" >"$d/log" 2>&1 || rc=$?
-  if [ -n "$sample" ]; then
-    [ "$rc" -eq 0 ] && grep -aqx 't_input: command exit 4' "$d/log" ||
-      fail "$guest: boundary reader exited $rc: $(tail -n 1 "$d/log")"
-    rc=4
-  fi
-  [ "$rc" -eq "$expected" ] || fail "$guest: exit $rc, expected $expected: $(tail -n 1 "$d/log")"
+  [ "$rc" -eq "$expected" ] || fail "$guest: exit $rc, expected $expected: $(tail -n 1 "$log")"
   # Keep the relative file name in OpenFile errors. Only the two private roots differ.
-  LC_ALL=C awk -v root="$d/" '
+  LC_ALL=C awk -v root="$root" '
     /^guest: (patch|net|record|MEASURE|SAVE)|^qemu|^Segmentation|^Speicher/ { next }
     /^guest: (boundary |STOP OpenFile: )/ && (at = index($0, root)) {
       $0 = substr($0, 1, at-1) substr($0, at+length(root))
     }
     { print }
-  ' "$d/log" >"$d/lines"
+  ' "$log" >"$d/lines"
 }
 
 a=$w/a/lines b=$w/b/lines

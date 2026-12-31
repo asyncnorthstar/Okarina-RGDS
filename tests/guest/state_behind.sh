@@ -37,12 +37,18 @@ live() {  # live <tag> "<pica-live options>" "<strace options>" <frames>: the lo
   *" load "*) ;;
   *) mkdir "$T/$1.sd/savedata" && printf 'kept\n' >"$T/$1.sd/savedata/a.bin" ;;
   esac
+  # A killed guest cannot wake the reader. pica-live polls the child's
+  # status on a boundary timeout. Keep the normal waits for every other run.
+  interval=2000
+  [ "$1" != k ] || interval=200
   st=
   [ -z "$3" ] || st="strace -f -q -s 0 -o $T/$1.tr $3"
   # shellcheck disable=SC2086
-  timeout -s KILL 120 "$B/pica-live" "$T/$1.bin" "$T/$1" 2000 --digest --part $2 -- $st \
+  timeout -s KILL 120 "$B/pica-live" "$T/$1.bin" "$T/$1" "$interval" --digest --part $2 -- $st \
     sh tools/run-guest.sh "$IMG" 60 "$G" --romfs "$ROMFS" --save-dir "$T/$1.sd" --boundary "$T/$1.bin" \
     --frames "$4" >"$T/$1.txt" 2>&1
+  rc=$?
+  [ "$rc" -eq 0 ] || bad "$1: pica-live exited $rc: $(tail -n 1 "$T/$1.txt")"
 }
 saved_at() { sed -n 's/^guest: STATE saved at frame \([0-9]*\) .*/\1/p' "$1"; }
 frame_of() { sed -n 's/^frame \([0-9]*\)$/\1/p' "$1/meta.txt" 2>/dev/null; }
@@ -68,7 +74,8 @@ grep -qx "pica-live: restarted from $T/s at frame $f" "$T/b.txt" && [ -s "$T/a.p
 loads() {  # loads <dir>: the guest starts from it
   rm -rf "$T/ld.sd"
   sh tools/run-guest.sh "$IMG" 30 "$G" --romfs "$ROMFS" --save-dir "$T/ld.sd" --frames 13 --state-load "$1" >"$T/ld.txt" 2>&1
-  grep -aq '^guest: STATE loaded from ' "$T/ld.txt"
+  [ "$?" -eq 4 ] && grep -aq '^guest: STATE loaded from ' "$T/ld.txt" &&
+    grep -aqx 'guest: END after 13 frames' "$T/ld.txt"
 }
 
 if ! command -v strace >/dev/null 2>&1; then
@@ -174,12 +181,13 @@ EOF
       k=1
       while [ "$k" -le "$n" ]; do
         # Kills at the calls of the thread that writes: no other thread of the guest makes k of them.
+        rm -f "$T/k.tr"
         rm -rf "$T/k.s" "$T/k.s.tmp" "$T/k.s.old" "$T/k.sd"
         [ $way = none ] || cp -R "$T/s" "$T/k.s"
         [ $way = aside ] && export OOT3D_STATE_NO_EXCHANGE=1
         live k "--request 4 save $T/k.s" "-e trace=$call -e inject=$call:signal=SIGKILL:when=$k" 14
         unset OOT3D_STATE_NO_EXCHANGE
-        if grep -aq 'killed by SIGKILL' "$T/k.tr"; then
+        if grep -aq 'killed by SIGKILL' "$T/k.tr" && grep -qx 'pica-live: command exit 137' "$T/k.txt"; then
           kills=$((kills + 1))
           if loads "$T/k.s"; then
             now=$(frame_of "$T/k.s")
@@ -188,8 +196,10 @@ EOF
           elif [ $way != none ] || [ -e "$T/k.s" ]; then
             bad "kill, $way, $call #$k: the state does not load: $(ls -d "$T"/k.s* | tr '\n' ' ') $(tail -n 1 "$T/ld.txt")"
           fi
-        elif [ $way != none ]; then
-          bad "kill, $way, $call #$k: no kill"
+        # Without a previous state there are fewer calls than in the exchange trace.
+        elif [ "$way" != none ] || ! grep -qx 'pica-live: command exit 4' "$T/k.txt" ||
+             grep -aq 'killed by SIGKILL' "$T/k.tr" || [ -z "$(saved_at "$T/k.txt")" ]; then
+          bad "kill, $way, $call #$k: expected SIGKILL and exit 137: $(tail -n 1 "$T/k.txt")"
         fi
         k=$((k + 1))
       done

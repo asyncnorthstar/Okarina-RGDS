@@ -119,9 +119,12 @@ Most use `guest_test.h`. Assembly tests cover instruction rewrites.
 The programs report results through `OutputDebugString`. They exercise successful calls and invalid arguments.
 Use `sh tests/run.sh guest guest64` to check both execution paths on the host.
 The driver builds the programs once per run. Each area gets its own copies and
-private saves. The comparison supplies the declared save files, input and frame
-limit. It checks the expected outcome on each path, so a shared failure or timeout
-cannot pass as a match.
+private saves. When the 32-bit binaries match, the comparison can use the completed
+32-bit logs and exit codes from this run for programs with the same inputs.
+It runs both paths itself for other programs or when you select only `guest64`.
+Each path must reach the expected outcome. Random programs must produce the full
+sequence of register dumps and exit normally. Service tests check each selected
+save point and compare the entire remaining audio stream after a restore.
 
 ### The ROM stage
 
