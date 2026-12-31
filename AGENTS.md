@@ -25,6 +25,11 @@ Talk to the maintainer in German. Code, comments, commit messages and docs are E
 3. **Stop by name, never guess.** What the port does not implement ends the run with a line that
    names it (`pica: STOP ...`). Do not paper over a STOP with a plausible default.
 4. **Commit only when asked**, on a branch, never on `main`.
+5. **Protect the maintainer's main save on the RG DS Plus (`banana`).** Never delete,
+   move or overwrite `/data/okarina/<build>/save/` or its contents, even temporarily.
+   Never run `play.sh save` on the Plus. All modes replace the active save.
+   Keep every `Hauptspielstand-*` backup in `~/Dokumente/Okarina-Backups/RG-DS-Plus/`
+   and `savefiles/RG-DS-Plus/` permanently. Treat the originals and backups as read-only.
 
 ## Layout
 
@@ -79,8 +84,8 @@ python3 tools/boss.py                                  # a window: pick a boss, 
   there: `kokiri`, `hyrule`, `boss`. A replay needs nobody at the device.
 - Never stop BananaOS's menu or any process we did not start. `play.sh` starts the game by
   writing its path into `/run/banana/launch`, which the menu reads.
-- Experiments run in `/data/okarina/replay/<tag>/`. The player's folder `/data/okarina/<build>/`
-  (saves, caches) is not for experiments. Keep a save before replacing it: `play.sh save`.
+- Run tests and experiments only in `/data/okarina/replay/<tag>/` with separate copies
+  of saves and isolated caches. Verify the target before writing.
 - A played run needs the maintainer at the device. Say so before you start one.
 
 The RG DS running Android is reached with `~/Tools/android-sdk/platform-tools/adb`.
