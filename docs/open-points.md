@@ -170,6 +170,7 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   for L2, R2, L3, R3 and all four D-pad directions. Use **Quick save** and cancel an overwrite.
   Use **Quick load** and tap **Load**. Examine the same prompts on Android.
   With a test save, use **Save and quit** with **Quick** empty and with a state in **Quick**.
+  Check that the saving message stays visible until **Quitting game...** appears on the top screen.
   Make sure that **Back to launcher** pauses automatic start and that you can start the game again.
   Make sure that a second press of **A** cancels **Quit game**. Select **Screenshot** in **Settings**.
   Examine the menu path, the last slot marker and the transition back to play.

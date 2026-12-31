@@ -30,6 +30,7 @@
 //           state's directory, as where the app has no shared memory
 //   states-behind  as states, but a save is on the disk and answered only 2 s after its copy, frames
 //           going on meanwhile; a guest that ends waits for it first
+//   states-long-save  as states-behind, but the write outlasts an ordinary toast
 //   states-audio  as states-behind, with a paced audio writer and a delayed renderer request
 //   states-audio-refuse, -stall  refuse before the copy, promptly or after the refill limit
 //   states-audio-guest  hold back progress after the renderer has already answered
@@ -309,6 +310,7 @@ int main(int argc, char** argv) {
   const bool slow_load = strcmp(mode, "states-slow") == 0;
   const bool load_exit3 = strcmp(mode, "states-load-exit3") == 0;
   if (strcmp(mode, "states-behind") == 0 || save_audio) g_slow_save = 2;
+  if (strcmp(mode, "states-long-save") == 0) g_slow_save = 4;
   const bool states = strcmp(mode, "states") == 0 || strcmp(mode, "states-path") == 0 ||
                       g_slow_save != 0 || refuse || slow_load || load_exit3;
   uint32_t answered = 0;

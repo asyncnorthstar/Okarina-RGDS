@@ -431,6 +431,10 @@ In the grid, you can hold a direction to move through a row or column.
 | Back to launcher | Show the confirmation prompt. Go back to the Okarina launcher without a save. Pause automatic start |
 | Quit game | Ask for confirmation and [stop the run](#quitting-during-a-save). Android removes the task from recents |
 
+For **Save and quit**, the top screen shows **Saving Quick before exit...** until the guest
+reports the result. On success, the app redraws the last picture with **Quitting game...**
+before shutdown. If the save fails, the app shows the error and play continues.
+
 For **Quit game** and **Back to launcher**, the initial selection is **Cancel**.
 Press **Right** and then **A** to select **Quit** or **Return**.
 **Back to launcher** is available when the Okarina launcher starts the game.

@@ -4938,9 +4938,15 @@ int main(int argc, char** argv) {
   } else if (strncmp(g_case, "menu-save-quit", 14) == 0) {
     const bool occupied = strcmp(g_case, "menu-save-quit-replace") == 0;
     const bool refuse = strcmp(g_case, "menu-save-quit-refuse") == 0;
+    auto shows = [](const char* text) {
+      static uint32_t pixels[320 * 240];
+      menu::paint_toast(text, {pixels, 320, 240});
+      return fake::top_toast_is(pixels, 320 * 240);
+    };
     if (occupied) put_state("quick", 777);
     Args a;
-    a.image = refuse ? "states-refuse" : occupied ? "states" : "states-behind";
+    a.image = refuse ? "states-refuse" : occupied ? "states" : "states-long-save";
+    a.menu_language = occupied ? 0 : 1;
     a.frames = 100000;
     start(a);
     check(fake::log_wait("first frame shown", 5000), "no first frame");
@@ -4960,10 +4966,14 @@ int main(int argc, char** argv) {
     if (refuse) {
       check(fake::log_wait("state: save refused:", 5000) && running() && !player_quit(),
             "a rejected save ended the game");
+      check(fake::log_wait("toast: Speichern fehlgeschlagen.", 1000), "no save failure banner");
       quit_menu(fake::log_count());
     } else {
       if (!occupied) {
-        check(fake::log_wait("toast: Saving: quick", 3000), "no background save");
+        check(fake::log_wait("state: the renderer's part for frame ", 3000), "no background save");
+        // Check the actual upper panel after an ordinary toast would have expired.
+        check(!fake::log_wait("state: saved: ", 2800) && shows("Schnellspeichern vor dem Beenden..."),
+              "lost the save and quit banner during the write");
         check(running() && !player_quit(), "exit before the writer finished");
       }
       check(fake::log_wait("state: saved: ", 5000), "Quick was not saved");
@@ -4975,6 +4985,10 @@ int main(int argc, char** argv) {
     check(fake::log_wait("END ok:", 5000), "menu exit failed");
     for (int i = 0; i < 100 && running(); ++i) usleep(10000);
     check(player_quit(), "successful exit did not close the player");
+    if (refuse)
+      check(!fake::log_lines("toast: Spiel wird beendet"), "quit banner after a rejected save");
+    else
+      check(shows(occupied ? "Quitting game..." : "Spiel wird beendet..."), "no quit banner on the last picture");
     check(fake::log_lines("state: saved: ") == (refuse ? 0 : 1), "wrong number of saves");
   } else if (strcmp(g_case, "menu-quit") == 0) {
     Args a;

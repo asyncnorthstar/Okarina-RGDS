@@ -122,6 +122,7 @@ std::vector<std::pair<int, int>> g_nice_calls;
 const char* g_session_why = "pica: fake session";
 std::atomic<int> g_counter_rects{0};
 std::vector<std::vector<int>> g_draws;
+std::vector<uint32_t> g_top_toast;
 }  // namespace
 
 namespace fake {
@@ -129,6 +130,10 @@ void missing_panel(bool on) { g_missing = on; }
 void lose_swapchains(int n) { g_lost = n; }
 void startup_ms(int ms) { g_start_ms = ms; }
 int counter_rects() { return g_counter_rects; }
+bool top_toast_is(const uint32_t* pixels, size_t count) {
+  std::lock_guard lock(g_display_mu);
+  return g_top_toast.size() == count && !memcmp(g_top_toast.data(), pixels, count * sizeof(*pixels));
+}
 int display_misuse() { return g_misuse; }
 int timestamp_names_asked() { return g_names_asked; }
 int windows_live() { return g_windows.load(); }
@@ -368,6 +373,12 @@ bool compose(int i, const Composition& c) {
     return false;
   }
   g_draws.push_back({tex_w[i], tex_h[i], c.w, c.h, c.filter});
+  if (!i) {
+    if (c.overlay && c.overlay_w == g_surface_w / 2)
+      g_top_toast.assign(c.overlay, c.overlay + c.overlay_w * c.overlay_h);
+    else
+      g_top_toast.clear();
+  }
   g_counter_rects += c.rect_count;
   if (c.grab) {
     const auto red = fake::red_channel.load();

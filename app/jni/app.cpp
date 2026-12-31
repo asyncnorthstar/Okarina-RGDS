@@ -1842,7 +1842,7 @@ struct Run {
   // With slow_files: what the guest writes to its log and its recording, on its way to the disk.
   GuestFile log_file, rec_file;
   uint32_t state_req = 0;
-  bool quit_after_save = false;  // belongs to this request only
+  bool quit_after_save = false;  // stays set through the final redraw unless the save fails
   char state_dir[1300] = "";
   char state_label[32] = "";  // the open request's slot, even if the player selects another
   uint32_t ask_frame = 0;
@@ -1998,7 +1998,7 @@ void end(Run& r, const char* why) {
   snprintf(r.ended, sizeof r.ended, "%s", why);
 }
 
-// --- savestates (ROADMAP item 131, D43; docs/savestate.md "In the app") ----------------------
+// --- savestates (docs/savestate.md "In the app") -------------------------------------------
 // How long a guest that ends, or is asked to, may take while a save is written behind the game.
 // On the RG DS Plus 55 MB took its SD card 4.1 to 7.2 s (2026-12-19).
 constexpr uint64_t kSaveGraceMs = 30000;
@@ -2131,9 +2131,10 @@ void tell_left_out(Run& r) {
     snprintf(text, sizeof text, "Part of the picture is missing: the renderer cannot draw it yet; "
              "the game goes on. %s%s", logged ? "The log: " : "", logged && name ? name + 1 : "");
     LOG("note: %s", text);
-    toast("%s", g_menu.ui("Part of the picture is missing.", "Ein Teil des Bildes fehlt.",
-                         "Une partie de l'image manque.", "Falta parte de la imagen.",
-                         "Manca una parte dell'immagine."));
+    if (!r.quit_after_save)
+      toast("%s", g_menu.ui("Part of the picture is missing.", "Ein Teil des Bildes fehlt.",
+                           "Une partie de l'image manque.", "Falta parte de la imagen.",
+                           "Manca una parte dell'immagine."));
     std::lock_guard<std::mutex> l(g_note_mu);
     const auto ui = g_menu.ui;
     if (ui.language == 0) snprintf(g_note, sizeof g_note, "%s", text);
@@ -2220,14 +2221,16 @@ void state_answer(Run& r, const boundary::Control& c) {
   if ((a & 0xFF) == boundary::kStateSaved) {
     used_slot(r, r.state_dir);
     note(Notice::Saved, "saved: %s at frame %u", r.state_dir, r.ask_frame);
-    toast(ui("Saved: %s", "Gespeichert: %s", "Enregistré : %s", "Guardado: %s", "Salvato: %s"),
-          r.state_label);
     if (save && r.quit_after_save && !g_quit) {
       LOG("MENU: Quick saved, the player ends the game");
       g_quit_why.store(kMenuQuit);
       g_quit.store(true);
+    } else {
+      toast(ui("Saved: %s", "Gespeichert: %s", "Enregistré : %s", "Guardado: %s", "Salvato: %s"),
+            r.state_label);
     }
   } else {
+    r.quit_after_save = false;
     // A load requested during this write must never fall back to the older state.
     if (save && r.waiting.after_save) {
       LOG("state: waiting load cancelled because the save failed");
@@ -2245,7 +2248,6 @@ void state_answer(Run& r, const boundary::Control& c) {
                           "Caricamento fallito. Il gioco continua."));
   }
   r.state_req = 0;
-  r.quit_after_save = false;
   r.save_hold = Run::SaveHold::Off;  // refusal can precede the renderer request
   r.state_told = false;
 }
@@ -2306,10 +2308,12 @@ void state_step(Run& r, boundary::Control& c, bool resumed) {
   slot_label(slot, r.state_dir, r.state_label, sizeof r.state_label);
   r.picture = std::move(request.picture);
   r.quit_after_save = request.quit_after_save;
-  if (r.quit_after_save)
+  if (r.quit_after_save) {
     toast("%s", ui("Saving Quick before exit...", "Schnellspeichern vor dem Beenden...",
                    "Sauvegarde rapide avant de quitter...", "Guardado rápido antes de salir...",
                    "Salvataggio rapido prima di uscire..."));
+    g_toast_until = UINT64_MAX;  // Keep the banner until the guest answers, even on a slow card.
+  }
   r.state_req = __atomic_load_n(&c.app_state, __ATOMIC_RELAXED);  // the app's own word
   // Quick and numbered saves both pause for a picture. Only a save sent
   // on this resume can hold audio. Never wait for a background disk write.
@@ -2622,6 +2626,22 @@ bool menu_screenshot(char* name, size_t name_size, const char** why) {
   return ok;
 }
 
+// Redraw the last game pictures under g_present_mu without consuming a guest frame.
+// Paired KMS flips need the lower submission even when only the top banner changes.
+bool redraw_panels(const Display& out, Screen* screen, DisplayClock& clock, int first = 0, uint8_t fade = 0) {
+  for (int i = first; i < 2; ++i) {
+    uint32_t rows = 0, tex_w = 0, tex_h = 0;
+    const uint32_t image = boss::game_texture(i, &rows, &tex_w, &tex_h);
+    uint64_t swap = 0, buffer = 0;
+    if (!present(out, screen[i], image, rows, tex_w, tex_h, i, &swap, clock, false,
+                 &buffer, nullptr, fade)) {
+      LOG("FAIL Vulkan present display %d under the menu", g_opt.display[i]);
+      return false;
+    }
+  }
+  return true;
+}
+
 // At the top of the frame loop, while the menu is open: no frame is read (the guest waits on the
 // full frame queue, as in a pause, and the sink is paused), the screens keep their last pictures
 // and the menu is drawn over them, again after each key and when the clock's minute changes.
@@ -2647,20 +2667,10 @@ bool menu_hold(Run& r, bool sound, const boundary::Control& c, const Display& ou
   // Reopening the menu interrupts the previous fade immediately.
   r.menu_fade = {};
   auto show = [&](int first = 0, uint8_t fade = 0) {
-    for (int i = first; i < 2; ++i) {
-      uint32_t rows = 0, tex_w = 0, tex_h = 0;
-      uint32_t image = 0;
-      image = boss::game_texture(i, &rows, &tex_w, &tex_h);
-      uint64_t swap = 0, buffer = 0;
-      if (!present(out, screen[i], image, rows, tex_w, tex_h, i, &swap, clock, false,
-                   &buffer, nullptr, fade)) {
-        LOG("FAIL Vulkan present display %d under the menu", g_opt.display[i]);
-        g_quit_why.store("cannot present the Vulkan menu");
-        g_quit.store(true);
-        return false;
-      }
-    }
-    return true;
+    if (redraw_panels(out, screen, clock, first, fade)) return true;
+    g_quit_why.store("cannot present the Vulkan menu");
+    g_quit.store(true);
+    return false;
   };
   StateSlot checked;
   bool after_save = false;
@@ -3626,8 +3636,9 @@ void play(Run& r, const Display& out, Screen* screen, DisplayClock& clock, bool 
       if (part && r.ask_why[0] == '\0') {
         LOG("state: the renderer's part for frame %u copied in %.0f ms", frame, double(now_ns() - copy0) / 1e6);
         if (!r.picture.empty()) LOG("state: the slot's picture %dx%d copied", r.picture.w, r.picture.h);
-        toast(g_menu.ui("Saving: %s", "Speichere: %s", "Enregistrement : %s", "Guardando: %s",
-                        "Salvataggio: %s"), r.state_label);
+        if (!r.quit_after_save)
+          toast(g_menu.ui("Saving: %s", "Speichere: %s", "Enregistrement : %s", "Guardando: %s",
+                          "Salvataggio: %s"), r.state_label);
       } else {
         LOG("state: the renderer's part for frame %u %s%s", frame,
             r.ask_why[0] ? "not written: " : "written", r.ask_why);
@@ -3960,11 +3971,21 @@ void play(Run& r, const Display& out, Screen* screen, DisplayClock& clock, bool 
     // another activity took over keeps its FAIL. The frames the stop leaves unread are counted
     // in finish() (Run::stopped_by_app), not judged as a mismatch.
     const char* why = g_quit_why.load();
+    if (r.quit_after_save && strcmp(why, kMenuQuit) == 0) {
+      // The save reply ended the frame loop. Show the exit banner before finish() waits.
+      std::lock_guard<std::mutex> l(g_present_mu);
+      if (!g_paused) {
+        toast("%s", g_menu.ui("Quitting game...", "Spiel wird beendet...", "Fermeture du jeu...",
+                              "Saliendo del juego...", "Chiusura del gioco..."));
+        redraw_panels(out, screen, clock);
+      }
+    }
     end(r, why);
     // The menu's "Quit game" is the player's own end as well.
     if (strcmp(why, kActivityEnded) == 0 || strcmp(why, kMenuQuit) == 0 || strcmp(why, kMenuLauncher) == 0)
       r.ok = true, r.stopped_by_app = true;
   }
+  if (r.quit_after_save) g_toast_until = 0;
   sched.stop();  // round 153
   clock.late_on = false;
 }

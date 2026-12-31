@@ -80,6 +80,7 @@ void lose_swapchains(int n);
 void startup_ms(int ms);
 int counter_rects();
 int blit_draws(int sx, int sy, int pw, int ph, int filter);
+bool top_toast_is(const uint32_t* pixels, size_t count);
 void swap_ms(int ms);
 int swaps();  // Vulkan present calls so far
 // session_frame() calls before the last swap; the most frames replayed from one present to the
