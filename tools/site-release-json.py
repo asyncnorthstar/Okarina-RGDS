@@ -5,7 +5,7 @@
     python3 tools/site-release-json.py --repo owner/name --releases releases.json \
         --apk <downloaded Android APK> --linux <downloaded Okarina.sh> --out release.json
 
-Both calls use the same GitHub release list. Only published stable versions appear on the page.
+Both calls use the same GitHub release list. Only stable versions from v0.1.0 appear on the page.
 The highest stable version must carry exactly one .apk asset, and --apk must be that
 asset (same name and size): its SHA-256 is what the page prints. The same holds for the Linux
 installer Okarina.sh (tools/linux/package.sh) and --linux. A release's notes are the
@@ -14,6 +14,7 @@ Exit 1 when a fact is missing, so the Pages workflow publishes nothing rather th
 """
 import argparse, hashlib, json, re, sys
 from pathlib import Path
+from site_versions import public_version
 
 
 def fail(msg):
@@ -43,10 +44,10 @@ def asset_of(latest, name, path):
 
 def stable_releases(releases):
     stable = [r for r in releases if r.get("draft") is False and r.get("prerelease") is False
-              and re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", r.get("tag_name", ""))]
+              and public_version(r.get("tag_name")) is not None]
     if not stable:
-        fail("the repository has no published stable release")
-    return sorted(stable, key=lambda r: tuple(map(int, r["tag_name"][1:].split("."))), reverse=True)
+        fail("no published stable release at or above v0.1.0")
+    return sorted(stable, key=lambda r: public_version(r["tag_name"]), reverse=True)
 
 
 def build(repo, releases, apk, linux):

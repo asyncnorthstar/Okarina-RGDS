@@ -136,7 +136,7 @@ if [ "$TEMPLATE" -eq 1 ]; then
     sed -i -e '/<uses-sdk /i\    <uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />' \
            -e '/<activity android:name="dev.okarina.app.Main"/i\        <provider android:name="dev.okarina.app.UpdateProvider" android:authorities="dev.okarina.launcher.updates" android:exported="false" android:grantUriPermissions="true" />' \
            -e 's/android:label="Okarina RGDS"/android:label="Okarina"/' \
-           -e 's/android:versionName="[^"]*"/android:versionName="0.0.7"/' \
+           -e 's/android:versionName="[^"]*"/android:versionName="0.1.0"/' \
            -e '/<activity android:name="dev.okarina.app.SettingsScreen"/,/\/>/d' "$MANIFEST"
   fi
   grep -q "package=\"$TEMPLATE_PACKAGE\"" "$MANIFEST" && ! grep -q debuggable "$MANIFEST" &&

@@ -173,20 +173,12 @@ files contain the same password. Keep the directory mode at 0700 and the files a
 separately. Verify a restore against the public fingerprint below before relying
 on the backup. Never regenerate the key for a new build machine.
 
-Publish only `build/release/oot3d-builder.apk`
-after a successful run. The script runs `apksigner verify --print-certs` before
-publishing that file. These are the certificate digests for the published v0.0.1 and
-v0.0.2 APKs and the dedicated v0.0.3 release signer.
+The script runs `apksigner verify --print-certs` before it writes `build/release/oot3d-builder.apk`.
+The SHA-256 digest of the builder certificate must be
+`5183a6c0ceb86cf6d8088e216490b1fd1a76253749daa95110ef8bc8cb100ad5`.
 
-| Release | Certificate SHA-256 |
-| --- | --- |
-| v0.0.1 | `626305a8e1477f2754011df37d23aa0acf0d254d8f72410c7145dc9047c00577` |
-| v0.0.2 | `3d7c49b6081c4d1f8e2365e8940c534857c684370ac626826dadbf70218680c2` |
-| v0.0.3 onward | `5183a6c0ceb86cf6d8088e216490b1fd1a76253749daa95110ef8bc8cb100ad5` |
-
-Android requires a reinstall when the signing certificate changes.
-For future releases, test `adb install -r` over the previous release on a test
-device and verify the original install time and data directory are preserved.
+For a builder update test, use `adb install -r` on a test device.
+Make sure that Android keeps the same installation time and data directory.
 
 For development use `sh builder-apk/build.sh --debug <development-template.apk> <out-dir>`
 with the `dev.okarina.s36game` template described in the script. This uses the local

@@ -48,10 +48,11 @@ Both guests apply the relevant title patches.
 
 ## Versions and measurements
 
-The v0.0.6 packages use Vulkan and default to 60 FPS. The source tree at `9ea6fe0` also includes
+Okarina RGDS v0.1.0 is the first public release. The v0.0.x tags in the test records identify internal builds.
+The v0.0.6 test packages used Vulkan. The default frame rate was 60 FPS.
+The source tree at `9ea6fe0` also included
 [BananaOS update checks](08-boundary-and-app.md#bananaos-launcher-updates) and a
 [fix for the circular door wipe](04-native-execution.md#picture-in-between-lever).
-Both changes came after v0.0.6.
 
 The dated tests identify the build, route and settings where available.
 Some build identifiers in the original logs have no matching commit in this repository.

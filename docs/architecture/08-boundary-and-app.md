@@ -794,10 +794,11 @@ requires deleting `Okarina.sh`.
 
 ### BananaOS launcher updates
 
-The installed launcher determines which update path is available. For a
-manual update, replace the shelf script and confirm **Replace version**.
+For a [manual update](../../README.md#update-on-bananaos), replace `Okarina.sh` on the card.
+Make sure that **Replace version** shows the correct versions.
+Select **Install & Play**.
 
-The [development updater](../../tools/linux/banana/update.py) checks for
+The [updater](../../tools/linux/banana/update.py) checks for
 releases in the background during automatic start. Only a complete result
 at the end of the countdown can interrupt play. Initial setup and developer
 launches skip the check. **Check for updates** in **Options** starts
