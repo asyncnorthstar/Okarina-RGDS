@@ -9,6 +9,7 @@
 #include <initializer_list>
 
 #include "launcher.h"
+#include "../../app/jni/panel_status.h"
 #include "text.h"
 
 namespace {
@@ -50,6 +51,22 @@ int label_width(const text::Canvas& c, int begin, int end) {
   }
   check(left >= c.width / 28 && right <= c.width - c.width / 28, "launcher text fits both margins");
   return right ? right - left : 0;
+}
+
+bool has_colour(const text::Canvas& c, uint32_t color, int y, int height) {
+  for (int j = y; j < y + height; ++j)
+    for (int i = 0; i < c.width; ++i)
+      if (c.px[j * c.stride + i] == color) return true;
+  return false;
+}
+
+// The minute or the battery reading can change between draws.
+bool same_branding(const text::Canvas& a, const text::Canvas& b, int rows) {
+  for (int j = 0; j < rows; ++j) {
+    const int width = j < a.height / 12 ? a.width * 2 / 3 : a.width;
+    if (memcmp(a.px + j * a.stride, b.px + j * b.stride, width * sizeof(*a.px))) return false;
+  }
+  return true;
 }
 }  // namespace
 
@@ -154,13 +171,16 @@ int main() {
     const int bw = w == 1200 ? 960 : w;
     const text::Canvas top{first, w, h, pitch}, other{second, w, h, pitch};
     launcher::Home info{w == 1200 ? "RG DDS" : text::model(w, h, w, h), "v0.0.7", "USA", 1};
+    check(!info.autostart, "the launcher waits for input by default");
+    info.autostart = true;
     const size_t bytes = size_t(pitch) * h * sizeof(*first);
     memset(first, 0, bytes);
     memset(second, 0, bytes);
     launcher::draw(top, "", true, &info, 0, -1);
     launcher::draw(other, "", true, &info, 2800, 1000);
-    const size_t header = size_t(pitch) * (h / 7) * sizeof(*first);
-    check(!memcmp(first, second, header), "model and version stay still");
+    check(same_branding(top, other, h / 7), "model and version stay still");
+    check(label_lines(top, 0, 56) == 1 && label_width(top, 0, 56) > w * 3 / 4,
+          "the header fits the model and version on the left and the clock on the right");
     check(memcmp(first, second, bytes), "the lights move after automatic start is paused");
     int blue = 0, glow = 0;
     for (int y0 = h / 3; y0 < h * 3 / 5; ++y0) {
@@ -183,7 +203,7 @@ int main() {
     info.version = "v0.0.8";
     info.region = "JPN";
     launcher::draw(other, "", true, &info, 0, -1);
-    check(memcmp(first, second, header), "the installed version is dynamic");
+    check(!same_branding(top, other, h / 7), "the installed version is dynamic");
     const int footer = (h * 4 / 5) * pitch;
     check(memcmp(first + footer, second + footer, bytes - footer * sizeof(*first)),
           "the selected game region is dynamic");
@@ -198,6 +218,13 @@ int main() {
       check(memcmp(first + footer, second + footer, (stamp - footer) * sizeof(*first)) &&
                 !memcmp(first + stamp, second + stamp, bytes - stamp * sizeof(*first)),
             "the storage label changes independently of the save time");
+      status.card = false;
+      status.free_space = "1 024,5 Gio disponibles";
+      launcher::draw(other, "", true, &status, 0, -1);
+      check(label_width(other, 620, 675) > label_width(top, 620, 675) &&
+                label_lines(other, 620, 768) == 2 &&
+                !memcmp(first + stamp, second + stamp, bytes - stamp * sizeof(*first)),
+            "free space shares the storage line without moving the save time");
       status.last_save = "2026-12-30 09:42";
       launcher::draw(top, "", true, &status, 0, -1);
       check(memcmp(first + stamp, second + stamp, bytes - stamp * sizeof(*first)),
@@ -233,6 +260,9 @@ int main() {
     }
     check(!memcmp(first, second, footer * sizeof(*first)) && memcmp(first, second, bytes),
           "the countdown changes independently of the selection");
+    const int countdown = (619 * h / 768) * pitch + bw / 2;
+    check((first[countdown] >> 16) > 120 && (second[countdown] >> 16) < 70 &&
+              (first[countdown + 2 * pitch] >> 16) < 70, "the thin countdown line recedes");
     launcher::draw(a, actions, false, &info, 1200, 0);
     check(!memcmp(first, second, bytes), "the pause transition starts at the last countdown frame");
     launcher::draw(b, actions, false, &info, 2400, 1200);
@@ -271,6 +301,29 @@ int main() {
       check(moved.left == rows.left && tip(second, 0) == -1 && tip(second, row) == tip(first, 0),
             "the pointer follows the selected row without moving the label column");
     }
+    // Continue may include a date even on the smallest touch screen. It
+    // remains a single target when selected, paused or in a new group.
+    const char* plain = "Jouer\nContinuer\nOptions\nRetour";
+    const char* dated = "Jouer\n\tContinuer\tSauvegarde rapide   2026-12-31 16:00\nOptions\nRetour";
+    const auto simple = launcher::draw(a, plain, false, &info, 0, -1);
+    const auto grouped = launcher::draw(b, dated, false, &info, 0, -1);
+    const int start = grouped.y + grouped.height, end = start + grouped.height;
+    check(simple.y == grouped.y && simple.height == grouped.height && simple.left == grouped.left &&
+              end + 2 * grouped.height < h * 619 / 768,
+          "the extra line leaves the four home actions and countdown in place");
+    check(label_lines(a, start * 768 / h, end * 768 / h) == 1 &&
+              label_lines(b, start * 768 / h, end * 768 / h) == 2 &&
+              label_width(b, start * 768 / h, end * 768 / h) > bw / 3,
+          "the long French save label and timestamp fit below Continue");
+    check(second[start * pitch + bw / 2] == 0x293541 && first[start * pitch + bw / 2] != 0x293541,
+          "the group marker draws a separator inside the existing row");
+    const auto selected = launcher::draw(a, dated, false, &info, 3600, 3600, -1, 1);
+    launcher::draw(b, dated, false, &info, 4200, 4200, -1, 1);
+    launcher::animate_pointer(a, selected, 1, 4200);
+    check(!memcmp(first, second, bytes) && first[(start + selected.height / 2) * pitch] == 0x1f2c35,
+          "the moving pointer preserves a highlighted two-line row");
+    check(has_colour(a, 0xb1c2d2, h * 690 / 768, h - h * 690 / 768),
+          "the button legend stays visible after the pause fades");
     const char* options = "Spielen\nSpiel  3/7\nROM auswählen\nSpeicherort\nSprache\nAutostart  Aus\n"
                           "Installation prüfen\nUpdates suchen\nZurück";
     for (int count : {8, 9}) {
@@ -284,11 +337,79 @@ int main() {
               "each option has a visible label inside its touch row");
       }
     }
+    // The longest options list still leaves room for the controller legend.
+    const char* full = "\tJouer\nContinuer\nJeu  123/456\nChoisir la ROM\n\tStockage\nLangue  Français\n"
+                       "Démarrage auto  Non\n\tVérifier l'installation\nRéinitialiser le cache graphique\n"
+                       "Sauvegardes et copies\n\tMises à jour\n\tRetour";
+    launcher::Selection transition;
+    const auto list = launcher::draw(a, full, false, nullptr, 100, -1, -1, 0, 2, &transition);
+    check(list.y > 0 && list.y + 12 * list.height <= h * 696 / 768 && !transition.moving(),
+          "all options fit above the footer and start without an old highlight");
+    for (int i = 0; i < 12; ++i) {
+      int y = list.y + i * list.height;
+      check(label_width(a, y * 768 / h, (y + list.height) * 768 / h) > 0,
+            "long option labels fit inside the touch rows");
+    }
+    const auto changed = launcher::draw(a, full, false, nullptr, 120, -1, -1, 5, 2, &transition);
+    check(changed.y == list.y && changed.height == list.height && transition.previous == 0 &&
+              transition.row == 5 && transition.moving(), "touch rows switch at the start of the transition");
+    const int old_row = (list.y + list.height / 2) * pitch;
+    const int new_row = (list.y + 5 * list.height + list.height / 2) * pitch;
+    check(first[old_row] == first[new_row] && first[new_row] != 0x1f2c35,
+          "old and new rows share the highlight at the start of a move");
+    launcher::draw(a, full, false, nullptr, 170, -1, -1, 5, 2, &transition);
+    check(transition.moving() && first[old_row] < first[new_row], "the old highlight recedes");
+    launcher::draw(a, full, false, nullptr, 220, -1, -1, 5, 2, &transition);
+    launcher::draw(b, full, false, nullptr, 220, -1, -1, 5, 2);
+    check(!transition.moving() && !memcmp(first, second, bytes), "the last frame settles at 100 ms");
+    for (int row : {2, 5, 6}) {
+      launcher::draw(a, full, false, nullptr, 240, -1, -1, row, 2);
+      for (int inset : {280, 58}) {
+        const int x = bw - inset * h / 768;
+        const text::Canvas arrow{first + x - 10, 20, h, pitch};
+        check(has_colour(arrow, 0xdcff94, list.y + row * list.height, list.height),
+              "Game, Language and Automatic start show two accent arrows at the touch controls");
+      }
+      check(label_width(a, 696, 768) > bw * 3 / 4, "Change and the two button hints fit in the footer");
+    }
+    launcher::draw(a, full, false, nullptr, 300, -1, -1, 6, 2, &transition);
+    launcher::draw(a, full, false, nullptr, 320, -1, -1, 7, 2, &transition);
+    check(transition.previous == 6 && transition.row == 7, "a second move interrupts the previous one");
+    launcher::draw(a, full, false, nullptr, 520, -1, -1, 7, 2, &transition);
+    check(!transition.moving() && first[old_row] == 0x0b1118,
+          "a delayed frame clears the previous selection");
+    for (int lang = 0; lang < 5; ++lang) {
+      launcher::draw(a, "OKARINA v0.1.0   /   BananaOS\n\nGame", true, nullptr, 0, -1, -1, 0, lang);
+      check(label_width(a, 0, 56) > bw * 3 / 4 && label_lines(a, 0, 56) == 1,
+            "Options and the clock share a line in every launcher language");
+      auto home = info;
+      home.language = lang;
+      launcher::draw(a, plain, false, &home, 0, -1);
+      launcher::draw(b, full, false, nullptr, 0, -1, -1, 0, lang);
+      check(label_width(a, 696, 768) && label_width(b, 696, 768) &&
+                memcmp(first + h * 7 / 8 * pitch, second + h * 7 / 8 * pitch, h / 8 * pitch * sizeof(*first)),
+            "the B hint distinguishes Exit on home from Back in Options");
+    }
     const auto keep = launcher::draw(a, "Keep and play\nDelete ROM...", false, nullptr, 0, -1);
     const auto confirm = launcher::draw(b, "Keep and play\nBack\nDelete and play",
                                         false, nullptr, 0, -1, -1, 1);
     check(keep.y == confirm.y && keep.height == confirm.height,
           "a second tap on Delete ROM hits Back when the confirmation adds a third row");
+    const char* warning = "Annuler\n\t\tSupprimer les fichiers de l'installation";
+    const auto safe = launcher::draw(a, warning, false, nullptr, 0, -1);
+    const auto remove = launcher::draw(b, warning, false, nullptr, 0, -1, -1, 1);
+    check(safe.y == keep.y && safe.height == keep.height && safe.y == remove.y &&
+              safe.height == remove.height && !launcher::animate_pointer(b, remove, 1, 1000).width,
+          "confirmation buttons keep their touch rows and need no moving pointer");
+    check(!has_colour(a, 0xff9890, 0, h) && has_colour(a, 0xdcff94, safe.y, safe.height) &&
+              !has_colour(b, 0xff9890, remove.y, remove.height) &&
+              has_colour(b, 0xff9890, remove.y + remove.height, remove.height),
+          "red is reserved for the selected destructive action");
+    launcher::draw(a, "Keep\n\t\tBack\nDelete", false, nullptr, 0, -1, -1, 1);
+    check(!has_colour(a, 0xff9890, 0, h), "a three-way choice cannot become a two-button warning");
+    launcher::draw(a, "Checking\tgame", true, nullptr, 0, -1);
+    launcher::draw(b, "Checking game", true, nullptr, 0, -1);
+    check(!memcmp(first, second, bytes), "ordinary tabs in a message still become spaces");
     for (int j = 0; j < h; ++j)
       check(!first[j * pitch + bw] && !second[j * pitch + bw], "lower panel stride");
   }
@@ -308,13 +429,13 @@ int main() {
     check(memcmp(first, second, pitch * h * sizeof(*first)), "launcher title stays animated");
     const launcher::Home home{name, "v0.0.10", "USA", 0};
     launcher::draw(b, "", true, &home, 0, 0);
-    check(!memcmp(first, second, pitch * (h * 3 / 4) * sizeof(*first)),
+    check(same_branding(a, b, h * 3 / 4),
           "graphics preparation keeps the launcher title, model and version");
     launcher::startup_title(b, name, "v0.0.10", 0, {0, true}, Step::Graphics);
     check(memcmp(first, second, pitch * h * sizeof(*first)), "step number depends on platform");
     for (auto step : {Step::Package, Step::Game, Step::Install, Step::Start}) {
       launcher::startup_title(b, name, "v0.0.10", 0, {1, true}, step);
-      check(!memcmp(first, second, pitch * (h * 4 / 5) * sizeof(*first)) &&
+      check(same_branding(a, b, h * 4 / 5) &&
                 label_lines(b, 640, 768) == 1, "only the numbered step changes above");
     }
   }
@@ -376,6 +497,14 @@ int main() {
     for (int row = 0; row < h; ++row)
       check(!first[row * pitch + w] && !second[row * pitch + w], "graphics leaves padding alone");
   }
+
+  constexpr auto battery = [](int percent, bool charging) {
+    return panel_status::colour({{}, percent, charging}, 0xc0cfda);
+  };
+  static_assert(battery(-1, false) == 0xc0cfda && battery(20, false) == 0xc0cfda);
+  static_assert(battery(20, true) == 0xdcff94 && battery(100, true) == 0xdcff94);
+  static_assert(battery(19, true) == 0xffb469 && battery(10, false) == 0xffb469);
+  static_assert(battery(9, true) == 0xff9890 && battery(0, false) == 0xff9890);
 
   if (g_fail != 0) {
     printf("FAIL linux_text (%d)\n", g_fail);

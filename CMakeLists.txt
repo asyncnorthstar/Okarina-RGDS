@@ -179,7 +179,7 @@ target_compile_options(app_t_record PRIVATE -Wall -Wextra -Werror -fno-exception
 set_target_properties(app_t_record PROPERTIES OUTPUT_NAME t_record
                       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/app")
 
-# R3's counter (app/jni/counter.h), as build/app/t_counter.
+# The frame counter (app/jni/counter.h), as build/app/t_counter.
 add_executable(app_t_counter tests/app/t_counter.cpp)
 target_include_directories(app_t_counter PRIVATE app/jni)
 target_compile_options(app_t_counter PRIVATE -Wall -Wextra -Werror -fno-exceptions -fno-rtti)
@@ -319,11 +319,18 @@ add_custom_command(
   WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
   VERBATIM)
 add_custom_target(launcher_fonts DEPENDS "${CMAKE_BINARY_DIR}/launcher-fonts.inc")
+add_library(app_launcher STATIC app/linux/launcher.cpp)
+add_dependencies(app_launcher launcher_fonts)
+target_include_directories(app_launcher PRIVATE "${CMAKE_BINARY_DIR}")
+target_compile_options(app_launcher PRIVATE -Wall -Wextra -Werror -fno-exceptions -fno-rtti)
+target_link_libraries(app_t_menu PRIVATE app_launcher)
+target_link_libraries(app_t_linux_core PRIVATE app_launcher)
+target_link_libraries(app_t_linux_evdev PRIVATE app_launcher)
 
 # okarina-linux's text on a panel (tests/app/t_linux_text.cpp): the font, wrap, drawing.
-add_executable(app_t_linux_text tests/app/t_linux_text.cpp app/linux/text.cpp app/linux/launcher.cpp)
-add_dependencies(app_t_linux_text launcher_fonts)
-target_include_directories(app_t_linux_text PRIVATE app/linux "${CMAKE_BINARY_DIR}")
+add_executable(app_t_linux_text tests/app/t_linux_text.cpp app/linux/text.cpp)
+target_link_libraries(app_t_linux_text PRIVATE app_launcher)
+target_include_directories(app_t_linux_text PRIVATE app/linux)
 target_compile_options(app_t_linux_text PRIVATE -Wall -Wextra -Werror -fno-exceptions -fno-rtti)
 set_target_properties(app_t_linux_text PROPERTIES OUTPUT_NAME t_linux_text
                       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/app")
@@ -366,7 +373,7 @@ target_include_directories(app_t_app PRIVATE tests/app/fake tests/app app/jni ru
                            runtime/pica/replay tools/linux/vulkan romtool/src)
 target_compile_definitions(app_t_app PRIVATE __ANDROID__ BOSS_GAME BOSS_REPLAY PLUS_VULKAN ROMTOOL_NO_MAIN)  # romtool's core, as the APK has it
 target_compile_options(app_t_app PRIVATE -Wall -Wextra -Werror -fno-exceptions -fno-rtti)
-target_link_libraries(app_t_app PRIVATE pthread)
+target_link_libraries(app_t_app PRIVATE pthread app_launcher)
 target_link_options(app_t_app PRIVATE -Wl,--wrap=malloc,--wrap=realloc,--wrap=free)
 set_target_properties(app_t_app PROPERTIES OUTPUT_NAME t_app
                       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/app")
@@ -381,7 +388,7 @@ target_include_directories(app_t_app_player PRIVATE tests/app/fake tests/app app
                            runtime/pica/replay tools/linux/vulkan romtool/src)
 target_compile_definitions(app_t_app_player PRIVATE __ANDROID__ BOSS_GAME BOSS_REPLAY PLUS_VULKAN ROMTOOL_NO_MAIN OOT3D_PLAYER_MODE=1)
 target_compile_options(app_t_app_player PRIVATE -Wall -Wextra -Werror -fno-exceptions -fno-rtti)
-target_link_libraries(app_t_app_player PRIVATE pthread)
+target_link_libraries(app_t_app_player PRIVATE pthread app_launcher)
 target_link_options(app_t_app_player PRIVATE -Wl,--wrap=malloc,--wrap=realloc,--wrap=free)
 set_target_properties(app_t_app_player PROPERTIES OUTPUT_NAME t_app_player
                       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/app")
