@@ -76,6 +76,20 @@ int main(int argc, char** argv) {
   assert(run(false, "copy") == Result::done && get(other) == "updated" && get(file) == "updated");
   assert(run(true, "copy") == Result::done);
   const Path target = card.live(true) / "quick/guest.bin";
+  // Android checks that both volumes are still mounted during compatibility checks.
+  job.active = internal;
+  job.other = card.root;
+  put(quick / "guest.bin", "before");
+  job.compatible = [&](const string&) { present = false; return false; };
+  assert(run(true, "copy") == Result::storage);
+  assert(get(quick / "guest.bin") == "before" && get(target) == "valid");
+  present = true;
+  job.compatible = compatible;
+  assert(run(true, "copy") == Result::done);
+  assert(get(quick / "guest.bin") == "valid" && get(target) == "valid");
+  assert(!fs::exists(pending(internal.live(true))));
+  job.active = card;
+  job.other = internal.root;
   put(quick / "guest.bin", "incompatible");
   assert(run(true, "copy") == Result::incompatible && get(target) == "valid");
   fs::remove(quick / "renderer.bin");
@@ -100,9 +114,19 @@ int main(int argc, char** argv) {
   assert(recover_live(internal) && get(file) == "unconfirmed");
   fs::rename(internal.live(false), work / "previous");
   assert(recover_live(internal) && get(file) == "unconfirmed");
-  fs::create_symlink(file, card.live(false) / "link");
+  const auto link = card.live(false) / "link";
+  std::error_code ec;
+  fs::create_symlink(file, link, ec);
+  if (ec) {
+    // Plus exFAT and Android shared storage reject symlinks. A nested directory
+    // is also invalid in the flat savedata archive.
+    assert(ec == std::errc::operation_not_permitted || ec == std::errc::operation_not_supported ||
+           ec == std::errc::function_not_supported);
+    assert(fs::create_directory(link));
+    std::cout << "Using nested directory on a volume without symlinks\n";
+  }
   assert(run(false, "copy") == Result::incomplete && get(file) == "unconfirmed");
-  fs::remove(card.live(false) / "link");
+  fs::remove(link);
   assert(run(false, "copy") == Result::done && get(file) == "updated");
   put(internal.backup(false) / "unrelated", "keep");
   assert(run(false, "backup") == Result::incomplete && get(internal.backup(false) / "unrelated") == "keep");

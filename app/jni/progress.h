@@ -377,7 +377,9 @@ inline Result transfer(const Transfer& job, bool states, const string& action, c
   };
   Result result = prepare();
   if (result != Result::ready) {
-    if (job.connected()) clear_work(work);
+    // A missing card also makes the state compatibility check fail.
+    if (!job.connected()) return Result::storage;
+    clear_work(work);
     return result;
   }
 

@@ -190,6 +190,11 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
 
 - **Saves & backups on Android.** On RG DS Plus and RG DS, the files after **Restore** had the same SHA-256 checksums as the source files.
   The RG DS test used two directories in internal storage.
+  On 2026-12-30, [the transfer test](../tests/app/t_progress.cpp) passed on
+  the Plus (exFAT) and on RG DS (both shared storage and a private test directory).
+  It used synthetic files and two directories on one volume. A simulated
+  disconnect during the state check used to report an incompatible state.
+  It now reports a storage error, keeps both copies and succeeds on retry.
   On RG DS and RG DDS, copy the in-game saves and save states to an SD card and back.
   Remove the card after the confirmation screen opens. Examine the destination if the copy stops.
   Put the same card back and try again. Load an in-game save and a compatible state.
