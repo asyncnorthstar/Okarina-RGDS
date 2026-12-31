@@ -54,9 +54,11 @@ check('id="install-android"' in page and 'id="install-linux"' in page
       and "on RG DS and RG DDS" in page and "on RG DS and RG DS Plus" in page,
       "site-render: RG DS owners can follow either installation path")
 screens = {
-    "linux": ("package", "top", "bottom", "check", "install", "again", "options"),
+    "linux": ("package", "top", "bottom", "check", "install", "graphics-top", "graphics-bottom", "again",
+              "menu", "options"),
     "android": ("access-top", "access-bottom", "storage-top", "storage-bottom", "copy-top",
-                "copy-bottom", "select-top", "select-bottom", "check-top", "finish-top",
+                "copy-bottom", "select-top", "select-bottom", "check-top", "finish-top", "graphics-top", "graphics-bottom",
+                "home-top", "home-bottom", "options",
                 "keep-top", "keep-bottom", "confirm-top", "confirm-bottom"),
 }
 readme = (ROOT / "README.md").read_text()
@@ -67,16 +69,24 @@ for platform, parts in screens.items():
           f"site-render: {platform} screenshots appear in order and open at full size")
     check(all(f"site/{path}" in readme for path in paths), f"README: {platform} screenshots")
 check(all(word in page for word in ("Select a storage location", "Search again",
-                                   "Finishing installation", "Keep and play", "Delete and play")),
+                                   "Choose ROM", "Replace &amp; Play", "Keep and play",
+                                   "Delete and play", "Copy from")),
       "site-render: Android storage, import and original file choices")
 android = page.partition('id="install-android"')[2].partition('</section>')[0]
 linux = page.partition('id="install-linux"')[2].partition('id="install-android"')[0]
+for guide, steps in ((linux, 5), (android, 4)):
+    check(all(f"{n}/{steps} " in guide for n in range(1, steps + 1))
+          and all(label in guide for label in ("Continue", "Automatic start", "Saves &amp; backups",
+                                               "Language", "Options", "<kbd>SELECT</kbd>"))
+          and not re.search(r"<kbd>[LRXY]</kbd>", guide),
+          f"site-render: {steps} startup steps and row selection in the new launcher")
 check(all("stable releases only" in guide and "Check for updates" in guide
           and "Skip version" in guide for guide in (linux, android))
       and "Okarina.sh.bak" in linux and "Allow from this source" in android,
       "site-render: both guides cover online updates and platform-specific steps")
 check(0 <= android.find("Keep a backup") < android.find("permanently deletes")
-      < android.find("<kbd>Y</kbd> for <strong>Delete and play</strong>"),
+      < android.find("select <strong>Delete ROM...</strong>")
+      < android.find("select <strong>Delete and play</strong>"),
       "site-render: the backup and deletion warning precede the confirmation step")
 check(page.count('class="release"') == 2 and "Second &lt;one&gt;." in page and "20 December 2026" in page,
       "site-render: the changelog lists both releases, newest first, notes escaped")

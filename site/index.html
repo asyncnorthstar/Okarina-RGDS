@@ -114,7 +114,7 @@
       </div>
       <div>
         <dt><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="2" width="18" height="9" rx="2"/><rect x="3" y="13" width="18" height="9" rx="2"/><path d="M6 17.5h3m-1.5-1.5v3m8-1h.1m1.9-1h.1"/></svg>Two screens</dt>
-        <dd>The default view fills the top screen. The RG&nbsp;DS and RG&nbsp;DS&nbsp;Plus use 4:3. The RG&nbsp;DDS uses 5:3. The bottom screen has touch controls.</dd>
+        <dd>The default view uses the full top screen. The RG&nbsp;DS and RG&nbsp;DS&nbsp;Plus use 4:3. The RG&nbsp;DDS uses 5:3. The bottom screen has touch controls.</dd>
       </div>
       <div>
         <dt><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM7 3v6h9V3M7 21v-7h10v7"/></svg>Save states</dt>
@@ -153,12 +153,14 @@
 
     <div class="guide" id="install-linux">
       <h3>Linux (BananaOS)</h3>
+      <p>These instructions show the new launcher. For the controls in v0.0.7, use the <a href="https://github.com/asyncnorthstar/Okarina-RGDS/blob/v0.0.7/README.md#install">installation guide</a>.</p>
+      <p>Use the D-pad to move the triangle up or down. Press <kbd>A</kbd> to select a row. Press <kbd>B</kbd> to go back.</p>
       <ol class="steps">
         <li>
           <div><h4>Copy the two files to the card</h4>
             <p>On a computer, download <a data-release-href="linuxdownload" href="https://github.com/OWNER/REPO/releases/download/v0.0.0/Okarina.sh">Okarina.sh</a>. Copy it and your decrypted <code>.cci</code> or <code>.3ds</code> file to <code>BANANA/roms/3ds</code>. Keep 256 MiB available on the card.</p>
             <p>The example uses <code>oot3d.cci</code>. You can keep your file name.</p>
-            <p><strong>Keep the two files on the card.</strong> Okarina reads game data from your file during play.</p>
+            <p><strong>Keep the two files on the card.</strong> Okarina reads game data from your file while you play.</p>
           </div>
           <pre class="folder">BANANA/
 └── roms/
@@ -168,51 +170,76 @@
         </li>
         <li>
           <div><h4>Open Okarina on the handheld</h4>
-            <p>On the <strong>Nintendo 3DS</strong> shelf, select <strong>Okarina</strong>. After <strong>1/3 Checking Okarina.sh</strong>, the top screen shows the game file.</p>
+            <p>On the <strong>Nintendo 3DS</strong> shelf, select <strong>Okarina</strong>. After <strong>1/5 Checking Okarina.sh</strong>, the top screen shows the game file.</p>
           </div>
           <div class="screens">
-            <a href="images/linux-package.png"><img src="images/linux-package.png" alt="1/3 Checking Okarina.sh" loading="lazy" width="1024" height="768"></a>
+            <a href="images/linux-package.png">Top screen<img src="images/linux-package.png" alt="1/5 Checking Okarina.sh" loading="lazy" width="1024" height="768"></a>
           </div>
         </li>
         <li>
           <div><h4>Select the game file</h4>
-            <p>If the launcher shows more than one file, use <kbd>L</kbd> or <kbd>R</kbd> to select your file. Make sure that the region and file name on the top screen are correct.</p>
-            <p>Press <kbd>A</kbd> for <strong>Install &amp; Play</strong>.</p>
+            <p>If the launcher shows more than one file, select <strong>Game</strong> to see the next file.</p>
+            <p>Make sure that the region and file name on the top screen are correct. Select <strong>Install &amp; Play</strong>.</p>
           </div>
           <div class="screens">
-            <a href="images/linux-top.png">Top screen<img class="selection" src="images/linux-top.png" alt="Ocarina of Time 3D, USA, oot3d.cci" loading="lazy" width="1024" height="768"></a>
-            <a href="images/linux-bottom.png">Bottom screen<img class="actions" src="images/linux-bottom.png" alt="A Install &amp; Play, X Language, B Back" loading="lazy" width="1024" height="768"></a>
+            <a href="images/linux-top.png">Top screen<img src="images/linux-top.png" alt="Ocarina of Time 3D, USA, oot3d.cci" loading="lazy" width="1024" height="768"></a>
+            <a href="images/linux-bottom.png">Bottom screen<img src="images/linux-bottom.png" alt="Install &amp; Play, Language and Back" loading="lazy" width="1024" height="768"></a>
+          </div>
+        </li>
+        <li>
+          <div><h4>Wait for installation</h4>
+            <p><strong>Keep the handheld on until the game starts.</strong></p>
+            <p>Okarina shows <strong>2/5 Checking game</strong> and then <strong>3/5 Installing Okarina</strong>.</p>
+          </div>
+          <div class="screens">
+            <a href="images/linux-check.png">Game check<img src="images/linux-check.png" alt="2/5 Checking game" loading="lazy" width="1024" height="768"></a>
+            <a href="images/linux-install.png">Installation<img src="images/linux-install.png" alt="3/5 Installing Okarina" loading="lazy" width="1024" height="768"></a>
           </div>
         </li>
         <li>
           <div><h4>Wait for the game to start</h4>
-            <p><strong>Keep the handheld on until the game starts.</strong> After <strong>2/3 Checking game</strong> and <strong>3/3 Installing</strong>, Okarina prepares the Vulkan shaders. This step can add minutes to the start time.</p>
+            <p>After <strong>4/5 Preparing graphics</strong>, the top screen shows <strong>5/5 Starting game</strong>.</p>
+            <p>At the first start, Okarina compiles Vulkan shaders. This can add minutes to the start time. The bottom screen shows the task and a progress bar. The percentage is for this task only.</p>
+            <p>To cancel this step, hold <kbd>Home</kbd> for 1.5 seconds. Wait for the shelf. Okarina prepares the shaders again at the next start.</p>
           </div>
           <div class="screens">
-            <a href="images/linux-check.png"><img class="progress" src="images/linux-check.png" alt="2/3 Checking game, progress at 40%" loading="lazy" width="1024" height="768"></a>
-            <a href="images/linux-install.png"><img src="images/linux-install.png" alt="3/3 Installing" loading="lazy" width="1024" height="768"></a>
+            <a href="images/linux-graphics-top.png">Top screen<img src="images/linux-graphics-top.png" alt="4/5 Preparing graphics" loading="lazy" width="1024" height="768"></a>
+            <a href="images/linux-graphics-bottom.png">Bottom screen<img src="images/linux-graphics-bottom.png" alt="Compiling shaders, 39%" loading="lazy" width="1024" height="768"></a>
           </div>
         </li>
         <li>
-          <div><h4>After installation</h4>
-            <p>To go back to the shelf, save your progress first. Then hold <kbd>Home</kbd> for 1.5 seconds.</p>
-            <p>To play again, open <strong>Okarina</strong>. If the launcher finds your last game, it starts the game after two seconds. Press <kbd>A</kbd> to start immediately or <kbd>SELECT</kbd> to pause the countdown. To change the launcher language, press <kbd>X</kbd>.</p>
+          <div><h4>Start the game again</h4>
+            <p>Open <strong>Okarina</strong>. With the default setting, the game starts after two seconds. Press <kbd>SELECT</kbd> to pause the countdown.</p>
+            <p><strong>Play</strong> and automatic start open the game without a save state. If <strong>Continue</strong> is available, select it to see the last compatible state. Make sure that the slot and time are correct. Select <strong>Continue</strong> again to load the state.</p>
+            <p>Before you go back to the shelf, save your progress. Then hold <kbd>Home</kbd> for 1.5 seconds.</p>
           </div>
           <div class="screens">
-            <a href="images/linux-again.png">Top screen<img class="selection" src="images/linux-again.png" alt="Starting automatically..." loading="lazy" width="1024" height="768"></a>
-            <a href="images/linux-options.png">Bottom screen<img class="options" src="images/linux-options.png" alt="A Play, X Language, B Back, Y Uninstall, SELECT Options" loading="lazy" width="1024" height="768"></a>
+            <a href="images/linux-again.png">Top screen<img src="images/linux-again.png" alt="Game region, storage location and last in-game save" loading="lazy" width="1024" height="768"></a>
+            <a href="images/linux-menu.png">Bottom screen<img src="images/linux-menu.png" alt="Play, Continue, Options and Back. SELECT pauses the countdown." loading="lazy" width="1024" height="768"></a>
           </div>
         </li>
       </ol>
-      <p class="caption">These screenshots show the USA game file on an RG DS Plus with BananaOS. Select a screenshot to see it at full size.</p>
+      <p class="caption">RG DS Plus with BananaOS. The screenshots show the launcher in English with example data. Select an image to see the full screenshot.</p>
+      <details><summary>Launcher options and backups</summary>
+        <div class="original">
+          <div>
+            <p>On the start screen, select <strong>Options</strong>. Use <strong>Language</strong> to change the launcher language. To stop the countdown and automatic update checks, set <strong>Automatic start</strong> to <strong>Off</strong>.</p>
+            <p>In <strong>Saves &amp; backups</strong>, select <strong>In-game saves</strong> or <strong>Save states</strong>. Select <strong>Back up</strong> or <strong>Restore</strong>.</p>
+            <p>Compare the source and destination dates. <strong>Replace</strong> removes all files of this type at the destination. Select <strong>Copy</strong> or <strong>Replace</strong>. Wait for <strong>Copy verified</strong>.</p>
+          </div>
+          <div class="screens">
+            <a href="images/linux-options.png">Bottom screen<img src="images/linux-options.png" alt="Automatic start is on" loading="lazy" width="1024" height="768"></a>
+          </div>
+        </div>
+      </details>
       <details><summary>Update Okarina on BananaOS</summary>
         <p>Before you update, make sure that you can load your save states at the selected resolution. In v0.0.7, you cannot change the resolution in the menu.</p>
-        <p>If you have v0.0.6, download <code>Okarina.sh</code>. Keep the game file on the card. Your saves stay in <code>/data/okarina</code>.</p>
+        <p>For a manual update, download <code>Okarina.sh</code>. Keep the game file on the card. Your saves stay in <code>/data/okarina</code>.</p>
         <ol>
           <li>Replace only <code>Okarina.sh</code> in <code>BANANA/roms/3ds</code>.</li>
           <li>Open <strong>Okarina</strong>.</li>
           <li>Make sure that <strong>Replace version</strong> shows the correct versions.</li>
-          <li>Press <kbd>A</kbd> to install the update.</li>
+          <li>Select <strong>Install &amp; Play</strong> to install the update.</li>
         </ol>
         <p>During automatic start, Okarina searches GitHub for stable releases only. For a manual check, select <strong>Check for updates</strong> in <strong>Options</strong>.</p>
         <p>Select <strong>Update now</strong>, <strong>Later</strong> or <strong>Skip version</strong>. Press <kbd>A</kbd> to confirm. Keep the handheld on until Okarina starts again. The previous launcher stays on the card as <code>Okarina.sh.bak</code>.</p>
@@ -220,8 +247,8 @@
       <details><summary>Uninstall Okarina on BananaOS</summary>
         <ol>
           <li>Open <strong>Okarina</strong>.</li>
-          <li>Before the game starts, press <kbd>Y</kbd> for <strong>Uninstall</strong>.</li>
-          <li>Press <kbd>A</kbd> to confirm or <kbd>B</kbd> to cancel.</li>
+          <li>Press <kbd>SELECT</kbd>. In <strong>Options</strong>, select <strong>Uninstall</strong>.</li>
+          <li>The prompt opens with <strong>Back</strong> selected. To confirm, select <strong>Uninstall</strong> again.</li>
           <li>When the launcher shows <strong>Uninstalled</strong>, delete <code>Okarina.sh</code> from the card to remove the shelf entry.</li>
         </ol>
         <p>Your saves stay in <code>/data/okarina</code>.</p>
@@ -230,6 +257,9 @@
 
     <div class="guide" id="install-android">
       <h3>Android</h3>
+      <p>These instructions show the new launcher. For the controls in v0.0.7, use the <a href="https://github.com/asyncnorthstar/Okarina-RGDS/blob/v0.0.7/README.md#install">installation guide</a>.</p>
+      <p>Use the D-pad to move the triangle up or down. Press <kbd>A</kbd> to select a row. Press <kbd>B</kbd> to go back.</p>
+      <p>You can also tap a row on the bottom screen.</p>
       <ol class="steps">
         <li>
           <div><h4>Install Okarina.apk</h4>
@@ -237,15 +267,15 @@
             <p>Open <strong>Okarina</strong>. If Android opens <strong>All files access</strong>, enable <strong>Allow access to manage all files</strong>. Go back to Okarina. To open the settings again, press <kbd>A</kbd> for <strong>Allow access</strong>.</p>
           </div>
           <div class="screens">
-            <a href="images/android-access-top.png">Top screen<img class="access-top" src="images/android-access-top.png" alt="File access for the game and saves" loading="lazy" width="640" height="480"></a>
-            <a href="images/android-access-bottom.png">Bottom screen<img class="access-bottom" src="images/android-access-bottom.png" alt="A Allow access, B Back" loading="lazy" width="640" height="480"></a>
+            <a href="images/android-access-top.png">Top screen<img src="images/android-access-top.png" alt="File access for the game and saves" loading="lazy" width="640" height="480"></a>
+            <a href="images/android-access-bottom.png">Bottom screen<img src="images/android-access-bottom.png" alt="Allow access and Back" loading="lazy" width="640" height="480"></a>
           </div>
         </li>
         <li>
           <div><h4>Select a storage location</h4>
             <p>Without a writable SD card, Okarina selects internal storage at the initial start.</p>
-            <p>If the menu shows a writable SD card, use <kbd>L</kbd> or <kbd>R</kbd> to select internal storage or the card. Press <kbd>A</kbd> to confirm. If you use the card, keep it in the handheld during installation and play.</p>
-            <p>After you copy the game file, keep this space available for installation.</p>
+            <p>If the menu shows two locations, select <strong>Storage</strong> to change the selection. Select <strong>Confirm</strong>. If you use an SD card, keep it in the handheld during installation and while you play.</p>
+            <p>Keep the space for the installation available after you copy the game file.</p>
             <ul>
               <li>Internal storage only &mdash; <strong>510 MB</strong></li>
               <li>SD card &mdash; <strong>500 MB</strong> on the card and <strong>10 MB</strong> in internal storage</li>
@@ -253,89 +283,111 @@
             <p>Saves and graphics caches use more space.</p>
           </div>
           <div class="screens">
-            <a href="images/android-storage-top.png">Top screen<img class="storage-top" src="images/android-storage-top.png" alt="Internal storage, 510 MB for installation, no writable SD card" loading="lazy" width="640" height="480"></a>
-            <a href="images/android-storage-bottom.png">Bottom screen<img class="storage-bottom" src="images/android-storage-bottom.png" alt="A Confirm, Y Refresh, X Language, B Back" loading="lazy" width="640" height="480"></a>
+            <a href="images/android-storage-top.png">Top screen<img src="images/android-storage-top.png" alt="Internal storage selected, SD card available" loading="lazy" width="640" height="480"></a>
+            <a href="images/android-storage-bottom.png">Bottom screen<img src="images/android-storage-bottom.png" alt="Storage changes the selection. Confirm saves it." loading="lazy" width="640" height="480"></a>
           </div>
         </li>
         <li>
-          <div><h4>Copy the game file to Okarina-RGDS</h4>
-            <p>Okarina makes the <code>Okarina-RGDS</code> folder in the selected location. The top screen shows the folder. Use a file manager or USB to copy your decrypted <code>.cci</code> or <code>.3ds</code> file directly into this folder.</p>
-            <p>Go back to Okarina. If the launcher does not show the file, press <kbd>A</kbd> or tap <strong>Search again</strong>.</p>
+          <div><h4>Select your ROM</h4>
+            <p>Select <strong>Choose ROM</strong>. In the Android file picker, select your decrypted <code>.cci</code> or <code>.3ds</code> file. Okarina keeps the source file.</p>
+            <p>If Android cannot open the file, use USB to copy it to the <code>Okarina-RGDS</code> folder that the launcher shows. Go back to Okarina. If the file is missing, select <strong>Search again</strong>.</p>
+            <p>If the launcher shows more than one file, select <strong>Game</strong> to see the next file.</p>
           </div>
           <div class="screens">
-            <a href="images/android-copy-top.png">Top screen<img class="copy-top" src="images/android-copy-top.png" alt="Copy the file to Okarina-RGDS in internal storage" loading="lazy" width="640" height="480"></a>
-            <a href="images/android-copy-bottom.png">Bottom screen<img class="copy-bottom" src="images/android-copy-bottom.png" alt="A Search again, Y Change storage, X Language, B Back" loading="lazy" width="640" height="480"></a>
+            <a href="images/android-copy-top.png">Top screen<img src="images/android-copy-top.png" alt="Choose ROM or copy the file to Okarina-RGDS" loading="lazy" width="640" height="480"></a>
+            <a href="images/android-copy-bottom.png">Bottom screen<img src="images/android-copy-bottom.png" alt="Choose ROM below Search again" loading="lazy" width="640" height="480"></a>
           </div>
         </li>
         <li>
-          <div><h4>Select the game file</h4>
-            <p>If the launcher shows more than one file, use <kbd>L</kbd> or <kbd>R</kbd> to select your file. Make sure that the storage location, region and file name on the top screen are correct.</p>
-            <p>Press <kbd>A</kbd> or tap <strong>Install &amp; Play</strong> on the bottom screen.</p>
+          <div><h4>Game file and destination</h4>
+            <p>Make sure that the file name, region and storage location on the top screen are correct. Select <strong>Install &amp; Play</strong>.</p>
+            <p>If Okarina shows a replacement prompt, compare the file names and regions. <strong>To install the previous game again, you must use its ROM.</strong> Select <strong>Cancel</strong> or <strong>Replace &amp; Play</strong>.</p>
           </div>
           <div class="screens">
-            <a href="images/android-select-top.png">Top screen<img class="select-top" src="images/android-select-top.png" alt="USA game oot3d.cci selected in internal storage" loading="lazy" width="640" height="480"></a>
-            <a href="images/android-select-bottom.png">Bottom screen<img class="select-bottom" src="images/android-select-bottom.png" alt="A Install &amp; Play, Y Storage, X Language, B Back" loading="lazy" width="640" height="480"></a>
+            <a href="images/android-select-top.png">Top screen<img src="images/android-select-top.png" alt="Selected ROM and installation in internal storage" loading="lazy" width="640" height="480"></a>
+            <a href="images/android-select-bottom.png">Bottom screen<img src="images/android-select-bottom.png" alt="Install &amp; Play and Back" loading="lazy" width="640" height="480"></a>
           </div>
         </li>
         <li>
           <div><h4>Wait for Okarina to install the game</h4>
-            <p>Keep the handheld on while Okarina shows <strong>Checking game</strong> and <strong>Finishing installation</strong>. Okarina continues to write files after the progress bar goes out of view.</p>
+            <p><strong>Keep the handheld on until the game starts.</strong></p>
+            <p>During <strong>1/4 Checking game</strong>, you can select <strong>Cancel</strong>. Wait while Okarina shows <strong>2/4 Installing game</strong>.</p>
           </div>
           <div class="screens">
-            <a href="images/android-check-top.png"><img class="check-top" src="images/android-check-top.png" alt="Checking game" loading="lazy" width="640" height="480"></a>
-            <a href="images/android-finish-top.png"><img class="finish-top" src="images/android-finish-top.png" alt="Finishing installation in internal storage" loading="lazy" width="640" height="480"></a>
+            <a href="images/android-check-top.png">Game check<img src="images/android-check-top.png" alt="1/4 Checking game" loading="lazy" width="640" height="480"></a>
+            <a href="images/android-finish-top.png">Installation<img src="images/android-finish-top.png" alt="2/4 Installing game" loading="lazy" width="640" height="480"></a>
           </div>
         </li>
         <li>
-          <div><h4>Keep the game file and start the game</h4>
-            <p>If Okarina shows <strong>Game installed</strong>, press <kbd>A</kbd> for <strong>Keep and play</strong>. If Okarina cannot identify the original game file, it keeps the file.</p>
-            <p><strong>Keep the handheld on until the game starts.</strong> When you first start the game, Okarina prepares the Vulkan shaders. This step can add minutes to the start time.</p>
+          <div><h4>Wait for the game to start</h4>
+            <p>After an import from the folder, Okarina can show <strong>Game installed</strong>. If you see this prompt, select <strong>Keep and play</strong>.</p>
+            <p>After <strong>3/4 Preparing graphics</strong>, the top screen shows <strong>4/4 Starting game</strong>.</p>
+            <p>At the first start, Okarina compiles Vulkan shaders. This can add minutes to the start time. The bottom screen shows the task and a progress bar. The percentage is for this task only.</p>
           </div>
           <div class="screens">
-            <a href="images/android-keep-top.png">Top screen<img class="keep-top" src="images/android-keep-top.png" alt="Game installed, file name and size of the original ROM" loading="lazy" width="640" height="480"></a>
-            <a href="images/android-keep-bottom.png">Bottom screen<img class="keep-bottom" src="images/android-keep-bottom.png" alt="A Keep and play, X Delete ROM..." loading="lazy" width="640" height="480"></a>
+            <a href="images/android-graphics-top.png">Top screen<img src="images/android-graphics-top.png" alt="3/4 Preparing graphics" loading="lazy" width="640" height="480"></a>
+            <a href="images/android-graphics-bottom.png">Bottom screen<img src="images/android-graphics-bottom.png" alt="Compiling shaders, 39%" loading="lazy" width="640" height="480"></a>
+          </div>
+        </li>
+        <li>
+          <div><h4>Start the game again</h4>
+            <p>Open <strong>Okarina</strong>. With the default setting, the game starts after two seconds. Press <kbd>SELECT</kbd> to pause the countdown.</p>
+            <p><strong>Play</strong> and automatic start open the game without a save state. If <strong>Continue</strong> is available, select it to see the last compatible state. Make sure that the slot and time are correct. Select <strong>Continue</strong> again to load the state.</p>
+          </div>
+          <div class="screens">
+            <a href="images/android-home-top.png">Top screen<img src="images/android-home-top.png" alt="Game region, storage location and last in-game save" loading="lazy" width="640" height="480"></a>
+            <a href="images/android-home-bottom.png">Bottom screen<img src="images/android-home-bottom.png" alt="Play, Continue, Options and Back. SELECT pauses the countdown." loading="lazy" width="640" height="480"></a>
           </div>
         </li>
       </ol>
-      <p class="caption">These screenshots show an RG DS with internal storage and no SD card. Select a screenshot to see it at full size.</p>
-      <details><summary>Delete the original game file after installation (optional)</summary>
+      <p class="caption">RG DS with Android. The screenshots show the launcher in English with example data. Select an image to see the full screenshot.</p>
+      <details><summary>Launcher options and backups</summary>
         <div class="original">
           <div>
-            <p><strong>Keep a backup for a new installation.</strong> The <strong>Delete and play</strong> command permanently deletes the original game file.</p>
-            <ol>
-              <li>On the <strong>Game installed</strong> screen, press <kbd>X</kbd> for <strong>Delete ROM...</strong></li>
-              <li>Make sure that the file name is correct. To go back, press <kbd>X</kbd> again.</li>
-              <li>To delete the file and start the game, press <kbd>Y</kbd> for <strong>Delete and play</strong>.</li>
-            </ol>
+            <p>On the start screen, select <strong>Options</strong>. Use <strong>Language</strong> to change the launcher language. To stop the countdown and automatic update checks, set <strong>Automatic start</strong> to <strong>Off</strong>.</p>
+            <p>In <strong>Saves &amp; backups</strong>, select <strong>In-game saves</strong> or <strong>Save states</strong>. Select <strong>Back up</strong> or <strong>Restore</strong>.</p>
+            <p>Compare the source and destination dates. <strong>Replace</strong> removes all files of this type at the destination. Select <strong>Copy</strong> or <strong>Replace</strong>. Wait for <strong>Copy verified</strong>.</p>
           </div>
           <div class="screens">
-            <a href="images/android-confirm-top.png">Top screen<img class="confirm-top" src="images/android-confirm-top.png" alt="Permanently delete the original ROM?" loading="lazy" width="640" height="480"></a>
-            <a href="images/android-confirm-bottom.png">Bottom screen<img class="confirm-bottom" src="images/android-confirm-bottom.png" alt="A Keep and play, X Back, Y Delete and play" loading="lazy" width="640" height="480"></a>
+            <a href="images/android-options.png">Bottom screen<img src="images/android-options.png" alt="Saves &amp; backups in Options" loading="lazy" width="640" height="480"></a>
           </div>
         </div>
       </details>
-      <details><summary>Start the game again</summary>
-        <p>Open <strong>Okarina</strong>. To pause the automatic start, press <kbd>SELECT</kbd> during the two-second countdown. To change the launcher language, press <kbd>X</kbd>.</p>
+      <details><summary>Delete the source game file after installation (optional)</summary>
+        <div class="original">
+          <div>
+            <p><strong>Keep a backup for a new installation.</strong> The <strong>Delete and play</strong> command permanently deletes the source game file.</p>
+            <p>After an import from the folder, select <strong>Delete ROM...</strong> on the <strong>Game installed</strong> screen.</p>
+          </div>
+          <div class="screens">
+            <a href="images/android-keep-top.png">Top screen<img src="images/android-keep-top.png" alt="Game installed, name and size of the source file" loading="lazy" width="640" height="480"></a>
+            <a href="images/android-keep-bottom.png">Bottom screen<img src="images/android-keep-bottom.png" alt="Keep and play or Delete ROM..." loading="lazy" width="640" height="480"></a>
+          </div>
+        </div>
+        <div class="original">
+          <div>
+            <p>Make sure that the file name is correct. The launcher selects <strong>Back</strong>. To delete the file, select <strong>Delete and play</strong>.</p>
+          </div>
+          <div class="screens">
+            <a href="images/android-confirm-top.png">Top screen<img src="images/android-confirm-top.png" alt="Permanently delete the original ROM?" loading="lazy" width="640" height="480"></a>
+            <a href="images/android-confirm-bottom.png">Bottom screen<img src="images/android-confirm-bottom.png" alt="Back selected above Delete and play" loading="lazy" width="640" height="480"></a>
+          </div>
+        </div>
       </details>
       <details><summary>Update Okarina on Android</summary>
         <p>Before you update, make sure that you can load your save states at the selected resolution. In v0.0.7, you cannot change the resolution in the menu.</p>
-        <p>If you have v0.0.6, install the new <code>Okarina.apk</code> as an update to the app.</p>
+        <p>For a manual update, install the new <code>Okarina.apk</code> as an update to the app.</p>
         <p>During automatic start, Okarina searches GitHub for stable releases only. For a manual check, select <strong>Check for updates</strong> in <strong>Options</strong>.</p>
         <p>Select <strong>Update now</strong>, <strong>Later</strong> or <strong>Skip version</strong>. Press <kbd>A</kbd> to confirm. If Android opens <strong>Install unknown apps</strong>, select <strong>Allow from this source</strong> for Okarina. Go back to Okarina. In Android, select <strong>Update</strong>.</p>
       </details>
       <details><summary>Change storage or copy your saves</summary>
         <p>Internal storage and the SD card have different installations, saves and save states. When you change storage, Okarina does not move these files.</p>
         <ol>
-          <li>In the launcher, press <kbd>Y</kbd> to open the storage menu.</li>
-          <li>If the SD card is missing, put it back in the handheld. Press <kbd>Y</kbd> to update the list.</li>
-          <li>Use <kbd>L</kbd> or <kbd>R</kbd> to select the new location. Press <kbd>A</kbd> to confirm.</li>
-          <li>Copy the game file to the new <code>Okarina-RGDS</code> folder. Select <strong>Install &amp; Play</strong>.</li>
-        </ol>
-        <p><strong>To copy your progress</strong></p>
-        <ol>
-          <li>Close Okarina.</li>
-          <li>Make a backup of the saves and save states in the new location.</li>
-          <li>Copy <code>Okarina-RGDS/saves</code> and <code>Okarina-RGDS/states</code> from the previous location to the new location.</li>
+          <li>In <strong>Options</strong>, select <strong>Storage</strong>. If the SD card is missing, put it back in the handheld. Then select <strong>Refresh</strong>.</li>
+          <li>Select <strong>Storage</strong> to change the destination. Select <strong>Confirm</strong>. Install the game there if necessary.</li>
+          <li>In <strong>Options</strong>, select <strong>Saves &amp; backups</strong>. Select <strong>In-game saves</strong>, then <strong>Copy from</strong> the other location.</li>
+          <li>Compare the source and destination dates. <strong>Replace</strong> removes all files of this type at the destination. Select <strong>Copy</strong> or <strong>Replace</strong>. Wait for <strong>Copy verified</strong>.</li>
+          <li>After the copy, do the same steps for <strong>Save states</strong>.</li>
         </ol>
       </details>
     </div>
@@ -347,30 +399,30 @@
     </header>
     <div class="faq">
       <details>
-        <summary><span>Which game files can Okarina use?</span><svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>
-        <p>Use a decrypted <code>.cci</code> or <code>.3ds</code> file (USA, EUR or JPN). Okarina examines the game version during installation. You cannot use encrypted files, <code>.cia</code> files or <code>.cxi</code> files.</p>
+        <summary><span>How do you make a compatible game file?</span><svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>
+        <p>Use your Nintendo 3DS and your game card to make a decrypted <code>.cci</code> or <code>.3ds</code> file (USA, EUR or JPN). Okarina examines the game version during installation. You cannot use encrypted files, <code>.cia</code> files or <code>.cxi</code> files.</p>
       </details>
       <details id="faq-legal">
         <summary><span>Does the download include the game?</span><svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>
         <p>The downloads contain no game data or Nintendo code. You must supply a <a href="#need">game file from your game card</a>. The project does not supply game files or links to them.</p>
       </details>
       <details>
-        <summary><span>Which folder does the launcher search?</span><svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>
-        <p>On Android, copy the file directly into the <code>Okarina-RGDS</code> folder that the launcher shows. If the file is missing from the list, select <strong>Search again</strong>. On BananaOS, make sure that the game file and <code>Okarina.sh</code> are in <code>BANANA/roms/3ds</code>.</p>
+        <summary><span>How does the launcher find the game file?</span><svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>
+        <p>On Android, use <strong>Choose ROM</strong> or copy the file directly into <code>Okarina-RGDS</code>. Select <strong>Search again</strong> after a USB transfer. On BananaOS, keep the game file and <code>Okarina.sh</code> in <code>BANANA/roms/3ds</code>.</p>
       </details>
       <details>
         <summary><span>Does Okarina prepare shaders each time you start the game?</span><svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>
-        <p>The first time you start the game, Okarina prepares Vulkan shaders. This can add minutes to the start time. Subsequent starts use the shader cache. In a new scene, the game can pause to prepare a graphics effect.</p>
+        <p>At the first start, Okarina prepares Vulkan shaders. This can add minutes to the start time. When you start the game again, Okarina uses the shader cache. In a new scene, the game can pause to prepare a graphics effect.</p>
       </details>
       <details>
         <summary><span>How does the game run without a 3DS emulator?</span><svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>
         <p>The RG DS and RG DS Plus run the 32-bit game code directly. On the RG DDS, Okarina translates the game code for the 64-bit processor.</p>
       </details>
       <details>
-        <summary><span>Which buttons control Quick save and Quick load?</span><svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>
+        <summary><span>How do you set the buttons for Quick save and Quick load?</span><svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>
         <p>The default shortcut for <kbd>L3</kbd> is <strong>Quick save</strong>. To change the shortcuts, press the Anbernic key. In <strong>Controls</strong>, select <strong>Quick save</strong> or <strong>Quick load</strong> for <kbd>L2</kbd>, <kbd>R2</kbd> or <kbd>L3</kbd>.</p>
         <p>The two shortcuts use the <strong>Quick</strong> slot. After a Quick save, keep the handheld on until you see <code>Saved: quick</code>.</p>
-        <p><strong>Load</strong> discards unsaved progress. <strong>Overwrite</strong> replaces the previous state. At the prompt, press <kbd>B</kbd> to cancel. To confirm, press right and then <kbd>A</kbd>.</p>
+        <p><strong>Load</strong> discards unsaved progress. <strong>Overwrite</strong> replaces the state in the selected slot. At the prompt, press <kbd>B</kbd> to cancel. To confirm, press Right on the D-pad and then <kbd>A</kbd>.</p>
       </details>
       <details>
         <summary><span>Does 60 FPS change the game speed?</span><svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>

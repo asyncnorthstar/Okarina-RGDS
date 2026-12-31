@@ -15,7 +15,7 @@ Okarina RGDS is a native port of *The Legend of Zelda: Ocarina of Time 3D* for A
 
 ## Status
 
-[v0.0.7 pre-release](https://github.com/asyncnorthstar/Okarina-RGDS/releases/tag/v0.0.7) | [Installation guide with screenshots](https://asyncnorthstar.github.io/Okarina-RGDS/)
+[v0.0.7 pre-release](https://github.com/asyncnorthstar/Okarina-RGDS/releases/tag/v0.0.7) | [Installation guide with screenshots](https://asyncnorthstar.github.io/Okarina-RGDS/#install)
 
 You can play the game with graphics, sound and in-game saves on all three models.
 Tests do not include a full playthrough. Some areas and graphics effects have no test results.
@@ -27,6 +27,8 @@ The port runs without a 3DS emulator.
 <a id="choose-your-download"></a>
 
 ## Select your download
+
+For these downloads, use the [v0.0.7 installation guide](https://github.com/asyncnorthstar/Okarina-RGDS/blob/v0.0.7/README.md#install).
 
 **The RG DS can run Android or BananaOS.** Select the download for the operating system on your handheld.
 
@@ -45,14 +47,14 @@ Okarina keeps your resolution and aspect ratio. You cannot change them in the v0
 Download v0.0.7 for your operating system. After this update, Okarina searches GitHub for new versions during automatic start.
 
 - On **Android**, install the new `Okarina.apk` as an update to the app.
-- On **BananaOS**, [replace only `Okarina.sh`](#update-on-bananaos). Keep the game file on the card.
+- On **BananaOS**, [replace only `Okarina.sh`](https://github.com/asyncnorthstar/Okarina-RGDS/blob/v0.0.7/README.md#update-on-bananaos). Keep the game file on the card.
 
 <a id="what-you-need"></a>
 
 ## Game file and storage
 
 Use your Nintendo 3DS and your game card to make a decrypted `.cci` or `.3ds` file.
-Okarina accepts **USA Rev 1, EUR and JPN**. You cannot use encrypted files, `.cia` files or `.cxi` files.
+You can use **USA Rev 1, EUR and JPN**. You cannot use encrypted files, `.cia` files or `.cxi` files.
 
 On Android, keep 1.5 GB available for the import. Keep more space available for saves and graphics caches.
 
@@ -64,89 +66,80 @@ On Android, keep 1.5 GB available for the import. Keep more space available for 
 
 ## Install
 
-When you first start the game, Okarina compiles Vulkan shaders for your handheld.
-This step can add minutes to the start time.
+These instructions are for the **development version after v0.0.7**.
+For the controls in v0.0.7, refer to the [installation guide](https://github.com/asyncnorthstar/Okarina-RGDS/blob/v0.0.7/README.md#install).
+The screenshots show the English launcher with example data.
+
+### Launcher controls
+
+Use **Up** or **Down** on the D-pad to move the triangle to a row.
+Press **A** to select the row. On Android, you can also tap the row.
+Press **B** or select **Back** to go back.
+On the start screen, **B** or **Back** closes the launcher.
+
+| Task | Instructions |
+| --- | --- |
+| Start immediately | Select **Play**. A network connection is not necessary. |
+| Pause the two-second countdown | Press **SELECT** to keep **Play** selected. To pause the countdown and change the selection, press **Up** or **Down**. |
+| Load a [save state](#save-states) | If **Continue** is available, select it. Make sure that the slot, date and time are correct. Examine the picture if available. Select **Continue** again to load the state. |
+| Change the launcher language | In **Options**, select **Language**. This does not change the [game language](#game-language). |
+| Stop automatic starts and update checks | In **Options**, set **Automatic start** to **Off**. The default is **On**. |
+| Select the next game file | If the launcher shows more than one file, select **Game**. |
+
+**Continue** searches **Quick** and slots **1 to 99** for the last compatible state.
+**Play** and automatic start always start the game without a state.
+When you go back from **Options**, the countdown stays paused.
+If you set **Automatic start** to **On** again, the countdown starts the next time you open Okarina.
+
+### First start
+
 **Keep the handheld on until the game starts.**
-Subsequent starts are usually faster because Okarina uses the shader cache.
+At the first start, Okarina compiles Vulkan shaders. This can add minutes to the start time.
+On the RG DS with Android, this version also makes a new graphics cache.
+With the shader cache, the game usually starts more quickly.
 
-The Android and BananaOS instructions show the launcher controls for **v0.0.7**.
+| Task | Android | BananaOS |
+| --- | --- | --- |
+| Package check | — | **1/5 Checking Okarina.sh** |
+| Game file check | **1/4 Checking game** | **2/5 Checking game** |
+| Install | **2/4 Installing game** | **3/5 Installing Okarina** |
+| Prepare Vulkan shaders | **3/4 Preparing graphics** | **4/5 Preparing graphics** |
+| Start the game | **4/4 Starting game** | **5/5 Starting game** |
 
-**Development version only (after v0.0.7).**
+When Okarina prepares the shaders, the top screen shows the step number, version and handheld model.
+The bottom screen shows the task and the progress bar.
+The percentage is for this task only. If the total is unknown, part of the bar moves.
+
 On Android, the app icon shows a blue shield on a black background before you select a game file.
-On BananaOS, Okarina makes a cover and a cartridge label from the game icon after a successful import.
-If you already have a PNG or JPG cover, Okarina skips this step.
-It also keeps existing PNG and JPG labels.
-If the menu still shows the old picture, restart the handheld.
+After Okarina imports the game on BananaOS, it uses the game icon to make a cover and a cartridge label.
+Okarina does not replace PNG or JPG covers or labels.
+If the menu shows the previous picture, restart the handheld.
 
 On Android and BananaOS, the start screen shows the handheld model, installed Okarina version and game region.
 The storage location is **SD card** on BananaOS and **Internal storage** or **SD card** on Android.
 If an in-game save is available, **Last save** shows the local date and time (`YYYY-MM-DD HH:MM`).
-When Okarina prepares the shaders, the bottom screen shows the version and the handheld model.
 
-At the initial start, this development version makes a new graphics cache for the RG DS with Android.
-
-At the first start, the launcher shows five steps on BananaOS and four on Android.
-Only BananaOS starts with a check of `Okarina.sh`.
-Each percentage is for the task on the screen.
-During installation, the dots show that Okarina continues to write files.
-
-- In the launcher menus, use **Up** or **Down** on the D-pad to select a row.
-  The triangle points to the selected row. Press **A** to confirm. On Android, you can also tap the row.
-- To start the game immediately, press **A** on **Play**. A network connection is not necessary.
-  To pause the two-second countdown and keep **Play** selected, press **SELECT**.
-  **Up** or **Down** also pauses the countdown and changes the selection.
-- To load a [save state](#save-states) from the start screen, select **Continue**.
-  Okarina examines **Quick** and slots **1 to 99** to find the last compatible state.
-  Make sure that the slot, date and time are correct. The top screen also shows the picture if available.
-  Select **Continue** again to load the state.
-  **Play** and automatic start always start the game without a state.
-- Use **Down** to select **Options**, then **A**.
-  To change the launcher language, press **A** on **Language** in **Options**.
-- In **Options**, press **A** on **Automatic start** to change the setting.
-  The initial setting is **On**. Okarina keeps your selection.
-  With **Off**, the launcher opens without the countdown or the automatic update check.
-  If you select **On** again, the countdown starts the next time you open Okarina.
-- To go back to the previous menu, press **B** or select **Back** and press **A**.
-  **Back** is the last row in **Options**. When you go back from **Options**, automatic start stays paused.
-  On the start screen, **B** or **Back** closes the launcher.
-- To see the next file, press **A** on **Game**.
-  In the Android storage menu, press **A** on **Storage** to see the next location.
-- On Android, select **Choose ROM** before the first installation or in **Options**.
-  In the Android file picker, select a decrypted `.cci` or `.3ds` file from **Downloads** or an SD card.
-  Make sure that **Selected ROM** shows the correct file name and region.
-  **Install to** shows the storage location and the necessary space.
-  Select **Install & Play**. Okarina keeps the source file.
-  If Okarina cannot read the file, copy it to `Okarina-RGDS` with USB. Then select **Search again**.
-- If you replace a game on Android, compare the file names and regions.
-  **To install the previous version again, you must use its ROM.**
-  The launcher selects **Cancel**. To go back to the previous screen, press **B**.
-  To continue, select **Replace & Play** and press **A**. Okarina keeps your in-game saves and save states.
-  If Android stops the app during replacement, Okarina examines the previous installation at the next start.
-  The countdown does not start. If **Play** is available, select it to use the previous installation.
-- On Android, you can select **Cancel** during **Checking game**.
-  To start the import again, select the ROM and then **Install & Play**.
-
-**Saves & backups (development version only)**
+### Saves and backups
 
 Okarina keeps one local backup for in-game saves and one for save states.
 On Android, you can also copy files between internal storage and the SD card.
-In **Storage**, select the destination first. A change of location does not move your files.
+First, select the destination in **Storage**. A change of location does not move your files.
 
 1. In **Options**, select **Saves & backups**. Make sure that the game version and storage location are correct.
 2. Select **In-game saves** or **Save states**. For a new location, copy the in-game saves first.
 3. Select **Back up**, **Restore** or, on Android, **Copy from** the other location.
-4. Compare the source and destination dates. **Replace** removes all previous files of the selected type at the destination.
-   To keep those files, select **Cancel**.
+4. Compare the source and destination dates. **Replace** removes all files of the selected type at the destination.
+   To keep the files at the destination, select **Cancel**.
 5. Select **Copy** or **Replace**. Wait for **Copy verified**. Okarina keeps the source files.
 
 If a state is not compatible, examine the game version, display resolution and in-game saves.
-If the SD card is missing, put the same card back in the handheld and try again.
+If the SD card is missing, put the same card back in the handheld. Then try again.
 
 ### Android
 
 #### Install the app
 
-1. Download [Okarina.apk](https://github.com/asyncnorthstar/Okarina-RGDS/releases/download/v0.0.7/Okarina.apk) on the handheld.
+1. Copy the [development version of `Okarina.apk`](docs/toolchain.md#standalone-android-launcher) to the handheld.
 2. Open `Okarina.apk`. If Android shows a prompt, give the app that opened the APK permission to install it.
 3. Confirm the installation.
 4. Open **Okarina**.
@@ -155,75 +148,73 @@ If the SD card is missing, put the same card back in the handheld and try again.
 
 #### Import the game
 
-If you use an SD card, keep it in the handheld during installation and play.
+If you use an SD card, keep it in the handheld during installation and while you play.
 Without a writable SD card, Okarina selects internal storage at the initial start.
 
-1. If Okarina shows a storage menu, select a location with **L** or **R**.
-   Press **A** to confirm. Okarina makes the `Okarina-RGDS` folder.
-2. Use a file manager or USB to copy your game file directly into the `Okarina-RGDS` folder that Okarina shows.
-3. Go back to Okarina. If the game is missing, press **A** or tap **Search again**.
-4. If the launcher shows more than one game, use **L** or **R** to select your game.
-   Make sure that the storage location, region and file name are correct.
-5. Press **A** or tap **Install & Play**.
-6. Wait while Okarina shows **Checking game** and **Finishing installation**.
-   Okarina continues to write files after the progress bar goes out of view.
-7. If Okarina shows **Game installed**, press **A** for **Keep and play**.
-   If Okarina cannot identify the original game file, it keeps the file.
+1. If the menu shows two locations, select **Storage** to change the selection. Select **Confirm**.
+2. Select **Choose ROM**. In the Android file picker, select your decrypted `.cci` or `.3ds` file.
+   **Selected ROM** shows the file name and region. **Install to** shows the destination and necessary space.
+   Okarina keeps the source file.
+3. If Android cannot open the file, use USB to copy it to the `Okarina-RGDS` folder that the launcher shows.
+   Go back to Okarina. If the file is missing, select **Search again**.
+   If the launcher shows more than one file, select **Game** to see the next file.
+4. Make sure that the storage location, region and file name are correct. Select **Install & Play**.
+5. Wait for the [game check and installation](#first-start). During **Checking game**, you can select **Cancel**.
+   To start again, select the ROM and then **Install & Play**.
+6. After an import from `Okarina-RGDS`, Okarina can show **Game installed**.
+   If you see this prompt, select **Keep and play**.
+   If Okarina cannot identify the source file, it keeps the file.
 
 <details>
-<summary>Android screenshots on the RG DS with internal storage</summary>
+<summary>Android screenshots on the RG DS</summary>
 
 | Top screen | Bottom screen |
 | --- | --- |
-| ![File access for the game and saves](site/images/android-access-top.png) | ![A Allow access, B Back](site/images/android-access-bottom.png) |
-| ![Internal storage, 510 MB, no writable SD card](site/images/android-storage-top.png) | ![A Confirm, Y Refresh, X Language, B Back](site/images/android-storage-bottom.png) |
-| ![Folder for the game file in internal storage](site/images/android-copy-top.png) | ![A Search again, Y Change storage, X Language, B Back](site/images/android-copy-bottom.png) |
-| ![USA game file oot3d.cci in internal storage](site/images/android-select-top.png) | ![A Install & Play, Y Storage, X Language, B Back](site/images/android-select-bottom.png) |
+| ![File access for the game and saves](site/images/android-access-top.png) | ![Allow access and Back](site/images/android-access-bottom.png) |
+| ![Internal storage selected, SD card available](site/images/android-storage-top.png) | ![Storage changes the selection. Confirm saves it.](site/images/android-storage-bottom.png) |
+| ![Choose ROM or copy the file to Okarina-RGDS](site/images/android-copy-top.png) | ![Choose ROM below Search again](site/images/android-copy-bottom.png) |
+| ![Selected ROM and installation in internal storage](site/images/android-select-top.png) | ![Install & Play and Back](site/images/android-select-bottom.png) |
 
-| File check | Installation |
+| Game check | Installation |
 | --- | --- |
-| ![Checking game](site/images/android-check-top.png) | ![Finishing installation](site/images/android-finish-top.png) |
+| ![1/4 Checking game](site/images/android-check-top.png) | ![2/4 Installing game](site/images/android-finish-top.png) |
 
 | Top screen | Bottom screen |
 | --- | --- |
-| ![File name and size of the original ROM](site/images/android-keep-top.png) | ![A Keep and play, X Delete ROM...](site/images/android-keep-bottom.png) |
+| ![3/4 Preparing graphics](site/images/android-graphics-top.png) | ![Compiling shaders, 39%](site/images/android-graphics-bottom.png) |
+| ![Game region, storage location and last in-game save](site/images/android-home-top.png) | ![Play, Continue, Options and Back. SELECT pauses the countdown.](site/images/android-home-bottom.png) |
 
 </details>
 
 <details>
-<summary>Optional deletion of the original ROM after installation</summary>
+<summary>Delete the source ROM after a folder import</summary>
 
-**Keep a backup for a new installation.** The **Delete and play** command permanently deletes the original game file.
+**Keep a backup for a new installation.** The **Delete and play** command permanently deletes the source game file.
+This option is available only after an import from `Okarina-RGDS`.
 
-1. On the **Game installed** screen, press **X** for **Delete ROM...**
-2. Make sure that the file name is correct. To go back, press **X** again.
-3. To delete the file and start the game, press **Y** for **Delete and play**.
+1. On the **Game installed** screen, select **Delete ROM...**
+2. Make sure that the file name is correct. The launcher selects **Back**.
+3. To delete the file and start the game, select **Delete and play**.
 
 | Top screen | Bottom screen |
 | --- | --- |
-| ![Permanently delete the original ROM?](site/images/android-confirm-top.png) | ![A Keep and play, X Back, Y Delete and play](site/images/android-confirm-bottom.png) |
+| ![Game installed, name and size of the source file](site/images/android-keep-top.png) | ![Keep and play or Delete ROM...](site/images/android-keep-bottom.png) |
+| ![Permanently delete the original ROM?](site/images/android-confirm-top.png) | ![Back selected above Delete and play](site/images/android-confirm-bottom.png) |
 
 </details>
 
-#### Start the game again
-
-Open **Okarina**. To pause the automatic start, press **SELECT** during the two-second countdown.
-To change the launcher language, press **X** in the launcher.
-
 <details>
-<summary>Online updates on Android</summary>
+<summary>Replace an installed game on Android</summary>
 
-In the development version, Okarina searches GitHub for stable releases only.
-For a manual check, select **Check for updates** in **Options**.
+**To install the previous version again, you must use its ROM.**
 
-In v0.0.7, the automatic check also includes pre-releases.
-For a manual check, press **SELECT** and then **START**.
-Press **B** for **Later** or **X** for **Skip version**.
+1. In **Options**, select **Choose ROM**. Select the new file.
+2. Select **Install & Play**. Compare the file names and regions.
+   The launcher selects **Cancel**. To go back, press **B**.
+3. To continue, select **Replace & Play**. Okarina keeps your in-game saves and save states.
 
-1. To download the update, press **A** for **Update now**.
-2. If Android opens **Install unknown apps**, select **Allow from this source** for Okarina.
-   Go back to Okarina.
-3. In Android, select **Update**.
+If Android stops the app during a game replacement, Okarina examines the previous installation at the next start.
+The countdown does not start. If **Play** is available, select it to use the previous installation.
 
 </details>
 
@@ -231,29 +222,39 @@ Press **B** for **Later** or **X** for **Skip version**.
 <summary>Change storage or copy saves on Android</summary>
 
 Each location has a different installation, in-game saves and save states.
-When you change locations, Okarina keeps the files in the previous location.
-If you uninstall the app, Android removes the installation. The shared folders for saves and save states stay on the device.
-
 On an SD card, Okarina stores the large game files in the app folder.
 The executable, settings and graphics caches stay in internal storage.
+If you uninstall the app, Android removes the installation. The shared folders for saves and save states stay on the device.
 
-1. In the launcher, press **Y** to open the storage menu.
-2. If the SD card is missing, put it back in the handheld.
-   Press **Y** to update the list of locations and the available space.
-3. Select the new location with **L** or **R**. Press **A** to confirm.
-4. [Import the game](#import-the-game) in the new `Okarina-RGDS` folder.
+1. In **Options**, select **Storage**.
+2. If the SD card is missing, put it back in the handheld. Then select **Refresh**.
+3. Select **Storage** to change the destination. Select **Confirm**.
+4. If necessary, [import the game](#import-the-game) at the new location.
+5. To copy your progress, use [Saves & backups](#saves-and-backups). Copy in-game saves before save states.
 
-**To copy your progress**
+![Saves & backups in Options](site/images/android-options.png)
 
-1. Close Okarina.
-2. Make a backup of the saves and save states in the new location.
-3. Copy `Okarina-RGDS/saves` and `Okarina-RGDS/states` from the previous location to the new location.
+</details>
+
+<details>
+<summary>Online updates on Android</summary>
+
+During automatic start, Okarina searches GitHub for stable releases only.
+For a manual check, select **Check for updates** in **Options**.
+
+Select **Later** to keep the installed version for this start.
+Select **Skip version** to stop automatic prompts for this version.
+
+1. To install the update, select **Update now**.
+2. If Android opens **Install unknown apps**, select **Allow from this source** for Okarina.
+   Go back to Okarina.
+3. In Android, select **Update** to install the new version.
 
 </details>
 
 ### Linux (BananaOS)
 
-1. On a computer, download [Okarina.sh](https://github.com/asyncnorthstar/Okarina-RGDS/releases/download/v0.0.7/Okarina.sh).
+1. On a computer, [build the development version of `Okarina.sh`](docs/toolchain.md#linux-bananaos).
 2. Copy `Okarina.sh` and your game file to `BANANA/roms/3ds` on the card.
    Keep **256 MiB** available for installation and the initial caches.
    **Keep the two files on the card** for subsequent starts.
@@ -268,51 +269,46 @@ The executable, settings and graphics caches stay in internal storage.
    ```
 
 3. On the handheld, open **Okarina** on the **Nintendo 3DS** shelf.
-   After **1/3 Checking Okarina.sh**, the top screen shows the game file.
-4. If the launcher shows more than one game, use **L** or **R** to select your game.
+   After **1/5 Checking Okarina.sh**, the top screen shows the game file.
+4. If the launcher shows more than one file, select **Game** to see the next file.
    Make sure that the region and file name on the top screen are correct.
-5. Press **A** for **Install & Play**.
-   Keep the handheld on during **2/3 Checking game** and **3/3 Installing**.
+5. Select **Install & Play**. Wait for Okarina to [complete the installation and prepare the graphics](#first-start).
    The game starts automatically.
 
 <details>
-<summary>BananaOS screenshots on the RG DS Plus with the USA game file</summary>
+<summary>BananaOS screenshots on the RG DS Plus</summary>
 
 | Top screen | Bottom screen |
 | --- | --- |
-| ![USA game file oot3d.cci](site/images/linux-top.png) | ![A Install & Play, X Language, B Back](site/images/linux-bottom.png) |
+| ![Ocarina of Time 3D, USA, oot3d.cci](site/images/linux-top.png) | ![Install & Play, Language and Back](site/images/linux-bottom.png) |
 
-| Package check | Game file check | Installation |
+| Package check | Game check | Installation |
 | --- | --- | --- |
-| ![1/3 Checking Okarina.sh](site/images/linux-package.png) | ![2/3 Checking game](site/images/linux-check.png) | ![3/3 Installing](site/images/linux-install.png) |
+| ![1/5 Checking Okarina.sh](site/images/linux-package.png) | ![2/5 Checking game](site/images/linux-check.png) | ![3/5 Installing Okarina](site/images/linux-install.png) |
 
 | Top screen | Bottom screen |
 | --- | --- |
-| ![Starting automatically...](site/images/linux-again.png) | ![A Play, X Language, B Back, Y Uninstall, SELECT Options](site/images/linux-options.png) |
+| ![4/5 Preparing graphics](site/images/linux-graphics-top.png) | ![Compiling shaders, 39%](site/images/linux-graphics-bottom.png) |
+| ![Game region, storage location and last in-game save](site/images/linux-again.png) | ![Play, Continue, Options and Back. SELECT pauses the countdown.](site/images/linux-menu.png) |
+
+![Automatic start is on](site/images/linux-options.png)
 
 </details>
 
 #### Start and stop the game
 
-Open **Okarina**. If the launcher finds the last game, it starts the game after two seconds.
+Open **Okarina**. To pause the countdown, press **SELECT**. Refer to [Launcher controls](#launcher-controls).
 
-| Launcher button | Function |
-| --- | --- |
-| **A** | Start the game without the two-second countdown. |
-| **SELECT** | Pause the automatic start. |
-| **X** | Change the launcher language. |
-| **B** | Go back to the shelf. |
-
-To go back to the shelf during play, save your progress first.
+Before you go back to the shelf, save your progress.
 Then hold **Home** for **1.5 seconds**.
 
-In the BananaOS development version, you can also hold **Home** for **1.5 seconds** to cancel shader preparation.
-Wait for the shelf to appear before you switch off the handheld.
+In the BananaOS development version, you can cancel the step that prepares the shaders.
+Hold **Home** for **1.5 seconds**. Keep the handheld on until you see the shelf.
 Okarina prepares the shaders again at the next start.
 
-In the BananaOS development version, the screens show an error message if the game stops unexpectedly.
-If the bottom screen offers **Quick**, press the **Anbernic key** to load it without a confirmation prompt.
-To exit instead, hold **Home** for **1.5 seconds**.
+If an error stops the game, the BananaOS development version shows a message on the two screens.
+If the bottom screen shows **Quick**, press the **Anbernic key** to load it without a confirmation prompt.
+To go back to the shelf without a save state, hold **Home** for **1.5 seconds**.
 
 #### Update on BananaOS
 
@@ -321,26 +317,23 @@ Manual and online updates keep your saves in `/data/okarina`.
 1. Replace only `Okarina.sh` in `BANANA/roms/3ds`.
 2. Open **Okarina**.
 3. Make sure that **Replace version** shows the correct versions.
-4. Press **A** to install the update.
+4. Select **Install & Play** to install the update.
 
 <details>
 <summary>Online updates on BananaOS</summary>
 
-In the development version, Okarina searches GitHub for stable releases only.
-For a manual check, select **Check for updates** in **Options**.
+During automatic start, Okarina searches GitHub for stable releases only.
 If Wi-Fi is slow or not available, the game does not wait for the result.
+For a manual check, select **Check for updates** in **Options**.
+A manual check also shows versions for which you selected **Skip version**.
 
-In v0.0.7, the automatic check also includes pre-releases.
-To do a manual check, press **SELECT** and then **START**.
-A manual check also shows versions that you skipped.
+**Keep the handheld on until Okarina starts again after an update.**
 
-Keep the handheld on until Okarina starts again after an update.
-
-| Button at the update prompt | Function |
+| Selection | Function |
 | --- | --- |
-| **A** | **Update now** installs the update and starts Okarina again. |
-| **B** | **Later** keeps the installed version for this start. |
-| **X** | **Skip version** stops automatic prompts for this version. |
+| **Update now** | Install the update and start Okarina again. |
+| **Later** | Keep the installed version for this start. |
+| **Skip version** | Stop automatic prompts for this version. |
 
 The updater saves the previous launcher as `Okarina.sh.bak` in the same folder.
 
@@ -350,10 +343,8 @@ The updater saves the previous launcher as `Okarina.sh.bak` in the same folder.
 <summary>Uninstall Okarina on BananaOS</summary>
 
 1. Open **Okarina**.
-2. Use the controls for your version.
-   - **v0.0.7** — Before the game starts, press **Y** for **Uninstall**. Press **A** to confirm or **B** to cancel.
-   - **Development version** — Open **Options**. Select **Uninstall** and press **A**.
-     The prompt starts on **Back**. To confirm, select **Uninstall** again and press **A**.
+2. In **Options**, select **Uninstall**. The prompt opens with **Back** selected.
+   To confirm, select **Uninstall** again.
 3. When the launcher shows **Uninstalled**, delete `Okarina.sh` from the card to remove the shelf entry.
 
 Your saves stay in `/data/okarina`.
@@ -381,7 +372,7 @@ To open the in-game menu, press the **Anbernic key**.
 | **D-pad right** | Hover Boots (USA Rev 1 only) |
 
 The D-pad also operates in the game menus.
-The boots shortcuts operate only when adult Link has the boots and can use them.
+The shortcuts for the boots operate only if adult Link has the boots and can use them.
 Press the same button again to remove the boots.
 
 When you open the in-game menu, Okarina releases the active touch input.
@@ -410,18 +401,18 @@ When you load a state, Okarina keeps your in-game saves.
 1. Press the **Anbernic key**.
 2. Select **Save state** or **Load state**.
 3. Select **Quick** or a slot from **1 to 99**.
-   Press left or right to move one slot. Press **L** or **R** to move ten slots.
+   On the D-pad, press **Left** or **Right** to move one slot. Press **L** or **R** to move ten slots.
    The top screen shows the picture and time for the slot if available.
 4. To save or load, press **A** or tap the label of the selected row.
    If you tap a different row, the initial tap selects it. Tap the label again to save or load.
 
 Okarina saves to an empty slot immediately.
 Before you load or overwrite a state, Okarina shows a confirmation prompt. Shortcuts use the same prompt.
-**Overwrite** replaces the previous state. **Load** discards unsaved progress.
+**Overwrite** replaces the state in the selected slot. **Load** discards unsaved progress.
 The initial selection is **Cancel**.
 
 - To cancel, press **B**.
-- To continue, press right and then **A**.
+- To continue, press **Right** on the D-pad and then **A**.
 - On the touch screen, tap the applicable button.
 
 You can continue to play while Okarina writes the state.
@@ -447,11 +438,11 @@ On BananaOS, Okarina can write to the memory card for seconds after you continue
 - Android and BananaOS read version 1 of the renderer data and write version 2.
   For version 2, Okarina can load the state only at the [resolution](#frame-rate-and-resolution) you used to save it.
 - If the game had a save file open when you saved the state, keep this file.
-  Okarina cannot load the state if the file is missing or smaller than at the time of the save.
+  Okarina cannot load the state if the file is missing or smaller than when you saved the state.
 - If you load a state and see an erase prompt, go back to file selection.
   Select the file again before you erase it.
   In the development version, Okarina compares the save file on the handheld with the copy in the state.
-  If the files are different, the previous prompt cannot erase the file on the handheld.
+  If the files are different, the prompt from the state cannot erase the file on the handheld.
   Previous versions cannot load a state that contains this protection.
 - A save state contains game data and graphics data. Okarina examines the two parts before a load.
   If data is missing or the parts are from different frames, Okarina shows a message.
@@ -463,7 +454,7 @@ On BananaOS, Okarina can write to the memory card for seconds after you continue
 
 While Okarina writes a state, one more request can wait.
 You cannot overwrite the same slot during the write.
-If Okarina cannot complete a replacement, you can load the previous state.
+If Okarina cannot replace a state, you can load the state in the slot.
 
 1. Save your progress in the game.
 2. In the in-game menu, select **Quit game**.
@@ -476,7 +467,7 @@ If you see an in-game save warning, examine your progress at the next start.
 
 ## Settings
 
-Press the **Anbernic key** during play to open the in-game menu.
+While you play, press the **Anbernic key** to open the in-game menu.
 
 ### Frame rate and resolution
 
@@ -491,7 +482,7 @@ The game speed stays the same. On BananaOS, Okarina can skip these frames to pre
 If the frame rate changes frequently in a scene, select 30 FPS for more stable frame pacing.
 
 Android and BananaOS use Vulkan at all resolutions.
-The default view fills the top screen.
+The default view uses the full top screen.
 The RG DS and RG DS Plus use a 4:3 view. The RG DDS uses the 5:3 aspect ratio of the Nintendo 3DS.
 
 After an update, Okarina keeps your saved resolution and aspect ratio.
@@ -577,7 +568,7 @@ This project has no affiliation with Nintendo. Nintendo does not endorse it.
 | [Vulkan on Linux and Android](docs/architecture/12-vulkan.md) | Screen presentation, pipeline preparation and frame pacing |
 | [Development](docs/development.md) | Build and test procedures |
 
-To build the development version for either system, install Cairo, FreeType and HarfBuzz on the build computer.
+To build the Android or BananaOS development version, install Cairo, FreeType and HarfBuzz on the build computer.
 For the BananaOS package, also install the Nimbus Sans font.
 Refer to the [Linux package instructions](docs/toolchain.md#linux-bananaos) for the other tools and the build steps.
 
