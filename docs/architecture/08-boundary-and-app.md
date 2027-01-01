@@ -940,7 +940,11 @@ installation. On BananaOS, it also removes `mesa-cache`.
 ### Where saves live
 
 On Android the selected volume holds `Okarina-RGDS/saves/savedata/` and
-`Okarina-RGDS/states/`. The internal volume starts at `/storage/emulated/0/`.
+`Okarina-RGDS/states/`. The in-game menu saves PNG files in `Okarina-RGDS/screenshots/`
+on the same volume. Android scans each completed file for the gallery.
+The launcher copies earlier screenshots from the private directory for that volume.
+It marks each exported file in private storage and keeps the original.
+The internal volume starts at `/storage/emulated/0/`.
 An uninstall preserves these shared directories. Reinstalling with another
 signing key can still recover them once the app has access. Other apps with
 all files access can change these files, so private directory checks such as

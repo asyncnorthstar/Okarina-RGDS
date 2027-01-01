@@ -3,6 +3,9 @@
 #include <android/native_window_jni.h>
 #include "vulkan_window.h"
 #include <jni.h>
+#include <mutex>
+#include <queue>
+#include <string>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -178,4 +181,21 @@ extern "C" JNIEXPORT void JNICALL Java_dev_okarina_app_Main_resume(JNIEnv* env, 
 extern "C" JNIEXPORT jstring JNICALL Java_dev_okarina_app_Main_stop(JNIEnv* env, jclass, jlong id) {
   const char* warning = core::stop(uint64_t(id));
   return warning ? env->NewStringUTF(warning) : nullptr;
+}
+
+// The render thread publishes closed PNGs. Main drains the paths on its UI poll and at shutdown.
+static std::mutex scan_mutex;
+static std::queue<std::string> scans;
+
+void queue_screenshot_scan(const char* path) {
+  std::lock_guard<std::mutex> lock(scan_mutex);
+  scans.emplace(path);
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_dev_okarina_app_Main_nextScreenshot(JNIEnv* env, jclass) {
+  std::lock_guard<std::mutex> lock(scan_mutex);
+  if (scans.empty()) return nullptr;
+  jstring path = env->NewStringUTF(scans.front().c_str());
+  scans.pop();
+  return path;
 }

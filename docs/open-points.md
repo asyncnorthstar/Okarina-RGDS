@@ -192,6 +192,12 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
 
 ## Android
 
+- **Check shared screenshots on RG DS and RG DDS.** The [RG DS test on 2027-01-01](experiments/03-rg-ds.md#shared-screenshots-on-rg-ds)
+  verified the folder in **Settings** > **Info**, the confirmation after capture,
+  MediaStore indexing, display in Gallery, USB transfer by ADB and export of private PNGs after an update
+  on internal storage. Repeat with an SD card on RG DS and with both storage
+  locations on RG DDS. Check USB file transfer by MTP on both devices.
+
 - **Check longer routes on RG DS.** The [vertex compiler comparison](experiments/12-vulkan.md#rg-ds-vertex-compilation)
   covered the title. Check first visits, lighting and instanced effects
   in play. Measure audio underruns and guest timeouts separately from

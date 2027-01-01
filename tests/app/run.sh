@@ -96,7 +96,7 @@ classes=$FIX/classes
 src=app/src/dev/okarina/app
 mkdir -p "$classes" "$FIX/roots"
 javac --release 11 -Xlint:all -Xlint:-options -Werror -d "$classes" \
-  "$src/SharedFolder.java" "$src/GameImport.java" tests/app/SharedFolderTest.java
+  "$src/Screenshots.java" "$src/SharedFolder.java" "$src/GameImport.java" tests/app/SharedFolderTest.java
 javac --release 11 -Xlint:-options -cp "$classes" -d "$classes" \
   "$src/Settings.java" "$src/Shaders.java" "$src/SettingsText.java" \
   "$src/Look.java" "$src/Pad.java" "$src/Volume.java" \

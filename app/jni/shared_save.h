@@ -1,11 +1,11 @@
-// ROADMAP item 140 (owner 2026-12-05, option B): a packaged game's saves live in a folder of the
+// A packaged game's saves live in a folder of the
 // device's shared storage, Okarina-RGDS/saves (its savestates beside them, Okarina-RGDS/states;
 // OoT3D-Native/ before D61, renamed once by SharedFolder.java), which an uninstall keeps, so a build signed with
 // another key finds them again after a fresh install. Main.java derives the path from
 // Environment.getExternalStorageDirectory() (never from an extra) and has the storage access
 // (MANAGE_EXTERNAL_STORAGE on API 30+) before it passes it.
 //
-// What the app's private directories have (private_dir.h, round 128) cannot hold here: shared
+// What the app's private directories have (private_dir.h) cannot hold here: shared
 // storage is a FUSE file system whose files the media provider owns, with modes and uids of its
 // own, and any app with "all files access" may write there - the cost of a folder the player can
 // see, which the owner chose. What is still checked: the path has exactly the shape Main.java
@@ -68,7 +68,7 @@ inline bool shared_states_path(const char* save, char* out, size_t out_size) {
   return size_t(snprintf(out, out_size, "%.*s/Okarina-RGDS/states", int(n - tail), save)) < out_size;
 }
 
-// ROADMAP item 126: the logs of runs that did not end ok (end_log.h), beside the saves:
+// The logs of runs that did not end ok (end_log.h), beside the saves:
 // <...>/Okarina-RGDS/logs, made from a path shared_save_path_ok took. false when `out` is too
 // small or `save` is not such a path.
 inline bool shared_logs_path(const char* save, char* out, size_t out_size) {
@@ -83,4 +83,10 @@ inline bool shared_save_dir(const char* path, char* why, size_t why_size) {
     return false;
   }
   return shared_save_dir_at(path, why, why_size);
+}
+
+inline bool shared_screenshots_path(const char* save, char* out, size_t size) {
+  if (!shared_save_path_ok(save)) return false;
+  return size_t(snprintf(out, size, "%.*s/screenshots", int(strlen(save) - strlen("/saves")),
+                         save)) < size;
 }

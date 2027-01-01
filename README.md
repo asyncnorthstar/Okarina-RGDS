@@ -500,6 +500,12 @@ To save a picture of the two screens without the menu, select **Screenshot** bel
 To change the [shortcuts](#controls), select **Controls** below **Screenshot**.
 **Info** is between **Controls** and **Back**.
 
+In the Android development build, open `Okarina-RGDS/screenshots/` on the storage device you selected in Okarina.
+Each PNG shows the top screen above the bottom screen.
+You can copy the files to a computer with USB file transfer.
+Okarina also copies screenshots from private storage when you select that storage device.
+The linked Android release keeps screenshots in private app storage.
+
 | Page | To go back | Selected row |
 | --- | --- | --- |
 | **Controls** | Press **B** or select **Back**. | **Controls** in **Settings** |

@@ -38,6 +38,27 @@ public final class SharedFolderTest {
               "the two names");
         check(GameImport.FOLDER.equals(SharedFolder.NAME), "the import's folder is the shared one");
 
+        for (String id : new String[]{"files", "files/card-ABCD-1234"}) {
+            File files = root(base, "shots/" + id);
+            File folder = root(base, "public/" + id);
+            String name = "okarina-20270101-120000.png";
+            File old = new File(files, "screenshots/" + name);
+            File existing = new File(folder, "screenshots/" + name);
+            File copy = new File(folder, "screenshots/okarina-20270101-120000-1.png");
+            write(old, "private");
+            write(new File(files, "screenshots/not-a-capture.png"), "skip");
+            write(existing, "public");
+            java.util.List<String> scans = new java.util.ArrayList<>();
+            Screenshots.export(files, folder, scans::add);
+            check("private".equals(read(old)) && "private".equals(read(copy))
+                    && "public".equals(read(existing)), "keep originals on collision");
+            check(scans.equals(java.util.Collections.singletonList(copy.getPath())),
+                    "scan only the exported screenshot");
+            Files.delete(copy.toPath());
+            Screenshots.export(files, folder, scans::add);
+            check(!copy.exists() && scans.size() == 1, "do not restore deleted screenshots");
+        }
+
         File primary = root(base, "internal"), sd = root(base, "card");
         SharedFolder.Volumes volumes = new SharedFolder.Volumes(primary);
         check(volumes.resolve(null).equals(primary), "internal by default without a card");

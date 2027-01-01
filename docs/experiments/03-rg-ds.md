@@ -549,6 +549,29 @@ The port removed **Smoothing** on 2026-12-14. The upscale filter used GPU
 time needed for the fight against Ganondorf. The app ignores `smooth=` in
 older settings files.
 
+### Shared screenshots on RG DS
+
+On 2027-01-01 we tested internal storage on the RG DS with Android 14 over USB.
+We used **Play** and opened **Settings** > **Screenshot** at the title screen.
+The installed launcher (APK SHA-256 prefix `149ef62d5b18`) wrote the PNG to
+private storage. After an in-place update with `adb install -r` (APK
+`fe2c58136f13`), the launcher exported that PNG and one older picture.
+**Settings** > **Info** showed `/storage/emulated/0/Okarina-RGDS/screenshots`.
+The top screen confirmed **Saved Okarina-RGDS/screenshots/**.
+
+Two A presses sent through ADB at frame 864 produced separate files,
+`okarina-20270101-160206.png` and `okarina-20270101-160206-1.png`. The PNGs were
+identical. After resuming and pausing at frame 1174, a simulated tap on
+the lower panel captured the new picture. Both screens appeared in a
+single 640×960 PNG, top above bottom, without the pause menu.
+
+After **Quit game** and another launcher start, the folder and Android
+MediaStore each contained five PNGs. The launcher made no duplicate exports.
+Android Gallery displayed the last capture from its MediaStore URI.
+The four test pictures transferred with `adb pull` matched their SHA-256
+checksums on the device. All 13 files under `saves/` and `states/` matched
+their checksums from before the test. No SD card was mounted.
+
 ## Savestates
 
 One slot took about 45 MB on the Plus in a Kokiri replay on 2026-12-14.

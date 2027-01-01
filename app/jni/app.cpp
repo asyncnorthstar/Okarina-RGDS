@@ -21,6 +21,7 @@
 // the underruns, the stream's own xruns and the guest's audio timeouts and drops.
 #ifdef __ANDROID__
 #include "vulkan_window.h"
+void queue_screenshot_scan(const char* path);
 #else
 #include "vulkan_kms.h"
 #endif
@@ -136,6 +137,7 @@ struct Options {
   // Item 140: where the savestates live: <files>/states, or Okarina-RGDS/states beside the shared
   // saves (shared_states_path). Set by the start's checks (run()).
   char states[1100];
+  char screenshots[1100];  // Beside shared saves on Android, otherwise under files.
   // Item 126: where a run that did not end ok leaves its log (end_log.h): <files>/logs, or
   // Okarina-RGDS/logs beside the shared saves (shared_logs_path); "" = none (a path too long).
   char logs[1100];
@@ -2589,17 +2591,28 @@ void menu_view(const Run& r, const Screen* screen, menu::View* v) {
   snprintf(v->info[n++], menu::kInfoCols, "%s %u",
            ui("Frame", "Bild", "Image", "Fotograma", "Fotogramma"), r.k);
   n++;
-  snprintf(v->info[n++], menu::kInfoCols, "%s",
-           ui("Screenshots and settings are in:", "Bildschirmfotos und Einstellungen:",
-              "Captures d'écran et paramètres :", "Capturas de pantalla y ajustes:",
-              "Screenshot e impostazioni:"));
+  if (g_opt.shared_save[0]) {
+    snprintf(v->info[n++], menu::kInfoCols, "%s",
+             ui("Screenshots", "Bildschirmfotos", "Captures d'écran", "Capturas de pantalla", "Screenshot"));
+    // Keep the folder name together on the second line.
+    const int root = int(strlen(g_opt.shared_save) - strlen(kSharedSaveTail) + 1);
+    snprintf(v->info[n++], menu::kInfoCols, "%.*s", root, g_opt.screenshots);
+    snprintf(v->info[n++], menu::kInfoCols, "%s", g_opt.screenshots + root);
+    snprintf(v->info[n++], menu::kInfoCols, "%s",
+             ui("Settings", "Einstellungen", "Paramètres", "Ajustes", "Impostazioni"));
+  } else {
+    snprintf(v->info[n++], menu::kInfoCols, "%s",
+             ui("Screenshots and settings are in:", "Bildschirmfotos und Einstellungen:",
+                "Captures d'écran et paramètres :", "Capturas de pantalla y ajustes:",
+                "Screenshot e impostazioni:"));
+  }
   // The run's folder, as many lines as it needs.
   snprintf(path, sizeof path, "%s", g_opt.files);
   for (size_t at = 0, len = strlen(path); at < len && n < menu::kInfoLines; at += 40)
     snprintf(v->info[n++], menu::kInfoCols, "%.40s", path + at);
 }
 
-// Both screens as they are without the menu, top above bottom, into <files>/screenshots/
+// Both screens as they are without the menu, top above bottom, in the screenshot folder,
 // okarina-<date>-<time>.png (png_store.h). `name` gets the file's name; false with `why`.
 bool menu_screenshot(char* name, size_t name_size, const char** why) {
   const Grab& a = g_grab[0];
@@ -2607,9 +2620,17 @@ bool menu_screenshot(char* name, size_t name_size, const char** why) {
   const auto ui = g_menu.ui;
   *why = ui("no picture", "kein Bild", "aucune image", "sin imagen", "nessuna immagine");
   if (a.px == nullptr || b.px == nullptr) return false;
-  char dir[1200], path[1300];
-  snprintf(dir, sizeof dir, "%s/screenshots", g_opt.files);
-  mkdir(dir, 0755);
+  char path[1300], error[128];
+  const char* dir = g_opt.screenshots;
+  *why = ui("the file cannot be written", "Datei lässt sich nicht schreiben",
+            "écriture du fichier impossible", "no se puede escribir el archivo",
+            "impossibile scrivere il file");
+  if (g_opt.shared_save[0]) {
+    if (!shared_save_dir_at(dir, error, sizeof error)) {
+      LOG("MENU screenshot %s: %s", dir, error);
+      return false;
+    }
+  } else mkdir(dir, 0755);
   const time_t now = time(nullptr);
   struct tm tm = {};
   localtime_r(&now, &tm);
@@ -2617,10 +2638,18 @@ bool menu_screenshot(char* name, size_t name_size, const char** why) {
   strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", &tm);
   snprintf(name, name_size, "okarina-%s.png", stamp);
   snprintf(path, sizeof path, "%s/%s", dir, name);
+  if (g_opt.shared_save[0]) {
+    struct stat st;
+    for (unsigned suffix = 1; lstat(path, &st) == 0; ++suffix) {
+      snprintf(name, name_size, "okarina-%s-%u.png", stamp, suffix);
+      snprintf(path, sizeof path, "%s/%s", dir, name);
+    }
+    if (errno != ENOENT) return false;
+  }
   const bool ok = png_store::write(path, {a.px, a.w, a.h}, {b.px, b.w, b.h});
-  *why = ui("the file cannot be written", "Datei lässt sich nicht schreiben",
-            "écriture du fichier impossible", "no se puede escribir el archivo",
-            "impossibile scrivere il file");
+#ifdef __ANDROID__
+  if (ok && g_opt.shared_save[0]) queue_screenshot_scan(path);
+#endif
   LOG("MENU screenshot %s: %s, %dx%u", path, ok ? "written" : "FAIL not written",
       std::max(a.w, b.w), unsigned(a.h) + unsigned(b.h));
   return ok;
@@ -2867,7 +2896,8 @@ bool menu_hold(Run& r, bool sound, const boundary::Control& c, const Display& ou
         char line[sizeof s.message];
         if (menu_screenshot(name, sizeof name, &why))
           snprintf(line, sizeof line, "%s %.48s",
-                   ui("Saved", "Gespeichert:", "Capture enregistrée :", "Captura guardada:", "Salvato:"), name);
+                   ui("Saved", "Gespeichert:", "Capture enregistrée :", "Captura guardada:", "Salvato:"),
+                   g_opt.shared_save[0] ? "Okarina-RGDS/screenshots/" : name);
         else
           snprintf(line, sizeof line, "%s %s.", ui("No screenshot:", "Kein Bildschirmfoto:",
                                                   "Capture impossible :", "Captura fallida:",
@@ -4273,6 +4303,11 @@ void* run(void*) {
         "packaged or imported RomFS", g_opt.shared_save);
     return startup_failure("the save folder is not the app's own shared folder");
   }
+  if (g_opt.shared_save[0] != '\0'
+          ? !shared_screenshots_path(g_opt.shared_save, g_opt.screenshots, sizeof g_opt.screenshots)
+          : size_t(snprintf(g_opt.screenshots, sizeof g_opt.screenshots, "%s/screenshots",
+                            g_opt.files)) >= sizeof g_opt.screenshots)
+    return startup_failure("the screenshots directory's path is too long");
   if (g_opt.shared_save[0] != '\0'
           ? !shared_states_path(g_opt.shared_save, g_opt.states, sizeof g_opt.states)
           : size_t(snprintf(g_opt.states, sizeof g_opt.states, "%s/states", g_opt.files)) >=

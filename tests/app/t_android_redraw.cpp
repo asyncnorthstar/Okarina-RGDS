@@ -38,6 +38,33 @@ bool next_frame(void*, void*, uint64_t*) { return false; }
 bool present_at(void*, void*, int64_t) { return false; }
 }  // namespace platform
 
+static char scanned[2][PATH_MAX];
+static int scan_count;
+
+void queue_screenshot_scan(const char* path) {
+  assert(scan_count < 2 && access(path, R_OK) == 0);
+  snprintf(scanned[scan_count++], PATH_MAX, "%s", path);
+}
+
+static void check_screenshots() {
+  char root[] = "/tmp/okarina-images-XXXXXX";
+  assert(mkdtemp(root));
+  snprintf(g_opt.shared_save, sizeof g_opt.shared_save, "%s/saves", root);
+  snprintf(g_opt.screenshots, sizeof g_opt.screenshots, "%s/screenshots", root);
+  uint8_t pixel[4] = {};
+  for (auto& grab : g_grab) grab = {false, pixel, 1, 1};
+  char name[64];
+  const char* why;
+  assert(menu_screenshot(name, sizeof name, &why));
+  assert(menu_screenshot(name, sizeof name, &why));
+  assert(scan_count == 2 && strcmp(scanned[0], scanned[1]) != 0);
+  for (auto& path : scanned) assert(unlink(path) == 0);
+  assert(rmdir(g_opt.screenshots) == 0);
+  assert(symlink(root, g_opt.screenshots) == 0);
+  assert(!menu_screenshot(name, sizeof name, &why) && scan_count == 2);
+  assert(unlink(g_opt.screenshots) == 0 && rmdir(root) == 0);
+}
+
 int main() {
   Screen screen[2];
   DisplayClock clock;
@@ -85,5 +112,6 @@ int main() {
     assert(needs_redraw(screen) == (pass == 0));
   }
   for (auto* p : g_overlay.px) free(p);
+  check_screenshots();
   puts("ok:   Android static panel retry, paired swapchain loss and menu resize");
 }

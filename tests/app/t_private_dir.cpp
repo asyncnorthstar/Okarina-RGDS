@@ -1,12 +1,13 @@
-// Host test of app/jni/private_dir.h (round 128, blocker 94): the app's own directories are 0700
+// Host test of app/jni/private_dir.h: the app's own directories are 0700
 // and its own; a wider mode is repaired, a symlink / file / foreign uid is refused.
-// ROADMAP item 140: app/jni/shared_save.h, the packaged game's save folder in shared storage: only
+// app/jni/shared_save.h, the packaged game's save folder in shared storage: only
 // the shape Main.java makes is taken, and the folder must be a real directory (no symlink).
-// ROADMAP item 126: shared_logs_path, and app/jni/end_log.h: the end log's name, content, the ten
+// shared_logs_path, and app/jni/end_log.h: the end log's name, content, the ten
 // kept, a planted symlink never written through, a symlinked logs folder refused.
 // Usage: t_private_dir <scratch dir>      Last line "PASS private_dir".
 #include <dirent.h>
 #include <fcntl.h>
+#include <initializer_list>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -124,6 +125,16 @@ int main(int argc, char** argv) {
         "the states folder is not Okarina-RGDS/states beside the saves");
   check(!shared_states_path("/storage/emulated/0/Okarina-RGDS/saves", st, 20),
         "a states path longer than its buffer is not refused");
+  for (const char* volume : {"/storage/emulated/0", "/storage/ABCD-1234"}) {
+    char saves[128], expected[128];
+    snprintf(saves, sizeof saves, "%s/Okarina-RGDS/saves", volume);
+    snprintf(expected, sizeof expected, "%s/Okarina-RGDS/screenshots", volume);
+    check(shared_screenshots_path(saves, st, sizeof st) && !strcmp(st, expected),
+          "screenshots follow the selected volume");
+    check(!shared_screenshots_path(saves, st, 20), "reject truncated screenshot paths");
+  }
+  check(!shared_screenshots_path("/tmp/Okarina-RGDS/saves", st, sizeof st),
+        "reject a screenshot path outside shared storage");
   // The folder: made when missing, taken when it is a directory of any mode, refused as a symlink
   // (the target untouched), a file or under a missing parent.
   snprintf(p, sizeof p, "%s/shared", base);
@@ -142,7 +153,7 @@ int main(int argc, char** argv) {
   check(!shared_save_dir_at(q, why, sizeof why) && strstr(why, "cannot make") != nullptr,
         "a shared folder under a missing parent is not refused");
 
-  // ROADMAP item 126: the logs folder beside the saves, and end_log.h's writer.
+  // the logs folder beside the saves, and end_log.h's writer.
   check(shared_logs_path("/storage/emulated/0/Okarina-RGDS/saves", st, sizeof st) &&
             strcmp(st, "/storage/emulated/0/Okarina-RGDS/logs") == 0,
         "the logs folder is not Okarina-RGDS/logs beside the saves");

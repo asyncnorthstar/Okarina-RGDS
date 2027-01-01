@@ -468,6 +468,35 @@ public final class Main extends Activity {
         return false;
     }
 
+    private static native String nextScreenshot();
+
+    private void scanScreenshot(String path) {
+        try {
+            android.media.MediaScannerConnection.scanFile(getApplicationContext(),
+                    new String[]{path}, new String[]{"image/png"}, null);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Cannot scan " + path, e);
+        }
+    }
+
+    private void scanScreenshots() {
+        String path;
+        while ((path = nextScreenshot()) != null) scanScreenshot(path);
+    }
+
+    private void exportScreenshots() {
+        final File files = runtimeFiles();
+        final File folder = new File(storageRoot(), SharedFolder.NAME);
+        if (!new File(files, "screenshots").isDirectory()) return;
+        new Thread(() -> {
+            try {
+                Screenshots.export(files, folder, this::scanScreenshot);
+            } catch (IOException | SecurityException e) {
+                Log.w(TAG, "Cannot copy screenshots to " + folder, e);
+            }
+        }, "Screenshot export").start();
+    }
+
     private File sharedSaves() {
         return new File(storageRoot(), SHARED_SAVES);
     }
@@ -644,6 +673,7 @@ public final class Main extends Activity {
 
     private void reopenLauncher() {
         final String warning = stop(run);
+        scanScreenshots();
         run = 0;
         started = shown = chosen = false;
         // The launcher receives key releases from now on. Clear the game's
@@ -664,6 +694,7 @@ public final class Main extends Activity {
     private final Runnable check = new Runnable() {
         @Override public void run() {
             if (!started) return;
+            scanScreenshots();
             final String why = running(run) ? null : ended(run);
             if (vulkan == Shaders.PREPARE) showVulkanProgress(why == null);
             if (why != null && launcher != null && returnToLauncher(run)) {
@@ -1527,6 +1558,7 @@ public final class Main extends Activity {
                     }
                     if (!settleFolder()) return;
                     sharedSave = sharedSaveDir();
+                    exportScreenshots();
                 }
                 unpackCode();
                 image = PACKED_IMAGE;
@@ -1566,6 +1598,7 @@ public final class Main extends Activity {
                         return;
                     }
                 }
+                if (!i.hasExtra("save")) exportScreenshots();
                 // A pending replacement needs more than the normal stamp
                 // check. The scan worker verifies the installed files.
                 gameRomfs = launcher != null && store.pendingImport() ? null : importedRomfs();
@@ -1877,6 +1910,7 @@ public final class Main extends Activity {
         cancelImport();
         if (started) {
             String warning = stop(run);
+            scanScreenshots();
             if (warning != null)
                 android.widget.Toast.makeText(getApplicationContext(), warning,
                         android.widget.Toast.LENGTH_LONG).show();
