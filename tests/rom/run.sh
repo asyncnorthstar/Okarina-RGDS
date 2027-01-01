@@ -7,11 +7,14 @@
 #   2. tools/golden-check.sh against $HOST_SET (default build/golden/title-host/)
 #   3. tools/golden-check.sh --device: the RG DS's frames in $DEVICE_FRAMES against the device set
 #      ($DEVICE_SET, default build/golden/title-device-d33/). Both need Vulkan renderer.txt.
-#   4. the run checks: every tests/rom/checks/<name>.sh. A check gets the paths
+#   4. the run checks in tests/rom/checks/<name>.sh. A check gets the paths
 #      in its environment (ELF, GUEST, ROM, OUT: its own empty directory) and prints, last, the
 #      line its first `# expect: <line>` comment names; anything else is a FAIL. A check that
 #      cannot run (an input outside the repository is missing) exits 0 with the last line
 #      `skip <why>`: a named skip.
+#
+# Set PREFLIGHT_REFERENCES=1 to include both golden sets, route-compare-title and
+# state-same-menu. HOST_SET, DEVICE_FRAMES, REF or SAVE selects just that comparison.
 #
 # The ROM names its region by its product code (usa CTR-P-AQEE, eur AQEP, jpn
 # AQEJ); a check gets it as REGION. The default stays the USA dump. ROM=<file> alone is enough (its
@@ -51,6 +54,10 @@ if [ -f "$ROMFILE" ]; then
 fi
 export REGION
 CHECKS=${ROM_CHECKS:-tests/rom/checks}
+references=${PREFLIGHT_REFERENCES:-0}
+# Only the menu route starts with the owner's save. Other routes need a fresh save.
+menu_save=${SAVE:-}
+unset SAVE
 # ROM_STAGE_DIR is a parent directory. Checks in one run share only their own cache.
 stage=${ROM_STAGE_DIR:-$BUILD/rom-stage}
 mkdir -p "$stage"
@@ -103,6 +110,12 @@ run_checks() {
   set --
   for c in "$CHECKS"/*.sh; do
     [ -f "$c" ] && [ "$c" != "$early" ] || continue
+    if [ "$references" != 1 ]; then
+      case "$c" in
+        "$CHECKS/route-compare-title.sh") [ -n "${REF:-}" ] || continue ;;
+        "$CHECKS/state-same-menu.sh") [ -n "$menu_save" ] || continue ;;
+      esac
+    fi
     set -- "$@" "$c"
     if [ "$c" = "$CHECKS/panel-lever.sh" ] && [ -n "$early" ]; then
       set -- "$@" "$early"
@@ -123,6 +136,9 @@ run_checks() {
     started=$(date +%s)
     set -- env --default-signal=HUP,INT,QUIT IMAGE="$IMPORT/code.elf" ELF="$IMPORT/code.elf" \
       GUEST="$BUILD/guest/guest" ROM="$ROM" OUT="$out" ROM_LEVER_CONTROL="$W/lever-control"
+    if [ "$name" = state-same-menu ]; then
+      set -- "$@" SAVE="$menu_save"
+    fi
     if [ "$c" = "$early" ]; then
       frames_want=$want
       # Record the finish time in the worker. A title-only run can end
@@ -177,7 +193,7 @@ if [ "${1:-}" = --checks-only ]; then
 fi
 
 if [ ! -f "$ROMFILE" ]; then
-  echo "skip  ROM stage: no ROM at $ROMFILE (the 60-frame run, the goldens and the run checks were not run)"
+  echo "skip  ROM stage: no ROM at $ROMFILE"
   echo "ROM STAGE: SKIPPED"
   exit 0
 fi
@@ -200,19 +216,21 @@ fi
 
 # 2. The host goldens. A set that is missing or was made on another renderer cannot be compared:
 #    a named skip (golden-check says why), never a pass.
-rc=0
-if [ "$REGION" = usa ]; then
-  BUILD=$BUILD PICA_REPLAY=$BUILD/pica-replay sh tools/golden-check.sh "${HOST_SET:-}" >"$W/golden-host.txt" 2>&1 || rc=$?
-else
-  echo "golden: ERROR missing golden for the $REGION title (the set is the USA title's frames)" >"$W/golden-host.txt"; rc=2
+if [ "$references" = 1 ] || [ -n "${HOST_SET:-}" ]; then
+  rc=0
+  if [ "$REGION" = usa ]; then
+    BUILD=$BUILD PICA_REPLAY=$BUILD/pica-replay sh tools/golden-check.sh "${HOST_SET:-}" >"$W/golden-host.txt" 2>&1 || rc=$?
+  else
+    echo "golden: ERROR missing golden for the $REGION title (the set is the USA title's frames)" >"$W/golden-host.txt"; rc=2
+  fi
+  last=$(tail -n 1 "$W/golden-host.txt")
+  case "$rc:$last" in
+    "0:golden: PASS "*) echo "ok:   host goldens: ${last#golden: }" ;;
+    "2:golden: ERROR missing golden"*|"2:golden: ERROR refusing to compare across renderers")
+      echo "skip  host goldens: ${last#golden: ERROR }" ;;
+    *) echo "FAIL: host goldens (exit $rc): $last"; fail=1 ;;
+  esac
 fi
-last=$(tail -n 1 "$W/golden-host.txt")
-case "$rc:$last" in
-  "0:golden: PASS "*) echo "ok:   host goldens: ${last#golden: }" ;;
-  "2:golden: ERROR missing golden"*|"2:golden: ERROR refusing to compare across renderers")
-    echo "skip  host goldens: ${last#golden: ERROR }" ;;
-  *) echo "FAIL: host goldens (exit $rc): $last"; fail=1 ;;
-esac
 
 # 3. The device goldens: the RG DS's frames, brought by a device round, against the device set.
 if [ -n "${DEVICE_FRAMES:-}" ]; then
@@ -224,7 +242,7 @@ if [ -n "${DEVICE_FRAMES:-}" ]; then
     "0:golden: PASS "*) echo "ok:   device goldens: ${last#golden: }" ;;
     *) echo "FAIL: device goldens (exit $rc): $last"; fail=1 ;;
   esac
-else
+elif [ "$references" = 1 ]; then
   echo "skip  device goldens: no DEVICE_FRAMES given (the RG DS's <frame>-<top|bottom>-device.png)"
 fi
 

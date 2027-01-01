@@ -132,6 +132,23 @@ changes. CI fetches the full history for the [history guard](architecture/10-met
 
 Use the [device tests](experiments/index.md#host-first-then-the-device) to check playback, controls and performance.
 
+### Optional reference checks
+
+The default preflight does not include these five checks.
+To add all five checks to the full preflight, use `PREFLIGHT_REFERENCES=1 sh tools/preflight.sh`.
+If reference data is missing, the `skip` message identifies the missing input.
+
+| Check | Local data |
+| --- | --- |
+| PICA register names | The 3dbrew page at `docs/reference/GPU_Internal Registers - 3dbrew.html` |
+| Host pictures | `HOST_SET` for the directory with [accepted pictures](experiments/index.md#reference-frames) from the host renderer |
+| Device pictures | `DEVICE_FRAMES` for the screenshot directory. Use `DEVICE_SET` to change the set of accepted pictures. |
+| Title pictures from Azahar | `REF` for the directory that contains `azahar-title/` |
+| Savestate on the menu route | `SAVE` for the directory that contains `savedata/save00.bin` |
+
+The last four checks are part of the ROM stage.
+To add one of them without `PREFLIGHT_REFERENCES`, set the applicable variable (`HOST_SET`, `DEVICE_FRAMES`, `REF` or `SAVE`).
+
 ## Compiler cache
 
 When `ccache` is on PATH, `tools/compile.sh` uses it for host CMake targets, the

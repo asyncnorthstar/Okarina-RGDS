@@ -140,6 +140,7 @@ The driver checks the verdict even when the process exits with code 0.
 | --- | --- | --- |
 | `sh tools/preflight.sh --fast` | Before a commit | Build, working-tree guard, areas selected by staged paths and the docs tests |
 | `sh tools/preflight.sh` | Before a merge or push, and in CI | Build, both guards, all fixture areas, development APK and ROM stage |
+| `PREFLIGHT_REFERENCES=1 sh tools/preflight.sh` | For tests with local reference data | Full preflight and the five [optional reference checks](../toolchain.md#optional-reference-checks) |
 
 See the [preflight instructions](../toolchain.md#checking-your-work) for test selection,
 parallel runs, Git hooks and CI. A missing local ROM gives `ROM STAGE: SKIPPED`.
@@ -171,8 +172,9 @@ the graphics comparisons after the panel test. It runs the remaining checks in o
 the graphics tests use a private directory. It waits for the worker and checks
 its exit status and final line. Set `AREA_SERIAL=1` to run every check in sequence.
 
-[The savestate comparison](../../tests/rom/checks/state-same-frames.sh) runs an uninterrupted route,
-a run that saves at frame N and a new process that loads the state and continues to frame M.
+The default ROM stage includes [`state-same-frames`](../../tests/rom/checks/state-same-frames.sh).
+This test saves the state at frame N. A new process loads the state and continues to frame M.
+The test compares the result with a run from the start to frame M without a restore.
 It checks the title at frames 30–60 for all regions. The sword route at 4000–4600 uses USA input timings.
 
 | Mode of [`tools/state-same.sh`](../../tools/state-same.sh) | What must match from N through M |

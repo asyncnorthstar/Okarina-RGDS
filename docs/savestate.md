@@ -529,8 +529,12 @@ run in `tests/guest/run.sh`; `tests/pica/t_state` checks the processor's part; t
 
 For the real program, `sh tools/state-same.sh <route> <N> <M>` saves a run at frame N,
 loads it in a new process and runs to M. It compares the GX fingerprints, filtered log,
-final state, save files and sound with an uninterrupted run. The ROM stage uses the title,
-sword and menu routes (`tests/rom/checks/state-same*.sh`).
+final state, save files and sound with an uninterrupted run.
+
+The default ROM stage includes the title route in all regions and the sword route in USA Rev 1.
+
+The [menu route](../tests/rom/checks/state-same-menu.sh) is an [optional reference check](toolchain.md#optional-reference-checks) for USA Rev 1.
+To add it to the full preflight, set `SAVE` to the directory that contains `savedata/save00.bin`.
 
 `state-same-frames` also compares both screens at every frame from N through M. The title
 test covers frames 30 through 60 in every region. The sword input is timed for the US game

@@ -155,6 +155,36 @@ with tempfile.TemporaryDirectory() as tmp:
     stub("tests/rom/checks/local.sh", "# expect: ok\necho 'skip unavailable'\nexit 1")
     check("nonzero exit despite skip text", 1)
 
+    # Optional reference checks must stay out of the default run, even when
+    # their data is present. Record which scripts the real ROM stage starts.
+    (root / "usa.img").write_bytes(bytes(0x150) + b"CTR-P-AQEE")
+    env["ROM"] = "usa.img:0:1"
+    stub("tests/rom/checks/us.sh", '# expect: ok\n[ -z "${SAVE:-}" ] && echo ok')
+    stub("tests/rom/checks/local.sh", "# expect: ok\necho ok")
+    stub("tools/golden-check.sh", 'if [ "$1" = --device ]; then echo device; else echo host; fi >>ran\n'
+                                  'echo "golden: PASS stub"')
+    stub("tests/rom/checks/route-compare-title.sh", "# expect: ok\necho title >>ran\necho ok")
+    stub("tests/rom/checks/state-same-menu.sh", '# expect: ok\necho "menu:$SAVE" >>ran\necho ok')
+
+    def references(expected, **settings):
+        ran = root / "ran"
+        ran.write_text("")
+        last = check(f"reference checks {settings}", 0, **settings)
+        actual = ran.read_text().splitlines()
+        if actual != expected or last != "PREFLIGHT: PASS":
+            errors.append(f"{settings}: expected {expected}, got {actual} and {last}")
+
+    references([])
+    references(["host"], HOST_SET="host")
+    references(["device"], DEVICE_FRAMES="device")
+    references(["title"], REF="title")
+    references(["menu:my save"], SAVE="my save")
+    references(["host", "device", "title", "menu:"], PREFLIGHT_REFERENCES="1", DEVICE_FRAMES="device")
+    if "device goldens" not in check("missing device frames", 0, PREFLIGHT_REFERENCES="1"):
+        errors.append("missing reference data must be reported when requested")
+    stub("tools/golden-check.sh", "exit 1")
+    check("failed optional comparison", 1, HOST_SET="host")
+
 if errors:
     raise SystemExit("\n".join(errors))
 print("PREFLIGHT CHECK: PASS")
