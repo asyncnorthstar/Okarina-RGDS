@@ -10,6 +10,7 @@
 
 #include "launcher.h"
 #include "../../app/jni/panel_status.h"
+#include "../../app/jni/state_picture.h"
 #include "text.h"
 
 namespace {
@@ -324,6 +325,26 @@ int main() {
           "the moving pointer preserves a highlighted two-line row");
     check(has_colour(a, 0xb1c2d2, h * 690 / 768, h - h * 690 / 768),
           "the button legend stays visible after the pause fades");
+    state_picture::Picture shot{5, 3, {}};
+    for (int i = 0; i < shot.w * shot.h; ++i) shot.rgb.insert(shot.rgb.end(), {12, 34, 56});
+    const auto preview = launcher::draw(b, dated, false, &info, 4200, 4200, -1, 1, -1, nullptr, &shot);
+    check(preview.y == selected.y && preview.height == selected.height && preview.left == selected.left,
+          "the thumbnail preserves every home touch target");
+    int pixels = 0;
+    for (int y = 0; y < h; ++y) {
+      for (int x = 0; x < bw; ++x) {
+        const int i = y * pitch + x;
+        if (first[i] == second[i]) continue;
+        check(y >= start && y < end && x > bw * 2 / 3 && second[i] == 0x0c2238,
+              "only the right side of the focused row changes, in RGB order");
+        ++pixels;
+      }
+    }
+    check(pixels > selected.height * selected.height, "the preview fills the row at its own aspect ratio");
+    launcher::draw(a, dated, false, &info, 4200, 4200, -1, 2);
+    shot.clear();
+    launcher::draw(b, dated, false, &info, 4200, 4200, -1, 2, -1, nullptr, &shot);
+    check(!memcmp(first, second, bytes), "a missing preview or moving away leaves no thumbnail");
     const char* options = "Spielen\nSpiel  3/7\nROM auswählen\nSpeicherort\nSprache\nAutostart  Aus\n"
                           "Installation prüfen\nUpdates suchen\nZurück";
     for (int count : {8, 9}) {

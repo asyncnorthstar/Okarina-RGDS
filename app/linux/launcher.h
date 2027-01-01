@@ -4,6 +4,8 @@
 
 #include "text.h"
 
+namespace state_picture { struct Picture; }
+
 namespace launcher {
 constexpr int kPauseMs = 3000;
 
@@ -57,12 +59,15 @@ void graphics_progress(const text::Canvas& canvas, text::Progress progress, int6
 // Two leading tabs on the second of two actions mark a destructive confirmation.
 // A tab after the label introduces detail inside the same touch row.
 // A negative selection shows a passive hint. A progress value of 0..100 adds a bar.
-// Only Options passes a language without a Home.
+// Only Options passes a language without a Home. Pass a thumbnail only
+// while Continue has focus. It shares the row's existing touch target.
 Rows draw(const text::Canvas& canvas, const char* label, bool top, const Home* home,
           int64_t elapsed_ms, int paused_ms, int progress = -1, int selected = 0,
-          int options_language = -1, Selection* transition = nullptr);
+          int options_language = -1, Selection* transition = nullptr,
+          const state_picture::Picture* thumbnail = nullptr);
 // After the countdown fades and the selection settles, only the pointer moves.
 text::Rect animate_pointer(const text::Canvas& canvas, Rows rows, int selected, int64_t elapsed_ms);
+void load_picture(const char* path, state_picture::Picture* out);
 void preview(const text::Canvas& canvas, const char* label, const char* path);
 void guide(const text::Canvas& canvas, const char* heading, const char* copy,
            const char* folder, const char* search, const char* note);

@@ -58,7 +58,8 @@ final class Launcher {
     private long lastSave, usableBytes;
     private StateHint stateHint;
     private File states;
-    private String picture;
+    private String picture, thumbnail;
+    private int thumbnailRow;
     private File importRoot;
     private String[] guide, home;
     private SharedFolder.Volumes volumes;
@@ -109,6 +110,11 @@ final class Launcher {
 
     private String words(String... choices) { return choices[language]; }
 
+    String panelPicture(boolean top) {
+        if (top) return picture;
+        return cursor == thumbnailRow ? thumbnail : null;
+    }
+
     private final class Panel extends View {
         final boolean top;
         Bitmap frame;
@@ -141,7 +147,7 @@ final class Launcher {
             paint(frame, top, text, top ? guide : null, home, language, card, autostart, paused,
                     importPercent, row, importStep == ImportStep.GAME, importStep == ImportStep.INSTALL,
                     phase, done, total, now - opened,
-                    finished < 0 ? -1 : (int)(now - finished), rows, top ? picture : null, options);
+                    finished < 0 ? -1 : (int)(now - finished), rows, panelPicture(top), options);
             canvas.drawBitmap(frame, 0, 0, null);
             if (importStep != null || phase >= 0) postInvalidateDelayed(40);
             else if (waiting) postInvalidateDelayed(400);
@@ -193,7 +199,8 @@ final class Launcher {
         }
 
         void show(String text) {
-            if (!label.equals(text)) {
+            // A rescan can replace the preview without changing the displayed minute.
+            if (!label.equals(text) || (!top && thumbnail != null)) {
                 rows[1] = 0; // Wait for this screen's layout before accepting a tap.
                 rows[3] = -1;
             }
@@ -293,7 +300,7 @@ final class Launcher {
         checkingGame = false;
         importStep = null;
         guide = home = null;
-        picture = null;
+        picture = thumbnail = null;
         waitingForRom = false;
         options = false;
         actions = "";
@@ -789,8 +796,8 @@ final class Launcher {
         return words("Play", "Spielen", "Jouer", "Jugar", "Gioca");
     }
 
-    // The home screen reads metadata only. Continue still checks compatibility
-    // and pins the exact pair of files before the game can load it.
+    // The scan reads metadata only. The lower panel loads the picture on
+    // focus. Continue checks compatibility and pins the pair of state files.
     private static final class StateHint {
         String name;
         java.nio.file.attribute.FileTime saved;
@@ -907,7 +914,12 @@ final class Launcher {
         home = new String[] {model, installedVersion, regions.get(0), saved, freeSpace(usableBytes)};
         item(playLabel(), () -> app.launchChoice(null));
         if (stateHint != null) {
-            String details = stateHint.saved == null ? "" : "\t" + stateDetails(stateHint.name, stateHint.saved.toInstant());
+            String details = "";
+            if (stateHint.saved != null) {
+                details = "\t" + stateDetails(stateHint.name, stateHint.saved.toInstant());
+                thumbnailRow = items.size();
+                thumbnail = new File(new File(states, stateHint.name), "picture.ppm").getPath();
+            }
             item(continueLabel() + details, () -> checkState(""));
         }
         item(words("Options", "Optionen", "Options", "Opciones", "Opzioni"), this::menu);

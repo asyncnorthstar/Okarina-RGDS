@@ -261,6 +261,8 @@ if [ "$1" = startup ]; then
 fi
 echo "$*" >>"$W/said"
 if [ "$1" = progress ]; then cat >>"$W/said"; exit 0; fi
+if [ -n "$OKARINA_THUMBNAIL" ]; then echo "thumbnail $OKARINA_THUMBNAIL" >>"$W/said"; fi
+if [ -n "$OKARINA_PREVIEW" ]; then echo "picture $OKARINA_PREVIEW" >>"$W/said"; fi
 if [ -n "$OKARINA_REGION" ]; then
   printf '%s\n' "$OKARINA_FREE_SPACE" >"$W/free-space"
   printf '%s %s %s %s %s\n%s\n' "$OKARINA_VERSION" "$OKARINA_REGION" "$OKARINA_LANGUAGE" "$4" "$1" "$3" >>"$W/home"
@@ -907,9 +909,14 @@ cat >"$O/okarina-linux" <<'STUB'
 if [ "$1" = --message ]; then echo "$2"; exit 0; fi
 if [ "$9" = --check-state ]; then
   echo "${10}" >>"$W/checks"
+  echo "state ${10}" >>"$W/said"
+  [ "${10}" = preview ] || [ -n "$8" ] || exit 2
   case "${10}" in
-    latest) ;;
-    'slot7|1735732800|original') [ ! -e "$W/changed" ] || exit 1 ;;
+    preview) [ -z "$8" ] || exit 2 ;;
+    latest)
+      [ ! -f "$W/changed" ] || { echo 'slot7|1735732800|changed'; exit 0; }
+      [ ! -f "$W/older" ] || { echo 'slot2|1735732700|older'; exit 0; } ;;
+    'slot2|1735732700|older') echo "${10}"; exit 0 ;;
     *) exit 2 ;;
   esac
   echo 'slot7|1735732800|original'
@@ -964,7 +971,7 @@ sh "$O/run.sh" "$ROM"; rc=$?
 [ "$rc" = 1 ] && [ ! -e "$O/args" ] && [ ! -e "$O/next-run.txt" ] &&
   ok "a changed replay ELF is refused at launch" || no "changed replay ELF"
 fixture_builds "$ROM"
-# Continue is explicit and the second check must use the exact slot shown.
+# Continue shows a preview before asking the importer or guest to check anything.
 cp "$ROM" "$W/resume.cci"
 echo resume.cci >"$O/launcher-game"
 mkdir -p "$us/states/slot7"
@@ -976,6 +983,7 @@ touch "$us/states/quick.old/guest.bin" "$us/states/quick.old/renderer.bin"
 ln -s slot7.old "$us/states/slot9"
 STUB_ACTIONS='confirm' start "$T/linux/Okarina.sh" &&
   grep -Fxq "$(printf 'Continue\tSlot 7   /   2025-01-01 12:00')" "$W/home" &&
+  grep -Fxq "thumbnail $us/states/slot7/picture.ppm" "$W/said" &&
   grep -Eq '^([0-9]+ MiB|[0-9]+\.[0-9] GiB) free$' "$W/free-space" &&
   [ ! -e "$W/checks" ] && ! grep -qx -- --state "$O/args" &&
   ok "Home shows state metadata and free space without checking a state" || no "default Play with a state: $(cat "$W/home" "$W/free-space")"
@@ -983,6 +991,7 @@ touch "$us/states/quick.old/OOT3DSST"
 touch -t 202503041301 "$us/states/quick.old"
 STUB_ACTIONS='back' start "$T/linux/Okarina.sh" &&
   grep -Fxq "$(printf 'Continue\tQuick   /   2025-03-04 13:01')" "$W/home" &&
+  grep -Fxq "thumbnail $us/states/quick.old/picture.ppm" "$W/said" &&
   [ ! -e "$W/checks" ] && [ -f "$us/states/quick.old/OOT3DSST" ] && [ ! -e "$us/states/quick" ] &&
   ok "Home reads the newest recoverable Quick without changing it" || no "Quick hint: $(cat "$W/home")"
 rm "$us/states/slot9"
@@ -994,11 +1003,28 @@ STUB_ACTIONS='options back back' start "$T/linux/Okarina.sh" &&
   [ ! -e "$W/checks" ] &&
   ok "Play and Continue stay on Home and are absent from Options with a saved state" ||
   no "launch actions in Options: $(cat "$W/menus")"
-STUB_ACTIONS='continue continue' start "$T/linux/Okarina.sh" &&
+echo untouched >"$O/logs/import-last.txt"
+LD_PRELOAD="$T/card.so" STUB_ACTIONS='continue back back' start "$T/linux/Okarina.sh" &&
+  grep -Fxq "picture $us/states/slot7/picture.ppm" "$W/said" &&
+  grep -qx 'play,continue,options,back continue' "$W/menus" &&
+  [ "$(cat "$W/checks")" = preview ] && [ "$(cat "$O/logs/import-last.txt")" = untouched ] &&
+  ok "Back from the preview skips ROM and compatibility checks" || no "cancel Continue: $(cat "$W/said")"
+: >"$W/checks"
+LD_PRELOAD="$T/card.so" STUB_ACTIONS='continue continue' start "$T/linux/Okarina.sh" &&
   grep -q 'Slot 7.*2025-01-' "$W/said" &&
-  [ "$(paste -sd ' ' "$W/checks")" = 'latest slot7|1735732800|original' ] &&
+  [ "$(grep -E '^(state |picture |startup game )' "$W/said" | cut -d' ' -f1 | paste -sd ' ' -)" = 'state picture startup state' ] &&
+  [ "$(paste -sd ' ' "$W/checks")" = 'preview latest' ] &&
   [ "$(tail -n 2 "$O/args" | paste -sd ' ' -)" = "--state slot7" ] &&
-  ok "Continue confirms a numbered state and passes it once" || no "Continue: $(tail -n 10 "$W/said")"
+  ok "Continue confirms the slot before one exFAT check and one compatibility check" || no "Continue: $(tail -n 16 "$W/said")"
+: >"$W/checks"
+touch "$W/older"
+LD_PRELOAD="$T/card.so" STUB_ACTIONS='continue continue continue' start "$T/linux/Okarina.sh" &&
+  grep -Fxq "picture $us/states/slot2/picture.ppm" "$W/said" &&
+  [ "$(grep -c '^startup game ' "$W/said")" = 1 ] &&
+  [ "$(paste -sd ' ' "$W/checks")" = 'preview latest preview slot2|1735732700|older' ] &&
+  [ "$(tail -n 2 "$O/args" | paste -sd ' ' -)" = "--state slot2" ] &&
+  ok "an older compatible slot needs its own confirmation without another ROM check" || no "older state: $(cat "$W/said")"
+rm "$W/older"
 touch "$W/changed"
 STUB_ACTIONS='continue continue play' start "$T/linux/Okarina.sh" &&
   grep -q 'Cannot resume' "$W/said" && ! grep -qx -- --state "$O/args" &&

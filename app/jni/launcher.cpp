@@ -10,6 +10,7 @@
 #include "menu.h"
 #include "blit.h"
 #include "resume.h"
+#include "state_picture.h"
 #include "progress_menu.h"
 
 // Read the same display settings as the in-game menu.
@@ -127,6 +128,19 @@ extern "C" JNIEXPORT void JNICALL Java_dev_okarina_app_Launcher_paint(
       if (previous[1] > 0)
         transition = {previous[4], previous[5], uint32_t(previous[6])};
     }
+    // The lower panel redraws throughout the countdown fade. Read its
+    // preview once on focus, including when a fresh layout restores focus.
+    static thread_local state_picture::Picture thumbnail;
+    if (!top) {
+      if (!home || !picture || startup) thumbnail.clear();
+      else if (transition.row != selected) {
+        const char* path = env->GetStringUTFChars(picture, nullptr);
+        if (path) {
+          launcher::load_picture(path, &thumbnail);
+          env->ReleaseStringUTFChars(picture, path);
+        }
+      }
+    }
     if (startup) {
       using launcher::Step;
       const auto step = game_check ? Step::Game : installing ? Step::Install
@@ -165,7 +179,8 @@ extern "C" JNIEXPORT void JNICALL Java_dev_okarina_app_Launcher_paint(
         const launcher::Home details{fields[0].c_str(), fields[1].c_str(), fields[2].c_str(),
                                      language, bool(card), fields[3].c_str(), bool(autostart), fields[4].c_str()};
         const auto layout = launcher::draw(canvas, s, top, home ? &details : nullptr, elapsed, paused,
-                                           percent, selected, options ? language : -1, &transition);
+                                           percent, selected, options ? language : -1, &transition,
+                                           !top && !thumbnail.empty() ? &thumbnail : nullptr);
         if (!top) {
           const jint values[] = {layout.y, layout.height, layout.left, settled ? selected : -1,
                                  transition.row, transition.previous, jint(transition.start_ms)};

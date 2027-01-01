@@ -18,6 +18,7 @@
 #include "app_log.h"
 #include "launcher.h"
 #include "message.h"
+#include "state_picture.h"
 
 void app_log(const char* fmt, ...) {
   va_list args;
@@ -43,6 +44,8 @@ struct Dialog {
   int last_selection = -1;
   int percent = -1;
   int last_percent = -1;
+  int continue_row = -1;
+  std::optional<state_picture::Picture> thumbnail{};
 };
 
 launcher::Home details(const kms::Panel* panels) {
@@ -90,8 +93,12 @@ text::Rect paint(void* data, const text::Canvas& canvas, const char* label, bool
     launcher::preview(canvas, label, getenv("OKARINA_PREVIEW"));
     return {0, 0, canvas.width, canvas.height};
   }
+  const bool show_picture = !top && selected >= 0 && selected == d.continue_row;
+  if (show_picture && !d.thumbnail)
+    launcher::load_picture(getenv("OKARINA_THUMBNAIL"), &d.thumbnail.emplace());
   const auto rows = launcher::draw(canvas, label, top, d.home, elapsed, paused, d.percent, selected,
-                                   d.options_language, top ? nullptr : &d.transition);
+                                   d.options_language, top ? nullptr : &d.transition,
+                                   show_picture ? &*d.thumbnail : nullptr);
   if (!top) {
     d.rows = rows;
     const bool countdown = d.home && d.home->autostart && paused < launcher::kPauseMs;
@@ -227,6 +234,9 @@ int main(int argc, char** argv) {
     const bool automatic = dialog.home && home.autostart && !strcmp(argv[4], "auto");
     auto& menu = dialog.selection;
     menu.count = int(actions.size());
+    const auto resume = std::find(actions.begin(), actions.end(), "continue");
+    if (resume != actions.end() && getenv("OKARINA_THUMBNAIL"))
+      dialog.continue_row = int(resume - actions.begin());
     for (const auto& action : actions)
       menu.adjustable.push_back(action == "language" || action == "game" || action == "autostart");
     if (!automatic) menu.paused_at = 0;

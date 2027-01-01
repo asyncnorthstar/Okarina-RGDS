@@ -615,6 +615,7 @@ public final class LauncherTest {
         launcher.open(folder, store, true, false);
         app.nextCallback(); // scan
         assert label(bottom).equals("Play\nContinue\tSlot 7   /   " + date + "\nOptions\nExit") && cursor() == 0;
+        assert launcher.panelPicture(false) == null && launcher.panelPicture(true) == null;
         top.timer.run();
         app.nextCallback(); // late update response must not start Continue
         assert app.launches == 1 && app.checked == null && app.resumed == null;
@@ -622,11 +623,20 @@ public final class LauncherTest {
         app.nextCallback(); // scan
         app.nextCallback(); // automatic update check
         app.offer = "slot7|1735732800|original";
-        warning();
+        String path = new File(slot, "picture.ppm").getPath();
+        press(Input.DOWN);
+        assert path.equals(launcher.panelPicture(false)) && launcher.panelPicture(true) == null;
+        assert app.checked == null && app.resumed == null : "focus must not validate or load the state";
+        press(Input.DOWN);
+        assert launcher.panelPicture(false) == null;
+        touch(MotionEvent.ACTION_DOWN, 220);
+        assert path.equals(launcher.panelPicture(false));
+        touch(MotionEvent.ACTION_UP, 220);
+        assert launcher.panelPicture(false) == null;
         app.nextCallback();
         assert label(top).contains("Slot 7") && label(top).contains("2025-01-");
         assert label(bottom).equals("Continue\nPlay\nBack") && app.checked.isEmpty();
-        assert field("picture").equals(new File(slot, "picture.ppm").getPath());
+        assert path.equals(launcher.panelPicture(true)) && launcher.panelPicture(false) == null;
         app.offer = "";
         press(Input.A);
         app.nextCallback();
@@ -646,6 +656,7 @@ public final class LauncherTest {
         assert label(top).contains("Quick");
         press(Input.B);
         assert cursor() == 1 && top.timer == null && field("picture") == null;
+        assert new File(quick, "picture.ppm").getPath().equals(launcher.panelPicture(false));
         press(Input.A);
         app.nextCallback();
         press(Input.A);
@@ -893,6 +904,8 @@ public final class LauncherTest {
         assert app.prefs.getBoolean("autostart", false) : "returning changed the saved preference";
         key(ACTION_UP, Input.A);
         assert app.launches == 1 : "the game's last key release started another run";
+        press(Input.DOWN);
+        assert cursor() == 1 && launcher.panelPicture(false) == null : "incomplete slot has no preview";
         tap(300); // Options with Continue available on Home.
         assert label(bottom).startsWith("Choose ROM\n") && !label(bottom).contains("Play")
                 && !label(bottom).contains("Continue") : "Home actions duplicated in Options";

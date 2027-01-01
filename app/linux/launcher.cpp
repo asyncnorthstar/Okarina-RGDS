@@ -554,8 +554,18 @@ text::Rect pointer(const Canvas& c, Rows rows, int selected, int64_t elapsed, fl
   return {x0, y0, x1 - x0, y1 - y0};
 }
 
+void draw_picture(const Canvas& c, const state_picture::Picture& picture, int x0, int y0, int w, int h) {
+  if (x0 < 0 || y0 < 0 || x0 + w > c.width || y0 + h > c.height) return;
+  state_picture::scale(picture.w, picture.h, w, h,
+      [&](int x, int y) { return &picture.rgb[(y * picture.w + x) * 3]; },
+      [&](int x, int y, int r, int g, int b) {
+        c.px[(y0 + y) * c.stride + x0 + x] = (r << 16) | (g << 8) | b;
+      });
+}
+
 Rows actions(const Canvas& c, View label, const Home* home, int options_language, int selected,
-             int64_t elapsed, Selection* transition, float center = 384) {
+             int64_t elapsed, Selection* transition, float center = 384,
+             const state_picture::Picture* thumbnail = nullptr) {
   const float s = c.height / 768.f;
   const bool options = options_language >= 0;
   if (options) center = (768 - 72) * .5f;  // leave the footer outside the touch rows
@@ -618,11 +628,19 @@ Rows actions(const Canvas& c, View label, const Home* home, int options_language
         label.put(c, value, right, y, tint, 1);
       }
     } else {
+      float space = width;
+      if (focus && thumbnail && !thumbnail->empty()) {
+        const int room = pitch - 2 * gap;
+        const float scale = std::min(width * .32f / thumbnail->w, float(room) / thumbnail->h);
+        const int w = int(thumbnail->w * scale), h = int(thumbnail->h * scale);
+        draw_picture(c, *thumbnail, right - w, top + (pitch - h) / 2, w, h);
+        space -= w + 24 * s;
+      }
       const float dy = detail ? std::min(18 * s, .19f * pitch) : 0;
-      font.fit(row.name, width).put(c, row.name, rows.left, y - dy, color, 0);
+      font.fit(row.name, space).put(c, row.name, rows.left, y - dy, color, 0);
       if (detail) {
         const Font small{std::min(28 * s, .35f * pitch)};
-        small.fit(row.detail, width).put(c, row.detail, rows.left,
+        small.fit(row.detail, space).put(c, row.detail, rows.left,
                                          y + std::min(27 * s, .23f * pitch), focus ? hint : muted, 0);
       }
     }
@@ -925,7 +943,7 @@ text::Rect animate_pointer(const Canvas& c, Rows rows, int selected, int64_t ela
 
 Rows draw(const Canvas& c, const char* label, bool top, const Home* home,
           int64_t elapsed_ms, int paused_ms, int progress, int selected,
-          int options_language, Selection* transition) {
+          int options_language, Selection* transition, const state_picture::Picture* thumbnail) {
   if (c.width < 2 || c.height < 2) return {};
   if (top) {
     background(c, true, {0, 0, c.width, c.height});
@@ -935,15 +953,21 @@ Rows draw(const Canvas& c, const char* label, bool top, const Home* home,
   }
   fill(c, 0, 0, c.width, c.height, panel);
   const auto rows = actions(c, latin(label, selected >= 0), home, options_language,
-                            selected, elapsed_ms, transition);
+                            selected, elapsed_ms, transition, 384, thumbnail);
   if (home && home->autostart) countdown(c, home_text(home->language), elapsed_ms, paused_ms);
   return rows;
 }
 
+void load_picture(const char* path, state_picture::Picture* out) {
+  struct stat st{};
+  if (!path || lstat(path, &st) || !S_ISREG(st.st_mode)) out->clear();
+  else state_picture::read(path, out);
+}
+
 void preview(const Canvas& c, const char* label, const char* path) {
   state_picture::Picture picture;
-  struct stat st{};
-  if (lstat(path, &st) || !S_ISREG(st.st_mode) || !state_picture::read(path, &picture)) {
+  load_picture(path, &picture);
+  if (picture.empty()) {
     draw(c, label, true, nullptr, 0, 0);
     return;
   }
@@ -959,11 +983,7 @@ void preview(const Canvas& c, const char* label, const char* path) {
   const float scale = std::min(width / picture.w, 500 * s / picture.h);
   const int w = int(picture.w * scale), h = int(picture.h * scale);
   const int x0 = (c.width - w) / 2, y0 = int(454 * s) - h / 2;
-  state_picture::scale(picture.w, picture.h, w, h,
-      [&](int x, int y) { return &picture.rgb[(y * picture.w + x) * 3]; },
-      [&](int x, int y, int r, int g, int b) {
-        c.px[(y0 + y) * c.stride + x0 + x] = (r << 16) | (g << 8) | b;
-      });
+  draw_picture(c, picture, x0, y0, w, h);
 }
 
 void guide(const Canvas& c, const char* header, const char* copy,

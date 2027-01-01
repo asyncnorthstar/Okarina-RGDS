@@ -115,6 +115,15 @@ int main(int argc, char** argv) {
     fputs(cli::usage(), stderr);
     return 2;
   }
+  // The confirmation needs only a stable pair of files. Leave the ROM,
+  // the guest and the display devices alone until the player accepts.
+  if (o.files && o.check_state && !strcmp(o.check_state, "preview")) {
+    const auto root = std::string(o.files) + "/states";
+    const auto token = resume_state::latest(root.c_str(), "", [](const auto&) { return true; });
+    if (token.empty()) return 1;
+    puts(token.c_str());
+    return 0;
+  }
   // Before the first Vulkan call: Mesa reads PAN_MESA_DEBUG and MESA_SHADER_CACHE_DIR when the
   // driver loads.
   if (strcmp(o.pan_debug, "-") != 0) {

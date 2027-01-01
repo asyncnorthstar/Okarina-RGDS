@@ -32,7 +32,8 @@ const char* usage() {
          "                   or a name in --files\n"
          "  --save NAME      the save directory, a name in --files (default: save)\n"
          "  --progress STEP  show or execute a launcher progress transfer, then exit\n"
-         "  --check-state ID print the latest usable state (latest) or recheck its ID, then exit\n"
+         "  --check-state ID show the newest slot (preview), find the latest usable state (latest)\n"
+         "                   or check a specific slot ID, then exit\n"
          "  --state NAME     start from the savestate NAME in --files' states/ (default: the boot)\n"
          "  --card PATH      the DRM device (default: /dev/dri/card0)\n"
          "  --top NAME       the connector of the 3DS top screen (default: DSI-2)\n"
@@ -191,8 +192,8 @@ core::Start start(const Options& o, char* source, size_t source_size) {
   // A new picture queued by its distance in guest VBlanks (app.cpp vblank_spacing): without a
   // sound sink the guest is not paced by real time (D24) and runs ahead of the display, so a
   // picture the game drew 3 VBlanks after the last is ready for 2 refreshes; the cadence's fixed
-  // spacing showed it a refresh early, about once a second in p5-scene2 on the RG DS Plus (round
-  // 299's screening: on time top 94.2-94.6 % at 2, 95.8-96.5 % by distance).
+  // spacing showed it a refresh early, about once a second in p5-scene2 on the RG DS Plus
+  // (on time top 94.2-94.6 % at 2, 95.8-96.5 % by distance).
   // ASSUMPTION: with the ALSA sink (slice 4) pacing the guest the rule does no harm (Android's
   // audio-paced guest shows such a picture 3 refreshes after the last at the fixed spacing too);
   // flips if a Linux run with sound counts more late pictures than one without the rule.

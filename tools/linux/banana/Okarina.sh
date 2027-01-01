@@ -515,28 +515,36 @@ slot_label() {
     printf '%s %s' "$(words Slot Platz Emplacement Ranura Slot)" "${name#slot}"
   fi
 }
-# Read metadata only. Continue still validates and pins the state before launch.
+# The row label and the thumbnail must refer to the same directory.
 has_states() {
   local dir=$O/${builds[selected]}/states path latest= when found=1
   local LC_ALL=C
   state_hint=
+  state_picture=
   [[ ! -L ${dir%/states} && ! -L $dir && -d $dir ]] || return 1
   for path in "$dir"/quick{,.old} "$dir"/slot[1-9]*; do
     [[ ${path##*/} =~ ^(quick|slot[1-9][0-9]?)(\.old)?$ && ! -L $path && -d $path ]] || continue
     found=0
-    [[ ${1:-} == home ]] || return 0
     if [[ $path == *.old ]]; then
       [[ ! -e ${path%.old} && ! -L ${path%.old} && ! -L $path/OOT3DSST && -f $path/OOT3DSST ]] || continue
     fi
     [[ ! -L $path/guest.bin && -f $path/guest.bin && ! -L $path/renderer.bin && -f $path/renderer.bin ]] || continue
     if [[ -z $latest || $path -nt $latest ]]; then latest=$path; fi
   done
-  if [[ $latest ]] && when=$(date -r "$latest" "+$time_format" 2>/dev/null); then
-    state_hint=$'\t'"$(slot_label "${latest##*/}")   /   $when"
+  if [[ $latest ]]; then
+    state_picture=$latest/picture.ppm
+    if when=$(date -r "$latest" "+$time_format" 2>/dev/null); then
+      state_hint=$'\t'"$(slot_label "${latest##*/}")   /   $when"
+    fi
   fi
   return "$found"
 }
 check_state() {
+  if [[ $1 == preview ]]; then
+    LD_LIBRARY_PATH="$root/vulkan" "$root/okarina-linux" --files "$dir" --libs "$root" \
+      --image code.elf --romfs "" --check-state preview
+    return
+  fi
   LD_LIBRARY_PATH="$root/vulkan" "$root/okarina-linux" --files "$dir" --libs "$root" \
     --image code.elf --romfs "$romfs" --check-state "$1" 2>&1 >"$tmp/state" |
     tee -a "$O/logs/import-last.txt" |
@@ -544,26 +552,43 @@ check_state() {
   [[ ${PIPESTATUS[0]} == 0 ]] && cat "$tmp/state"
 }
 continue_game() {
-  local dir romfs token name saved identity slot when reason
-  prepare_game
-  dir=$(sed -n 's/^dir=//p' "$tmp/import")
-  romfs=$(sed -n 's/^romfs=//p' "$tmp/import")
-  if [[ $dir == "$O/${builds[selected]}" && $romfs ]] && token=$(check_state latest); then
+  local dir=$O/${builds[selected]} romfs= token checked name saved identity slot when reason
+  [[ ! -L $dir ]] || fail "$storage"
+  token=$(check_state preview) || token=
+  while [[ $token ]]; do
     IFS='|' read -r name saved identity <<<"$token"
-    if [[ $name =~ ^(quick|slot[1-9][0-9]?)(\.old)?$ && $saved =~ ^[0-9]+$ && $identity ]]; then
-      slot=$(slot_label "$name")
-      when=$(date -d "@$saved" "+$time_format")
-      OKARINA_PREVIEW="$dir/states/$name/picture.ppm" ask continue,play,back \
-        "${regions[selected]}   /   $slot   /   $when" "$resume_label
+    [[ $name =~ ^(quick|slot[1-9][0-9]?)(\.old)?$ && $saved =~ ^[0-9]+$ && $identity ]] || break
+    slot=$(slot_label "$name")
+    when=$(date -d "@$saved" "+$time_format")
+    OKARINA_PREVIEW="$dir/states/$name/picture.ppm" ask continue,play,back \
+      "${regions[selected]}   /   $slot   /   $when" "$resume_label
 $play
 $back"
-      case $choice in
-        play) prepared=1; return 0 ;;
-        continue) if [[ $(check_state "$token") == "$token" ]]; then resume=$name; prepared=1; return 0; fi ;;
-        *) return 1 ;;
-      esac
+    case $choice in
+      play) [[ $romfs ]] && prepared=1; return 0 ;;
+      continue) ;;
+      *) return 1 ;;
+    esac
+    if [[ ! $romfs ]]; then
+      prepare_game
+      romfs=$(sed -n 's/^romfs=//p' "$tmp/import")
+      [[ $romfs && $(sed -n 's/^dir=//p' "$tmp/import") == "$dir" ]] || fail "$storage"
+      # Only load what the player saw. An older compatible state needs
+      # its own confirmation, even when it is the only one available.
+      checked=$(check_state latest) || checked=
+      if [[ $checked != "$token" ]]; then
+        [[ ${checked%%|*} != "$name" && $(check_state preview) == "$token" ]] || break
+        token=$checked
+        name=
+        continue
+      fi
+    elif [[ $(check_state "$token") != "$token" ]]; then
+      break
     fi
-  fi
+    resume=$name
+    prepared=1
+    return 0
+  done
   if [[ $name ]]; then
     reason=$(words 'Cannot resume this state' 'Speicherpunkt nicht mehr verfügbar' 'Reprise impossible' 'No se puede continuar' 'Impossibile continuare')
   else
@@ -573,7 +598,8 @@ $back"
 $(words 'Check the game, resolution and saves.' 'Prüfe Spiel, Auflösung und Spielstände.' 'Vérifiez le jeu, la résolution et les sauvegardes.' 'Revisa el juego, la resolución y las partidas.' 'Verifica gioco, risoluzione e salvataggi.')" "$play
 $back"
   [[ $choice == play ]] || return 1
-  prepared=1
+  [[ $romfs ]] && prepared=1
+  return 0
 }
 prepared=0
 resume=
@@ -595,14 +621,14 @@ while true; do
   if (( home && !options )); then
     actions=play
     bottom=$play
-    if has_states home; then
+    if has_states; then
       actions+=,continue
       bottom="$bottom
 $resume_label$state_hint"
     elif [[ $home_focus == continue ]]; then
       home_focus=
     fi
-    ask "$actions,options,back" "" "$bottom
+    OKARINA_THUMBNAIL="$state_picture" ask "$actions,options,back" "" "$bottom
 $options_label
 $exit_label" "$auto" "${regions[selected]}" "$home_focus"
     case $choice in
@@ -619,6 +645,7 @@ $exit_label" "$auto" "${regions[selected]}" "$home_focus"
     esac
   fi
   actions=language
+  state_picture=
   bottom=$language_label
   if [[ -f $O/VERSION || $previous ]]; then
     if (( options )); then
@@ -714,7 +741,7 @@ $(check_title)"
   actions+=,back
   if (( options )); then bottom=$bottom$'\n'$group$back
   else bottom=$bottom$'\n'$back; fi
-  ask "$actions" "$title" "$bottom" wait "" "$focus" "$options"
+  OKARINA_THUMBNAIL="$state_picture" ask "$actions" "$title" "$bottom" wait "" "$focus" "$options"
   step=1
   case $choice in
     prev-language|prev-game|prev-autostart) step=-1; choice=${choice#prev-} ;;
