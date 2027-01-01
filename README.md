@@ -4,7 +4,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/platforms-Android%20%C2%B7%20Linux%20%28BananaOS%29-8b8ed8?style=flat-square" alt="Android and Linux (BananaOS)">
-  <img src="https://img.shields.io/badge/in%20development-v0.1.0-a5a7ae?style=flat-square" alt="In development: v0.1.0">
+  <a href="https://github.com/asyncnorthstar/Okarina-RGDS/releases/tag/v0.1.0"><img src="https://img.shields.io/badge/release-v0.1.0-a5a7ae?style=flat-square" alt="Release v0.1.0"></a>
   <img src="https://img.shields.io/badge/frame%20rate-30%20%2F%2060%20fps-8b8ed8?style=flat-square" alt="Frame rate: 30 or 60 fps">
   <img src="https://img.shields.io/badge/game%20data-none%20included-a5a7ae?style=flat-square" alt="Game data: none included">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-8b8ed8?style=flat-square" alt="License: GPL-3.0-or-later"></a>
@@ -15,8 +15,8 @@ Okarina RGDS is a native port of *The Legend of Zelda: Ocarina of Time 3D* for A
 
 ## Status
 
-[v0.1.0](https://github.com/asyncnorthstar/Okarina-RGDS/releases/tag/v0.1.0) will be the first public release of Okarina RGDS.
-The downloads are not available at this time. You can [build Okarina](docs/toolchain.md).
+[v0.1.0](https://github.com/asyncnorthstar/Okarina-RGDS/releases/tag/v0.1.0) is the first public release of Okarina RGDS.
+[Select your download](#select-your-download) or [build Okarina](docs/toolchain.md).
 
 You can play the game with graphics, sound and in-game saves on all three models.
 Tests do not include a full playthrough. Some areas and graphics effects have no test results.
@@ -60,8 +60,8 @@ The [installation guide with screenshots](https://asyncnorthstar.github.io/Okari
 
 ### Launcher controls
 
-These instructions use the English menu labels from the development build.
-The menus in the release can be different from the menus in the screenshots.
+These instructions use the English menu labels in v0.1.0.
+The screenshots can show different menu labels.
 The in-game menu, submenus, messages and confirmation prompts use the launcher language.
 
 Use **Up** or **Down** on the D-pad to move the triangle to a row.
