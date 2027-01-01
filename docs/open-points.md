@@ -418,12 +418,40 @@ on 2026-12-30 previously stopped with exit code 3 in all five cases.
   replacement in the same slot.
 - **Short files.** With one byte missing from `system.dat` or `save00.bin`,
   the boss input reached frame 680. The earlier stops were at frames 5
-  and 433 respectively. Check how the game presents damaged data and
-  whether the launcher detects a short file before restoring a backup.
+  and 433 respectively. Check how the game presents damaged data.
+  See the [launcher backup tests](#launcher-backups) below.
 - **Other entries in `savedata/`.** With a hidden `.nomedia` file or a
   `backup/` directory, the [new game input](input/new-game.input) reached
   frame 1500 and wrote the same save bytes as the empty-folder control.
   Check preservation across an interrupted commit on shared storage.
+
+### Launcher backups
+
+On 2027-01-01 a host test exercised the [shared backup menu](../app/jni/progress_menu.h)
+from v0.1.0 with both the BananaOS and Android directory layouts. The Linux
+guest from the release ran the [save input](input/save-files.input) for
+3,000 frames with an empty USA Rev 1 profile. The tests used disposable
+copies of the resulting 5,340-byte `save00.bin` and the 34-byte `system.dat`
+from the Boss recording of 2026-12-13.
+
+- **Short files.** After confirmation, **Back up** replaced a full backup with
+  a 5,339-byte copy. **Restore** then replaced a complete slot with that
+  shorter copy after a second confirmation. The same test with a 33-byte
+  `system.dat` and a complete slot gave the same result. Both operations
+  reported **Copy verified**. The [checksum](../app/jni/progress.h) verifies
+  the transfer. Check the source file lengths before replacing either copy.
+- **Empty files and Android volume copies.** In a separate v0.1.0 host test
+  with synthetic files, Android **Copy from** also accepted a 5,339-byte
+  slot or a 33-byte `system.dat`. With a 5,340-byte `save01.bin` present,
+  **Back up**, **Restore** and **Copy from** each replaced a 5,340-byte
+  `save00.bin` with an empty file after confirmation. With only the empty
+  slot, the launcher refused the transfer. Check each source file even
+  when the folder contains another complete slot.
+- **Slot names and extra files.** With only `SAVE00.BIN`, **Back up** reported
+  **No data at the source**. With `save00.bin` and an extra `save00 (1).bin`,
+  it reported **Incomplete or damaged data**. A separate synthetic test with
+  `.nomedia` gave the same error. Check slot counting and preservation of
+  unrelated files on exFAT and Android shared storage.
 
 ## European and Japanese versions
 
