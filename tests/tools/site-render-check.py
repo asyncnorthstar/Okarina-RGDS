@@ -4,7 +4,7 @@ that would leave a sample value or carries a bad fact stops the render (exit 1, 
 
     python3 tests/tools/site-render-check.py <work-dir>
 """
-import json, re, subprocess, sys
+import html, json, re, subprocess, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -106,7 +106,8 @@ check('href="https://github.com/someone/okarina-rgds/releases/tag/v0.2.0"' in pa
       and 'href="https://github.com/someone/okarina-rgds/issues"' in page,
       "site-render: release notes and issue links use the release repository")
 
-check(page.count("USA, EUR or JPN") == 2 and "Rev 1" not in page
+check(all("USA, EUR or JPN" in page.partition(f'id="{section}"')[2].partition('</section>')[0]
+          for section in ("need", "quickstart", "faq")) and "Rev 1" not in page
       and "The US version adds a mode." in page and "First launch of the US version." in page,
       "site-render: requirements, FAQ and older release notes omit the cartridge revision")
 check("Okarina uses interpolation." in page
@@ -125,12 +126,59 @@ check("Install Okarina.apk" in page and "All files access" in page and "Install 
       and "builder" not in page.lower() and "#upgrade" not in page,
       "site-render: first-time Android installation")
 
+storage = page.partition('id="faq-storage"')[2].partition('</details>')[0]
+paths = re.findall(r"<code>(.*?)</code>", html.unescape(storage))
+check(all(path in paths for path in (
+    "Okarina-RGDS/", "saves/savedata/", "Okarina-RGDS/screenshots/",
+    "/data/okarina/", "save/savedata/", "screenshots/", "states/quick/", "states/slot1/",
+    "states/slot99/", "backups/saves/", "backups/states/")),
+    "site-render: the FAQ distinguishes Android and BananaOS storage paths")
+
+
+def section(content, name):
+    return content.partition(f'id="{name}"')[2].partition('</section>')[0]
+
+
+# Compare the instructions in reading order, independent of wrapping and inline markup.
+guide = (ROOT / "docs/quickstart.md").read_text()
+table = section(page, "compatibility").partition("<tbody>")[2].partition("</tbody>")[0]
+rows = [re.findall(r"<t[hd][^>]*>([^<]+)</t[hd]>", row)
+        for row in re.findall(r"<tr>(.*?)</tr>", re.sub(r"</?a\b[^>]*>", "", table))]
+markdown = re.sub(r"\[([^]]+)\]\(#[^)]+\)", r"\1", guide)
+check(rows == [row.split(" | ") for row in re.findall(r"^\| (RG .*) \|$", markdown, re.M)]
+      and rows == [["RG DDS", "Android", "Tested and working"],
+                   ["RG DS", "Android", "Tested and working"],
+                   ["RG DS", "BananaOS", "Tested and working"],
+                   ["RG DS Plus", "Android", "Not tested"],
+                   ["RG DS Plus", "BananaOS", "Tested and working"]],
+      "site-render: compatibility results match the guide, RG DS Plus on Android is untested")
+instructions = guide.partition("## Android\n")[2].partition("[Okarina.apk]:")[0]
+instructions = re.sub(r"^(?:## .*|\d+\. )", "", instructions, flags=re.M)
+instructions = re.sub(r"[*`\[\]]", "", instructions)
+blocks = re.findall(r"<(?:p|li)>(.*?)</(?:p|li)>", section(page, "quickstart"), re.S)
+visible = html.unescape(re.sub(r"<[^>]+>", "", " ".join(blocks[1:])))
+check(visible.split() == instructions.split(),
+      "site-render: quick start instructions match docs/quickstart.md")
+check(not re.search(r"v\d+\.\d+\.\d+|!\[|<img", guide)
+      and all(f"/releases/latest/download/{file}" in guide for file in ("Okarina.apk", "Okarina.sh")),
+      "docs: quick start uses the latest downloads without screenshots or release numbers")
+
 # The language links and both guides must work on a static server without scripts.
 languages = {"en": "index.html", "de": "de.html", "fr": "fr.html", "es": "es.html"}
 check('<html lang="en">' in page and not (out / "locales").exists(),
       "site-render: English is the default and no translation files are needed at runtime")
 for lang, name in languages.items():
     localized = (out / name).read_text() if (out / name).exists() else ""
+    quick = section(localized, "quickstart")
+    compatibility = section(localized, "compatibility")
+    check('href="#compatibility"' in localized.partition('</nav>')[0]
+          and '<table' in compatibility and '<table' not in quick
+          and all(f'href="#quickstart-{os}"' in compatibility for os in ("android", "linux")),
+          f"site-render: {lang} has a separate compatibility section with links to both guides")
+    check('href="#quickstart"' in localized and quick.count("<ol>") == 2
+          and not re.search(r"<(?:img|svg|picture|video)\b|v\d+\.\d+\.\d+", re.sub(r'href="[^"]+"', '', quick))
+          and "BANANA/roms/3ds" in quick and "Okarina-RGDS" in quick,
+          f"site-render: {lang} has a text-only quick start for both systems without a release number")
     check("v0.0." not in localized and all(f'/releases/tag/{r["tag"]}"' in localized for r in GOOD["releases"]),
           f"site-render: {lang} links to the public releases only")
     check(f'<html lang="{lang}">' in localized and f'class="language-code">{lang.upper()}<' in localized
@@ -174,6 +222,7 @@ for release in GOOD["releases"]:
     source = f'data-release-href="source" href="{base}/tree/{tag}"'
     for asset in (GOOD["file"], GOOD["linux"]["file"]):
         link = f'href="{base}/releases/download/{tag}/{asset}"'
+        check(link in section(rendered, "quickstart"), f"quick start links to {asset} for {tag}")
         after_download = rendered.partition(link)[2].partition("</a>")[2].lstrip()
         check(after_download.startswith(f'<a class="quiet-link" {source}'),
               f"{asset} has adjacent sources for {tag}")

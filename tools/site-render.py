@@ -96,6 +96,7 @@ def localize(page, lang, messages):
         if m["label"]:
             key = m["label"].strip()
             if key and key not in {"Okarina", "RGDS", "GitHub", "Android", "Linux (BananaOS)",
+                                  "RG DS", "RG DDS", "RG DS Plus", "BananaOS",
                                   "FAQ", "SHA-256", "EN", "·"}:
                 return m["label"].replace(key, html.escape(translate(key), quote=False))
         return m[0]

@@ -20,6 +20,8 @@
   <nav id="sections" aria-label="Sections">
     <a href="#main">Download</a>
     <a href="#features">Features</a>
+    <a href="#compatibility">Compatibility</a>
+    <a href="#quickstart">Quick start</a>
     <a href="#install">Install</a>
     <a href="#faq">FAQ</a>
     <a href="#changes">Releases</a>
@@ -140,6 +142,65 @@
       <div><dt>Your game file</dt><dd>Use your Nintendo 3DS and your game card to make a decrypted <code>.cci</code> or <code>.3ds</code> file (USA, EUR or JPN).</dd></div>
       <div><dt>Storage space</dt><dd>On Android, keep 1.5 GB available for the import. On BananaOS, keep 256 MiB available after you copy the two files.</dd></div>
     </dl>
+  </section>
+
+  <section class="block" id="compatibility" aria-labelledby="compatibility-title">
+    <header class="block-head">
+      <h2 id="compatibility-title">Compatibility</h2>
+    </header>
+    <table class="compatibility" aria-labelledby="compatibility-title">
+      <thead>
+        <tr><th scope="col">Device</th><th scope="col">System</th><th scope="col">Test result</th></tr>
+      </thead>
+      <tbody>
+        <tr><th scope="row">RG DDS</th><td><a href="#quickstart-android">Android</a></td><td>Tested and working</td></tr>
+        <tr><th scope="row">RG DS</th><td><a href="#quickstart-android">Android</a></td><td>Tested and working</td></tr>
+        <tr><th scope="row">RG DS</th><td><a href="#quickstart-linux">BananaOS</a></td><td>Tested and working</td></tr>
+        <tr><th scope="row">RG DS Plus</th><td>Android</td><td class="untested">Not tested</td></tr>
+        <tr><th scope="row">RG DS Plus</th><td><a href="#quickstart-linux">BananaOS</a></td><td>Tested and working</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="block" id="quickstart" aria-labelledby="quickstart-title">
+    <header class="block-head">
+      <h2 id="quickstart-title">Quick start</h2>
+      <p>Use your Nintendo 3DS and your game card to make a decrypted <code>.cci</code> or <code>.3ds</code> file (USA, EUR or JPN).</p>
+      <div class="quick-links">
+        <a href="#quickstart-android">Android</a>
+        <a href="#quickstart-linux">Linux (BananaOS)</a>
+      </div>
+    </header>
+    <div class="quick-path" id="quickstart-android">
+      <h3>Android</h3>
+      <span>RG DS and RG DDS</span>
+      <p>Keep <strong>1.5 GB</strong> available for the import. If you install the game on an SD card, keep the card in the handheld during installation and play.</p>
+      <ol>
+        <li>Copy your game file to the handheld.</li>
+        <li>Download <a data-release-href="download" href="https://github.com/OWNER/REPO/releases/latest/download/Okarina.apk"><span data-release="file">Okarina.apk</span></a> on the handheld. Open the file.</li>
+        <li>If Android shows a prompt, give the app that opened the APK permission to install it. Confirm the installation.</li>
+        <li>Open <strong>Okarina</strong>. If Android opens <strong>All files access</strong>, enable <strong>Allow access to manage all files</strong>. Go back to Okarina.</li>
+        <li>If you see two locations, use <strong>Storage</strong> to select the destination. Select <strong>Confirm</strong>.</li>
+        <li>Select <strong>Choose ROM</strong>. Select your game file in the Android file picker. If Android cannot open the file, use USB to copy it to the <code>Okarina-RGDS</code> folder that Okarina shows. Go back to Okarina. If the file is missing, select <strong>Search again</strong>.</li>
+        <li>Make sure that the file name, region and destination are correct. Select <strong>Install &amp; Play</strong>. If you see <strong>Game installed</strong>, select <strong>Keep and play</strong>.</li>
+      </ol>
+    </div>
+    <div class="quick-path" id="quickstart-linux">
+      <h3>Linux (BananaOS)</h3>
+      <span>RG DS and RG DS Plus</span>
+      <ol>
+        <li>On a computer, download <a data-release-href="linuxdownload" href="https://github.com/OWNER/REPO/releases/latest/download/Okarina.sh"><span data-release="linuxfile">Okarina.sh</span></a>.</li>
+        <li>Copy <code>Okarina.sh</code> and your game file to <code>BANANA/roms/3ds</code> on the SD card. Keep <strong>256 MiB</strong> available after you copy the files. <strong>Keep the two files in this folder.</strong> Okarina reads the game file during play.</li>
+        <li>Put the card in the handheld. Open <strong>Okarina</strong> on the <strong>Nintendo 3DS</strong> shelf.</li>
+        <li>If necessary, select <strong>Game</strong> to show the next file. Make sure that the file name and region on the top screen are correct.</li>
+        <li>Select <strong>Install &amp; Play</strong>.</li>
+      </ol>
+    </div>
+    <div class="quick-startup">
+      <h3>First start on Android and Linux</h3>
+      <p><strong>Keep the handheld on until the game starts.</strong> Okarina can show <strong>Preparing graphics</strong> for minutes before it starts the game.</p>
+      <p>The next time you open <strong>Okarina</strong>, select <strong>Play</strong>.</p>
+    </div>
   </section>
 
   <section class="block" id="install" aria-labelledby="install-title">
@@ -409,6 +470,23 @@
       <details>
         <summary><span>How does the launcher find the game file?</span><svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>
         <p>On Android, use <strong>Choose ROM</strong> or copy the file directly into <code>Okarina-RGDS</code>. Select <strong>Search again</strong> after a USB transfer. On BananaOS, keep the game file and <code>Okarina.sh</code> in <code>BANANA/roms/3ds</code>.</p>
+      </details>
+      <details id="faq-storage">
+        <summary><span>Where are the saves, backups and screenshots?</span><svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>
+        <h3>Android</h3>
+        <p>Open <code>Okarina-RGDS/</code> in internal storage or on the SD card you selected in Okarina. In-game saves are in <code>saves/savedata/</code>.</p>
+        <p>In the Android development build, open <code>Okarina-RGDS/screenshots/</code> on the same storage device. You can copy the PNG files over USB. Okarina also copies earlier screenshots there. The linked release keeps screenshots in private app storage.</p>
+        <h3>Linux (BananaOS)</h3>
+        <p>Open the game folder in <code>/data/okarina/</code>. The folder name starts with <code>53d792af</code> for USA, <code>fe5830b1</code> for EUR or <code>d35d0af5</code> for JPN.</p>
+        <p>In-game saves are in <code>save/savedata/</code> and PNG screenshots are in <code>screenshots/</code>.</p>
+        <h3>Save states and backups</h3>
+        <p>Use these folders in <code>Okarina-RGDS/</code> on Android or in the game folder on BananaOS.</p>
+        <ul>
+          <li>Quick save – <code>states/quick/</code></li>
+          <li>Save slots – <code>states/slot1/</code> to <code>states/slot99/</code></li>
+          <li>In-game save backup – <code>backups/saves/</code></li>
+          <li>Save state backup – <code>backups/states/</code></li>
+        </ul>
       </details>
       <details>
         <summary><span>Does Okarina prepare shaders each time you start the game?</span><svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>

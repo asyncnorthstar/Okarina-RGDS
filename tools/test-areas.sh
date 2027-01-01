@@ -105,7 +105,7 @@ while IFS= read -r p || [ -n "$p" ]; do
     tools/device-measure.sh|tools/device-profile.sh|tools/device-profile.py|\
     tools/linux-measure.sh|tools/linux-state.py) add tools ;;
     tools/replay-same.sh|tools/replay-same.py|tools/route-compare.sh|tools/route-compare.py) add tools ;;
-    README.md|site/*|tools/site-render.py|tools/site-release-json.py|tools/site_versions.py) add site ;;  # site and README screenshots
+    README.md|docs/quickstart.md|site/*|tools/site-render.py|tools/site-release-json.py|tools/site_versions.py) add site ;;
     tools/scene-sweep.py) add tools ;;  # tests/tools/scene-sweep-check.py, synthetic inputs
     tools/shader-usage.py) add tools ;;  # tests/tools/shader-usage-check.py, synthetic inputs
     tools/boss.py) add tools ;;  # tests/tools/boss-check.py, a fake device

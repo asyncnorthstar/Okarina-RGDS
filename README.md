@@ -13,6 +13,8 @@
 Okarina RGDS is a native port of *The Legend of Zelda: Ocarina of Time 3D* for Anbernic handhelds.
 **You must supply [your game file](#game-file-and-storage).** The downloads contain no game data.
 
+[Quick start for Android and Linux (BananaOS)](docs/quickstart.md)
+
 ## Status
 
 [v0.1.1](https://github.com/asyncnorthstar/Okarina-RGDS/releases/tag/v0.1.1) is the current release of Okarina RGDS.

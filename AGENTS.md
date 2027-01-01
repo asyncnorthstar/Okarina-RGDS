@@ -57,6 +57,9 @@ website, screenshots and release notes.
 
 Before every merge into `main`, compare `README.md` with all changes on the branch.
 Check the downloads, supported devices, installation, controls, settings, saves and build instructions.
+If an update changes the requirements, installation or first start, update `docs/quickstart.md`,
+the Quick start section in `site/index.html` and its translations in `site/locales/` together.
+Keep the quick start free of screenshots and Okarina version numbers.
 If anything is missing or out of date, update the affected sections on the branch before the full preflight.
 Distinguish features in development from those in the linked release.
 In the PR or merge summary, state what changed in the README or why no update was necessary.
