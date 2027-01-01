@@ -109,7 +109,7 @@ check('href="https://github.com/someone/okarina-rgds/releases/tag/v0.2.0"' in pa
 check(page.count("USA, EUR or JPN") == 2 and "Rev 1" not in page
       and "The US version adds a mode." in page and "First launch of the US version." in page,
       "site-render: requirements, FAQ and older release notes omit the cartridge revision")
-check("Okarina uses interpolation in all three regions." in page
+check("Okarina uses interpolation." in page
       and "2× the 3DS resolution" in page and "and 3× on RG&nbsp;DDS" in page
       and "60 FPS by default on the top screen" in page and "30 FPS option" in page,
       "site-render: launcher graphics options")

@@ -199,7 +199,7 @@ Without a writable SD card, Okarina selects internal storage at the initial star
 | ![1/4 Checking game](site/images/android-check-top.png) | ![Checking game file, 40%, Cancel](site/images/android-check-bottom.png) |
 | ![2/4 Installing game](site/images/android-finish-top.png) | ![Installing game files, Internal storage](site/images/android-finish-bottom.png) |
 | ![3/4 Preparing graphics](site/images/android-graphics-top.png) | ![Compiling shaders, 39%](site/images/android-graphics-bottom.png) |
-| ![Game region, storage location and last in-game save](site/images/android-home-top.png) | ![Play, Continue, Options and Back. SELECT pauses the countdown.](site/images/android-home-bottom.png) |
+| ![Game region, storage location and last in-game save](site/images/android-home-top.png) | ![Play, Continue, Options and Exit. SELECT pauses the countdown.](site/images/android-home-bottom.png) |
 
 </details>
 
@@ -304,7 +304,7 @@ Select **Skip version** to stop automatic prompts for this version.
 | ![2/5 Checking game](site/images/linux-check.png) | ![Checking game file, 40%](site/images/linux-check-bottom.png) |
 | ![3/5 Installing Okarina](site/images/linux-install.png) | ![Installing program files](site/images/linux-install-bottom.png) |
 | ![4/5 Preparing graphics](site/images/linux-graphics-top.png) | ![Compiling shaders, 39%](site/images/linux-graphics-bottom.png) |
-| ![Game region, storage location and last in-game save](site/images/linux-again.png) | ![Play, Continue, Options and Back. SELECT pauses the countdown.](site/images/linux-menu.png) |
+| ![Game region, storage location and last in-game save](site/images/linux-again.png) | ![Play, Continue, Options and Exit. SELECT pauses the countdown.](site/images/linux-menu.png) |
 
 ![Automatic start is on](site/images/linux-options.png)
 
