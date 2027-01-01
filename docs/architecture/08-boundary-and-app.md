@@ -708,14 +708,22 @@ Automatic start stays paused. On BananaOS, the start screen uses the game select
 On Android, going back cancels the selection of a replacement ROM.
 
 If the launcher finds a slot directory, it shows **Continue**.
-The start screen shows the last slot with `guest.bin` and `renderer.bin`, if available.
+The launcher examines **Quick** and slots **1 to 99** for `guest.bin` and `renderer.bin`.
+The start screen shows the last slot with the two files, if available.
 The launcher uses the modification time of the slot directory for the date and time.
-The [compatibility check](../../app/jni/resume.h) starts when the player selects **Continue**.
-The launcher first examines the slot that changed last.
-It uses the guest for the device and the selected display resolution.
-The last compatible state can be in a different slot.
-Before a load, the launcher examines the same slot again.
-If the state is not compatible, the player can select **Play** or **Back**.
+When the triangle points to **Continue**, the launcher shows the picture from `picture.ppm` on the right side of the row, if available.
+
+On BananaOS, **Continue** shows the confirmation screen with the slot from `--check-state preview`.
+This command uses only file metadata. With **Back**, the player can cancel before the game file and save state checks.
+If the player selects **Continue** again, the launcher examines the game file and then the [save state](../../app/jni/resume.h).
+If the state is not compatible, the launcher shows the last compatible state, if available.
+To load this state, the player must select **Continue** again.
+
+On Android, the launcher finds the last compatible state before it shows the confirmation screen.
+After confirmation, it examines the same state again. Android uses the installed game files without the source ROM.
+
+Each launcher uses the guest for the device and the selected display resolution for the compatibility check.
+If the state changes during confirmation or no compatible state is available, the player can select **Play** or **Back**.
 See [Save states](../savestate.md#in-the-app-appjniappcpp-appjnimenuh).
 
 Android keeps the **Automatic start** setting in the `autostart`
@@ -746,8 +754,10 @@ is unknown, part of the bar moves.
 On Android, the bottom screen also shows **Cancel** during the game check
 and the storage location during installation.
 
-On a warm start, Okarina uses the installed game and the shader cache.
-On exFAT cards, the BananaOS launcher does the game check at each start.
+On exFAT cards, the BananaOS launcher does the game file check at each start.
+The game reads RomFS from the source ROM. On exFAT, the file metadata can stay the same after a change to the file.
+At each start, the renderer uses the available [shader and driver caches](12-vulkan.md#separate-the-caches)
+to prepare Vulkan pipelines for the new process.
 
 ### BananaOS installation
 

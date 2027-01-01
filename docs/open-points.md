@@ -177,7 +177,13 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
   Check that **Back to launcher** pauses automatic start and that the next game starts normally.
   Verify that a second press of **A** cancels **Quit game**. Check **Settings** >
   **Screenshot**, the menu path, the last slot marker and the transition back to play.
-  Compare the slot and time below **Continue** with the state shown after the compatibility check.
+  On 2027-01-01 the maintainer confirmed that the updated **Continue** flow worked on the RG DS
+  with BananaOS (package `7a563bcf2212`). On the Plus, move the triangle to **Continue**.
+  Compare the picture with the slot and time.
+  Select **Continue**, then **Back**. Make sure that the game file and save state checks do not start.
+  Use a different display resolution for the last state. Keep a compatible state in a different slot.
+  Select **Continue** on the start screen and again on the confirmation screen.
+  Make sure that the launcher shows the compatible slot for confirmation.
   Restart after you load an older slot. Check the selection and the Quick time next to
   **Save and quit**. Hold the D-pad in **Controls** and the slot grid. Check the focus when
   you return to **Options**. Compare the clock and battery colours in both menus.
@@ -205,6 +211,7 @@ Unless stated otherwise, measurements in this section are from RG DS Plus.
 - **Continue on RG DDS and SD card.** On RG DS Plus, **Continue** loaded slot 7 at frame 118.
   On RG DS, it loaded slot 7 at frame 212.
   Do a test of **Continue** on RG DDS. Do the test again with an SD card on each Android device.
+  Compare the picture on the right side of the **Continue** row with the slot and time.
   Use a different display resolution for the compatibility check.
 
 - **Installation repairs.** Do the [repair and graphics cache tests](experiments/03-rg-ds.md#installation-checks-and-repairs)

@@ -26,9 +26,14 @@ and orange from 10% to 19%. At 20% or more, the battery level is light
 green during charging.
 
 If available, Continue shows the slot, date and time of the last save state.
-Select Continue to find the last compatible state. This state can be
-in a different slot. Before you select Continue again, make sure that
-the slot and time are correct.
+When the triangle points to Continue, the right side of the row shows
+the slot picture, if available.
+Select Continue to see the confirmation screen.
+To cancel before the game file and save state checks, select Back.
+To load the state, select Continue again. Okarina examines the game file
+and then the state before it prepares the graphics.
+If the state is not compatible, Okarina can show a different slot.
+Examine the slot and time before you select Continue again.
 
 The default setting for Automatic start is Off.
 If you set Automatic start to On in Options, the next start has a

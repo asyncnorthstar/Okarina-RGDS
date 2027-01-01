@@ -92,8 +92,15 @@ A thin line shows the countdown.
 | Check for updates | In **Options**, select **Check for updates** below **Check installation**. |
 
 The start screen shows the slot, date and time of the last save state below **Continue**, if available.
-When you select **Continue**, Okarina examines **Quick** and slots **1 to 99** for the last compatible state.
-This state can be in a different slot.
+When the triangle points to **Continue**, the right side of the row shows the slot picture, if available.
+
+On BananaOS, you can select **Back** on the confirmation screen before the game file and save state checks.
+If you select **Continue** again, Okarina examines the game file and then the state before it prepares the graphics.
+On Android, Okarina finds the last compatible state before it shows the confirmation screen.
+
+Okarina examines **Quick** and slots **1 to 99** for a compatible state.
+If Okarina shows a different slot, examine the date and time before you select **Continue** again.
+
 **Play** and automatic start always start the game without a state.
 When you go back from **Options**, the countdown stays paused.
 If you set **Automatic start** to **On**, the countdown starts the next time you open Okarina.
