@@ -4,7 +4,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/platforms-Android%20%C2%B7%20Linux%20%28BananaOS%29-8b8ed8?style=flat-square" alt="Android and Linux (BananaOS)">
-  <a href="https://github.com/asyncnorthstar/Okarina-RGDS/releases/tag/v0.1.0"><img src="https://img.shields.io/badge/release-v0.1.0-a5a7ae?style=flat-square" alt="Release v0.1.0"></a>
+  <a href="https://github.com/asyncnorthstar/Okarina-RGDS/releases/tag/v0.1.1"><img src="https://img.shields.io/badge/release-v0.1.1-a5a7ae?style=flat-square" alt="Release v0.1.1"></a>
   <img src="https://img.shields.io/badge/frame%20rate-30%20%2F%2060%20fps-8b8ed8?style=flat-square" alt="Frame rate: 30 or 60 fps">
   <img src="https://img.shields.io/badge/game%20data-none%20included-a5a7ae?style=flat-square" alt="Game data: none included">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-8b8ed8?style=flat-square" alt="License: GPL-3.0-or-later"></a>
@@ -15,7 +15,7 @@ Okarina RGDS is a native port of *The Legend of Zelda: Ocarina of Time 3D* for A
 
 ## Status
 
-[v0.1.0](https://github.com/asyncnorthstar/Okarina-RGDS/releases/tag/v0.1.0) is the first public release of Okarina RGDS.
+[v0.1.1](https://github.com/asyncnorthstar/Okarina-RGDS/releases/tag/v0.1.1) is the current release of Okarina RGDS.
 [Select your download](#select-your-download) or [build Okarina](docs/toolchain.md).
 
 You can play the game with graphics, sound and in-game saves on all three models.
@@ -36,8 +36,8 @@ The port runs without a 3DS emulator.
 | [Android](#android) | [Okarina.apk] | RG DS, RG DDS | 60 FPS. RG DS at 2×, RG DDS at 3× |
 | [Linux (BananaOS)](#linux-bananaos) | [Okarina.sh] | RG DS, RG DS Plus | 60 FPS at 2× |
 
-[Okarina.apk]: https://github.com/asyncnorthstar/Okarina-RGDS/releases/download/v0.1.0/Okarina.apk
-[Okarina.sh]: https://github.com/asyncnorthstar/Okarina-RGDS/releases/download/v0.1.0/Okarina.sh
+[Okarina.apk]: https://github.com/asyncnorthstar/Okarina-RGDS/releases/download/v0.1.1/Okarina.apk
+[Okarina.sh]: https://github.com/asyncnorthstar/Okarina-RGDS/releases/download/v0.1.1/Okarina.sh
 
 <a id="what-you-need"></a>
 
@@ -60,7 +60,7 @@ The [installation guide with screenshots](https://asyncnorthstar.github.io/Okari
 
 ### Launcher controls
 
-These instructions use the English menu labels in v0.1.0.
+These instructions use the English menu labels in v0.1.1.
 The screenshots can show different menu labels.
 The in-game menu, submenus, messages and confirmation prompts use the launcher language.
 
@@ -500,11 +500,10 @@ To save a picture of the two screens without the menu, select **Screenshot** bel
 To change the [shortcuts](#controls), select **Controls** below **Screenshot**.
 **Info** is between **Controls** and **Back**.
 
-In the Android development build, open `Okarina-RGDS/screenshots/` on the storage device you selected in Okarina.
+On Android, open `Okarina-RGDS/screenshots/` on the storage device you selected in Okarina.
 Each PNG shows the top screen above the bottom screen.
 You can copy the files to a computer with USB file transfer.
 Okarina also copies screenshots from private storage when you select that storage device.
-The linked Android release keeps screenshots in private app storage.
 
 | Page | To go back | Selected row |
 | --- | --- | --- |
